@@ -1,16 +1,17 @@
-"""Read active nominations from Chinese Wikipedia's daily deletion logs.
+"""Read nominations and decisions from Chinese Wikipedia deletion logs.
 
 The filing and closure conventions are documented at
 https://zh.wikipedia.org/wiki/Wikipedia:頁面存廢討論 and
 https://zh.wikipedia.org/wiki/Wikipedia:檔案存廢討論.
 Checked against individual nominations (95891226), shared batch
 openings and relist notices (95894133), and the October 24 file log.
+The November 19 page log puts signed decisions below horizontal rules.
 """
 
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from operator import attrgetter
 from typing import TYPE_CHECKING
 from urllib.parse import quote
@@ -42,6 +43,7 @@ if TYPE_CHECKING:
 
     from pywikibot.site import BaseSite
 
+    from shared.sources.revisions import RevisionContent
     from shared.sources.wiki import SourcePage
 
 _LOG_PREFIX = "Wikipedia:頁面存廢討論/記錄/"
@@ -82,6 +84,40 @@ _QUOTED_OR_OPPOSED = re.compile(
 )
 _LIST_MARKUP = {"*", ":", "#", ";"}
 _CLOSURE_TEMPLATES = {"delh", "talkendh"}
+_CLOSURE_FOOTERS = {"delf", "talkendf"}
+_RESULTS = {
+    "d": "deleted",
+    "delete": "deleted",
+    "deleted": "deleted",
+    "k": "kept",
+    "keep": "kept",
+    "kept": "kept",
+    "merge": "merged",
+    "merged": "merged",
+    "r": "redirected",
+    "redirect": "redirected",
+    "redirected": "redirected",
+    "withdrawn": "withdrawn",
+    "no consensus": "no_consensus",
+    "move": "moved",
+    "moved": "moved",
+}
+_RESULT_WORDS = {
+    "deleted": r"(?:快速)?[刪删]除",
+    "kept": r"(?:快速|[暫暂][時时])?保留",
+    "merged": r"合[併并]|[併并]入",
+    "redirected": r"重定向",
+    "withdrawn": r"撤回",
+    "no_consensus": r"[無无]共[識识]|未[達达]成共[識识]",
+    "moved": r"移[動动]",
+}
+_CLOSING_WORD = re.compile(
+    r"^[\s:*#]*(?:[結结]案(?:[結结]果)?\s*[:\uff1a]\s*)?(?:"
+    + "|".join(
+        f"(?P<{result}>{words})" for result, words in _RESULT_WORDS.items()
+    )
+    + r")(?=$|[\s.\uff0c\u3002\uff1a\uff1b:;,]|[到至為为])"
+)
 _EXCLUDED_TAGS = _QUOTED_TAGS | {"s", "del", "strike"}
 
 
@@ -101,6 +137,8 @@ class DeletionDiscussion:
     participant_count: int | None = None
     delete_count: int | None = None
     keep_count: int | None = None
+    result: str | None = None
+    closed_at: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -307,21 +345,52 @@ def _cases(
         yield heading, subjects, body, Wikicode([])
 
 
-def _closed(code: Wikicode) -> bool:
-    """Check a nomination's own opening for a closing header.
+def _closure(
+    code: Wikicode,
+) -> tuple[Wikicode, str | None, str | None]:
+    """Separate a signed disposition from the enclosed discussion.
 
     Returns:
-        Whether this section carries the explicit closure template.
+        Discussion text, explicit result and signed decision time.
+        An ambiguous or unsigned decision leaves its time unknown.
     """
-    for node in code.nodes:
+    result = None
+    separator = None
+    for index, node in enumerate(code.nodes):
         if isinstance(node, Heading):
             break
-        if (
-            isinstance(node, Template)
-            and _template_name(node) in _CLOSURE_TEMPLATES
+        if isinstance(node, Template):
+            name = _template_name(node)
+            if name in _CLOSURE_TEMPLATES and result is None:
+                value = (
+                    str(node.get("1").value).strip() if node.has("1") else ""
+                )
+                word = _CLOSING_WORD.match(value)
+                result = _RESULTS.get(value.casefold()) or (
+                    word.lastgroup if word else "ended"
+                )
+            elif name in _CLOSURE_FOOTERS and result is not None:
+                if separator is None:
+                    break
+                decision = _comment_text(
+                    Wikicode(code.nodes[separator + 1 : index]),
+                )
+                signed = list(_comments(decision))
+                word = _CLOSING_WORD.match(decision)
+                if len(signed) == 1 and word and word.lastgroup:
+                    return (
+                        Wikicode(code.nodes[:separator]),
+                        word.lastgroup,
+                        signed[0].timestamp,
+                    )
+                break
+        elif (
+            result is not None
+            and isinstance(node, Tag)
+            and str(node.tag).strip().casefold() == "hr"
         ):
-            return True
-    return False
+            separator = index
+    return code, result, None
 
 
 def _evidence(
@@ -372,6 +441,40 @@ def _evidence(
     )
 
 
+def _case_evidence(
+    local: Wikicode,
+    shared: Wikicode,
+    *,
+    discussion_url: str,
+    source_url: str,
+    revision: RevisionContent,
+) -> DeletionDiscussion:
+    """Read the opening, replies, and disposition of a matched case.
+
+    Returns:
+        Evidence pinned to the exact log revision and section.
+    """
+    local, local_result, local_end = _closure(local)
+    shared, shared_result, shared_end = _closure(shared)
+    evidence = _evidence(
+        local,
+        shared,
+        discussion_url=discussion_url,
+        source_url=source_url,
+        revision_id=revision.revision_id,
+    )
+    result = local_result or shared_result
+    end = local_end if local_result else shared_end
+    if end and (
+        (evidence.started_at and end < evidence.started_at)
+        or end > revision.timestamp.isoformat(timespec="seconds")
+    ):
+        end = None
+    return (
+        replace(evidence, result=result, closed_at=end) if result else evidence
+    )
+
+
 def inspect_deletion_log(
     site: BaseSite,
     source: SourcePage,
@@ -390,6 +493,24 @@ def inspect_deletion_log(
         explicit closure on this log. Distinct rounds keep their own
         anchors. Unknown openings leave response counts unknown.
     """
+    current, closed = observe_deletion_log(site, source, titles=titles)
+    return current, frozenset(closed)
+
+
+def observe_deletion_log(
+    site: BaseSite,
+    source: SourcePage,
+    *,
+    titles: Collection[str],
+) -> tuple[
+    dict[str, tuple[DeletionDiscussion, ...]],
+    dict[str, tuple[DeletionDiscussion, ...]],
+]:
+    """Match daily-log sections to known project subjects.
+
+    Returns:
+        Active and closed discussions in log order, keyed by title.
+    """
     revision = source.revision
     if (
         revision is None
@@ -397,7 +518,7 @@ def inspect_deletion_log(
         or not titles
         or _LOG_TITLE.fullmatch(source.title) is None
     ):
-        return {}, frozenset()
+        return {}, {}
     code = mwparserfromhell.parse(revision.text)
     for heading in code.filter_headings(recursive=False):
         for link in heading.title.filter_wikilinks():
@@ -413,29 +534,27 @@ def inspect_deletion_log(
         with_protocol=True,
     )
     selected = set(titles)
-    result: dict[str, list[DeletionDiscussion]] = {}
-    closed_titles = set()
+    current: dict[str, list[DeletionDiscussion]] = {}
+    closed: dict[str, list[DeletionDiscussion]] = {}
     for heading, subjects, local, shared in _cases(site, code):
         matches = [title for title in subjects if title in selected]
         if not matches:
             continue
-        if _closed(local) or _closed(shared):
-            closed_titles.update(matches)
-            continue
-        anchor = anchors[id(heading)]
-        if not anchor:
-            continue
-        fragment = quote(anchor, safe="")
-        evidence = _evidence(
+        fragment = quote(anchors[id(heading)], safe="")
+        evidence = _case_evidence(
             local,
             shared,
             discussion_url=f"{discussion_url}#{fragment}",
             source_url=f"{source_url}#{fragment}",
-            revision_id=revision.revision_id,
+            revision=revision,
         )
-        for title in matches:
-            result.setdefault(title, []).append(evidence)
+        if evidence.result is not None or fragment:
+            bucket = closed if evidence.result else current
+            for title in matches:
+                bucket.setdefault(title, []).extend(
+                    (evidence,) if fragment else (),
+                )
     return (
-        {title: tuple(discussions) for title, discussions in result.items()},
-        frozenset(closed_titles),
+        {title: tuple(discussions) for title, discussions in current.items()},
+        {title: tuple(discussions) for title, discussions in closed.items()},
     )

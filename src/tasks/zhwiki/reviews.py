@@ -23,7 +23,8 @@ DYK candidates (95512115), Module:DYKEntry (94743983), and DYKvoteH
 Closed entries remain visible while present on the candidate page.
 FANresult (92516309) and GANresult (92516280) declare closed outcomes in
 still-listed proposals, including FAR (95406237), FLRC (95579791 and
-95634824), and GAN (95840744).
+95634824), and GAN (95840744). Their sign parameter records the closing
+editor's signature.
 Talk:豐川祥子 (93157031) places the opening in a nested section and an
 unrelated DYKEntry/archive discussion after the project review.
 See https://zh.wikipedia.org/w/index.php?oldid=REVISION.
@@ -39,14 +40,14 @@ from contextlib import suppress
 from functools import partial
 from html import unescape
 from typing import TYPE_CHECKING
-from urllib.parse import quote, quote_plus
+from urllib.parse import quote, quote_plus, urlsplit
 
 import mwparserfromhell
 import polars as pl
 from mwparserfromhell.nodes import Heading, Tag, Template, Text, Wikilink
 from pywikibot import Page
 
-from data.website import REVIEW_TYPES
+from data.website import REVIEW_TYPES, recent_project_closure
 from shared.assessment_profiles import assessment_profile
 from shared.sources.quarry.projects import category_members, query_tags
 from shared.support.titles import page_url
@@ -225,12 +226,11 @@ def _review_end(
 def _closed_proposal(
     template: Template,
     kind: str,
-) -> tuple[str | None, str | None]:
+) -> tuple[str | None, str | None, str | None]:
     """Interpret the visible decisions of one closing template.
 
     Returns:
-        The explicit workflow and outcome supplied by the template.
-        A withdrawal or invalid nomination ends without a vote outcome.
+        The explicit workflow, outcome, and signed closing time.
     """
     values = {
         str(param.name).strip(): str(param.value).strip()
@@ -249,14 +249,22 @@ def _closed_proposal(
         board_kind = _REASSESSMENTS[kind][0]
     elif declared in nominations:
         board_kind = kind
-    if invalid or values.get("withdraw") == "yes":
-        return board_kind, "ended"
-    if board_kind is None:
-        return None, None
-    if kind == "flc":
+    if values.get("withdraw") == "yes":
+        result = "withdrawn"
+    elif invalid:
+        result = "invalid"
+    elif board_kind is None:
+        return None, None, None
+    elif kind == "flc":
         failed = "no" if board_kind == kind else "noL"
-        return board_kind, {"yesL": "passed", failed: "failed"}.get(decision)
-    return board_kind, {"yes": "passed", "no": "failed"}.get(decision)
+        result = {"yesL": "passed", failed: "failed"}.get(decision)
+    else:
+        result = {"yes": "passed", "no": "failed"}.get(decision)
+    signatures = _signed_comments(
+        mwparserfromhell.parse(values.get("sign", ""))
+    )
+    closed = signatures[0][1] if result and len(signatures) == 1 else None
+    return board_kind, result, closed
 
 
 def _board_closure(section: Wikicode, kind: str) -> dict[str, str | None]:
@@ -277,8 +285,8 @@ def _board_closure(section: Wikicode, kind: str) -> dict[str, str | None]:
     }
     if len(decisions) != 1:
         return {}
-    board_kind, result = decisions.pop()
-    return {"board_kind": board_kind, "result": result}
+    board_kind, result, closed = decisions.pop()
+    return {"board_kind": board_kind, "result": result, "closed_at": closed}
 
 
 def _dyk_result(values: dict[str, str], discussion: Wikicode) -> str | None:
@@ -592,6 +600,9 @@ def _row(
         for value in activity.get("contributors") or []
         if (name := explicit_account(value))
     ]
+    closed = activity.get("closed_at")
+    if started is not None and closed is not None and closed < started:
+        closed = None
     return {
         "title": title.replace("_", " ").strip(),
         "review_type": kind,
@@ -599,6 +610,7 @@ def _row(
         "review_url": target,
         "started_at": started,
         "ends_at": activity.get("ends_at"),
+        "closed_at": closed,
         "result": activity.get("result"),
         "replied_at": activity.get("replied_at"),
         "replied_by": activity.get("replied_by"),
@@ -1042,6 +1054,7 @@ def collect_reviews(  # ruff: ignore[too-many-arguments]
         "review_url",
         "started_at",
         "ends_at",
+        "closed_at",
         "result",
         "replied_at",
         "participant_count",
@@ -1053,6 +1066,7 @@ def collect_reviews(  # ruff: ignore[too-many-arguments]
         "latest_comment_url",
         "comment_count",
         "section_bytes",
+        "source_revision",
     )
     links = ReplyLinkCache(
         cache_directory / "review-comment-links" if cache_directory else None,
@@ -1060,12 +1074,68 @@ def collect_reviews(  # ruff: ignore[too-many-arguments]
     )
     public = _reply_links(site, public, ordered, cache=links)
     links.save()
-    return {
-        "items": [
-            {**row, "url": page_url(site, row["title"])}
-            for row in public.to_dicts()
-        ],
+    items = public.to_dicts()
+    for row in items:
+        revision = row.pop("source_revision")
+        if row["result"] is not None:
+            permalink = page_url(site, f"Special:PermanentLink/{revision}")
+            fragment = urlsplit(row["review_url"]).fragment
+            row["source_url"] = (
+                f"{permalink}#{fragment}" if fragment else permalink
+            )
+        row["url"] = page_url(site, row["title"])
+    return {"items": items}
+
+
+def retain_review_results(
+    data: dict[str, object],
+    previous: dict[str, object] | None,
+    now: dt.datetime,
+) -> None:
+    """Keep closure dates and recent results as board cases change.
+
+    A current case takes precedence, including a reopened case with no
+    result. Previously observed dates survive refreshes of an unchanged
+    result and a signed closing date takes precedence when it appears.
+    """
+    previous = previous or {}
+    identity = operator.itemgetter(
+        "review_type", "title", "review_url", "started_at"
+    )
+    closed = {
+        identity(row): row
+        for rows in (
+            previous.get("items", ()),
+            previous.get("closed_items", ()),
+        )
+        for row in rows
+        if row.get("closed_at") or row.get("closed_observed_at")
     }
+    observed = now.astimezone(dt.UTC).isoformat(timespec="seconds")
+    for row in data["items"]:
+        prior = closed.pop(identity(row), {})
+        if (
+            not row.get("result")
+            or row.get("closed_at")
+            or not row.get("source_url")
+        ):
+            continue
+        if row["result"] == prior.get("result") and prior.get("closed_at"):
+            row["closed_at"] = prior["closed_at"]
+            row["source_url"] = prior["source_url"]
+        else:
+            row["closed_observed_at"] = (
+                prior.get("closed_observed_at") or observed
+            )
+    retained = [
+        row
+        for row in closed.values()
+        if recent_project_closure(
+            row.get("closed_at") or row.get("closed_observed_at"), now
+        )
+    ]
+    if retained:
+        data["closed_items"] = retained
 
 
 def _reply_links(

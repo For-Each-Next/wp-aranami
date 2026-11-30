@@ -106,6 +106,7 @@ _ALERT_REASON_MAX_BYTES = 4096
 _SUBJECT_TITLE_MAX_BYTES = 1000
 _PAGEVIEWS_LIMIT = 12
 _PAGEVIEWS_SITE_LIMIT = 1000
+_PROJECT_ACTIVITY_RETENTION_DAYS = 7
 _URL_MAX_BYTES = 4096
 MAX_DAYS = 365
 REVIEW_TYPES = (
@@ -120,6 +121,29 @@ REVIEW_TYPES = (
     "reassess",
 )
 _REVIEW_ACTIVITY_TYPES = {"far": "fac", "flrc": "flc", "gar": "gan"}
+REVIEW_RESULTS = frozenset({
+    "passed",
+    "failed",
+    "ended",
+    "withdrawn",
+    "invalid",
+})
+PROJECT_ALERT_RESULTS = frozenset({
+    "completed",
+    "deleted",
+    "ended",
+    "failed",
+    "invalid",
+    "kept",
+    "merged",
+    "moved",
+    "no_consensus",
+    "passed",
+    "redirected",
+    "removed",
+    "retained",
+    "withdrawn",
+})
 _DELETION_DISCUSSIONS = frozenset({"afd", "cfd", "tfd", "rfd", "ffd", "mfd"})
 PROJECT_ALERT_TYPES = frozenset({
     *_DELETION_DISCUSSIONS,
@@ -147,7 +171,7 @@ class ProjectAlertTarget(TypedDict):
 
 
 class ProjectAlert(TypedDict):
-    """One current discussion or fallback tag for a project subject.
+    """One discussion or fallback tag for a project subject.
 
     Openings retain source precision. Absent counts remain unknown.
     """
@@ -170,6 +194,9 @@ class ProjectAlert(TypedDict):
     participant_count: NotRequired[int | None]
     delete_count: NotRequired[int | None]
     keep_count: NotRequired[int | None]
+    closed_at: NotRequired[str]
+    closed_observed_at: NotRequired[str]
+    result: NotRequired[str]
 
 
 def read_timestamp(value: object) -> dt.datetime | None:
@@ -187,6 +214,21 @@ def read_timestamp(value: object) -> dt.datetime | None:
     canonical = stamp.isoformat(timespec="seconds")
     zulu = canonical.removesuffix("+00:00") + "Z"
     return stamp if value in {canonical, zulu} else None
+
+
+def recent_project_closure(value: object, now: dt.datetime) -> bool:
+    """Check a closure against the current and six preceding UTC dates.
+
+    Returns:
+        Whether the closure has occurred and is still within the window.
+    """
+    closed = read_timestamp(value)
+    return (
+        closed is not None
+        and closed <= now
+        and (now.astimezone(dt.UTC).date() - closed.date()).days
+        < _PROJECT_ACTIVITY_RETENTION_DAYS
+    )
 
 
 def _cache_wiki_url(value: object) -> bool:
@@ -568,7 +610,7 @@ def _valid_review_times(row: dict[str, object]) -> bool:
             row.get("ends_at") is None
             or (ends is not None and (started is None or ends > started))
         )
-        and row.get("result") in {None, "passed", "failed", "ended"}
+        and (row.get("result") is None or row["result"] in REVIEW_RESULTS)
     )
 
 
@@ -665,6 +707,61 @@ def _valid_discussions(items: object) -> bool:
     )
 
 
+def _closure_fields(row: dict[str, object]) -> tuple[object, object]:
+    """Read closure dates with their distinct provenance.
+
+    Returns:
+        The recorded closing time and the first observation time.
+    """
+    return row.get("closed_at"), row.get("closed_observed_at")
+
+
+def _valid_activity_closure(row: dict[str, object]) -> bool:
+    """Require a single closure time and same-wiki evidence.
+
+    Returns:
+        Whether the closure date and source link are valid.
+    """
+    actual, observed = _closure_fields(row)
+    if actual is not None and observed is not None:
+        return False
+    closed = read_timestamp(observed if actual is None else actual)
+    started = read_timestamp(row.get("started_at"))
+    return (
+        closed is not None
+        and (started is None or started <= closed)
+        and _cache_wiki_url(row.get("source_url"))
+    )
+
+
+def _valid_saved_review(row: object) -> bool:
+    """Check a review with optional closure evidence.
+
+    Returns:
+        Whether the saved observations are usable by the dashboard.
+    """
+    return (
+        _cache_article(row)
+        and row.get("review_type") in REVIEW_TYPES
+        and (
+            row.get("activity_kind") is None
+            or _REVIEW_ACTIVITY_TYPES.get(row["activity_kind"])
+            == row["review_type"]
+        )
+        and _cache_wiki_url(row.get("review_url"))
+        and _valid_review_times(row)
+        and _valid_review_participants(row)
+        and _valid_discussion_metadata(row)
+        and (
+            _closure_fields(row) == (None, None)
+            or (
+                row.get("result") in REVIEW_RESULTS
+                and _valid_activity_closure(row)
+            )
+        )
+    )
+
+
 def _valid_reviews_cache(value: dict[str, object]) -> bool:
     """Validate bounded review records and observed discussion dates.
 
@@ -672,22 +769,15 @@ def _valid_reviews_cache(value: dict[str, object]) -> bool:
         Whether every article and discussion link is safe to display.
     """
     items = value.get("items")
+    closed = value.get("closed_items", [])
     return (
         isinstance(items, list)
-        and len(items) <= _SECTION_RECORD_LIMIT
+        and isinstance(closed, list)
+        and len(items) + len(closed) <= _SECTION_RECORD_LIMIT
+        and all(_valid_saved_review(row) for row in items)
         and all(
-            _cache_article(row)
-            and row.get("review_type") in REVIEW_TYPES
-            and (
-                row.get("activity_kind") is None
-                or _REVIEW_ACTIVITY_TYPES.get(row["activity_kind"])
-                == row["review_type"]
-            )
-            and _cache_wiki_url(row.get("review_url"))
-            and _valid_review_times(row)
-            and _valid_review_participants(row)
-            and _valid_discussion_metadata(row)
-            for row in items
+            _valid_saved_review(row) and _closure_fields(row) != (None, None)
+            for row in closed
         )
         and _valid_discussions(value.get("discussions", []))
     )
@@ -848,6 +938,25 @@ def _valid_alert_case(row: dict[str, object], case_id: object) -> bool:
     )
 
 
+def _valid_alert_row(row: object) -> bool:
+    """Check an alert's source details and identity.
+
+    Returns:
+        Whether the row describes an identified case with valid links.
+    """
+    return (
+        _cache_article(row)
+        and type(row.get("page_id")) is int
+        and row["page_id"] > 0
+        and row.get("kind") in PROJECT_ALERT_TYPES
+        and _valid_alert_details(row)
+        and (
+            row.get("case_id") is None
+            or _valid_alert_case(row, row["case_id"])
+        )
+    )
+
+
 def _valid_project_alerts(value: dict[str, object]) -> bool:
     """Check alert rows and distinguish separate discussions.
 
@@ -855,21 +964,18 @@ def _valid_project_alerts(value: dict[str, object]) -> bool:
         Whether saved alerts are valid and unique per discussion.
     """
     items = value.get("items")
-    if not isinstance(items, list) or len(items) > _SECTION_RECORD_LIMIT:
+    closed = value.get("closed_items", [])
+    if (
+        not isinstance(items, list)
+        or not isinstance(closed, list)
+        or len(items) + len(closed) > _SECTION_RECORD_LIMIT
+    ):
         return False
     identities: dict[tuple[int, str], dict[str | None, set[str | None]]] = {}
     for row in items:
-        if (
-            not _cache_article(row)
-            or type(row.get("page_id")) is not int
-            or row["page_id"] < 1
-            or row.get("kind") not in PROJECT_ALERT_TYPES
-            or not _valid_alert_details(row)
-        ):
+        if not _valid_alert_row(row) or _closure_fields(row) != (None, None):
             return False
         case_id = row.get("case_id")
-        if case_id is not None and not _valid_alert_case(row, case_id):
-            return False
         discussion = (
             row["discussion_url"]
             if row.get("discussion_kind") == "discussion"
@@ -882,7 +988,12 @@ def _valid_project_alerts(value: dict[str, object]) -> bool:
         if cases and (case_id is None or None in cases or case_id in cases):
             return False
         cases.add(case_id)
-    return True
+    return all(
+        _valid_alert_row(row)
+        and row.get("result") in PROJECT_ALERT_RESULTS
+        and _valid_activity_closure(row)
+        for row in closed
+    )
 
 
 def valid_report_data(  # ruff: ignore[too-many-return-statements]

@@ -24,7 +24,7 @@ from jinja2 import Environment, FileSystemLoader
 from markupsafe import Markup, escape
 
 from data.parquet_preview import PAGE_SIZE, PAGE_SIZES
-from data.website import REVIEW_TYPES
+from data.website import REVIEW_RESULTS, REVIEW_TYPES, recent_project_closure
 from shared.assessment_profiles import assessment_profile
 from shared.config import HOMEPAGE_FORECAST_DAYS, routine_configuration
 from shared.deployment import project_version, resource_root
@@ -190,8 +190,12 @@ def _review_status_key(item: Record, now: dt.datetime) -> str | None:
     if item["review_type"] not in {"dykc", "gan", "fac", "flc"}:
         return None
     result = item.get("result")
-    if result in {"passed", "failed", "ended"}:
-        return f"reviews.{result}"
+    if result in REVIEW_RESULTS:
+        return (
+            f"reviews.{result}"
+            if result in {"passed", "failed"}
+            else "reviews.ended"
+        )
     deadline = parse_aware_timestamp(item.get("ends_at"))
     if deadline is not None and now >= deadline:
         return "reviews.ended"
@@ -1476,17 +1480,23 @@ class _Page:
             kind, item, tooltip_id, recent=recent
         )
         review_url = item.get("review_url")
-        detail = self.text(status) if status else item.get("reason")
-        if detail and (status or tooltip_id is None):
+        if status:
+            sentence = escape(self.text("activity.closed_result")).format(
+                entry=sentence, status=self.text(status)
+            )
+        elif tooltip_id is None and (reason := item.get("reason")):
             sentence = escape(self.text("activity.result")).format(
-                entry=sentence, status=detail
+                entry=sentence, status=reason
             )
         tag_only = (
             not review_url
             and item.get("opening_kind") == "tag"
             and item.get("discussion_kind") != "discussion"
         )
-        discussion_url = review_url or item.get("discussion_url")
+        outcome_url = item.get("source_url") if status else None
+        discussion_url = (
+            outcome_url or review_url or item.get("discussion_url")
+        )
         if discussion_url or (tag_only and kind == "split"):
             key = "activity.no_discussion" if tag_only else "activity.see"
             label = self.text("activity.discussion")
@@ -1514,6 +1524,7 @@ class _Page:
         checked: str | None = None,
         *,
         tagged: bool = False,
+        observed_closure: bool = False,
     ) -> Record:
         """Preserve the precision and provenance of the displayed date.
 
@@ -1531,45 +1542,74 @@ class _Page:
             if self.interface.locale == "en" and not month_only
             else self.interface.date(day, month_only=month_only)
         )
-        if not period:
+        if observed_closure:
+            label = self.text("activity.observed_closure_date", date=label)
+        elif not period:
             label = self.text("activity.checked_date", date=label)
         elif tagged:
             label = self.text("activity.tagged_date", date=label)
         return {"date": day, "date_label": label}
 
     def _activity_reviews(
-        self, items: list[Record], now: dt.datetime, checked: str | None
+        self,
+        items: list[Record],
+        now: dt.datetime,
+        checked: str | None,
+        observed: str | None,
     ) -> Iterator[tuple[str, Record]]:
-        """Yield current and recently ended reviews by opening date."""
-        cutoff = now - dt.timedelta(days=28)
-        openings = [
-            (timestamp(item.get("started_at")), item) for item in items
-        ]
-        earliest = dt.datetime.min.replace(tzinfo=dt.UTC)
-        for started, item in sorted(
-            openings,
-            key=lambda opening: opening[0] or earliest,
-            reverse=True,
-        ):
-            status = _review_status_key(item, now)
-            if (started and started > now) or (
-                status and (started is None or started < cutoff)
-            ):
+        """Yield open reviews and then results by closing date."""
+        ordered = []
+        for item in items:
+            started = timestamp(item.get("started_at"))
+            if started and started > now:
                 continue
-            day = started.date().isoformat() if started else None
             kind = item.get("activity_kind") or item["review_type"]
-            if kind in _REMOVAL_REVIEWS:
-                status = {
-                    "reviews.passed": "activity.review_retained",
-                    "reviews.failed": "activity.review_removed",
-                }.get(status, status)
+            closed, observed_closure, status = None, False, None
+            if _review_status_key(item, now):
+                result = item.get("result") or "voting_ended"
+                if item.get("result"):
+                    actual = item.get("closed_at")
+                    closed = (
+                        actual or item.get("closed_observed_at") or observed
+                    )
+                    observed_closure = actual is None
+                else:
+                    closed = item.get("ends_at")
+                if not recent_project_closure(closed, now):
+                    continue
+                if kind in _REMOVAL_REVIEWS:
+                    result = {"passed": "retained", "failed": "removed"}.get(
+                        result, result
+                    )
+                status = f"activity.outcome.{result}"
+            ordered.append((
+                closed is None,
+                closed or item.get("started_at") or "",
+                kind,
+                item,
+                status,
+                observed_closure,
+            ))
+        for opened, value, kind, item, status, observed_closure in sorted(
+            ordered, key=itemgetter(0, 1), reverse=True
+        ):
+            day = value[:10] or None
+            key = item["review_url"]
+            if not opened:
+                key = json.dumps((key, item.get("started_at"), value))
             yield (
                 kind,
                 {
-                    "key": item["review_url"],
-                    **self._activity_date(day, checked),
+                    "key": key,
+                    "closed": not opened,
+                    **self._activity_date(
+                        day, checked, observed_closure=observed_closure
+                    ),
                     "sentence": self._activity_sentence(
-                        kind, item, status, recent=_recent_activity(day, now)
+                        kind,
+                        item,
+                        status,
+                        recent=opened and _recent_activity(day, now),
                     ),
                 },
             )
@@ -1577,18 +1617,26 @@ class _Page:
     def _activity_alerts(
         self, items: list[Record], now: dt.datetime, checked: str | None
     ) -> Iterator[tuple[str, Record]]:
-        """Yield alerts by opening date with undated cases last."""
+        """Yield open alerts and then recent closures, newest first."""
         openings = []
         today = now.date().isoformat()
         for item in items:
+            if closed := item.get("closed_at") or item.get(
+                "closed_observed_at"
+            ):
+                if recent_project_closure(closed, now):
+                    openings.append((False, closed, item))
+                continue
             started = timestamp(item.get("started_at"))
             period = item.get("started_on") or ""
             if started and started <= now:
                 period = started.isoformat()
             elif period > today:
                 period = ""
-            openings.append((period, item))
-        for period, item in sorted(openings, key=itemgetter(0), reverse=True):
+            openings.append((True, period, item))
+        for opened, period, item in sorted(
+            openings, key=itemgetter(0, 1), reverse=True
+        ):
             day = period[:10] or None
             kind = item["kind"]
             discussion = (
@@ -1599,6 +1647,8 @@ class _Page:
             key = f"{item['page_id']}:{discussion or ''}"
             if case_id := item.get("case_id"):
                 key = json.dumps((item["page_id"], discussion, case_id))
+            if not opened:
+                key = json.dumps((key, item.get("started_at"), period))
             tooltip_id = None
             if kind in _DELETION_ACTIVITY or (
                 kind == "merge"
@@ -1611,16 +1661,22 @@ class _Page:
                 kind,
                 {
                     "key": key,
+                    "closed": not opened,
                     **self._activity_date(
                         day,
                         checked,
-                        tagged=item.get("opening_kind") == "tag",
+                        tagged=opened and item.get("opening_kind") == "tag",
+                        observed_closure=not opened
+                        and item.get("closed_at") is None,
                     ),
                     "sentence": self._activity_sentence(
                         kind,
                         item,
+                        f"activity.outcome.{item['result']}"
+                        if not opened
+                        else None,
                         tooltip_id=tooltip_id,
-                        recent=_recent_activity(day, now),
+                        recent=opened and _recent_activity(day, now),
                     ),
                 },
             )
@@ -1674,13 +1730,17 @@ class _Page:
         Returns:
             Localized project activity in workflow order.
         """
-        reviews = (snapshot.get("reviews") or {}).get("items")
-        alerts = (snapshot.get("project_alerts") or {}).get("items")
+        review_report = snapshot.get("reviews") or {}
+        alert_report = snapshot.get("project_alerts") or {}
+        reviews, alerts = review_report.get("items"), alert_report.get("items")
         metadata = snapshot.get("reports") or {}
+        observed = {
+            source: (metadata.get(source) or {}).get("last_success_at")
+            for source in ("reviews", "project_alerts")
+        }
         checked = {}
-        for source in ("reviews", "project_alerts"):
-            report = metadata.get(source) or {}
-            instant = timestamp(report.get("last_success_at"))
+        for source, stamp in observed.items():
+            instant = timestamp(stamp)
             checked[source] = (
                 instant.date().isoformat()
                 if instant and instant <= now
@@ -1688,9 +1748,16 @@ class _Page:
             )
         groups = {}
         for entries in (
-            self._activity_reviews(reviews or [], now, checked["reviews"]),
+            self._activity_reviews(
+                [*(reviews or []), *review_report.get("closed_items", [])],
+                now,
+                checked["reviews"],
+                observed["reviews"],
+            ),
             self._activity_alerts(
-                alerts or [], now, checked["project_alerts"]
+                [*(alerts or []), *alert_report.get("closed_items", [])],
+                now,
+                checked["project_alerts"],
             ),
             self._activity_featured_slots(forecasts or {}, now),
         ):

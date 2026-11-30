@@ -21,6 +21,9 @@ The hourly website pass checks active central discussion pages and
 subject or talk-page tags against current project membership. It saves
 maintenance alerts independently of nomination reviews. Project activity
 combines both reports with confirmed main-page featured article schedules.
+For recent confirmed outcomes, the report collector retains closure evidence
+across successful refreshes. The dashboard applies the seven-day window when
+rendering saved results.
 Use the Chinese workflow and its original discussion, including the shared
 day logs for several kinds of deletion. Read the
 [source and evidence contract](architecture.md#saved-website-and-consistency-checks)

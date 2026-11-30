@@ -6,6 +6,7 @@ from unittest.mock import patch
 from urllib.parse import unquote, urlsplit
 
 import polars as pl
+from pywikibot import Page
 from pywikibot.site import Namespace
 from wiki_fixtures import offline_site
 
@@ -172,6 +173,86 @@ class TestAlertSources(TestCase):
             "Game",
             "Game_2",
         }
+
+    def test_retains_deleted_subject_after_daily_log_rotates_out(self) -> None:
+        """Track closure of a saved nomination for a deleted article."""
+        site = offline_site()
+        daily = deletion_log_title(dt.date(2026, 11, 18))
+        board = _source(
+            daily,
+            501,
+            5105,
+            "== [[:Removed game]] ==\n{{delh|d}}\n"
+            ":[[User:First]] 2026年11月18日 00:01 (UTC)\n"
+            "<hr>\n:删除。--[[User:Closer]] 2026年11月28日 03:00 (UTC)\n"
+            "{{delf}}\n",
+        )
+        prior = {
+            "page_id": 42,
+            "kind": "afd",
+            "title": "Removed game",
+            "url": Page(site, "Removed game").full_url(),
+            "discussion_kind": "discussion",
+            "discussion_url": Page(site, daily).full_url() + "#Removed_game",
+            "started_at": "2026-11-18T00:01:00+00:00",
+            "nominator": "First",
+        }
+        self._sources([board], _marks())
+        data = project_alerts.collect_alerts(
+            site,
+            _cohort("A current game"),
+            now=_NOW,
+            previous={"items": [prior]},
+        )
+        assert not data["items"]
+        (decision,) = data["closed_items"]
+        assert decision["page_id"] == prior["page_id"]
+        assert decision["result"] == "deleted"
+        assert decision["closed_at"] == "2026-11-28T03:00:00+00:00"
+        assert decision["source_url"].endswith("oldid=5105#Removed_game")
+        assert valid_report_data("project_alerts", data, 1)
+
+        self._sources([], _marks())
+        retained = project_alerts.collect_alerts(
+            site, _cohort(), now=_NOW + dt.timedelta(days=5), previous=data
+        )
+        assert retained["closed_items"] == [decision]
+        expired = project_alerts.collect_alerts(
+            site, _cohort(), now=_NOW + dt.timedelta(days=6), previous=retained
+        )
+        assert expired == {"items": []}
+
+    def test_undated_decision_keeps_its_first_observation(self) -> None:
+        """Use one stable observation date for an undated decision."""
+        site = offline_site()
+        membership = _cohort("Game")
+        daily = deletion_log_title(dt.date(2026, 11, 24))
+        heading = "== [[:Game]] ==\n"
+        opening = ":--[[User:Proposer]] 2026年11月24日 05:00 (UTC)\n"
+        board = _source(daily, 501, 5104, heading + opening)
+        self._sources([board], _marks(), logs=(daily,))
+        opened = project_alerts.collect_alerts(site, membership, now=_NOW)
+        assert opened["items"]
+
+        source = _source(
+            daily, 501, 5105, heading + "{{delh|k}}\n" + opening + "{{delf}}\n"
+        )
+        self._sources([source], _marks(), logs=(daily,))
+        assert project_alerts.collect_alerts(site, membership, now=_NOW) == {
+            "items": []
+        }
+        closed = project_alerts.collect_alerts(
+            site, membership, now=_NOW, previous=opened
+        )
+        (decision,) = closed["closed_items"]
+        assert decision["result"] == "kept"
+        assert decision["closed_observed_at"] == _NOW.isoformat()
+        assert "closed_at" not in decision
+        assert valid_report_data("project_alerts", closed, 1)
+        refreshed = project_alerts.collect_alerts(
+            site, membership, now=_NOW + dt.timedelta(days=1), previous=closed
+        )
+        assert refreshed == closed
 
     def test_hosted_merge_returns_opening_by_original_proposer(self) -> None:
         """Use the signed opening of the hosted merge discussion."""

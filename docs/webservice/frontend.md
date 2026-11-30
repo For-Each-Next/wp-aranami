@@ -282,22 +282,26 @@ existing order. The estimate uses wide-screen column widths and text wrapping.
 The same entries follow reading order in the stacked layout. The global
 navigation links to the full discussion archive.
 
-Project activity follows both dashboard columns. It combines current reviews
-from the saved nomination boards with current maintenance alerts. Groups
+Project activity follows both dashboard columns. It combines reviews
+from the saved nomination boards with maintenance alerts. Groups
 follow the order of [the English WikiProject Video games Article Alerts][article-alerts],
 with additional Chinese Wikipedia workflows beside related groups. Review
 openings and dated maintenance proposals are newest first. Ongoing reviews
-can have an older or unknown opening date. Ended nominations appear for
-twenty-eight days from their
-known opening. Each bullet uses the compact subject, action, byline and
-discussion phrasing of [Military history Article Alerts][military-alerts].
+can have an older or unknown opening date. Closed entries follow open entries
+in their group and are ordered by closing date. They remain visible on the
+closure day and the next six UTC dates, following [AAlertBot's retention
+window][article-alerts-archiving]. Show the closing date in gray and use
+the recorded result in the sentence. If a result has an observation date
+only, label it as such. An elapsed vote deadline can show that voting ended
+while an outcome is pending. Each bullet uses the compact subject, action,
+byline and discussion phrasing of [Military history Article Alerts][military-alerts].
 Link the subject, its talk page, edit form and history. Shortcut labels
 follow the interface's Chinese script. Review sentences give the observed
 nominator with links to their talk page and contributions, and point to
 the original review section. Show each known opening at its recorded day or
 month precision. For an unverified opening label the last successful source
 observation as a check date, or identify the opening as unknown if an older
-snapshot has neither. Bold the subject title when the known activity date
+snapshot has neither. Bold the open subject title when the known activity date
 falls on the current UTC day or either of the two preceding UTC days.
 Scheduled appearances use their display dates and link to their blurbs.
 Review activity ends with the available discussion reference. Maintenance
@@ -325,6 +329,7 @@ the section's content width, and long entries wrap. Keep a missing source
 distinct from confirmed empty results.
 
 [article-alerts]: https://en.wikipedia.org/wiki/Wikipedia:WikiProject_Video_games/Article_alerts
+[article-alerts-archiving]: https://en.wikipedia.org/wiki/Wikipedia:Article_alerts/Subscribing#Archiving
 [military-alerts]: https://en.wikipedia.org/wiki/Wikipedia:WikiProject_Military_history/Article_alerts
 
 The dedicated discussion page shows twenty-eight elapsed days in the same

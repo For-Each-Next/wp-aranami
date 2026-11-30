@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026.1130.3
+
+- Keep confirmed project activity results visible for seven UTC days, with
+  gray closure dates and links to the recorded decisions.
+
 ## 2026.1130.2
 
 - Count edits in the annual newsletter ranking only for nonredirect pages in

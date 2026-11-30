@@ -14,6 +14,7 @@ from shared.sources.wiki import SourcePage
 from tasks.zhwiki.deletion_discussions import (
     deletion_log_title,
     inspect_deletion_log,
+    observe_deletion_log,
 )
 
 _REVISION = 95891226
@@ -207,6 +208,37 @@ class TestDeletionDiscussions(TestCase):
         ) == (1, 0, 0)
         assert dlc.nominator == "Other editor"
         assert dlc.participant_count == 0
+
+    @staticmethod
+    def test_reports_the_signed_disposition_time() -> None:
+        """Keep the closing signature separate from the vote count."""
+        source = _log("""\
+== [[:Game]] ==
+{{Delh|k}}
+:提交的維基人及時間：[[U:Proposer]] 2026年11月20日 00:00 (UTC)
+:<div class="xfd_relist">[[U:Relister]] 2026年11月28日 00:00 (UTC)</div>
+:{{保留}}。--[[U:Respondent]] 2026年11月28日 03:00 (UTC)
+----
+:保留。--[[U:Closer]] 2026年11月28日 05:00 (UTC)
+{{Delf}}
+== [[:Undated]] ==
+{{delh|d}}
+:[[U:Nominee]] 2026年11月27日 00:00 (UTC)
+:{{刪除}}。--[[U:Other respondent]] 2026年11月28日 05:00 (UTC)
+{{delf}}
+""")
+        active, closed = observe_deletion_log(
+            offline_site(), source, titles={"Game", "Undated"}
+        )
+        assert not active
+        (kept,) = closed["Game"]
+        assert kept.result == "kept"
+        assert kept.closed_at == "2026-11-28T05:00:00+00:00"
+        assert kept.nominator == "Proposer"
+        assert kept.participant_count == kept.keep_count == 1
+        (deleted,) = closed["Undated"]
+        assert deleted.result == "deleted"
+        assert deleted.closed_at is None
 
     @staticmethod
     def test_unknown_opening_and_multi_target_heading() -> None:

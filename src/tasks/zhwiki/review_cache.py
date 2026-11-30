@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING
 
 import polars as pl
 
+from data.website import REVIEW_RESULTS
 from shared.sources.quarry.revisions import page_info
 from shared.sources.revisions import has_revision_cache, read_revision_contents
 from shared.support.cache import ParquetCache
@@ -41,6 +42,7 @@ ITEM_SCHEMA = {
             "review_url",
             "started_at",
             "ends_at",
+            "closed_at",
             "result",
             "replied_at",
             "latest_comment_at",
@@ -68,7 +70,7 @@ _SCHEMA = {
 }
 _CACHE = ParquetCache(
     schema=_SCHEMA,
-    contract="review-sources:13:proposal-anchors-and-board-closures",
+    contract="review-sources:14:signed-board-closures",
     max_rows=_MAX_ROWS,
     max_bytes=_MAX_BYTES,
 )
@@ -191,6 +193,7 @@ def _valid_items(frame: pl.DataFrame) -> bool:
                 pl.col(
                     "started_at",
                     "ends_at",
+                    "closed_at",
                     "replied_at",
                     "latest_comment_at",
                 ).is_not_null()
@@ -198,6 +201,7 @@ def _valid_items(frame: pl.DataFrame) -> bool:
                 .col(
                     "started_at",
                     "ends_at",
+                    "closed_at",
                     "replied_at",
                     "latest_comment_at",
                 )
@@ -210,9 +214,10 @@ def _valid_items(frame: pl.DataFrame) -> bool:
         )
         | (pl.col("replied_at") < pl.col("started_at"))
         | (pl.col("ends_at") <= pl.col("started_at"))
+        | (pl.col("closed_at") < pl.col("started_at"))
         | (
             pl.col("result").is_not_null()
-            & ~pl.col("result").is_in(["passed", "failed", "ended"])
+            & ~pl.col("result").is_in(REVIEW_RESULTS)
         )
         | (pl.col("latest_comment_at") < pl.col("replied_at"))
         | (

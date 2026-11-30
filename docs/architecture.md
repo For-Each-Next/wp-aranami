@@ -336,6 +336,16 @@ observations of the same case. Several signed merge requests can share
 one month heading. Their recorded filing time, account and directed
 targets distinguish the requests even when their discussion links match.
 
+Project activity retains confirmed closures for seven UTC calendar days,
+including the closure day. Review rows may carry `closed_at` from the source
+or `closed_observed_at` when the source records a result without its time.
+The first observation keeps its date across later refreshes. The report's
+optional `closed_items` keeps recent review results after they leave their
+boards and keeps verified maintenance closures outside the active alert list.
+Keep a link to the revision that records the decision. An ended or archived
+case requires evidence from its own source. A missing tag, absent board entry
+or failed collection supplies no result.
+
 Page and local file deletion use separate `記錄/YYYY/MM/DD` logs. Read the
 current UTC day and the seven preceding days, exact daily log members of
 `進行中的存廢討論`, and the daily logs transcluded in the two `積壓討論`

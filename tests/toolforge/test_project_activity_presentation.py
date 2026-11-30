@@ -217,6 +217,7 @@ class ProjectActivityPresentationTests(TestCase):
             "activity_kind": "gar",
             "result": "passed",
             "started_at": "2026-10-10T10:00:00Z",
+            "closed_at": "2026-10-17T10:00:00Z",
             "review_url": "https://zh.wikipedia.org/wiki/GAR#Games",
             "participant_count": 1,
         }
@@ -240,5 +241,48 @@ class ProjectActivityPresentationTests(TestCase):
             '<span class="project-activity-subject">'
             in future.split("</li>", 1)[0]
         )
-        assert "(Retained)" in result
+        assert (
+            'class="project-activity-closed"><time datetime="2026-10-17"'
+            in result
+        )
+        assert "Retained; see" in result
         assert "(1 participant)" not in result
+
+    @staticmethod
+    def test_closure_window_uses_result_date_instead_of_opening() -> None:
+        """Keep cases through the sixth day after closing."""
+        review = {
+            **_ARTICLE,
+            "review_type": "flc",
+            "started_at": "2026-08-01T00:00:00Z",
+            "review_url": "https://zh.wikipedia.org/wiki/FLC#Games",
+            "source_url": _SOURCE,
+            "result": "failed",
+        }
+        snapshot = {
+            "reviews": {
+                "items": [],
+                "closed_items": [
+                    {**review, "closed_at": "2026-10-12T00:01:00Z"},
+                    {**review, "closed_at": "2026-10-11T23:59:00Z"},
+                    {**review, "closed_at": "2026-10-18T12:01:00Z"},
+                    {**review, "closed_observed_at": "2026-10-17T00:01:00Z"},
+                ],
+            },
+            "project_alerts": {"items": []},
+        }
+        closed_marker = 'class="project-activity-closed"'
+        closed_count = 2
+        for locale in ("en", "zh-hans", "zh-hant"):
+            rendered = _activity(
+                render_dashboard(snapshot, None, None, locale, _NOW)
+            )
+            assert rendered.count(closed_marker) == closed_count
+            assert rendered.index('datetime="2026-10-17"') < rendered.index(
+                'datetime="2026-10-12"'
+            )
+            t = Interface(locale).text
+            assert t("activity.outcome.failed") in rendered
+            assert (
+                f'href="{_SOURCE}">{t("activity.discussion")}</a>' in rendered
+            )

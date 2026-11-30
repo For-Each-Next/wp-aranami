@@ -1016,7 +1016,7 @@ main {
     margin-block-start: var(--spacing-25);
 }
 
-.project-activity time,
+.project-activity-closed > time,
 .project-activity-date {
     color: var(--color-subtle);
 }

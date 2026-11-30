@@ -502,6 +502,21 @@ def _browser_project_alerts() -> dict[str, object]:
     earlier_log = title_url("Wikipedia:頁面存廢討論/記錄/2026/10/08")
     split_target = "我的世界\uff1a基岩版"
     return {
+        "closed_items": [
+            {
+                "page_id": 113,
+                "title": "Platform game",
+                "url": title_url("Platform game"),
+                "kind": "afd",
+                "started_at": "2026-10-08T06:00:00Z",
+                "closed_at": "2026-10-16T18:00:00Z",
+                "result": "kept",
+                "discussion_kind": "discussion",
+                "discussion_url": f"{earlier_log}#Platform_game",
+                "source_url": "https://zh.wikipedia.org/w/index.php?oldid=45#Platform_game",
+                "source_revision_id": 45,
+            },
+        ],
         "items": [
             {
                 **game_alert,

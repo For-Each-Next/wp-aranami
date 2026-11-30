@@ -124,8 +124,8 @@ class TestTopicAlerts(TestCase):
             "優良話題重審",
         ]
 
-    def test_closed_nominations_are_omitted(self) -> None:
-        """Read archive wrappers and the accepted outcome in a reply."""
+    def test_closed_nominations_require_signed_outcomes(self) -> None:
+        """Include signed results and omit undated archives."""
         opening = f"頁面\uff1a[[{_GROUP}]]。若無異議即可入選。{_OPENING}\n"
         source = self._source(
             TOPIC_BOARD,
@@ -139,10 +139,34 @@ class TestTopicAlerts(TestCase):
             "2025年8月28日 (四) 06:43 (UTC)\n"
             "== 丙優良話題除名 ==\n"
             f"提議撤銷 [[{_GROUP}]]。{_OPENING}\n"
-            f":結論\uff1a保留。{_REPLY}\n",
+            f":結論\uff1a保留。{_REPLY}\n"
+            "== 丁優良話題 ==\n" + opening + f":結果\uff1a未通過。{_REPLY}\n"
+            "== 戊優良話題 ==\n"
+            + opening
+            + ":我撤回提名。--[[User:Proposer]] 2025年8月28日 06:49 (UTC)\n",
             101,
         )
         assert not topic_candidate_titles(self.site, source)
+        assert topic_candidate_titles(
+            self.site, source, include_closed=True
+        ) == (_GROUP,)
+        result = parse_topic_alerts(
+            self.site,
+            source,
+            topic_sources={_GROUP: self._source(_GROUP, _BOX, 102)},
+            project_titles={"Alpha"},
+            include_closed=True,
+        )
+        assert [alert.result for alert in result[_GROUP]] == [
+            "passed",
+            "retained",
+            "failed",
+            "withdrawn",
+        ]
+        assert [alert.closed_at for alert in result[_GROUP]] == [
+            dt.datetime(2025, 8, 28, 6, minute, tzinfo=dt.UTC)
+            for minute in (43, 28, 28, 49)
+        ]
 
     def test_generic_quoted_and_unsigned_discussions_are_omitted(self) -> None:
         """Require an actual signed opening and a topic identity."""

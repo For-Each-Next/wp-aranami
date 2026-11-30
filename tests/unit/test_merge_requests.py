@@ -116,6 +116,25 @@ class TestMergeRequests(TestCase):
         )
         assert second.nominator == "Editor"
 
+        completed = parse_merge_board(
+            self.site,
+            board,
+            titles={"Unified", "Unrelated"},
+            include_closed=True,
+        )
+        (closed,) = completed["Unrelated"]
+        assert closed.result == "completed"
+        assert closed.closed_at == dt.datetime(
+            2026, 10, 9, 0, 30, tzinfo=dt.UTC
+        )
+        siblings = completed["Unified"]
+        assert [item.closed_at for item in siblings] == [
+            None,
+            None,
+            closed.closed_at,
+        ]
+        assert siblings[-1].targets == ("Unrelated",)
+
     def test_undirected_and_month_fallback_ignore_replies(self) -> None:
         """Use the verified month heading for an undirected proposal."""
         board = _source(
@@ -132,6 +151,10 @@ class TestMergeRequests(TestCase):
             "--[[User:Respondent]] 2026年11月6日 09:12 (UTC)\n"
             "* [[Unsigned]] → [[Blue]]\uff1a來源相同。\n"
             "** [[User:Respondent]] 2026年11月7日 10:10 (UTC)\n"
+            "* [[Pending]] → [[Elsewhere]] "
+            "--[[User:Editor]] 2026年11月10日 11:00 (UTC)\n"
+            "** {{done}}\n"
+            "** {{done}} --[[User:Earlier]] 2026年11月9日 00:00 (UTC)\n"
             "* [[Completed]] → [[Blue]] "
             "--[[User:Editor]] 2026年11月10日 11:00 (UTC)\n"
             "** {{done}} --[[User:Closer]] 2026年11月11日 00:00 (UTC)\n"
@@ -157,3 +180,15 @@ class TestMergeRequests(TestCase):
         assert blue.section == "2026年11月_2"
         assert blue.discussion_title == f"{MERGE_BOARD}#2026年11月_2"
         assert blue.reason == "定義相近。"
+
+        including_closed = parse_merge_board(
+            self.site,
+            board,
+            titles={"Completed", "Pending"},
+            include_closed=True,
+        )
+        (closed,) = including_closed["Completed"]
+        assert closed.result == "completed"
+        assert closed.closed_at == dt.datetime(2026, 11, 11, tzinfo=dt.UTC)
+        (open_request,) = including_closed["Pending"]
+        assert open_request.closed_at is None

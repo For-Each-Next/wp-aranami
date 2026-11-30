@@ -44,7 +44,7 @@ from tasks.zhwiki.reviews import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Collection, Iterator
+    from collections.abc import Collection, Iterable, Iterator
 
     from pywikibot.site import BaseSite
 
@@ -68,12 +68,13 @@ _MAX_REASON = 500
 
 @dataclass(frozen=True, slots=True)
 class _Notice:
-    """Read the opening evidence attached to a list item or batch."""
+    """Read the evidence attached to a list item or batch."""
 
     started_at: dt.datetime | None = None
     nominator: str | None = None
     reason: str | None = None
     discussion: str | None = None
+    closed_at: dt.datetime | None = None
 
 
 def _lines(code: Wikicode) -> Iterator[str]:
@@ -241,18 +242,22 @@ def _notice(code: Wikicode, board: Page) -> _Notice:
     )
 
 
-def _closed(code: Wikicode, board: Page) -> bool:
-    """Recognize a signed completion marker at the start of a reply.
+def _completion(
+    replies: Iterable[Wikicode], board: Page, started: dt.datetime
+) -> dt.datetime | None:
+    """Find signed completion markers at the start of replies.
 
     Returns:
-        Whether the reply explicitly marks completion.
+        The first explicit completion time following the proposal.
     """
-    first = next((node for node in code.nodes if str(node).strip()), None)
-    return (
-        isinstance(first, Template)
-        and _name(first, board) == "Done"
-        and _signed_opening(code)[1].started_at is not None
-    )
+    stamps = []
+    for code in replies:
+        first = next((node for node in code.nodes if str(node).strip()), None)
+        if isinstance(first, Template) and _name(first, board) == "Done":
+            stamp = _signed_opening(code)[1].started_at
+            if stamp is not None and stamp >= started:
+                stamps.append(stamp)
+    return min(stamps, default=None)
 
 
 def _proposals(
@@ -262,36 +267,42 @@ def _proposals(
     """Read one direct request or its batch's listed proposals.
 
     Yields:
-        Each open proposal's participants and opening evidence.
+        Each proposal's participants and signed opening or closure.
     """
     _, head = batch[0]
     replies = batch[1:]
     if direct := _participants(head, board):
         left, right, body = direct
         notice = _notice(body, board)
-        if notice.started_at is not None and not any(
-            marker in {"**", "*:"} and _closed(code, board)
-            for marker, code in replies
-        ):
-            yield left, right, notice
-        return
-    if any(
-        marker == "*:" and _closed(code, board) for marker, code in replies
-    ):
+        if notice.started_at is not None:
+            closing = (
+                code for marker, code in replies if marker in {"**", "*:"}
+            )
+            yield (
+                left,
+                right,
+                replace(
+                    notice,
+                    closed_at=_completion(closing, board, notice.started_at),
+                ),
+            )
         return
     shared = _notice(head, board)
+    shared_replies = [code for marker, code in replies if marker == "*:"]
     children = [index for index, (mark, _) in enumerate(batch) if mark == "**"]
     for index, following in pairwise([*children, len(batch)]):
         child = _participants(batch[index][1], board)
-        if child is None or any(
-            marker in {"***", "**:"} and _closed(code, board)
-            for marker, code in batch[index + 1 : following]
-        ):
+        if child is None:
             continue
         left, right, body = child
         notice = _notice(body, board)
         signed = notice if notice.started_at else shared
         if signed.started_at:
+            closing = shared_replies + [
+                code
+                for marker, code in batch[index + 1 : following]
+                if marker in {"***", "**:"}
+            ]
             yield (
                 left,
                 right,
@@ -299,6 +310,7 @@ def _proposals(
                     signed,
                     reason=notice.reason or shared.reason,
                     discussion=notice.discussion or shared.discussion,
+                    closed_at=_completion(closing, board, signed.started_at),
                 ),
             )
 
@@ -336,6 +348,7 @@ def parse_merge_board(
     source: SourcePage,
     *,
     titles: Collection[str],
+    include_closed: bool = False,
 ) -> dict[str, tuple[AlertEvidence, ...]]:
     """Match current central merge requests to canonical project titles.
 
@@ -343,9 +356,10 @@ def parse_merge_board(
         site: Chinese Wikipedia site with title and namespace metadata.
         source: Merge board status and its retained current revision.
         titles: Canonical project titles, including namespace prefixes.
+        include_closed: Include proposals with signed completion.
 
     Returns:
-        Active signed evidence per participating title, including both
+        Signed evidence per participating title, including both
         sides of directed proposals. Each observation keeps its board
         heading and any explicit link to a discussion section.
     """
@@ -372,7 +386,17 @@ def parse_merge_board(
             anchor = anchors[id(heading)]
             for batch in _batches(section):
                 _record_batch(result, selected, batch, board, anchor)
-    return {title: tuple(items) for title, items in result.items()}
+    return {
+        title: selected_items
+        for title, items in result.items()
+        if (
+            selected_items := tuple(
+                item
+                for item in items
+                if include_closed or item.closed_at is None
+            )
+        )
+    }
 
 
 def _record_batch(
@@ -382,9 +406,16 @@ def _record_batch(
     board: Page,
     anchor: str,
 ) -> None:
-    """Combine siblings sharing a discussion, opening and direction."""
+    """Combine siblings sharing a discussion, direction and outcome."""
     evidence: dict[
-        tuple[str, Direction, str, dt.datetime | None, str | None],
+        tuple[
+            str,
+            Direction,
+            str,
+            dt.datetime | None,
+            str | None,
+            dt.datetime | None,
+        ],
         AlertEvidence,
     ] = {}
     for left, right, notice in _proposals(batch, board):
@@ -403,6 +434,7 @@ def _record_batch(
                 discussion,
                 notice.started_at,
                 notice.nominator,
+                notice.closed_at,
             )
             previous = evidence.get(key)
             if previous is not None:
@@ -422,6 +454,8 @@ def _record_batch(
                 nominator=notice.nominator,
                 reason=notice.reason,
                 discussion_kind="discussion",
+                closed_at=notice.closed_at,
+                result="completed" if notice.closed_at is not None else None,
             )
     for key, item in evidence.items():
         if item not in result[key[0]]:

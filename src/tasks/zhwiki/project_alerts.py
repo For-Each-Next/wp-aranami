@@ -8,13 +8,14 @@ from collections import defaultdict
 from dataclasses import dataclass, replace
 from hashlib import sha256
 from typing import TYPE_CHECKING
-from urllib.parse import quote, unquote
+from urllib.parse import quote, unquote, urlsplit
 
 import polars as pl
 from pywikibot import Page
 from pywikibot.page import BaseLink
 from pywikibot.site import Namespace
 
+from data.website import read_timestamp, recent_project_closure
 from shared.sources.quarry.projects import (
     category_members,
     category_observations,
@@ -32,7 +33,7 @@ from tasks.zhwiki.alert_evidence import (
 from tasks.zhwiki.alert_history import ActiveTag, find_tag_openings
 from tasks.zhwiki.deletion_discussions import (
     deletion_log_title,
-    inspect_deletion_log,
+    observe_deletion_log,
 )
 from tasks.zhwiki.deletion_log_sources import deletion_log_titles
 from tasks.zhwiki.merge_requests import MERGE_BOARD, parse_merge_board
@@ -56,6 +57,7 @@ if TYPE_CHECKING:
     from data.website import ProjectAlert
     from shared.sources.quarry.revisions import PageRevision
     from shared.sources.wiki import SourcePage
+    from tasks.zhwiki.deletion_discussions import DeletionDiscussion
 
 _SPLIT_CATEGORY = "需要拆分的条目"
 _SPLIT_MONTH = r"^自[0-9]{4}年[0-9]{1,2}月需要拆分的条目$"
@@ -466,6 +468,11 @@ def _row_evidence(
         row["participant_count"] = evidence.participant_count
     row["source_revision_id"] = source_revision_id
     row["source_url"] = _source_url(site, source_revision_id)
+    if evidence.closed_at is not None and evidence.result is not None:
+        row["closed_at"] = evidence.closed_at.isoformat(timespec="seconds")
+        row["result"] = evidence.result
+        if evidence.section:
+            row["source_url"] += "#" + quote(evidence.section, safe="")
 
 
 def _board_rows(
@@ -501,55 +508,202 @@ def _deletion_rows(  # ruff: ignore[too-many-arguments]
     *,
     tagged: Mapping[str, set[str]],
     aliases: Mapping[str, Mapping[str, _Subject]],
-) -> tuple[list[ProjectAlert], dict[str, frozenset[str]]]:
-    """Preserve each live case on the original shared daily log.
+    previous: Mapping[str, dict[tuple[str, str], ProjectAlert]],
+    now: dt.datetime,
+) -> tuple[list[ProjectAlert], list[ProjectAlert], dict[str, frozenset[str]]]:
+    """Preserve exact cases on the original shared daily log.
 
     Returns:
-        Live rows and exact dated page titles known to have closed
-        cases.
+        Active rows, retained results and titles with no live round.
     """
     rows = []
     closed = {}
+    results = {
+        (row["page_id"], row["discussion_url"]): row
+        for cases in previous.values()
+        for row in cases.values()
+        if row.get("result") is not None
+    }
     for title in titles:
         historical = aliases.get(title, {})
         known = {**subjects, **historical} if historical else subjects
-        matches, known_closed = inspect_deletion_log(
+        saved = previous.get(title, {})
+        matches, known_closed = observe_deletion_log(
             site,
             sources[title],
-            titles=known.keys(),
+            titles=known.keys() | {name for name, _ in saved},
         )
         if known_closed:
             closed[title] = frozenset(
                 known[name].page(site).title()
-                for name in known_closed.difference(matches)
+                for name in known_closed.keys() - matches.keys()
+                if name in known
             )
-        for subject_title, discussions in matches.items():
-            subject = known[subject_title]
-            marks = tagged.get(subject.page(site).title(), set()) - {"ffd"}
-            kind = (
-                "ffd"
-                if title.startswith(_FILE_LOG_PREFIX)
-                else _deletion_kind(
-                    subject,
-                    marked=next(iter(marks)) if len(marks) == 1 else None,
-                    redirect="rfd" in marks,
-                )
+        for subject_title, discussions in (
+            *matches.items(),
+            *known_closed.items(),
+        ):
+            subject = known.get(subject_title)
+            current = (
+                _deletion_base(site, subject, title, tagged)
+                if subject
+                else None
             )
             for discussion in discussions:
-                row = _base_row(site, subject, kind)
-                row.update(
-                    discussion_kind="discussion",
-                    discussion_url=discussion.discussion_url,
-                    source_revision_id=discussion.source_revision_id,
-                    source_url=discussion.source_url,
-                    nominator=discussion.nominator,
-                    started_at=discussion.started_at,
-                    participant_count=discussion.participant_count,
-                    delete_count=discussion.delete_count,
-                    keep_count=discussion.keep_count,
-                )
-                rows.append(row)
-    return rows, closed
+                prior = saved.get((subject_title, discussion.discussion_url))
+                if discussion.result is not None:
+                    _retain_deletion_result(
+                        results, current, prior, discussion, now
+                    )
+                else:
+                    if prior is not None and _deletion_same_opening(
+                        prior, discussion
+                    ):
+                        identity = prior["page_id"], discussion.discussion_url
+                        results.pop(identity, None)
+                    if current is not None:
+                        rows.append(_deletion_evidence(current, discussion))
+    return rows, list(results.values()), closed
+
+
+def _deletion_base(
+    site: BaseSite,
+    subject: _Subject,
+    log: str,
+    tagged: Mapping[str, set[str]],
+) -> ProjectAlert:
+    """Classify a daily-log case against current subject evidence.
+
+    Returns:
+        The row identity with the appropriate deletion workflow.
+    """
+    marks = tagged.get(subject.page(site).title(), set()) - {"ffd"}
+    kind = (
+        "ffd"
+        if log.startswith(_FILE_LOG_PREFIX)
+        else _deletion_kind(
+            subject,
+            marked=next(iter(marks)) if len(marks) == 1 else None,
+            redirect="rfd" in marks,
+        )
+    )
+    return _base_row(site, subject, kind)
+
+
+def _deletion_evidence(
+    base: ProjectAlert, discussion: DeletionDiscussion
+) -> ProjectAlert:
+    """Attach the current original section and its participation facts.
+
+    Returns:
+        A detached project case with revision-pinned evidence.
+    """
+    row: ProjectAlert = {
+        **base,
+        "discussion_kind": "discussion",
+        "discussion_url": discussion.discussion_url,
+        "source_revision_id": discussion.source_revision_id,
+        "source_url": discussion.source_url,
+        "nominator": discussion.nominator or base.get("nominator"),
+        "started_at": discussion.started_at or base.get("started_at"),
+        "participant_count": discussion.participant_count,
+        "delete_count": discussion.delete_count,
+        "keep_count": discussion.keep_count,
+    }
+    if discussion.started_at is not None:
+        row.pop("started_on", None)
+        if row.pop("opening_kind", None) == "tag":
+            row["nominator"] = discussion.nominator
+    return row
+
+
+def _deletion_same_opening(
+    prior: ProjectAlert, discussion: DeletionDiscussion
+) -> bool:
+    """Check the opening evidence for a repeated section.
+
+    Returns:
+        Whether the opening and proposer match the saved case.
+    """
+    return prior.get("opening_kind") == "tag" or all(
+        saved is None or current is None or saved == current
+        for saved, current in (
+            (
+                read_timestamp(prior.get("started_at")),
+                read_timestamp(discussion.started_at),
+            ),
+            (prior.get("nominator"), discussion.nominator),
+        )
+    )
+
+
+def _retain_deletion_result(
+    results: dict[tuple[int, str | None], ProjectAlert],
+    current: ProjectAlert | None,
+    prior: ProjectAlert | None,
+    discussion: DeletionDiscussion,
+    now: dt.datetime,
+) -> None:
+    """Update the retained result from the checked closing section."""
+    if prior is not None and not _deletion_same_opening(prior, discussion):
+        prior = None
+    base = prior or current
+    if base is None or discussion.result is None:
+        return
+
+    identity = base["page_id"], discussion.discussion_url
+    previous = prior or {}
+    closed = discussion.closed_at or previous.get("closed_at")
+    observed = previous.get("closed_observed_at") or (
+        now.isoformat(timespec="seconds") if prior is not None else None
+    )
+    row = _deletion_evidence(base, discussion)
+    opened = read_timestamp(row["started_at"])
+    ended = read_timestamp(closed or observed)
+    if not recent_project_closure(closed or observed, now) or (
+        opened is not None and ended is not None and ended < opened
+    ):
+        results.pop(identity, None)
+        return
+    row["result"] = discussion.result
+    if closed is not None:
+        row["closed_at"] = closed
+        row.pop("closed_observed_at", None)
+    elif observed is not None:
+        row["closed_observed_at"] = observed
+    results[identity] = row
+
+
+def _previous_deletion_logs(
+    previous: dict, now: dt.datetime
+) -> dict[str, dict[tuple[str, str], ProjectAlert]]:
+    """Recover log hosts for saved active and recent closed cases.
+
+    Returns:
+        Dated log titles and the exact saved cases within each one.
+    """
+    logs = defaultdict(dict)
+    for row in [*previous.get("items", []), *previous.get("closed_items", [])]:
+        if row["kind"] not in _DELETION_KINDS or not row.get("discussion_url"):
+            continue
+        stamp = row.get("closed_at") or row.get("closed_observed_at")
+        if stamp and not recent_project_closure(stamp, now):
+            continue
+        url = row["discussion_url"]
+        parts = urlsplit(url)
+        title = unquote(parts.path.removeprefix("/wiki/")).replace("_", " ")
+        _, separator, day = title.rpartition("/記錄/")
+        if not separator or not parts.fragment:
+            continue
+        try:
+            date = dt.date.fromisoformat(day.replace("/", "-"))
+        except ValueError:
+            continue
+        if date <= now.date() and title == deletion_log_title(
+            date, files=row["kind"] == "ffd"
+        ):
+            logs[title][row["title"], url] = row
+    return dict(logs)
 
 
 def _deletion_aliases(
@@ -606,7 +760,7 @@ def _topics(
     """
     if source.revision is None:
         return ()
-    candidates = topic_candidate_titles(site, source)
+    candidates = topic_candidate_titles(site, source, include_closed=True)
     _load_titles(site, sources, candidates)
     topic_pages = {title: sources[title] for title in candidates}
     matches = parse_topic_alerts(
@@ -614,6 +768,7 @@ def _topics(
         source,
         topic_sources=topic_pages,
         project_titles=subjects.keys(),
+        include_closed=True,
     )
     topic_subjects = {
         title: _Subject(
@@ -642,12 +797,15 @@ def _merge_rows(
     board = sources[MERGE_BOARD]
     if board.revision is None:
         return
-    matches = parse_merge_board(site, board, titles=subjects.keys())
+    matches = parse_merge_board(
+        site, board, titles=subjects.keys(), include_closed=True
+    )
     hosted = {
         location.split("#", 1)[0]
         for entries in matches.values()
         for item in entries
-        if (location := item.discussion_title)
+        if item.closed_at is None
+        and (location := item.discussion_title)
         and "#" in location
         and location.split("#", 1)[0] != board.title
     }
@@ -660,7 +818,11 @@ def _merge_rows(
                 site, item.discussion_title or board.title
             )
             row["discussion_kind"] = "discussion"
-            opening = _merge_original(site, subjects[title], sources, item)
+            opening = (
+                _merge_original(site, subjects[title], sources, item)
+                if item.closed_at is None
+                else None
+            )
             if opening is None:
                 opening = _Discussion(item, board.revision.revision_id)
             _row_evidence(site, row, opening.evidence, opening.revision_id)
@@ -753,19 +915,24 @@ def _merge_original(
     )
 
 
-def _central_rows(
+def _central_rows(  # ruff: ignore[too-many-arguments]
     site: BaseSite,
     sources: dict[str, SourcePage],
     subjects: Mapping[str, _Subject],
     marked: list[_Marked],
     now: dt.datetime,
-) -> tuple[list[ProjectAlert], dict[str, frozenset[str]]]:
+    *,
+    previous_deletions: Mapping[str, dict[tuple[str, str], ProjectAlert]],
+) -> tuple[list[ProjectAlert], list[ProjectAlert], dict[str, frozenset[str]]]:
     """Read central boards independently of tag coverage.
 
     Returns:
-        Current central cases and exact closed daily log observations.
+        Active cases, recorded results and closed daily log titles.
     """
-    daily_logs = deletion_log_titles(site, now, _tagged_dates(marked))
+    daily_logs = sorted(
+        set(deletion_log_titles(site, now, _tagged_dates(marked)))
+        | previous_deletions.keys()
+    )
     boards = (
         *daily_logs,
         MERGE_BOARD,
@@ -778,15 +945,22 @@ def _central_rows(
         if item.kind in _DELETION_KINDS:
             tagged[item.subject.page(site).title()].add(item.kind)
     aliases = _deletion_aliases(site, subjects, marked)
-    rows, closed = _deletion_rows(
+    rows, results, closed = _deletion_rows(
         site,
         sources,
         daily_logs,
         subjects,
         tagged=tagged,
         aliases=aliases,
+        previous=previous_deletions,
+        now=now,
     )
-    rows.extend(_merge_rows(site, sources, subjects))
+    board_cases = [
+        *_merge_rows(site, sources, subjects),
+        *_topics(site, sources[TOPIC_BOARD], sources, subjects),
+    ]
+    for row in board_cases:
+        (results if row.get("closed_at") else rows).append(row)
     ai_tags = {
         item.subject.page(site).title(): item.tag.evidence
         for item in marked
@@ -802,8 +976,7 @@ def _central_rows(
                 for subject, entries in matches.items()
             }
         rows.extend(_board_rows(site, subjects, matches, board))
-    rows.extend(_topics(site, sources[TOPIC_BOARD], sources, subjects))
-    return rows, closed
+    return rows, results, closed
 
 
 def _discussion_titles(site: BaseSite, item: _Marked) -> tuple[str, ...]:
@@ -1245,13 +1418,60 @@ def _coalesce(
     )
 
 
+def _board_case_key(row: ProjectAlert) -> tuple[object, ...]:
+    """Identify cases that may share an anchor.
+
+    Returns:
+        The subject, location, signature and proposed directions.
+    """
+    return (
+        row["page_id"],
+        row["kind"],
+        row["discussion_url"],
+        row.get("started_at"),
+        row.get("nominator"),
+        frozenset(
+            (target["url"], target["direction"])
+            for target in row.get("targets") or ()
+        ),
+    )
+
+
+def _recent_alert_results(
+    items: list[ProjectAlert],
+    results: list[ProjectAlert],
+    previous: dict,
+    now: dt.datetime,
+) -> list[ProjectAlert]:
+    """Keep verified board results after they leave the original list.
+
+    Returns:
+        The recent results, accounting for reopened cases.
+    """
+    current = {_board_case_key(row) for row in items}
+    observed = {_board_case_key(row): row for row in results}
+    for row in previous.get("closed_items", []):
+        if row["kind"] not in _DELETION_KINDS:
+            key = _board_case_key(row)
+            if key not in current:
+                observed.setdefault(key, row)
+    return [
+        row
+        for row in observed.values()
+        if recent_project_closure(
+            row.get("closed_at") or row.get("closed_observed_at"), now
+        )
+    ]
+
+
 def collect_alerts(
     site: BaseSite,
     membership: pl.DataFrame,
     *,
     now: dt.datetime | None = None,
+    previous: dict | None = None,
 ) -> dict[str, list[ProjectAlert]]:
-    """Read active project cases and their opening evidence.
+    """Read active project cases and recent decisions.
 
     Args:
         site: Chinese Wikipedia source client and replica identity.
@@ -1259,18 +1479,37 @@ def collect_alerts(
         pages.
         now: Aware observation clock used to select current deletion
         logs.
+        previous: Last complete report with earlier case identities.
 
     Returns:
-        Complete active cases, including current marks with unknown
-        openings.
+        Complete active cases and optional recent closed cases.
     """
-    if membership.is_empty():
-        return {"items": []}
     clock = (now or dt.datetime.now(dt.UTC)).astimezone(dt.UTC)
-    subjects = _subjects(site, membership)
-    marks = _category_marks(site, membership)
-    marked, sources = _read_marked(site, marks, subjects.values())
-    central, closed = _central_rows(site, sources, subjects, marked, clock)
+    previous = previous or {}
+    prior_deletions = _previous_deletion_logs(previous, clock)
+    subjects = {} if membership.is_empty() else _subjects(site, membership)
+    if not subjects and not prior_deletions:
+        retained = _recent_alert_results([], [], previous, clock)
+        return (
+            {"items": [], "closed_items": retained}
+            if retained
+            else {"items": []}
+        )
+    marked, sources = (
+        _read_marked(
+            site, _category_marks(site, membership), subjects.values()
+        )
+        if subjects
+        else ([], {})
+    )
+    central, results, closed = _central_rows(
+        site,
+        sources,
+        subjects,
+        marked,
+        clock,
+        previous_deletions=prior_deletions,
+    )
     marked = [
         item
         for item in marked
@@ -1282,4 +1521,9 @@ def collect_alerts(
         )
     ]
     local = _tag_rows(site, marked, sources, central)
-    return {"items": _coalesce(central, local)}
+    items = _coalesce(central, local)
+    report = {"items": items}
+    retained = _recent_alert_results(items, results, previous, clock)
+    if retained:
+        report["closed_items"] = retained
+    return report

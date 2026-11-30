@@ -194,6 +194,11 @@
     "zh-hans": "{date}查阅",
     "zh-hant": "{date}查閱"
   },
+  "activity.observed_closure_date": {
+    "en": "Closure confirmed {date}",
+    "zh-hans": "{date}确认结案",
+    "zh-hant": "{date}確認結案"
+  },
   "activity.tagged_date": {
     "en": "Tagged {date}",
     "zh-hans": "{date}加上标记",
@@ -299,15 +304,85 @@
     "zh-hans": "已记录的意见",
     "zh-hant": "已記錄的意見"
   },
-  "activity.review_retained": {
+  "activity.closed_result": {
+    "en": "{entry} — {status}",
+    "zh-hans": "{entry}，{status}",
+    "zh-hant": "{entry}，{status}"
+  },
+  "activity.outcome.passed": {
+    "en": "Selected",
+    "zh-hans": "已入选",
+    "zh-hant": "已入選"
+  },
+  "activity.outcome.failed": {
+    "en": "Not selected",
+    "zh-hans": "未入选",
+    "zh-hant": "未入選"
+  },
+  "activity.outcome.retained": {
     "en": "Retained",
     "zh-hans": "已保留",
     "zh-hant": "已保留"
   },
-  "activity.review_removed": {
+  "activity.outcome.removed": {
     "en": "Delisted",
     "zh-hans": "已除名",
     "zh-hant": "已除名"
+  },
+  "activity.outcome.withdrawn": {
+    "en": "Withdrawn",
+    "zh-hans": "已撤回",
+    "zh-hant": "已撤回"
+  },
+  "activity.outcome.invalid": {
+    "en": "Invalid nomination",
+    "zh-hans": "提名无效",
+    "zh-hant": "提名無效"
+  },
+  "activity.outcome.ended": {
+    "en": "Closed",
+    "zh-hans": "已结案",
+    "zh-hant": "已結案"
+  },
+  "activity.outcome.voting_ended": {
+    "en": "Voting ended",
+    "zh-hans": "投票已结束",
+    "zh-hant": "投票已結束"
+  },
+  "activity.outcome.deleted": {
+    "en": "Deleted",
+    "zh-hans": "已删除",
+    "zh-hant": "已刪除"
+  },
+  "activity.outcome.kept": {
+    "en": "Kept",
+    "zh-hans": "已保留",
+    "zh-hant": "已保留"
+  },
+  "activity.outcome.merged": {
+    "en": "Merged",
+    "zh-hans": "已合并",
+    "zh-hant": "已合併"
+  },
+  "activity.outcome.redirected": {
+    "en": "Redirected",
+    "zh-hans": "已重定向",
+    "zh-hant": "已重新導向"
+  },
+  "activity.outcome.moved": {
+    "en": "Moved",
+    "zh-hans": "已移动",
+    "zh-hant": "已移動"
+  },
+  "activity.outcome.no_consensus": {
+    "en": "No consensus",
+    "zh-hans": "无共识",
+    "zh-hant": "無共識"
+  },
+  "activity.outcome.completed": {
+    "en": "Completed",
+    "zh-hans": "已完成",
+    "zh-hant": "已完成"
   },
   "activity.position.delete": {
     "en": "{count} for deletion",

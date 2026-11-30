@@ -286,9 +286,9 @@ def _report_plan(
     due = []
     for name in REPORT_KEYS:
         source_id = (
-            "nomination-sources:discussions:deadlines-outcomes:14"
+            "nomination-sources:discussions:recent-outcomes:15"
             if name == "reviews"
-            else "zhwiki-project-alert-discussions-and-tags:2"
+            else "zhwiki-project-alert-discussions-and-recent-closures:3"
             if name == "project_alerts"
             else (
                 "zhwiki-video-games-consistency:article-history-projection:"
@@ -737,8 +737,8 @@ def _collect_report(  # ruff: ignore[complex-structure,too-many-arguments]
     members: set[str],
     period: dict[str, str],
     *,
+    now: dt.datetime,
     cache_directory: Path | None = None,
-    now: dt.datetime | None = None,
     observations_path: Path | None = None,
     milestones_path: Path | None = None,
     history_path: Path | None = None,
@@ -765,7 +765,7 @@ def _collect_report(  # ruff: ignore[complex-structure,too-many-arguments]
         data = collect_newsletter(
             read,
             membership,
-            now=now or dt.datetime.now(dt.UTC),
+            now=now,
             observations_path=observations_path,
             article_history=_retained_events(
                 membership,
@@ -790,7 +790,7 @@ def _collect_report(  # ruff: ignore[complex-structure,too-many-arguments]
             resolve=read.resolve,
             resolve_many=read.resolve_many,
             cache_directory=cache_directory,
-            now=now or dt.datetime.now(dt.UTC),
+            now=now,
             observed=review_sources.community | review_sources.discussions
             if review_sources is not None
             else None,
@@ -805,22 +805,25 @@ def _collect_report(  # ruff: ignore[complex-structure,too-many-arguments]
             ),
         )
         data["items"] = enrich_project_assessments(data["items"], membership)
+        reviews.retain_review_results(data, previous_data, now)
         data["discussions"] = discussions.collect_discussions(
             read.site,
             membership,
-            now=now or dt.datetime.now(dt.UTC),
+            now=now,
             cache_directory=cache_directory,
             observed=review_sources.discussions
             if review_sources is not None
             else None,
         )
     elif name == "project_alerts":
-        data = project_alerts.collect_alerts(read.site, membership, now=now)
+        data = project_alerts.collect_alerts(
+            read.site, membership, now=now, previous=previous_data
+        )
     elif name == "consistency":
         data = consistency.collect_consistency(
             read,
             membership,
-            now=now or dt.datetime.now(dt.UTC),
+            now=now,
             days=days,
             history_path=history_path,
             archive_path=history_path.with_name("homepage-archives.parquet")
@@ -898,7 +901,7 @@ def _collect_report(  # ruff: ignore[complex-structure,too-many-arguments]
                 read,
                 members,
                 end,
-                now=now or dt.datetime.now(dt.UTC),
+                now=now,
                 dyk_revisions=history("Template:Dyk", since, end)
                 if name == "dyk"
                 else [],

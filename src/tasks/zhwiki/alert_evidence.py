@@ -299,6 +299,8 @@ class AlertEvidence:
     discussion_kind: DiscussionKind | None = None
     topic_id: str | None = None
     participant_count: int | None = None
+    closed_at: dt.datetime | None = None
+    result: str | None = None
 
     @property
     def identity(

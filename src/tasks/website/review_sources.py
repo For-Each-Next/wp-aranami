@@ -37,7 +37,7 @@ class ReviewSources:
         """Identify the selected revisions and parser version."""
         content = json.dumps(
             (
-                "proposal-subpages-and-closures",
+                "proposal-subpages-and-signed-closures",
                 self.community,
                 self.discussions,
             ),

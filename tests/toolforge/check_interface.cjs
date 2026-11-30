@@ -2386,6 +2386,8 @@ async function checkInterface(assetRoot) {
                                     return {
                                         date: time?.dateTime,
                                         dateLabel: time?.textContent,
+                                        dateColor: time && getComputedStyle(time).color,
+                                        closed: item.classList.contains('project-activity-closed'),
                                         text: item.innerText,
                                         linkedSubject: subject && decodeURIComponent(subject.pathname + subject.hash),
                                         boldSubject: subject && Number(getComputedStyle(subject).fontWeight) >= 700,
@@ -2450,11 +2452,15 @@ async function checkInterface(assetRoot) {
                     assert.ok(featuredReview.text.endsWith({en: '; see discussion', 'zh-hans': '；见讨论', 'zh-hant': '；見討論'}[locale]),
                         'featured article reviews end with the original discussion');
                     const deletions = alertsFor('activity.afd');
-                    assert.deepEqual(deletions.map(item => item.date), ['2026-10-16', '2026-10-08'],
-                        'AfD entries use opening dates in newest-first order');
-                    const [nominationOnly, withReplies] = deletions;
+                    assert.deepEqual(deletions.map(item => item.date), ['2026-10-16', '2026-10-08', '2026-10-16'],
+                        'open AfD entries use newest opening dates first and precede closed entries');
+                    const [nominationOnly, withReplies, closed] = deletions;
+                    assert.deepEqual(deletions.map(item => item.closed), [false, false, true]);
+                    assert.notEqual(closed.dateColor, withReplies.dateColor, 'closed dates use the subtle text color');
+                    assert.ok(closed.text.includes(interfaceMessages['activity.outcome.kept'][locale]));
+                    assert.ok(closed.links.includes('/w/index.php?oldid=45#Platform_game'));
                     assert.equal(nominationOnly.linkedSubject, '/wiki/Game', 'the subject links to the article');
-                    assert.deepEqual(deletions.map(item => item.boldSubject), [true, false], 'only the recent AfD title is bold');
+                    assert.deepEqual(deletions.map(item => item.boldSubject), [true, false, false], 'only the recent open AfD title is bold');
                     assert.deepEqual(nominationOnly.shortcuts, [3, 2], 'subject and byline shortcuts each form one group');
                     assert.ok(nominationOnly.text.includes({
                         en: 'was nominated for deletion by DeletionNominator',

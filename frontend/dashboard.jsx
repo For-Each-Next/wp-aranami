@@ -37,7 +37,7 @@ function ProjectActivity({ activity, title, dateSeparator }) {
                     <h3>{display(group.title)}</h3>
                     <ul>
                         {group.entries.map((entry) => (
-                            <li key={entry.key}>
+                            <li key={entry.key} class={entry.closed ? "project-activity-closed" : undefined}>
                                 {entry.date ? (
                                     <time datetime={entry.date}>{display(entry.date_label)}</time>
                                 ) : <span class="project-activity-date">{display(entry.date_label)}</span>}

@@ -31,6 +31,7 @@ from tasks.zhwiki.reviews import (
     PROJECT_CATEGORIES,
     collect_reviews,
     community_reviews,
+    retain_review_results,
     talk_review,
 )
 
@@ -178,24 +179,29 @@ class ParserTests(TestCase):
                 "gan",
                 "{{GANresult|GAR|5|0|0|yes|invalid=Concurrent discussion}}",
                 "gar",
-                "ended",
+                "invalid",
             ),
             (
                 "fac",
                 "{{FANresult|type=FAC|yes=5|no=0|FA=yes|withdraw=yes}}",
                 "fac",
-                "ended",
+                "withdrawn",
             ),
         ):
             with self.subTest(kind=kind, closure=closure):
+                signed = (
+                    closure.removesuffix("}}")
+                    + "|sign=[[U:Closer]] 2026年10月18日 12:01 (UTC)}}"
+                )
                 closed, open_ = community_reviews(
-                    f"== Closed game ==\n投票期：{_SIGNATURE}\n<hr>{closure}\n"
+                    f"== Closed game ==\n投票期：{_SIGNATURE}\n<hr>{signed}\n"
                     f"== Open game ==\n投票期：{_SIGNATURE}\n"
                     "* {{noGA}} {{noFA}} {{noFL}}\n"
                     f"<blockquote>{closure}</blockquote>",
                     kind,
                     url=article_url,
                 )
+                assert closed["closed_at"] == "2026-10-18T12:01:00+00:00"
                 assert (closed["board_kind"], closed["result"]) == (
                     workflow,
                     result,
@@ -204,6 +210,35 @@ class ParserTests(TestCase):
                 assert open_["ends_at"] > _START
                 assert open_["board_kind"] is None
                 assert open_["result"] is None
+
+    @staticmethod
+    def test_result_survives_board_removal_with_its_first_observation() -> (
+        None
+    ):
+        """Expire a result seven UTC days after first seeing it."""
+        case = {
+            "title": "Game",
+            "started_at": _START,
+            "review_type": "dykc",
+            "review_url": "https://zh.wikipedia.org/wiki/DYK#Game",
+            "source_url": "https://zh.wikipedia.org/w/index.php?oldid=123#Game",
+            "result": "passed",
+        }
+        first = {"items": [case.copy()]}
+        retain_review_results(first, None, _NOW)
+        assert first["items"][0]["closed_observed_at"] == _NOW.isoformat()
+        refreshed = {"items": [case.copy()]}
+        retain_review_results(refreshed, first, _NOW + dt.timedelta(days=1))
+        assert refreshed == first
+        archived = {"items": []}
+        retain_review_results(archived, refreshed, _NOW + dt.timedelta(days=6))
+        assert archived["closed_items"] == first["items"]
+        reopened = {"items": [{**case, "result": None}]}
+        retain_review_results(reopened, archived, _NOW + dt.timedelta(days=6))
+        assert "closed_items" not in reopened
+        expired = {"items": []}
+        retain_review_results(expired, archived, _NOW + dt.timedelta(days=7))
+        assert expired == {"items": []}
 
     @staticmethod
     def test_dyk_keeps_current_subjects_and_explicit_outcomes() -> None:

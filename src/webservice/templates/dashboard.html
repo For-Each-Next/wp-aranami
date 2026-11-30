@@ -35,7 +35,7 @@
   <h3>{{ group.title }}</h3>
   <ul>
     {% for entry in group.entries %}
-    <li>{% if entry.date %}<time datetime="{{ entry.date }}">{{ entry.date_label }}</time>{% else %}<span class="project-activity-date">{{ entry.date_label }}</span>{% endif %}{{ t.activity.date_separator }}{{ entry.sentence }}</li>
+    <li{% if entry.get('closed') %} class="project-activity-closed"{% endif %}>{% if entry.date %}<time datetime="{{ entry.date }}">{{ entry.date_label }}</time>{% else %}<span class="project-activity-date">{{ entry.date_label }}</span>{% endif %}{{ t.activity.date_separator }}{{ entry.sentence }}</li>
     {% endfor %}
   </ul>
   {% endfor %}
