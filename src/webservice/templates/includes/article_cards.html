@@ -1,0 +1,14 @@
+{% if section.empty %}
+<p class="reader-empty">{{ section.empty }}</p>
+{% else %}
+{% set list_tag = 'ul' if section.is_review else 'ol' %}
+<{{ list_tag }} class="reader-list{% if section.key == 'pageviews' %} ranking-list{% endif %}" role="list">
+  {% for card in section.cards %}
+  <li class="article-card" data-observation-key="{{ card.key }}"{% if card.rank %} value="{{ card.rank }}"{% endif %}>
+    {% with card_index=loop.index %}
+      {% include "includes/discussion_card.html" if section.is_discussion else "includes/article_card.html" %}
+    {% endwith %}
+  </li>
+  {% endfor %}
+</{{ list_tag }}>
+{% endif %}

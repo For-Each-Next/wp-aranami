@@ -1,0 +1,10 @@
+<footer>
+  <div class="shell footer-inner">
+    <p class="footer-uptime">{% include "includes/uptime.html" %}</p>
+    <nav class="footer-links" aria-label="Aranami">
+      <a href="/about/"{% if navigation and navigation.path == '/about/' %} aria-current="page"{% endif %}>{{ t.nav.about }}</a>
+      <a href="/monitor/"{% if navigation and navigation.path == '/monitor/' %} aria-current="page"{% endif %}>{{ t.nav.monitor }}</a>
+      <a href="https://zh.wikipedia.org/wiki/WikiProject:电子游戏">{{ t.nav.project }}</a>
+    </nav>
+  </div>
+</footer>

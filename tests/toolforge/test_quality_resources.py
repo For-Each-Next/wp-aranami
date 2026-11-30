@@ -1,0 +1,2066 @@
+"""Verify compact pages and atomic quality-resource reads."""
+
+# Counts and URL segments describe explicit protocol fixtures.
+# ruff: file-ignore[magic-value-comparison]
+
+from __future__ import annotations
+
+import datetime as dt
+import json
+import unittest
+from base64 import urlsafe_b64encode
+from hashlib import sha256
+from html import unescape
+from http import HTTPStatus
+from math import isclose
+from pathlib import Path
+from re import escape, findall
+from tempfile import TemporaryDirectory
+from typing import TYPE_CHECKING
+from unittest.mock import patch
+
+from matplotlib.cbook import violin_stats
+from matplotlib.mlab import GaussianKDE
+from starlette.testclient import TestClient
+from test_quality_analysis import analysis_fixture
+from test_quality_authorship import (
+    _directory,  # ruff: ignore[import-private-name] - Reuse the hostile-source fixture.
+)
+
+from data.articles import quality_pages
+from data.articles.quality_selection import quartiles
+from webservice.browser import PAGE_DATA_TYPE
+from webservice.http import encoded_response
+from webservice.pages import (
+    prepare_quality_view,
+    render_quality_analysis,
+)
+from webservice.presentation import Interface
+from webservice.quality_analysis import (
+    main_author_directory,
+    prose_length_maximum,
+    prose_length_position,
+    quality_analysis_context,
+)
+from webservice.quality_directory import directory_url
+from webservice.server import create_app
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+_NOW = dt.datetime(2026, 11, 14, 12, tzinfo=dt.UTC)
+_PREFIX = "/article-list/resources/en/0/current/"
+
+
+def _catalog_fixture() -> dict:
+    """Provide a larger cohort with saved attribution.
+
+    Returns:
+        Saved summaries, matrix cells and article/author observations.
+    """
+    analysis = analysis_fixture()
+    articles = [
+        {
+            **analysis["articles"][0],
+            "page_id": index,
+            "title": f"Catalog-only article {index} " + "Long title " * 20,
+        }
+        for index in range(1, 101)
+    ]
+    defaults = {
+        **analysis,
+        "articles": articles,
+        "coverage": [{**analysis["coverage"], "total": len(articles)}],
+        "years": [{"year": 2026, "pages": len(articles), "FA": 100}],
+    }
+    authorship = _directory()
+    for article in articles[:2]:
+        article.update(
+            authorship_available=True,
+            authorship_editors=[
+                {
+                    "editor": "1",
+                    "name": authorship["authors"][0]["name"],
+                    "share": 0.6,
+                    "bytes": 720,
+                    "characters": 600,
+                    "prose_characters": 550,
+                    "raw_bytes": 800,
+                },
+            ],
+        )
+    return {
+        "analysis": {
+            **analysis,
+            "selection": {
+                "articles": articles,
+                "authors": authorship["authors"],
+                "defaults": [defaults, defaults, defaults],
+                "cells": [],
+                "last_year": 2026,
+            },
+        },
+        "authorship": authorship,
+    }
+
+
+def _resource(content: str) -> str:
+    """Name one immutable catalog fixture.
+
+    Returns:
+        The exact URL basename for these content bytes.
+    """
+    return f"catalog-{sha256(content.encode()).hexdigest()}.json"
+
+
+def _coverage_fixture() -> dict:
+    """Provide missing evidence and an article outside the directory.
+
+    Returns:
+        A catalog with attempted and unrecorded lookups to compare.
+    """
+    data = _catalog_fixture()
+    analysis = data["analysis"]
+    articles = analysis["selection"]["articles"]
+    analysis["article_metadata"] = {
+        "3": {
+            "authorship_status": "retry",
+            "length_status": "retry",
+            "date_status": "failed",
+            "date_failure_revision": 203,
+        },
+    }
+    analysis["assessment_comparison"] = {
+        "available": True,
+        "category_observed_at": _NOW.isoformat(),
+        "rows": [
+            {
+                "page_id": 1,
+                "title": articles[0]["title"],
+                "category_grades": ["FA", "GA"],
+                "pageassessments_grade": "FA",
+                "kind": "grade_mismatch",
+            },
+            {
+                "page_id": 101,
+                "title": "Only found in categories",
+                "category_grades": ["FA"],
+                "pageassessments_grade": None,
+                "kind": "only_categories",
+            },
+        ],
+    }
+    for row in articles[2:4]:
+        row.update(assessment_date=None, prose_characters=None)
+    articles[2]["article_revision_id"] = 303
+    articles[3]["article_revision_id"] = None
+    return data
+
+
+def _contributor_fixture() -> dict:
+    """Provide twelve contributors and one significant-only article.
+
+    Returns:
+        Saved authors, article measurements and the initial cohort.
+    """
+    data = _catalog_fixture()
+    selection = data["analysis"]["selection"]
+    articles = selection["articles"][:13]
+    selection["articles"] = articles
+    for default in selection["defaults"]:
+        default["articles"] = articles
+        default["coverage"][0]["total"] = len(articles)
+    authors = []
+    for number, article in enumerate(articles, 1):
+        article["authorship_available"] = True
+        article["authorship_editors"] = [
+            {
+                "editor": "1",
+                "name": "Paged Editor 01",
+                "share": 0.6 if number <= 12 else 0.2,
+                "bytes": 901,
+                "raw_bytes": 1001,
+                "prose_characters": 600 if number <= 12 else 100,
+            },
+        ]
+        if 1 < number <= 12:
+            name = f"Paged Editor {number:02}"
+            article["authorship_editors"].append({
+                "editor": str(number),
+                "name": name,
+                "share": 0.4,
+                "bytes": 700,
+                "raw_bytes": 1000,
+                "prose_characters": 1000 - 30 * number,
+            })
+            authors.append({
+                "name": name,
+                "last_active": None,
+                "grades": {"FA": 1},
+                "articles": [article],
+            })
+    articles[11]["listed_date"] = "2025-07-01"
+    articles[12]["listed_date"] = "2025-02-01"
+    selection["authors"] = [
+        {
+            "name": "Paged Editor 01",
+            "last_active": None,
+            "grades": {"FA": 12},
+            "articles": articles[:12],
+        },
+        *authors,
+    ]
+    return data
+
+
+def _next_quality_page(content: str, interface: Interface) -> str:
+    """Find the localized forward link in a native quality pager.
+
+    Returns:
+        The decoded URL of the only matching link.
+    """
+    next_label = escape(interface.text("backlog.next"))
+    [url] = findall(r'<a [^>]*href="([^"]+)">' + next_label + "</a>", content)
+    return unescape(url)
+
+
+def _check_contributor_directory(
+    client: TestClient,
+    url: str,
+    interface: Interface,
+) -> None:
+    """Check localized pages, sorting and cohort restriction."""
+    author_row = r'<tr data-matrix-author="([^"]+)"'
+    first = client.get(url)
+    assert first.status_code == HTTPStatus.OK
+    assert first.headers["Content-Type"].startswith("text/html")
+    assert interface.text("quality_authorship.authors") in first.text
+    assert 'data-page="1" data-total="12" data-size="10"' in first.text
+    assert findall(author_row, first.text) == [
+        f"Paged Editor {number:02}" for number in range(1, 11)
+    ]
+    assert "<dialog " not in first.text
+    assert "data-page-ids=" not in first.text
+    second = client.get(_next_quality_page(first.text, interface))
+    assert second.status_code == HTTPStatus.OK
+    assert 'data-page="2" data-total="12" data-size="10"' in second.text
+    assert findall(author_row, second.text) == [
+        "Paged Editor 11",
+        "Paged Editor 12",
+    ]
+    path = url.partition("?")[0]
+    controls = {
+        "view": "authors",
+        "cells": ["FA:High"],
+    }
+    ranked = client.get(directory_url(path, {**controls, "column": 1}))
+    assert ranked.status_code == HTTPStatus.OK
+    assert findall(author_row, ranked.text) == [
+        f"Paged Editor {number:02}" for number in range(12, 2, -1)
+    ]
+    legacy = client.get(
+        directory_url(
+            path,
+            {**controls, "first": 2025, "last": 2025, "unknown": False},
+        ),
+    )
+    assert legacy.status_code == HTTPStatus.OK
+    assert findall(author_row, legacy.text) == findall(author_row, first.text)
+    [detail_url] = findall(
+        r'href="([^"]+)" data-quality-detail="quality-author-user-1"',
+        legacy.text,
+    )
+    detail = client.get(unescape(detail_url))
+    assert detail.status_code == HTTPStatus.OK
+    assert 'data-page="1" data-total="12" data-size="10"' in detail.text
+
+
+def _check_contributor_detail(
+    client: TestClient,
+    url: str,
+    interface: Interface,
+    total: int,
+) -> None:
+    """Follow native detail pages and check their rows and dialogs."""
+    first = client.get(url)
+    assert first.status_code == HTTPStatus.OK
+    assert first.headers["Content-Type"].startswith("text/html")
+    dialog = url.rsplit("#", 1)[1]
+    assert f'<dialog id="{dialog}"' in first.text
+    assert f'data-page="1" data-total="{total}" data-size="10"' in first.text
+    assert findall(r'<tr data-matrix-page="(\d+)"', first.text) == [
+        str(number) for number in range(1, 11)
+    ]
+    assert f'id="{dialog}-quality-article-10-details"' in first.text
+    assert f'id="{dialog}-quality-article-11-details"' not in first.text
+    assert "Catalog-only article 11 " not in first.text
+    next_page = client.get(_next_quality_page(first.text, interface))
+    assert next_page.status_code == HTTPStatus.OK
+    assert (
+        f'data-page="2" data-total="{total}" data-size="10"' in next_page.text
+    )
+    assert findall(r'<tr data-matrix-page="(\d+)"', next_page.text) == [
+        str(number) for number in range(11, total + 1)
+    ]
+    assert f'id="{dialog}-quality-article-{total}-details"' in next_page.text
+    assert f'id="{dialog}-quality-article-10-details"' not in next_page.text
+
+
+def _check_coverage_pages(
+    client: TestClient,
+    query: Callable[..., str],
+) -> None:
+    """Check lookup statuses and both comparison entry types."""
+    for kind in ("authorship", "length"):
+        result = client.get(query(view="coverage", value=kind)).json()
+        assert [row[f"{kind}_status"] for row in result["rows"][:2]] == [
+            "retry",
+            "pending",
+        ]
+    authorship = client.get(query(view="coverage", value="authorship")).json()
+    assert authorship["rows"][0]["diagnostic_url"].endswith(
+        "/rev_content/rev_id/303/?editor=true&o_rev_id=true",
+    )
+    assert authorship["rows"][1]["diagnostic_url"].endswith(
+        "/rev_ids/page_id/4/?timestamp=true",
+    )
+    dates_url = query(view="coverage", value="dates")
+    dates = client.get(dates_url).json()
+    assert [row["date_status"] for row in dates["rows"]] == [
+        "failed",
+        "pending",
+    ]
+    assert dates["rows"][0]["diagnostic_url"].endswith("/Special:Diff/203")
+    assert "diagnostic_url" not in dates["rows"][1]
+    html = client.get(dates_url, headers={"Accept": "text/html"}).text
+    assert 'href="https://zh.wikipedia.org/wiki/Special:Diff/203"' in html
+    compared = client.get(query(view="coverage", value="total")).json()
+    assert compared["category_observed_at"] == _NOW.isoformat()
+    both, category_only = compared["rows"]
+    assert both["category_grades"] == ["FA", "GA"]
+    assert both["pageassessments_grade"] == "FA"
+    assert both["article"][11]["available"]
+    assert category_only["article"][:2] == [101, "Only found in categories"]
+    assert category_only["article"][11] is None
+
+
+def _check_directory_html(
+    client: TestClient,
+    query: Callable[..., str],
+) -> None:
+    """Read paged article links and chart and coverage views."""
+    accept = {"Accept": "text/html"}
+    article = client.get(query(page=2), headers=accept)
+    assert article.status_code == HTTPStatus.OK
+    assert article.headers["Content-Type"].startswith("text/html")
+    assert (
+        'data-quality-page="articles" data-page="2" data-total="100"'
+        in article.text
+    )
+    assert findall(
+        r'<tr data-analysis-row data-page-id="(\d+)"',
+        article.text,
+    ) == [str(number) for number in range(11, 21)]
+    assert "<dialog " not in article.text
+    links = findall(
+        r'href="([^"]+)" [^>]*'
+        r'data-quality-detail="(quality-article-\d+-details)"',
+        article.text,
+    )
+    assert [popup for _, popup in links] == [
+        f"quality-article-{number}-details" for number in range(11, 21)
+    ]
+    assert "Catalog-only article 21 " not in article.text
+    native = client.get(unescape(links[-1][0]))
+    assert native.status_code == HTTPStatus.OK
+    assert '<dialog id="quality-article-20-details"' in native.text
+    assert "Catalog-only article 20 " in native.text
+    chart = client.get(
+        query(view="chart", group="grade", value="FA", page=2),
+        headers=accept,
+    )
+    assert chart.status_code == HTTPStatus.OK
+    assert chart.text.count("<tr data-chart-article=") == 10
+    assert 'id="quality-article-20-details-chart"' in chart.text
+    assert 'id="quality-article-21-details-chart"' not in chart.text
+    coverage = client.get(
+        query(view="coverage", value="authorship", page=2),
+        headers=accept,
+    )
+    assert coverage.status_code == HTTPStatus.OK
+    assert coverage.headers["Content-Type"].startswith("text/html")
+    assert (
+        'data-quality-page="coverage" data-page="2" data-total="98"'
+        in coverage.text
+    )
+    assert coverage.text.count("<tr>") == 10
+    assert "Catalog-only article 13 " in coverage.text
+    assert "Catalog-only article 23 " not in coverage.text
+
+
+class QualityResourcePresentationTests(unittest.TestCase):
+    """Keep saved results while deferring optional payloads."""
+
+    @staticmethod
+    def test_same_banner_and_milestone_date_needs_no_tooltip() -> None:
+        """Show matching dates once in the table cell."""
+        data = _catalog_fixture()
+        analysis = data["analysis"]
+        date = "2024-07-11"
+        analysis["selection"]["articles"][0]["listed_date"] = date
+        analysis["article_metadata"] = {"1": {"banner_grade_date": date}}
+        output = render_quality_analysis(data, None, None, "zh-hans", _NOW)
+        cell = output.split(f'<td data-sort="{date}">', 1)[1].split(
+            "</td>",
+            1,
+        )[0]
+        assert cell.strip() == f'<time datetime="{date}">2024年7月11日</time>'
+
+    @staticmethod
+    def test_article_metadata_is_separate_from_directory_contributors() -> (
+        None
+    ):
+        """Keep both launchers and display the normalized totals."""
+        data = _catalog_fixture()
+        analysis = data["analysis"]
+        row = analysis["selection"]["articles"][0]
+        row["listed_date"] = "2024-04-06"
+        row["authorship_eligible_bytes"] = 983
+        row["authorship_summary"] = {
+            "other": {
+                "editors": 94,
+                "bytes": 5,
+                "raw_bytes": 100,
+                "prose_characters": 0,
+            },
+            "total": {
+                "editors": 95,
+                "bytes": 983,
+                "raw_bytes": 28_000,
+                "prose_characters": 4000,
+            },
+        }
+        analysis["article_metadata"] = {
+            "1": {
+                "created_at": "2007-01-01T00:00:00Z",
+                "latest_at": "2024-06-01T09:10:11Z",
+                "banner_grade_date": "2024-02-03",
+                "english_title": "Example_game",
+                "english_grade": "GA",
+                "years": [
+                    {"year": 2008, "edits": 20},
+                    {"year": 2024, "edits": 3},
+                ],
+            },
+        }
+        resources = {}
+        output = render_quality_analysis(
+            data,
+            None,
+            None,
+            "zh-hans",
+            _NOW,
+            resources=resources,
+        )
+        assert "按品质和评级时间筛选条目" not in output
+        assert "<strong>高品质条目</strong>" in output
+        assert "显示专题横幅变更为当前评级的日期。" in output
+        assert (
+            '<a href="https://www.mediawiki.org/wiki/WikiWho">WikiWho</a>'
+            in output
+        )
+        assert "且正文归属至少500字。" in output
+        assert "WikiWho贡献者身份至少10%。" in output
+        assert '<h2 id="quality-authors">贡献者清单</h2>' in output
+        assert "可向活跃编者请教" not in output
+        assert "人工核查名单见" not in output
+        assert "小提琴图的高度按" not in output
+        assert "资料观测时间" not in output
+        assert '<svg class="analysis-more-authors"' in output
+        coverage_openers = output.split('data-coverage-open="')[1:]
+        assert coverage_openers
+        assert all(
+            '#circle-ellipsis"></use>' in opener.split("</a>", 1)[0]
+            for opener in coverage_openers
+        )
+        date_cell = output.split('<td data-sort="2024-02-03">', 1)[1].split(
+            "</td>",
+            1,
+        )[0]
+        assert all(
+            part in date_cell
+            for part in (
+                '<time datetime="2024-02-03">',
+                'class="analysis-date-source" role="img" tabindex="0"',
+                'aria-label="条目里程碑登记的日期为2024年4月6日。"',
+                '#message-notice"></use>',
+            )
+        )
+        assert not any(part in date_cell for part in ("<a", "aria-haspopup"))
+        info = output.split('<dialog id="quality-article-1-details"', 1)[
+            1
+        ].split("</dialog>", 1)[0]
+        assert "https://en.wikipedia.org/wiki/Example_game" not in info
+        assert "英语维基百科" not in info
+        assert 'datetime="2007-01-01T00:00:00Z"' in info
+        assert 'datetime="2024-06-01T09:10:11Z"' in info
+        assert "高峰编辑年份" not in info
+        assert 'class="analysis-activity" data-quality-edit-activity' in info
+        assert 'class="analysis-article-contributors"' in info
+        assert '<th scope="row"><strong>95编者</strong></th>' in info
+        proof = output.split('<dialog id="quality-article-1-authorship"', 1)[
+            1
+        ].split("</dialog>", 1)[0]
+        assert '<td class="analysis-number">-</td>' in proof
+        assert '<th scope="col">贡献者</th>' in proof
+        assert "重大贡献者的贡献占比" not in proof
+        assert '<td class="analysis-number">合计</td>' in proof
+        assert '<th scope="row"><strong>95编者</strong></th>' in proof
+        assert "100.0%" in proof
+        assert "未归属" not in proof
+        author = resources["author-1.html"]
+        assert 'class="analysis-article-contributors"' in author
+
+        row["authorship_summary"]["other"] = dict.fromkeys(
+            ("editors", "bytes", "raw_bytes", "prose_characters"),
+            0,
+        )
+        rows = quality_analysis_context(
+            {**analysis, "articles": [row]},
+            Interface("zh-hans"),
+        )["quality_analysis"]["articles"][0]["authorship"]["summary_rows"]
+        assert [entry["label"] for entry in rows] == ["95编者"]
+
+    @staticmethod
+    def test_length_scale_anchors_and_endpoints() -> None:
+        """Preserve the linear body and compressed length tail."""
+        for length, position in [
+            (0, 0),
+            (10_000, 360),
+            (25_000, 900),
+            (50_000, 950),
+        ]:
+            assert isclose(prose_length_position(length, 100_000), position)
+        assert isclose(prose_length_position(100_000, 100_000), 1000)
+        assert isclose(prose_length_position(100_001, 100_000), 1000)
+
+    @staticmethod
+    def test_length_scale_uses_the_complete_observed_catalog() -> None:
+        """Use observed lengths, excluding empty histogram bins."""
+        data = {
+            "selection": {
+                "cells": [
+                    {"histogram": [{"value": 9000, "count": 1}]},
+                    {
+                        "histogram": [
+                            {"value": 100_000, "count": 1},
+                            {"value": 999_999, "count": 0},
+                        ],
+                    },
+                ],
+            },
+            "articles": [{"prose_characters": 500_000}],
+        }
+        assert prose_length_maximum(data) == 100_000
+        assert prose_length_maximum({"selection": {"cells": []}}) == 25_000
+        assert (
+            prose_length_maximum({
+                "articles": [
+                    {"prose_characters": None},
+                    {"prose_characters": 0},
+                ],
+            })
+            == 25_000
+        )
+        assert (
+            prose_length_maximum({
+                "articles": [
+                    {"prose_characters": 50_000},
+                ],
+            })
+            == 50_000
+        )
+
+    @staticmethod
+    def test_length_coordinates_do_not_follow_group_maxima() -> None:
+        """Keep the tail fixed when another group's chart is removed."""
+        data = analysis_fixture()
+        data["articles"][0]["prose_characters"] = 100_000
+        data["lengths"] = [
+            {
+                "group": "grade",
+                "grade": grade,
+                "importance": None,
+                "pages": 3,
+                "measured": 3,
+                "median_characters": 50_000,
+                "density": [
+                    {"position": 50_000, "density": 1.0},
+                    {"position": maximum, "density": 0.25},
+                ],
+            }
+            for grade, maximum in (("FA", 75_000), ("GA", 100_000))
+        ]
+        interface = Interface("en")
+        together = quality_analysis_context(data, interface)[
+            "quality_analysis"
+        ]
+        median = round(prose_length_position(50_000, 100_000), 2)
+        assert [row["median_x"] for row in together["lengths"]] == [
+            median,
+            median,
+        ]
+        assert together["length_scale_maximum"] == 100_000
+        data["lengths"] = data["lengths"][:1]
+        filtered = quality_analysis_context(data, interface)[
+            "quality_analysis"
+        ]
+        assert filtered["lengths"] == together["lengths"][:1]
+
+    @staticmethod
+    def test_extrema_markers_keep_missing_and_zero_distinct() -> None:
+        """Draw singleton endpoints but no missing-data bars."""
+        for value in (None, 0, 52_318):
+            data = _catalog_fixture()["analysis"]
+            data["selection"]["cells"] = [
+                {
+                    "grade": "FA",
+                    "importance": "High",
+                    "year": 2026,
+                    "histogram": []
+                    if value is None
+                    else [{"value": value, "count": 1}],
+                },
+            ]
+            data["lengths"] = [
+                {
+                    "group": "grade",
+                    "grade": "FA",
+                    "importance": None,
+                    "pages": 1,
+                    "measured": int(value is not None),
+                    "median_characters": value,
+                },
+            ]
+            result = quality_analysis_context(data, Interface("en"))[
+                "quality_analysis"
+            ]
+            length = result["lengths"][0]
+            if value is None:
+                assert length["extrema"] == []
+                assert length["quartiles"] == []
+                assert length["mean_x"] is None
+            else:
+                expected = 0 if value == 0 else 1000
+                assert length["extrema"] == [
+                    {"kind": "minimum", "value": value, "x": expected},
+                    {"kind": "maximum", "value": value, "x": expected},
+                ]
+                assert length["median_x"] == expected
+                assert length["mean_x"] == expected
+
+    @staticmethod
+    def test_mean_weights_observed_lengths_and_excludes_empty_bins() -> None:
+        """Include observed zeroes and frequency-weighted lengths."""
+        cells = [
+            {
+                "grade": "FA",
+                "importance": "High",
+                "year": 2026,
+                "histogram": [
+                    {"value": 0, "count": 1},
+                    {"value": 1000, "count": 2},
+                    {"value": 100_000, "count": 0},
+                ],
+            },
+        ]
+        result = quartiles(cells, ["FA"], 2026, include_density=True)
+        (reference,) = violin_stats(
+            [[0, 1000, 1000]],
+            lambda values, coordinates: GaussianKDE(values).evaluate(
+                coordinates,
+            ),
+        )
+        peak = reference["vals"].max()
+        for row in result:
+            assert isclose(row["mean"], 2000 / 3)
+            assert row["maximum"] == 1000
+            for point, coordinate, value in zip(
+                row["density"],
+                reference["coords"],
+                reference["vals"],
+                strict=True,
+            ):
+                assert isclose(point["position"], coordinate)
+                assert isclose(point["density"], value / peak)
+
+    @staticmethod
+    def test_missing_listing_dates_are_unlinked_in_every_directory() -> None:
+        """Never replace a missing rating date with a revision link."""
+        data = _catalog_fixture()
+        data["analysis"]["selection"]["articles"][0]["listed_date"] = None
+        data["authorship"]["authors"][0]["articles"][0]["date"] = None
+        for locale, label in (
+            ("en", "Date not obtained"),
+            ("zh-hans", "未取得日期"),
+            ("zh-hant", "未取得日期"),
+        ):
+            resources = {}
+            output = render_quality_analysis(
+                data,
+                None,
+                None,
+                locale,
+                _NOW,
+                resources=resources,
+            )
+            detail = resources["author-1.html"]
+            missing_cell = (
+                '<td data-sort=""><span class="context">' + label + "</span>"
+            )
+            assert missing_cell in output
+            assert missing_cell in detail
+            assert 'oldid=777"' not in detail
+            catalog = next(
+                json.loads(content)
+                for name, content in resources.items()
+                if name.endswith(".json")
+            )
+            assert catalog["labels"]["unknown_listing"] == label
+
+    @staticmethod
+    def test_catalog_and_author_details_leave_the_initial_document() -> None:
+        """Retain ten rows and native links in every locale."""
+        data = _catalog_fixture()
+        for locale in ("en", "zh-hans", "zh-hant"):
+            resources = {}
+            prefix = f"/article-list/resources/{locale}/0/current/"
+            interface = Interface(locale)
+            output = render_quality_analysis(
+                data,
+                None,
+                None,
+                locale,
+                _NOW,
+                resources=resources,
+                resource_prefix=prefix,
+            )
+            legacy = render_quality_analysis(
+                data,
+                None,
+                None,
+                locale,
+                _NOW,
+            )
+            assert len(output.encode()) < len(legacy.encode())
+            assert "data-metadata='" not in output
+            assert f'data-metadata-url="{prefix}catalog-' in output
+            assert output.count("<tr data-analysis-row ") == 10
+            assert "Catalog-only article 100 " not in output
+            assert '<dialog id="quality-author-user-1"' not in output
+            assert 'data-quality-detail="quality-author-user-1"' in output
+            assert "data-page-ids='[1, 2]'" in output
+            assert "data-quality-load-status" in output
+            catalog = next(
+                json.loads(content)
+                for name, content in resources.items()
+                if name.endswith(".json")
+            )
+            assert len(catalog["extra"]) == 90
+            assert catalog["extra"][-1][0] == 100
+            detail = resources["author-1.html"]
+            assert f"{prefix}author-1.html#quality-author-user-1" in output
+            assert '<dialog id="quality-author-user-1"' in detail
+            assert 'aria-labelledby="quality-author-user-1-heading"' in detail
+            assert "Catalog-only article 1 " in detail
+            significant = resources["author-1-significant.html"]
+            assert 'id="quality-author-user-1-significant"' in significant
+            assert (
+                'class="quality-author-info analysis-detail-grid"'
+                in significant
+            )
+            assert (
+                interface.text("quality_authorship.basic_info") in significant
+            )
+            assert (
+                interface.text("quality_authorship.significant_article_list")
+                in significant
+            )
+            assert (
+                'data-quality-detail="quality-author-user-1-significant"'
+                in output
+            )
+            assert 'data-sort="1100"' in output
+            assert 'data-sort="1600"' in output
+            assert "quality-author-user-1-quality-article-1-details" in detail
+            assert 'href="/article-list/?lang=' in detail
+            assert '#quality-authors"' in detail
+            assert '<script src="/live.js?' in detail
+            assert "<script>" not in detail
+            assert 'data-matrix-page="1"' in detail
+            assert f"lang={locale}" in unescape(detail)
+
+    @staticmethod
+    def test_initial_author_counts_and_details_use_the_default_cohort() -> (
+        None
+    ):
+        """Keep counts accurate before the optional catalog arrives."""
+        data = _catalog_fixture()
+        selection = data["analysis"]["selection"]
+        selection["defaults"][0]["articles"] = [selection["articles"][0]]
+        resources = {}
+        output = render_quality_analysis(
+            data,
+            None,
+            None,
+            "en",
+            _NOW,
+            resources=resources,
+        )
+        assert "data-selected-page-ids='[1]'" in output
+        assert "data-page-ids='[1, 2]'" in output
+        assert 'data-sort="1" class="analysis-number"><a href=' in output
+        assert '>1<small class="analysis-unit" data-unit="article">' in output
+        assert 'data-matrix-author="Unknown activity"' not in output
+        detail = resources["author-1.html"]
+        assert 'data-matrix-page="2" data-matrix-grade=' in detail
+        assert findall(
+            r'<tr data-matrix-page="(\d+)"[^>]* hidden data-cohort="0">',
+            detail,
+        ) == ["2"]
+        assert 'data-sort="550"' in output
+        assert 'data-sort="800"' in output
+
+    @staticmethod
+    def test_missing_authorship_differs_from_observed_empty_and_boundary() -> (
+        None
+    ):
+        """Keep missing data distinct from no share reaching 10%."""
+        for locale in ("en", "zh-hans", "zh-hant"):
+            interface = Interface(locale)
+            for available, share, expected in (
+                (False, None, "authorship_unavailable"),
+                (True, None, "no_top_editors"),
+                (True, 0.1, None),
+                (True, 0.10001, None),
+            ):
+                data = analysis_fixture()
+                article = data["articles"][0]
+                article["authorship_available"] = available
+                article["authorship_editors"] = (
+                    [
+                        {
+                            "editor": "1",
+                            "name": "Detail editor",
+                            "share": share,
+                            "bytes": 10,
+                        },
+                    ]
+                    if share is not None
+                    else []
+                )
+                data["articles"] = [article]
+                context = quality_analysis_context(data, interface)
+                proof = context["quality_analysis"]["articles"][0][
+                    "authorship"
+                ]
+                assert proof["available"] == available
+                assert bool(proof["editors"]) == (
+                    share is not None and share >= 0.1
+                )
+                output = render_quality_analysis(
+                    data,
+                    None,
+                    None,
+                    locale,
+                    _NOW,
+                )
+                assert 'aria-controls="quality-article-1-details"' in output
+                assert (
+                    'aria-controls="quality-article-1-authorship"' in output
+                ) == available
+                assert (
+                    interface.text("quality_analysis.no_top_editors") in output
+                ) == (expected == "no_top_editors")
+
+    @staticmethod
+    def test_contribution_types_use_main_names_and_observed_major_shares() -> (
+        None
+    ):
+        """Derive contributor roles from saved byte shares."""
+        data = _catalog_fixture()
+        articles = data["analysis"]["selection"]["articles"]
+        proof = {
+            "authorship_available": True,
+            "authorship_editors": [
+                {
+                    "editor": str(index),
+                    "name": name,
+                    "share": share,
+                    "prose_characters": 500,
+                }
+                for index, (name, share) in enumerate(
+                    (
+                        ("Main author", 0.6),
+                        ("Significant author", 0.2),
+                        ("Boundary editor", 0.1),
+                        ("Minor editor", 0.05),
+                    ),
+                    1,
+                )
+            ],
+        }
+        articles[0].update(proof)
+        articles[20].update(proof)
+        articles[1].update({**proof, "authorship_available": False})
+        for locale in ("en", "zh-hans", "zh-hant"):
+            interface = Interface(locale)
+            context = quality_analysis_context(
+                {**data["analysis"], "articles": articles},
+                interface,
+            )["quality_analysis"]
+            first, missing = context["articles"][:2]
+            assert first["main_authors"] == ["Main author"]
+            assert first["significant_authors"] == [
+                "Main author",
+                "Significant author",
+                "Boundary editor",
+            ]
+            assert missing["main_authors"] == []
+            assert missing["significant_authors"] == []
+            assert not missing["authorship"]["available"]
+            resources = {}
+            output = render_quality_analysis(
+                data,
+                None,
+                None,
+                locale,
+                _NOW,
+                resources=resources,
+                resource_prefix=(
+                    f"/article-list/resources/{locale}/0/current/"
+                ),
+            )
+            assert (
+                'type="checkbox" class="cdx-checkbox__input"  '
+                'data-analysis-author-role=""' in output
+            )
+            assert (
+                interface.text("quality_analysis.include_significant")
+                in output
+            )
+            assert "data-main-authors='[\"Main author\"]'" in output
+            assert "data-significant-authors" in output
+            assert "data-author-ranks" not in output
+            assert "data-analysis-author-rank" not in output
+            assert "data-analysis-filter-note" not in output
+            assert "Minor editor" not in output
+            catalog = next(
+                json.loads(content)
+                for name, content in resources.items()
+                if name.endswith(".json")
+            )
+            extra = next(row for row in catalog["extra"] if row[0] == 21)
+            assert extra[8] == ["Main author"]
+            assert extra[11]["available"]
+            assert [editor["name"] for editor in extra[11]["editors"]] == [
+                "Main author",
+                "Significant author",
+                "Boundary editor",
+            ]
+
+    @staticmethod
+    def test_main_threshold_anonymous_and_directory_use_the_same_proof() -> (
+        None
+    ):
+        """Apply the prose threshold and distinguish missing counts."""
+        data = analysis_fixture()
+        row = data["articles"][0]
+        row.update(
+            authors=["Primary at 25", "Boundary at 33", "Above 33"],
+            authorship_available=True,
+            authorship_editors=[
+                {
+                    "editor": str(index),
+                    "name": name,
+                    "share": share,
+                    "prose_characters": 500,
+                }
+                for index, (name, share) in enumerate(
+                    (
+                        ("Primary at 25", 0.25),
+                        ("Boundary at 33", 0.33),
+                        ("Above 33", 0.33001),
+                    ),
+                    1,
+                )
+            ]
+            + [
+                {
+                    "editor": "0|192.0.2.1",
+                    "name": None,
+                    "share": 0.45,
+                    "prose_characters": 500,
+                },
+            ],
+        )
+        candidates = [
+            {
+                "name": name,
+                "credit": 1,
+                "grades": {"FA": 1},
+                "articles": [{"page_id": row["page_id"], "grade": "FA"}],
+            }
+            for name in (
+                "Primary at 25",
+                "Boundary at 33",
+                "Above 33",
+                "192.0.2.1",
+            )
+        ]
+        row["authorship_editors"].append({
+            "editor": "4",
+            "name": "Short edit",
+            "share": 0.4,
+            "characters": 2_000,
+            "prose_characters": 499,
+        })
+        editors = row["authorship_editors"]
+        directory = main_author_directory([row], candidates)
+        assert [author["name"] for author in directory] == ["Above 33"]
+        assert directory[0]["credit"] == 1
+        for locale in ("en", "zh-hans", "zh-hant"):
+            interface = Interface(locale)
+            first = quality_analysis_context(data, interface)[
+                "quality_analysis"
+            ]["articles"][0]
+            assert first["main_authors"] == ["Above 33", "192.0.2.1"]
+            assert first["contributors"][1] == {
+                "name": "192.0.2.1",
+                "label": interface.text("quality_analysis.anonymous_user"),
+                "url": None,
+            }
+            assert "Boundary at 33" in first["significant_authors"]
+            assert "Short edit" in first["significant_authors"]
+            output = render_quality_analysis(data, None, None, locale, _NOW)
+            cell = output.split(
+                '<td data-sort="Above 33, '
+                + interface.text("quality_analysis.anonymous_user")
+                + '">',
+                1,
+            )[1]
+            cell = cell.split("</td>", 1)[0]
+            assert (
+                "<span>"
+                + interface.text("quality_analysis.anonymous_user")
+                + "</span>"
+                in cell
+            )
+            assert "192.0.2.1" not in cell
+            assert ">Boundary at 33</a>" not in cell
+            row["authorship_editors"] = [
+                {**editors[2], "prose_characters": None},
+            ]
+            pending = quality_analysis_context(data, interface)[
+                "quality_analysis"
+            ]["articles"][0]
+            assert pending["authorship"]["available"]
+            assert not pending["authorship"]["main_available"]
+            assert pending["main_authors"] == []
+            assert pending["significant_authors"] == ["Above 33"]
+            row["authorship_editors"] = []
+            empty = quality_analysis_context(data, interface)[
+                "quality_analysis"
+            ]["articles"][0]
+            assert empty["authorship"]["available"]
+            assert empty["contributors"] == []
+            empty_output = render_quality_analysis(
+                data,
+                None,
+                None,
+                locale,
+                _NOW,
+            )
+            assert (
+                '<span class="context">'
+                + interface.text("quality_analysis.no_main_contributors")
+                + "</span>"
+                in empty_output
+            )
+            row["authorship_available"] = False
+            assert main_author_directory([row], candidates) == []
+            missing_output = render_quality_analysis(
+                data,
+                None,
+                None,
+                locale,
+                _NOW,
+            )
+            assert (
+                '<span class="context">'
+                + interface.text("quality_analysis.main_unavailable")
+                + "</span>"
+                in missing_output
+            )
+            row.update(authorship_available=True, authorship_editors=editors)
+
+    @staticmethod
+    def test_annual_legend_and_columns_follow_selected_grades() -> None:
+        """Keep bar legends and selected zero-count columns exact."""
+        data = _catalog_fixture()
+        selection = data["analysis"]["selection"]
+        for defaults in selection["defaults"]:
+            defaults["years"] = [
+                {"year": 2025, "pages": 0, "FA": 0, "GA": 0},
+                {"year": 2026, "pages": 2, "FA": 2, "GA": 0},
+            ]
+            defaults["grade_totals"] = [
+                {"grade": "FA", "pages": 2},
+                {"grade": "GA", "pages": 0},
+            ]
+        for locale in ("en", "zh-hans", "zh-hant"):
+            output = render_quality_analysis(
+                data,
+                None,
+                None,
+                locale,
+                _NOW,
+                resources={},
+            )
+            legend = output.split('<ul class="analysis-legend"', 1)[1]
+            legend = legend.split("</ul>", 1)[0]
+            assert 'class="analysis-grade-FA"' in legend
+            assert 'class="analysis-grade-GA"' not in legend
+            assert 'class="analysis-grade-B"' not in legend
+            assert legend.count("<li>") == 1
+            color = quality_analysis_context(
+                analysis_fixture(),
+                Interface(locale),
+            )["quality_analysis"]["years"][1]["segments"][0]["color"]
+            assert f'fill="{color}"' in legend
+            assert 'class="analysis-year-data"' not in output
+            assert 'class="analysis-year-scroll"' in output
+            assert "Scroll horizontally to inspect more years" not in output
+            context = quality_analysis_context(
+                data["analysis"],
+                Interface(locale),
+            )["quality_analysis"]
+            assert [
+                grade["value"] for grade in context["year_chart_grades"]
+            ] == [
+                "FA",
+                "FL",
+                "GA",
+                "Bplus",
+            ]
+            assert "analysis-grade-B" not in legend
+
+    @staticmethod
+    def test_quartiles_use_weighted_selected_histograms_and_keep_zero() -> (
+        None
+    ):
+        """Keep exact extrema, weighted quartiles and missing data."""
+        cells = [
+            {
+                "grade": "FA",
+                "importance": "High",
+                "year": 2026,
+                "histogram": [
+                    {"value": value, "count": 1} for value in (0, 10, 20, 40)
+                ],
+            },
+            {
+                "grade": "B",
+                "importance": "High",
+                "year": 2026,
+                "histogram": [{"value": 1000, "count": 100}],
+            },
+            {
+                "grade": "FA",
+                "importance": "High",
+                "year": 1999,
+                "histogram": [{"value": 1000, "count": 100}],
+            },
+            {
+                "grade": "GA",
+                "importance": "Low",
+                "year": None,
+                "histogram": [{"value": 0, "count": 5}],
+            },
+            {
+                "grade": "FL",
+                "importance": "Unknown",
+                "year": 2026,
+                "histogram": [],
+            },
+        ]
+        observed = {
+            (row["group"], row[row["group"]]): (
+                row["minimum"],
+                row["p25"],
+                row["p75"],
+                row["maximum"],
+            )
+            for row in quartiles(cells, ["FA", "GA", "FL"], 2026)
+        }
+        assert observed["grade", "FA"] == (0, 7.5, 25.0, 40)
+        assert observed["importance", "High"] == (0, 7.5, 25.0, 40)
+        assert observed["grade", "GA"] == (0, 0.0, 0.0, 0)
+        assert ("grade", "FL") not in observed
+        assert ("grade", "B") not in observed
+        data = analysis_fixture()
+        prototype = data["articles"][0]
+        data["articles"] = [
+            {**prototype, "page_id": index, "prose_characters": value}
+            for index, value in enumerate((0, 10, 20, 40, None), 1)
+        ]
+        data["selection"] = {
+            "cells": cells,
+            "last_year": 2026,
+            "articles": data["articles"],
+            "defaults": [{"articles": data["articles"]}],
+            "authors": [],
+        }
+        data["lengths"] = [
+            {
+                "group": "grade",
+                "grade": "FA",
+                "importance": None,
+                "pages": 5,
+                "measured": 4,
+                "median_characters": 15.0,
+                "central_95_high": 35,
+                "density": [
+                    {"position": 5, "density": 0.2},
+                    {"position": 80, "density": 0.1},
+                ],
+            },
+        ]
+        for locale in ("en", "zh-hans", "zh-hant"):
+            interface = Interface(locale)
+            result = quality_analysis_context(data, interface)
+            length = result["quality_analysis"]["lengths"][0]
+            assert len(length["density"]) == 100
+            assert length["density"][0]["position"] == 0
+            assert length["density"][-1]["position"] == 40
+            assert (
+                result["quality_analysis"]["matrix"]["length_scale_maximum"]
+                == 25_000
+            )
+            assert length["quartiles"] == [
+                {
+                    "percentile": 25,
+                    "value": 7.5,
+                    "x": round(prose_length_position(7.5, 25_000), 2),
+                },
+                {
+                    "percentile": 75,
+                    "value": 25.0,
+                    "x": round(prose_length_position(25, 25_000), 2),
+                },
+            ]
+            assert isclose(
+                length["median_x"],
+                round(prose_length_position(15, 25_000), 2),
+            )
+            assert length["summary"] == interface.text(
+                "quality_analysis.violin_summary",
+                pages="5",
+                measured="4",
+                minimum="0",
+                p25="8",
+                p50="15",
+                p75="25",
+                maximum="40",
+            )
+            data["selection"]["defaults"][0].update(
+                {
+                    **{
+                        key: value
+                        for key, value in data.items()
+                        if key != "selection"
+                    },
+                    "coverage": [data["coverage"]],
+                    "years": [],
+                },
+            )
+            output = render_quality_analysis(data, None, None, locale, _NOW)
+            violin = output.split('data-analysis-violin="FA"', 1)[1].split(
+                "</svg>",
+                1,
+            )[0]
+            values = {
+                kind: float(value)
+                for kind, value in findall(
+                    r'data-statistic="(\w+)" data-value="([\d.]+)"',
+                    violin,
+                )
+            }
+            assert values == {
+                "minimum": 0,
+                "p25": 7.5,
+                "p50": 15,
+                "p75": 25,
+                "maximum": 40,
+                "mean": 17.5,
+            }
+            assert "analysis-violin-density" in violin
+            assert 'data-chart-measured="1"' in violin
+            assert "data-quality-figures" not in output
+            assert length["extrema"] == [
+                {"kind": "minimum", "value": 0, "x": 0.0},
+                {
+                    "kind": "maximum",
+                    "value": 40,
+                    "x": round(prose_length_position(40, 25_000), 2),
+                },
+            ]
+            for kind in ("minimum", "p25", "p50", "p75", "maximum", "mean"):
+                title = interface.text(
+                    f"quality_analysis.violin_{kind}",
+                    value="0.0",
+                    unit=interface.text("quality_analysis.words"),
+                )
+                assert length["marker_titles"][kind] == title
+            assert isclose(
+                length["mean_x"],
+                round(prose_length_position(17.5, 25_000), 2),
+            )
+
+    @staticmethod
+    def test_length_labels_round_half_up_without_changing_quantiles() -> None:
+        """Round labels and retain exact marker observations."""
+        for lower in (0, 75):
+            data = analysis_fixture()
+            data["selection"] = {
+                "cells": [
+                    {
+                        "grade": "FA",
+                        "importance": "High",
+                        "year": 2026,
+                        "histogram": [
+                            {"value": lower, "count": 1},
+                            {"value": lower + 1, "count": 1},
+                        ],
+                    },
+                ],
+                "last_year": 2026,
+                "articles": data["articles"],
+                "defaults": [{"articles": data["articles"]}],
+                "authors": [],
+            }
+            data["lengths"] = [
+                {
+                    "group": "grade",
+                    "grade": "FA",
+                    "importance": None,
+                    "pages": 3,
+                    "measured": 2,
+                    "median_characters": lower + 0.5,
+                    "central_95_high": lower + 1,
+                },
+            ]
+            for locale in ("en", "zh-hans", "zh-hant"):
+                interface = Interface(locale)
+                result = quality_analysis_context(data, interface)
+                length = result["quality_analysis"]["lengths"][0]
+                assert [point["value"] for point in length["quartiles"]] == [
+                    lower + 0.25,
+                    lower + 0.75,
+                ]
+                assert isclose(length["median_characters"], lower + 0.5)
+                assert length["summary"] == interface.text(
+                    "quality_analysis.violin_summary",
+                    pages="3",
+                    measured="2",
+                    minimum=str(lower),
+                    p25=str(lower),
+                    p50=str(lower + 1),
+                    p75=str(lower + 1),
+                    maximum=str(lower + 1),
+                )
+
+    @staticmethod
+    def test_five_number_summary_formats_zero_unknown_and_thousands() -> None:
+        """Distinguish unknown extrema, exact zero and known lengths."""
+        for value, label in (
+            (None, "—"),
+            (0, "0"),
+            (654, "650"),
+            (1234, "1\N{THIN SPACE}200"),
+            (15412, "15\N{THIN SPACE}000"),
+        ):
+            measured = 654 if value is not None else 0
+            data = analysis_fixture()
+            data["selection"] = {
+                "cells": [
+                    {
+                        "grade": "FA",
+                        "importance": "High",
+                        "year": 2026,
+                        "histogram": [{"value": value, "count": measured}]
+                        if value is not None
+                        else [],
+                    },
+                ],
+                "last_year": 2026,
+                "articles": data["articles"],
+                "defaults": [{"articles": data["articles"]}],
+                "authors": [],
+            }
+            data["lengths"] = [
+                {
+                    "group": "grade",
+                    "grade": "FA",
+                    "importance": None,
+                    "pages": 15412,
+                    "measured": measured,
+                    "median_characters": value,
+                },
+            ]
+            for locale in ("en", "zh-hans", "zh-hant"):
+                interface = Interface(locale)
+                result = quality_analysis_context(data, interface)
+                summary = result["quality_analysis"]["lengths"][0]["summary"]
+                assert summary == interface.text(
+                    "quality_analysis.violin_summary",
+                    pages="15\N{THIN SPACE}412",
+                    measured=str(measured),
+                    minimum=label,
+                    p25=label,
+                    p50=label,
+                    p75=label,
+                    maximum=label,
+                )
+
+
+class QualityResourceHTTPTests(unittest.TestCase):
+    """Serve saved generations without source reads or writes."""
+
+    @staticmethod
+    def test_article_popup_links_keep_their_generation_and_kind() -> None:
+        """Read one popup from its original localized preset."""
+        locale = "zh-hant"
+        data = _catalog_fixture()
+        analysis = data["analysis"]
+        row = analysis["selection"]["articles"][0]
+        row["article_revision_id"] = 601
+        row["authorship_end_revision"] = 601
+        row["authorship_end_timestamp"] = "2026-04-01T01:01:01Z"
+        analysis["article_metadata"] = {
+            "1": {"created_at": "2009-09-10T01:02:03Z"},
+        }
+
+        def prepare() -> tuple[str, dict[str, str]]:
+            """Return one locally prepared current-revision preset."""
+            return prepare_quality_view(
+                data,
+                None,
+                None,
+                locale,
+                navigation={},
+                resource_prefix=f"/article-list/resources/{locale}/0/current/",
+            )
+
+        with TemporaryDirectory() as temporary:
+            preset = quality_pages.path_for(
+                Path(temporary),
+                locale,
+            )
+            browser, resources = prepare()
+            model = json.loads(browser)["context"]["quality_analysis"]
+            article = model["articles"][0]
+            assert article["authorship"] == {
+                "available": True,
+                "main_available": True,
+            }
+            assert "details" not in article
+            assert "authorship_editors" not in article
+            quality_pages.save(
+                preset,
+                None,
+                (1,),
+                resources=resources,
+                browser=browser,
+            )
+            row["article_revision_id"] = row["authorship_end_revision"] = 602
+            updated, resources = prepare()
+            quality_pages.save(
+                preset,
+                None,
+                (2,),
+                resources=resources,
+                browser=updated,
+            )
+            with TestClient(create_app(Path(temporary))) as client:
+                initial = client.get(
+                    "/article-list/?lang=zh-hant&render=html",
+                )
+                assert initial.status_code == HTTPStatus.OK
+                assert '<dialog id="quality-article-' not in initial.text
+                for kind in ("details", "authorship"):
+                    assert (
+                        f'data-quality-detail="quality-article-1-{kind}"'
+                        in initial.text
+                    )
+                assert "2009-09-10T01:02:03Z" not in initial.text
+
+                chart = {
+                    "spans": [],
+                    "sizes": [{"bytes": 28900, "at": _NOW.isoformat()}],
+                }
+                with patch(
+                    "webservice.server.chart_data",
+                    return_value=json.dumps(chart).encode(),
+                ) as chart_data:
+                    details = client.get(article["article_detail_url"])
+                proof = client.get(article["authorship_detail_url"])
+                chart_data.assert_called_once_with(Path(temporary), 1, locale)
+                assert details.status_code == HTTPStatus.OK
+                assert proof.status_code == HTTPStatus.OK
+                assert details.headers["Content-Language"] == "zh-Hant"
+                assert '<dialog id="quality-article-1-details"' in details.text
+                assert 'datetime="2009-09-10T01:02:03Z"' in details.text
+                assert [
+                    json.loads(value)
+                    for value in findall(
+                        r"data-quality-history='([^']+)'",
+                        details.text,
+                    )
+                ] == [chart]
+                assert "data-quality-history" not in proof.text
+                assert (
+                    '<dialog id="quality-article-1-authorship"' in proof.text
+                )
+                assert (
+                    '在XTools上<a href="https://xtools.wmcloud.org/'
+                    "authorship/zh.wikipedia.org/"
+                ) in proof.text
+                assert (
+                    '/601">查看詳情</a>\N{FULLWIDTH LEFT PARENTHESIS}'
+                    "分析方法和本工具略有不同\N{FULLWIDTH RIGHT PARENTHESIS}"
+                ) in proof.text
+                assert "oldid=601" not in proof.text
+                assert "2026年4月1日" not in proof.text
+                assert "2009-09-10T01:02:03Z" not in proof.text
+
+                for page_id, status in (
+                    (3, HTTPStatus.NOT_FOUND),
+                    (0, HTTPStatus.BAD_REQUEST),
+                ):
+                    url = directory_url(
+                        model["directory_url"],
+                        {
+                            "view": "article",
+                            "page_id": page_id,
+                            "value": "authorship",
+                        },
+                    )
+                    assert client.get(url).status_code == status
+
+    @staticmethod
+    def test_native_charts_work_with_current_and_older_models() -> None:
+        """Keep results in the initial response and an eager view."""
+        data = _catalog_fixture()
+        saved, resources = prepare_quality_view(
+            data,
+            None,
+            None,
+            "en",
+            navigation={},
+            resource_prefix=_PREFIX,
+        )
+        model = json.loads(saved)
+        assert model.pop("native_charts")["grades_svg"].startswith("<svg ")
+        with TemporaryDirectory() as directory:
+            runtime = Path(directory)
+            preset = quality_pages.path_for(runtime, "en")
+            retired = "<form data-authorship-basis>old form</form>"
+            quality_pages.save(preset, retired, ())
+            with TestClient(create_app(runtime)) as client:
+                response = client.get("/article-list/?lang=en&render=html")
+                assert "data-authorship-basis" not in response.text
+                assert (
+                    Interface("en").text(
+                        "quality_analysis.unavailable",
+                    )
+                    in response.text
+                )
+            for stored in (saved, json.dumps(model)):
+                quality_pages.save(
+                    preset,
+                    retired,
+                    (),
+                    resources=resources,
+                    browser=stored,
+                )
+                with TestClient(create_app(runtime)) as client:
+                    response = client.get(
+                        "/article-list/?lang=en",
+                        headers={
+                            "Accept": "text/html",
+                            "Sec-Fetch-Mode": "navigate",
+                        },
+                    )
+                    assert response.status_code == HTTPStatus.OK
+                    shell, staged = response.text.split(
+                        "<template data-quality-results-template>",
+                        1,
+                    )
+                    assert "data-quality-results-loading" in shell
+                    assert "data-quality-matrix" in shell
+                    assert "data-analysis-pie=" not in shell
+                    assert "<tr data-analysis-row " not in shell
+                    assert "lang=en&amp;render=html" in shell
+                    assert "data-quality-results" in staged
+                    assert response.text.count("data-analysis-pie=") == 2
+                    assert 'data-chart-year="2026"' in response.text
+                    assert response.text.count("<tr data-analysis-row ") == 10
+                    assert "data-quality-figures" not in response.text
+                    assert "/app.js?" not in response.text
+                    eager = client.get("/article-list/?lang=en&render=html")
+                    assert eager.status_code == HTTPStatus.OK
+                    assert "data-quality-results-template" not in eager.text
+                    assert eager.text.count("data-analysis-pie=") == 2
+                    assert eager.text.count("<tr data-analysis-row ") == 10
+                    assert "data-authorship-basis" not in eager.text
+                    assert "data-matrix-from" not in eager.text
+                    assert "render=html&amp;lang=zh-hans" in eager.text
+                    assert (
+                        client.get("/article-list/?lang=en").text.split(
+                            "<footer>",
+                            1,
+                        )[0]
+                        == response.text.split("<footer>", 1)[0]
+                    )
+                    body = client.get(
+                        "/article-list/?lang=en",
+                        headers={"Accept": PAGE_DATA_TYPE},
+                    ).json()
+                    assert "native_charts" not in body
+                    assert "charts" not in body["context"]["quality_analysis"]
+
+    @staticmethod
+    def test_get_head_etag_and_gzip_reuse() -> None:
+        """Keep resource locale independent of request cookies."""
+        content = json.dumps({"extra": ["saved article"] * 200})
+        name = _resource(content)
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            preset = quality_pages.path_for(
+                root,
+                "en",
+            )
+            quality_pages.save(
+                preset,
+                "<main>Saved overview</main>",
+                (1,),
+                resources={name: content},
+            )
+            before = {
+                path: path.stat().st_mtime_ns
+                for path in root.rglob("*")
+                if path.is_file()
+            }
+            client = TestClient(create_app(root))
+            with patch(
+                "webservice.asset_cache.encoded_response",
+                wraps=encoded_response,
+            ) as compress:
+                response = client.get(
+                    _PREFIX + name,
+                    headers={
+                        "Accept-Encoding": "gzip",
+                        "Accept-Language": "zh-Hant",
+                        "Cookie": "aranami-language=zh-hans",
+                    },
+                )
+                assert response.status_code == HTTPStatus.OK
+                assert response.text == content
+                assert response.headers["Content-Encoding"] == "gzip"
+                assert response.headers["Content-Language"] == "en"
+                assert response.headers["Content-Type"].startswith(
+                    "application/json",
+                )
+                assert "immutable" in response.headers["Cache-Control"]
+                assert response.headers["Vary"] == "Accept-Encoding"
+                assert "Set-Cookie" not in response.headers
+                head = client.head(
+                    _PREFIX + name,
+                    headers={"Accept-Encoding": "gzip"},
+                )
+                assert head.status_code == HTTPStatus.OK
+                assert not head.content
+                assert (
+                    head.headers["Content-Length"]
+                    == response.headers["Content-Length"]
+                )
+                plain = client.get(
+                    _PREFIX + name,
+                    headers={"Accept-Encoding": "identity"},
+                )
+                assert plain.text == content
+                assert "Content-Encoding" not in plain.headers
+                unchanged = client.get(
+                    _PREFIX + name,
+                    headers={"If-None-Match": response.headers["ETag"]},
+                )
+                assert unchanged.status_code == HTTPStatus.NOT_MODIFIED
+                assert not unchanged.content
+                compress.assert_called_once()
+            assert before == {
+                path: path.stat().st_mtime_ns
+                for path in root.rglob("*")
+                if path.is_file()
+            }
+            assert (
+                client.get("/article-list/?lang=en").headers["Cache-Control"]
+                == "no-store"
+            )
+            wrong_locale = client.get(
+                _PREFIX.replace("/en/", "/zh-hant/") + name,
+            )
+            assert wrong_locale.status_code == HTTPStatus.NOT_FOUND
+            assert wrong_locale.headers["Cache-Control"] == "no-store"
+
+    @staticmethod
+    def test_previous_generation_survives_refresh_without_mixing_content() -> (
+        None
+    ):
+        """Retain in-flight URLs and expire older cached entries."""
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            path = quality_pages.path_for(
+                root,
+                "en",
+            )
+            client = TestClient(create_app(root))
+            old = _resource('{"generation":1}')
+            for generation in (1, 2, 2, 3):
+                content = json.dumps(
+                    {"generation": generation},
+                    separators=(",", ":"),
+                )
+                name = _resource(content)
+                quality_pages.save(
+                    path,
+                    f"<main>{generation}</main>",
+                    (generation,),
+                    resources={name: content},
+                )
+                response = client.get(_PREFIX + name)
+                assert response.status_code == HTTPStatus.OK
+                assert response.json() == {"generation": generation}
+                previous = client.get(_PREFIX + old)
+                if generation < 3:
+                    assert previous.status_code == HTTPStatus.OK
+                    assert previous.json() == {"generation": 1}
+                else:
+                    assert previous.status_code == HTTPStatus.NOT_FOUND
+                    assert previous.headers["Cache-Control"] == "no-store"
+
+    @staticmethod
+    def test_invalid_digest_legacy_and_missing_resources_fail_closed() -> None:
+        """Reject damaged resources without caching them."""
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            path = quality_pages.path_for(
+                root,
+                "en",
+            )
+            client = TestClient(create_app(root))
+            content = '{"saved":true}'
+            name = _resource(content)
+            quality_pages.save(path, "<main>Legacy</main>", (1,))
+            assert quality_pages.read(path) == "<main>Legacy</main>"
+            assert (
+                client.get(_PREFIX + name).status_code == HTTPStatus.NOT_FOUND
+            )
+            quality_pages.save(
+                path,
+                "<main>Damaged resource</main>",
+                (2,),
+                resources={name: '{"saved":false}'},
+            )
+            response = client.get(_PREFIX + name)
+            assert response.status_code == HTTPStatus.NOT_FOUND
+            assert response.headers["Cache-Control"] == "no-store"
+            for suffix in ("catalog-no-digest.json", name + "?lang=en"):
+                assert (
+                    client.get(_PREFIX + suffix).status_code
+                    == HTTPStatus.NOT_FOUND
+                )
+
+    @staticmethod
+    def test_directory_reads_only_requested_rows() -> None:
+        """Page a private catalog and search all its articles."""
+        data = _coverage_fixture()
+        selection = data["analysis"]["selection"]
+        selection["articles"][-1]["title"] = "超級馬力歐銀河2"
+        selection["cells"] = [
+            {
+                "grade": "FA",
+                "importance": "High",
+                "year": 2026,
+                "pages": 100,
+                "measured": 98,
+                "histogram": [{"value": 1000, "count": 98}],
+                "density": [{"position": 1000, "density": 1}],
+            },
+        ]
+        browser, resources = prepare_quality_view(
+            data,
+            None,
+            None,
+            "en",
+            navigation={},
+            resource_prefix=_PREFIX,
+        )
+        directory = next(
+            name for name in resources if name.startswith("directory-")
+        )
+        assert not any(name.startswith("catalog-") for name in resources)
+        metadata = json.loads(browser)["context"]["quality_analysis"]["matrix"]
+        assert "extra" not in metadata
+        assert metadata["total"] == 100
+        assert "超級馬力歐" not in browser
+
+        def query(**options: object) -> str:
+            """Encode one compact directory query.
+
+            Returns:
+                The relative path to the selected directory view.
+            """
+            request = {
+                "view": "articles",
+                "cells": ["FA:High"],
+                **options,
+            }
+            encoded = (
+                urlsafe_b64encode(
+                    json.dumps(request, ensure_ascii=False).encode(),
+                )
+                .decode()
+                .rstrip("=")
+            )
+            return f"{_PREFIX}{directory}?q={encoded}"
+
+        with TemporaryDirectory() as temporary:
+            quality_pages.save(
+                quality_pages.path_for(Path(temporary), "en"),
+                None,
+                (),
+                resources=resources,
+                browser=browser,
+            )
+            with TestClient(create_app(Path(temporary))) as client:
+                native = client.get("/article-list/?lang=en&render=html").text
+                assert native.count("<tr data-analysis-row ") == 10
+                assert "data-page-ids=" not in native
+                assert (
+                    client.get(_PREFIX + directory).status_code
+                    == HTTPStatus.BAD_REQUEST
+                )
+                page = client.get(query(page=2)).json()
+                assert [row[0] for row in page["rows"]] == list(range(11, 21))
+                assert (page["total"], page["page"]) == (100, 2)
+                _check_directory_html(client, query)
+                for search in (
+                    query(search="马力欧"),
+                    query(search="銀河[12]$", regex=True),
+                ):
+                    result = client.get(search).json()
+                    assert [row[0] for row in result["rows"]] == [100]
+                assert all(
+                    client.get(query(regex=regular, **options)).json()["total"]
+                    == 0
+                    for regular in (False, True)
+                    for options in (
+                        {"search": "马力欧", "script_sensitive": True},
+                        {"search": "catalog-only", "case_sensitive": True},
+                    )
+                )
+                assert client.get(query(search="[", regex=True)).json() == {
+                    "regex_error": True,
+                }
+                assert (
+                    client.get(query(size=101)).status_code
+                    == HTTPStatus.BAD_REQUEST
+                )
+                for url, expected in (
+                    (query(view="chart", group="grade", value="FA"), 100),
+                    (query(view="coverage", value="authorship"), 98),
+                ):
+                    result = client.get(url).json()
+                    assert result["total"] == expected
+                    assert len(result["rows"]) == 10
+                _check_coverage_pages(client, query)
+                author = data["authorship"]["authors"][0]["name"]
+                assert [
+                    row[0]
+                    for row in client.get(query(author=author)).json()["rows"]
+                ] == [1, 2]
+                summary = client.get(query(view="summary")).json()
+                assert "rows" not in summary
+                assert "histogram" not in summary["cells"][0]
+                assert summary["author_totals"][author] == {
+                    "prose": 1100,
+                    "bytes": 1600,
+                }
+                detail = client.get(f"{_PREFIX}author-1-significant.html")
+                assert detail.status_code == HTTPStatus.OK
+                assert 'id="quality-author-user-1-significant"' in detail.text
+                assert 'data-sort="550"' in detail.text
+                assert summary["coverage"] == {
+                    "total": 100,
+                    "authorship": 2,
+                    "dates": 98,
+                    "length": 98,
+                }
+                length = summary["lengths"]["grade"]["FA"]
+                assert length["quartiles"] == [1000, 1000]
+                assert length["density"] == []
+
+    @staticmethod
+    def test_contributor_pages_keep_off_page_rows_and_dialogs_private() -> (
+        None
+    ):
+        """Load one page of contributors or articles at a time."""
+        locale = "zh-hant"
+        interface = Interface(locale)
+        browser, resources = prepare_quality_view(
+            _contributor_fixture(),
+            None,
+            None,
+            locale,
+            navigation={},
+            resource_prefix=f"/article-list/resources/{locale}/0/current/",
+        )
+        with TemporaryDirectory() as temporary:
+            runtime = Path(temporary)
+            quality_pages.save(
+                quality_pages.path_for(runtime, locale),
+                None,
+                (),
+                resources=resources,
+                browser=browser,
+            )
+            with TestClient(create_app(runtime)) as client:
+                response = client.get(
+                    f"/article-list/?lang={locale}",
+                    headers={"Accept": PAGE_DATA_TYPE},
+                )
+                assert response.status_code == HTTPStatus.OK
+                authorship = response.json()["context"]["quality_authorship"]
+                authors = authorship["authors"]
+                assert authorship["total"] == 12
+                assert [author["name"] for author in authors] == [
+                    f"Paged Editor {number:02}" for number in range(1, 11)
+                ]
+                assert "Paged Editor 11" not in response.text
+                assert "Paged Editor 12" not in response.text
+                assert "Catalog-only article 11 " not in response.text
+                assert all(
+                    not {
+                        "articles",
+                        "significant_articles",
+                        "contributions",
+                        "page_ids",
+                    }.intersection(author)
+                    for author in authors
+                )
+                leader = authors[0]
+                assert leader["credit"] == 12
+                assert leader["contributed_prose"] == 7300
+                assert leader["contributed_bytes"] == 13_013
+                assert leader["contributed_bytes_label"] == "14"
+                native = client.get(
+                    f"/article-list/?lang={locale}&render=html",
+                )
+                assert native.status_code == HTTPStatus.OK
+                assert native.text.count("<tr data-matrix-author=") == 10
+                assert f'href="{authorship["url"]}"' in unescape(native.text)
+                _check_contributor_directory(
+                    client,
+                    authorship["url"],
+                    interface,
+                )
+                _check_contributor_detail(
+                    client,
+                    leader["detail_url"],
+                    interface,
+                    12,
+                )
+                _check_contributor_detail(
+                    client,
+                    leader["significant_detail_url"],
+                    interface,
+                    13,
+                )
+
+    @staticmethod
+    def test_article_documents_fit_the_saved_report_budget() -> None:
+        """Save both documents and their related resources together."""
+        html = "<main>条目列表</main>" * 600
+        browser = "<script>article list</script>" * 600
+        author = "<tr><td>正文</td><td>1.0千字</td></tr>" * 300
+        names = ["author-1.html", "author-1-significant.html"]
+        directory = json.dumps(
+            {"articles": ["超級馬力歐"] * 750},
+            ensure_ascii=False,
+        )
+        directory_name = (
+            f"directory-{sha256(directory.encode()).hexdigest()}.json"
+        )
+        with (
+            TemporaryDirectory() as temporary,
+            patch.object(quality_pages, "MAX_BYTES", 24_000),
+        ):
+            path = Path(temporary) / "report.json"
+            quality_pages.save(
+                path,
+                html,
+                (),
+                browser=browser,
+                resources={
+                    **dict.fromkeys(names, author),
+                    directory_name: directory,
+                },
+            )
+            assert path.read_bytes().count(b'"zlib:') == len(names) + 3
+            assert quality_pages.read(path) == html
+            assert quality_pages.read(path, browser=True) == browser
+            assert all(
+                quality_pages.read_resource(path, name) == author
+                for name in names
+            )
+            assert (
+                quality_pages.read_resource(path, directory_name) == directory
+            )
+
+    def test_preset_budget_keeps_the_individual_resource_bound(self) -> None:
+        """Admit many small resources and reject an oversized one."""
+        resources = {
+            f"author-{index}.html": sha256(str(index).encode()).hexdigest()
+            for index in range(1, 8)
+        }
+        with (
+            TemporaryDirectory() as temporary,
+            patch.object(quality_pages, "MAX_BYTES", 1500),
+            patch.object(quality_pages, "_MAX_RESOURCE_BYTES", 128),
+        ):
+            path = Path(temporary) / "report.json"
+            quality_pages.save(
+                path,
+                "<main>Article List</main>",
+                (),
+                resources=resources,
+            )
+            assert path.stat().st_size > 128
+            assert all(
+                quality_pages.read_resource(path, name) == content
+                for name, content in resources.items()
+            )
+            with self.assertRaisesRegex(ValueError, "resource exceeds"):  # ruff: ignore[pytest-unittest-raises-assertion] - Run with the standard-library suite.
+                quality_pages.save(path, "a" * 129, ())
+            assert quality_pages.read(path) == "<main>Article List</main>"

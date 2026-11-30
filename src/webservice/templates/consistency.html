@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% block scripts %}<script type="module" src="{{ asset_url('components.js') }}"></script><script type="module" src="{{ asset_url('consistency_history.js') }}"></script>{% endblock %}
+{% block contents_links %}
+{% for section in consistency_sections %}<li><a href="#{{ section.key }}">{{ section.label }}</a></li>{% endfor %}
+{% endblock %}
+{% block content %}
+{% include "includes/consistency_userscript.html" %}
+<div id="maintenance-consistency" class="consistency-section">
+<div class="consistency-groups">
+{% for section in consistency_sections %}
+{% if section.ordered %}
+{% include "includes/consistency_history.html" %}
+{% else %}
+<section class="consistency-group" aria-labelledby="{{ section.key }}">
+  <header class="consistency-group-heading"><h2 id="{{ section.key }}">{{ section.label }}</h2></header>
+  <ul class="consistency-findings consistency-cards">
+  {% for finding in section.findings %}<li>{% include "includes/consistency_finding.html" %}</li>{% endfor %}
+  </ul>
+  {% if section.worklist_url %}<p class="consistency-worklist-link"><a href="{{ section.worklist_url }}" aria-label="{{ section.label }} · {{ section.worklist_label }}">{{ section.worklist_label }}</a></p>{% endif %}
+</section>
+{% endif %}
+{% endfor %}
+</div>
+{% if consistency_status.empty %}<p>{{ t.consistency.empty }}</p>{% endif %}
+{% if not consistency_status.observed_at or consistency_status.incomplete %}<p>{{ consistency_status.message }}</p>{% endif %}
+{% with updated=consistency_status.updated %}{% include "includes/source_updated.html" %}{% endwith %}
+</div>
+{% endblock %}

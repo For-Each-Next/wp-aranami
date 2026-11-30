@@ -1,0 +1,324 @@
+# Article List
+
+The `/article-list/` page combines the current Chinese Wikipedia Video
+games quality cohort and its contributor statistics. Links to
+`/quality-authorship/` redirect here and preserve the selected language.
+Author credits use the currently selected article and list contributions.
+
+A leading quality-by-importance checkbox matrix selects any current article
+class, from featured through unassessed. Grade headers group their article
+and list columns, with one column for unassessed pages. The default includes
+FA, FL, A, AL, GA and Bplus. Every chart and both directories use the same
+cohort. Table title, author and contribution filters narrow the directory.
+Contributor counts use saved attribution for the exact current revision.
+
+## Overview and article directory
+
+The overview cards show total membership and the immutable report generation's
+preparation time. Source observation times remain separate saved metadata.
+Quality and importance pies include exact counts and percentages. Their colors
+come from the assessment profile; importance colors follow Chinese
+[Template:Importance/colour](https://zh.wikipedia.org/w/index.php?oldid=95173028).
+Annual columns group pages by creation year and current grade. The chart
+keeps empty years between dated pages and reports unknown creation years
+separately.
+
+The centered legend below the annual chart uses the categories and colors
+actually plotted. Its data table includes only the selected quality columns,
+plus the year and total; selected categories with zero values retain their
+columns. Narrow screens can scroll the chart horizontally.
+
+The article table shows ordinal, article with talk link, quality, importance,
+assessment date, main contributors, prose count and page size. Display titles use
+spaces instead of underscores; original titles and page IDs retain their
+identity. Sort by the data columns. Ordinals follow the displayed order after
+sorting, filtering or pagination. Missing observations sort last.
+Both directories use compact type for their table cells and pagination controls.
+The matrix changes the whole-cohort overview. Table filters narrow the directory.
+Clicking a chart opens the corresponding article list from saved rows. Its
+non-ordinal columns support ascending and descending sorting, keep missing
+values last, and reset pagination when the sort changes. Reopening a chart
+shows the newest table dates first. Annual
+segments select both year and grade, independently of directory filters. No
+source requests occur. The annual data table labels and bolds its total column.
+Annual chart tooltips and accessible mark names use `year · grade · count`,
+with the short localized grade label and grouped counts.
+Coverage dialogs list articles whose attribution is still missing, with article
+links and the newest assessment dates first.
+The missing assessment dates list shows the status of the talk-page analysis
+and links the failing revision's diff when its ID is available. Missing
+contributor rows link to the relevant WikiWho query.
+The date list also explains title-based List assessments when the project
+banner and its effective shell leave the class blank.
+
+Assessment dates use the latest verified entry into the current project grade.
+Saved history must match the current talk revision. The date information
+control can also show an independently recorded milestone.
+
+## High-quality history
+
+`/quality-history/` opens from the Article List menu and the high-quality
+count on the dashboard. The dashboard's totals use the current complete
+catalog and its FA, FL, A, AL, GA and Bplus cohort. The history page uses
+events explicitly recorded in the latest saved Article history for each
+article, including former project members.
+
+The stacked bar chart shows annual recognitions by grade. Each article counts
+once under the latest grade it earned that year and still held at year end. An
+upgrade or reinstatement can count in a later year. Years without new
+recognitions have zero counts.
+
+The annual standings line chart shows grades still held at year end. Both
+charts use the class colors from Article List and the most recent saved
+observation for the latest year. Featured List and A-Class List use dotted
+lines. Hover over a dot or bar segment for a native tooltip beside the pointer,
+as on Article List. Keyboard focus and taps show a hint beside the mark. The
+tooltip, focus hint and accessible mark name share the localized
+`year · grade · count` label. The arrow keys move between marks and Escape
+dismisses the focus hint.
+
+The latest dated recognition sets the active grade, with higher grades taking
+precedence on the same date. A same-grade withdrawal on or after the
+recognition clears it. Earlier recognitions stay superseded. Years between
+dated records carry the previous standing forward. Article history supplies
+the recognition and withdrawal dates independently of project assessments
+and membership changes.
+
+Event records open with all grades, actions and years selected. Readers can
+combine filters or clear them to return to all records. Readers can sort by
+article, grade, action or date in both directions. The initial order shows
+newest dates first, and unknown dates sort last in either date order. Notes
+name the lower grade held before a dated promotion when the saved records
+establish it, even when filters hide that earlier event. Where multiple
+events share one date, that date's recognition uses the prior day's standing.
+The shared Article List pager offers 10, 20, 50 or 100 records per page and
+keeps the selected filters and order. Article titles link to Wikipedia and event
+names link to the exact saved talk revision. Article-specific URLs accept the
+Wikipedia page ID. Dates outside the charts' observation window, including
+dates before 2001 or after their source snapshot, appear with undated events.
+The hub writes a bounded, validated projection of both charts and the event
+records to `data/parsed/quality-history.json`. The webservice accepts the prior
+projection until the hub prepares the annual recognition counts. A failed
+preparation preserves the previous complete directory.
+
+## Prose units and attribution
+
+Prose is measured on the observed current article revision. Each Chinese
+character counts as one unit; each Western word or continuous number block
+counts as two. Spaces and punctuation are excluded. For example,
+`PlayStation 5` counts as four. Shared extraction rules omit references and
+other non-prose sections. List grades include readable template values.
+Existing word counts remain readable internally. The prose column shows
+character units from the current measurement contract.
+
+Miniature horizontal violin charts sit beside the quality and importance
+counts. The first 90% of the horizontal axis covers 0–25,000 characters
+linearly. The remaining 10% uses a logarithmic tail up to the shared catalog
+maximum. Fill starts at the observed minimum and ends at the observed maximum.
+The largest measured group sets the full height. Each tenfold decrease in
+measured items subtracts ten percentage points.
+
+One distinct length appears as a single bar. With two distinct measurements,
+the plot shows the extrema and the arithmetic mean. The median appears from
+three measured items and the quartiles from four. The cross marks the
+mean. Tooltips and the accessible label describe the visible statistics.
+Browser figures follow Matplotlib's default Gaussian density settings.
+Each selected cohort uses 100 samples and Scott's bandwidth computed from
+its saved length histogram.
+
+NA and Bottom importance groups are omitted. A/AL groups hide when their
+current count is zero. Central 68% and 95% intervals use empirical
+16th–84th and 2.5th–97.5th percentiles. Page size uses known SQL byte
+length while prose is pending.
+
+Main contributors must have a saved attributable byte share strictly greater
+than 33% and at least 500 units of attributed prose, equivalent to 250 Western
+words. The count uses the same readable-text rules as the prose column.
+The article table, main-contributor filter and author directory use
+the same threshold; being the largest contributor alone does not qualify.
+IP main contributors appear as unlinked anonymous-user labels in the article
+table. Complete evidence with no qualifying main contributor displays None.
+Missing attribution or prose counts needed to decide remain unavailable.
+In the complete article directory, the circled plus beside the authors opens
+the saved attribution revision endpoint and the contributors with an
+attributable byte share of at least 10%. The information control beside the
+title opens article metadata. Chart and contributor article lists include
+significant contributors with those details. The report divides each saved
+editor byte count by the total assigned bytes. Exact source scores exclude
+references and whitespace. The raw attribution evidence retains its original
+measurements and denominator.
+Anonymous contributors link to their public contribution history. The
+contributor dialog links to the exact revision's XTools visualization.
+XTools uses its own analysis method. Missing attribution remains unavailable.
+Only a successfully acquired result can say that no editor reached 10%; a
+share of exactly 10% qualifies. The views preserve these distinct states
+when article rows are loaded on demand.
+
+Article details show the first and latest saved public revision timestamps
+and full-article lengths. The chart is ready when the dialog opens. Annual
+edits appear as bars and measured page sizes as a line, with whole-kilobyte
+labels. The two series share a UTC year axis and use separate vertical scales,
+each with zero, a whole-number midpoint, a rounded maximum and a vertical
+heading beside the numbers. Year labels show every year when they fit and use
+wider intervals when space is limited. Annual bars, labels and round size
+samples align at midnight on July 1 UTC. A size marker uses the year's latest
+measured size when the midpoint is within the saved history. Hover on a dot
+to see the year and page size. The first and latest measurements
+anchor the curve. The earliest year tied for the highest edit count has the
+darkest bar.
+The color strip uses the project palette and the exact UTC periods observed
+in the Video games project banner on the talk page. Confirmed absence of the
+banner is transparent, and unknown coverage leaves gaps. Each observed period
+has a tooltip with dates and a duration. The period through the latest saved
+observation ends with “present.”
+Workers collect revision metadata in bounded batches and retain Parquet
+observations for incremental updates, prioritizing current featured articles.
+Successful dialog reads are reused in the open page.
+
+## Acquisition and cache reuse
+
+The collector first reads current membership, grades, importance, revision IDs
+and byte lengths from Wiki Replicas. Required revision boundaries and missing
+creation metadata also use read-only SQL first. Content is unavailable on the
+replicas, so missing current-page and historical-revision bodies are acquired
+in batches of up to fifty exact revisions. Each body is checked against its
+expected page and revision identity. Known SQL metadata does not cause an extra
+page-info API request. Source APIs that provide no batch operation retain their
+bounded per-article request.
+
+Successful history ranges, cutoffs and attribution evidence remain reusable
+while their relevant identities and boundaries are valid. An optional metadata
+field is filled independently rather than invalidating an attribution proof.
+Partial histories resume their saved predecessor cursor. Unread candidates
+retain their next-pass priority. Presentation-only importance colors are
+excluded from the existing rating-history parser identity.
+
+Article measurements are retained by Chinese Wikipedia page ID, exact revision
+ID and prose parser contract, including the grade's template-value policy.
+Counts that leave the current cohort are retained in revision-range Parquet
+files under `data/parsed/article-prose-measurements--*.parquet`. A returning
+page or policy can reuse them after fresh ownership and text-visibility checks.
+Confirmed restrictions clear the affected current values and invalidate their
+saved measurements. An observed zero remains a successful count. Missing or
+unread bodies stay pending. Only missing measurements proceed to the validated
+revision store or the exact revision API. Bodies already returned while
+confirming omitted replica heads remain available to the same pass. Template
+names repeated in one article share their site-specific normalization.
+
+The collector keeps the newer cohort when a worker receives an older source
+observation. It reuses the selected Parquet generation when the complete facts
+and observation time match. Changed memberships and completed measurement
+batches still checkpoint atomically.
+
+Talk scans follow connected history back to the last verified head.
+Incomplete histories resume from saved cursors and reuse visible revision bodies.
+
+## Saved reports and lifecycle
+
+The raw quality-analysis Parquet retains current membership and measurements.
+`data.articles.current_quality` projects it with saved attribution into the
+atomic frontend document `data/parsed/current-quality.json`, with one universal
+catalog, normal/all-class chart inputs, article details and author summaries.
+The website serves the last valid projection while the hub prepares updated
+data. Each refresh saves six localized view models in
+`data/webservice/quality-page-*.json`. Each preset includes a directory
+catalog and links to individual contributor detail pages. The first Article
+List response includes compact SVG figures and the first table pages.
+Selecting **Apply filters** requests counts and plotted length summaries for
+the confirmed cohort. The pies and annual stacked bars use stored counts.
+Violin summaries use exact saved length histograms.
+Focused figures accept arrow keys, plus/minus
+and Home for pan, zoom and reset. Figures link to paginated article lists.
+
+Prepared page models use the interface locale and include the fields needed by
+the browser. The server shares validated preset bundles across page and resource
+requests and invalidates cached responses on saved-file replacement. Pagination
+shows progress on the initiating button or the existing range label. The browser
+fetches the batches covering 100 results before and 100 after the visible page
+for both directories. These low-priority reads use the active filters and sort.
+Only the displayed page's rows enter the table. History requests use a short
+freshness window and ETags for revalidation.
+
+The hub checks for article updates every five minutes when a worker is free.
+It saves changed revision text, prose counts, assessment history, and
+authorship before preparing the Article List. Outstanding batches resume on
+later passes.
+
+Reviewed assessment dates use parsed history for the exact current talk
+revision. Their coverage timestamp records the latest successful parse that
+provides a date. Historical reconciliation becomes due at 11:00 and 23:00 UTC.
+A changed history version invalidates the affected talk's saved proof.
+
+The web backend caches the standard Article List by saved generation,
+locale and class preset.
+
+## Advanced filter
+
+Select **Advanced filter** before **Apply filters**. Add conditions in the
+scrollable builder or edit the same expression in the highlighted code editor.
+Combine conditions with `~`, `&`, and `|` in that precedence order. Select
+**Pre-check** to inspect named references and **Run** to apply the expression
+with the current grade matrix and directory filters. **Clear query** removes
+the advanced expression. Braces match any value in a set.
+
+```text
+class("B", project="Video games", site="en") & class({"小作品", "小列表"})
+```
+
+`class()` and `imp()` use the named WikiProject's PageAssessments values.
+`wp()` checks membership and accepts optional class and importance criteria.
+For `cat()`, `tl()`, `link()`, and `backlink()`, the default main-page scope
+can be changed with `on="talk"`. Category depths from zero through five count
+subcategory edges starting from direct members. Use `site="en"` for the
+English counterpart or `has_wiki("en")` to test for one.
+
+Pre-check marks confirmed missing titles in red and leaves Run available.
+The title and its recorded relationships are evaluated independently.
+Auto-fix Chinese titles applies a verified variant lookup and retains the
+entered query text. Follow redirects controls actual redirect aliases.
+Pre-check requests advisory title and project observations. Run reuses the
+editor's existing validation of the expression when available, then evaluates
+the selected articles in a directory request.
+
+The backend keeps up to 32 successful live responses and 8 MiB of response
+bytes per process. Each is reusable for up to 60 seconds from the start of
+the worker run.
+Advisory checks reuse the exact expression and title-resolution options.
+Directory requests also require the same saved preset generation and exact
+candidate IDs after the local table filters. Changing the sort or page can
+reuse the same replica observation. Each page uses the matches, coverage and
+counterparts from one observation. An expired or evicted response requires a
+fresh evaluation. The saved index path still selects a validated current or
+retained generation for the request.
+
+The backend admits one directory or preview request at a time. Worker failures
+and invalid responses leave no reusable result. Retry if the web backend is
+busy or a query times out.
+
+## Browser pagination
+
+The initial document includes up to ten article rows, ten contributor rows
+and the figure summaries. The server filters and sorts the saved catalog and
+renders only the requested HTML page. Page sizes are 10, 20, 50 and 100.
+Chart, coverage and contributor dialogs fetch their pages when opened.
+
+Contributor details follow the current matrix selection and work as native
+pages without JavaScript. The article count opens the contributor's articles.
+The prose total opens their significant contributions with counts for each
+article. Author filtering uses either saved main contributors or significant
+contributors with an attribution share of at least 10%.
+
+Resource URLs include the preset and content digest. Presets commit with their
+resources, and matching digests receive immutable caching and an ETag. Older
+HTML-only presets remain readable until their next preparation.
+
+Chinese grade labels use their first two characters. The English matrix uses
+FC for Featured Content, Prose and List for content types, and `???` for
+unassessed quality and unknown importance. Grade labels sit below their
+checkboxes on narrow screens. Tables round source sizes up to whole kilobytes.
+
+The `rating-history` bundle covers B/BL and lower article/list grades using
+exact continuous banner transitions. The reviewed-grade table dates use the
+saved assessment strips. Readers accept evidence and partial scan cursors
+from `b-listings` until the first checkpoint writes the `rating-history`
+bundle and retains the source evidence.

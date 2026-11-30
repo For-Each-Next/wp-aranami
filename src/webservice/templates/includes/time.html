@@ -1,0 +1,10 @@
+{% if time.known -%}
+  {% if split_time | default(false) and ' ' in time.label -%}
+    {% set day, clock = time.label.split(' ', 1) -%}
+    <time class="operation-time" datetime="{{ time.value }}"><span>{{ day }}</span> <span>{{ clock }}</span></time>
+  {%- else -%}
+    <time datetime="{{ time.value }}">{{ time.label }}</time>
+  {%- endif %}
+{%- else -%}
+  {{ time.label }}
+{%- endif %}

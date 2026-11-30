@@ -1,0 +1,18 @@
+<article class="consistency-card" aria-labelledby="{{ finding.heading_id }}">
+
+<header class="consistency-finding-heading">
+<h3 id="{{ finding.heading_id }}">{% if finding_ordinal is defined %}<span class="consistency-ordinal">{{ finding_ordinal }}.</span> {% endif %}<bdi lang="zh">{{ finding.article }}</bdi></h3>
+<span class="consistency-talk">{{ finding.talk }}</span>
+</header>
+<p class="consistency-description">{{ finding.description }}</p>
+{% if finding.appearances and finding.latest_date %}<p class="consistency-appearance-date">{{ t.consistency.latest_appearance }} <time datetime="{{ finding.latest_date }}">{{ finding.latest_date }}</time></p>{% endif %}
+{% if finding.suggestion_note %}<p class="consistency-description">{{ finding.suggestion_note }}</p>{% endif %}
+{% if finding.repair_preview %}{% include "includes/consistency_repair.html" %}{% endif %}
+{% if finding.suggestions %}
+<dl class="consistency-metrics">{% for metric in finding.suggestions %}<div><dt>{{ metric.label }}</dt><dd{% if metric.unknown %} class="consistency-unknown"{% endif %}>{{ metric.value }}</dd></div>{% endfor %}</dl>
+<p class="consistency-snapshot">{{ t.consistency.snapshot_note }}{% if finding.snapshot_date %} <time datetime="{{ finding.snapshot_date }}">{{ finding.snapshot_date }}</time>.{% endif %}</p>
+<p class="consistency-snapshot">{{ t.consistency.quality_note }}</p>
+{% endif %}
+{% include "includes/consistency_evidence.html" %}
+
+</article>

@@ -1,0 +1,257 @@
+{% extends "base.html" %}
+{% from "includes/popup_dialog.html" import popup with context %}
+{% from "includes/table_pager.html" import local_pager with context %}
+{% from "includes/quality_authorship_tables.html" import table_labels, quality_article_header, quality_article_cells, article_details_dialog, article_authorship_dialog, author_statistics, author_profile, detail_info, quality_author_row with context %}
+{% set creation_years = quality_analysis.matrix and quality_analysis.matrix.first_year is defined %}
+{% set year_heading = t.quality_analysis.creation_year if creation_years else t.quality_analysis.years %}
+{% block assets %}<link rel="stylesheet" href="{{ asset_url('quality_analysis.css') }}">{% endblock %}
+{% block scripts %}<script type="module" src="{{ asset_url('quality_analysis.js') }}"></script>{% endblock %}
+{% block contents_links %}
+<li><a href="#analysis-overview">{{ t.quality_analysis.overview }}</a>
+  {% if quality_analysis.available %}<ul>
+    <li><a href="#analysis-distribution">{{ t.quality_analysis.grades }}</a></li>
+    <li><a href="#analysis-years">{{ year_heading }}</a></li>
+  </ul>{% endif %}
+</li>
+<li><a href="#analysis-articles">{{ t.quality_analysis.articles }}</a></li>
+<li><a href="#quality-authors">{{ t.quality_analysis.by_author }}</a></li>
+{% endblock %}
+{% macro checkbox(label=none, attrs={}, checked=false) %}
+<label class="cdx-checkbox cdx-checkbox--inline analysis-checkbox">
+  <span class="cdx-checkbox__wrapper">
+    <input type="checkbox" class="cdx-checkbox__input" {{ attrs | xmlattr }}{% if checked %} checked{% endif %}>
+    <span class="cdx-checkbox__icon" aria-hidden="true"></span>
+    {% if label %}<span class="cdx-checkbox__label">{{ label }}</span>{% endif %}
+  </span>
+</label>
+{% endmacro %}
+{% macro matrix_parent(label, attrs, grades) %}
+{% set selected = grades | selectattr('checked') | list | length %}
+{% if 0 < selected < grades | length %}
+  {% set attrs = dict(attrs, **{'data-matrix-mixed': '', 'aria-describedby': 'analysis-matrix-partly-selected'}) %}
+{% endif %}
+{{ checkbox(label, attrs, selected > 0 and selected == grades | length) }}
+{% endmacro %}
+{% macro pie_chart(rows, dimension, caption) %}
+<figure class="analysis-pie-panel"><figcaption id="analysis-{{ dimension }}-pie-heading" class="visually-hidden">{{ caption }}</figcaption>
+<div data-quality-chart="{{ 'grades' if dimension == 'class' else 'importance' }}" data-chart-caption="{{ caption }}">{{ quality_analysis.charts.grades_svg if dimension == 'class' else quality_analysis.charts.importance_svg }}</div>
+<div class="table-scroll" tabindex="0" role="region" aria-labelledby="analysis-{{ dimension }}-pie-heading">
+<table class="analysis-pie-key" data-no-pagination><caption class="visually-hidden">{{ caption }}</caption><thead><tr><th scope="col">{{ t.quality_authorship.grade if dimension == 'class' else t.quality_analysis.importance }}</th><th scope="col">{{ t.quality_analysis.count_column }}</th><th scope="col">{{ t.quality_analysis.length_distribution }}</th></tr></thead><tbody>
+{% set group = 'grade' if dimension == 'class' else 'importance' %}
+{% for category in rows %}
+{% set value = category[group] %}
+{% set violin = quality_analysis.charts.lengths.get(group ~ ':' ~ value) %}
+<tr>
+  <th scope="row"><span class="analysis-assessment-label"><svg viewBox="0 0 12 12" width="12" height="12" class="analysis-swatch" aria-hidden="true"><rect width="12" height="12" fill="{{ category.color }}"/></svg><a href="#analysis-articles" data-chart-group="{{ group }}" data-chart-value="{{ value }}" data-chart-label="{{ category.label }}" aria-haspopup="dialog" aria-controls="analysis-chart-articles">{{ category.label }}</a></span></th>
+  <td class="analysis-number"><span class="analysis-count"><span>{{ category.count_label }}</span><small>{{ category.share_label }}</small></span></td>
+  <td class="analysis-mini-cell" data-quality-length="{{ group }}:{{ value }}">{% if violin %}{{ violin }}{% else %}<span class="analysis-violin-placeholder">—</span>{% endif %}</td>
+</tr>
+{% endfor %}
+</tbody></table></div></figure>
+{% endmacro %}
+{% block content %}
+<p class="page-description">{{ t.quality_analysis.intro }}</p>
+{% if quality_analysis.matrix %}
+{% set has_importance = quality_analysis.matrix.importance | length > 0 %}
+{% set matrix_grades = quality_analysis.matrix.grades if has_importance else [] %}
+<form action="/article-list/" method="get" class="analysis-selection form-layout form-module" data-quality-matrix data-authorship-icon="{{ asset_url('assets/icons/report-icons.svg') }}#circle-ellipsis"
+  {% if quality_analysis.html_pages %}data-html-pages{% endif %}
+  {% if quality_analysis.directory_url %}data-directory-url="{{ quality_analysis.directory_url }}" data-loading-page="{{ t.quality_analysis.loading_page }}" data-page-failed="{{ t.quality_analysis.page_failed }}"{% endif %}
+  {% if quality_analysis.metadata_url %}data-metadata-url="{{ quality_analysis.metadata_url }}"
+    {% if not quality_analysis.directory_url %}data-selected-page-ids='{{ quality_analysis.selected_page_ids | tojson }}'{% endif %}
+    data-loading="{{ t.quality_analysis.loading_catalog }}" data-load-failed="{{ t.quality_analysis.catalog_failed }}" data-retry="{{ t.quality_analysis.retry }}"
+  {% else %}data-metadata='{{ quality_analysis.matrix | tojson }}'{% endif %}>
+{% if quality_analysis.metadata_url %}
+<div class="analysis-load-status">
+  <p class="context" data-quality-load-status role="status" aria-live="polite"></p>
+  <button type="button" class="ui-button" data-quality-retry hidden>{{ t.quality_analysis.retry }}</button>
+</div>
+{% endif %}
+<span id="analysis-matrix-partly-selected" hidden>{{ t.quality_analysis.partly_selected }}</span>
+<fieldset class="form-fieldset">
+<legend id="analysis-assessment-filter">{{ t.quality_analysis.assessment_filter if has_importance else t.quality_authorship.grade }}</legend>
+<div class="table-scroll" tabindex="0" role="region" aria-labelledby="analysis-assessment-filter">
+  <table class="analysis-matrix" data-no-pagination>
+    <colgroup span="1"></colgroup>
+    {% for group in quality_analysis.grade_groups %}<colgroup span="{{ group.grades | length }}"></colgroup>{% endfor %}
+    <thead>
+      <tr>
+        <th scope="col" rowspan="2">{{ matrix_parent(none, {'data-matrix-all': '', 'aria-label': t.quality_analysis.select_all}, matrix_grades) }}</th>
+        {% for group in quality_analysis.grade_groups %}
+        {% set attrs = {'data-matrix-group': group.value} %}
+        {% if group.title %}{% set attrs = dict(attrs, title=group.title, **{'aria-label': group.title}) %}{% endif %}
+        <th scope="colgroup" colspan="{{ group.grades | length }}" title="{{ group.title or '' }}">{{ matrix_parent(group.label, attrs, group.grades if has_importance else []) }}</th>
+        {% endfor %}
+      </tr>
+      <tr>
+        {% set kind_labels = {'article': t.quality_analysis.matrix_article, 'list': t.quality_analysis.matrix_list, 'unassessed': '-'} %}
+        {% for group in quality_analysis.grade_groups %}{% for grade in group.grades %}
+        <th scope="col">{{ checkbox(kind_labels[grade.kind], {'data-matrix-grade': grade.value, 'aria-label': grade.label}, grade.checked and has_importance) }}</th>
+        {% endfor %}{% endfor %}
+      </tr>
+    </thead>
+    <tbody>
+      {% for importance in quality_analysis.matrix.importance %}
+      <tr>
+        <th scope="row">{{ matrix_parent(importance.label, {'data-matrix-importance': importance.value}, matrix_grades) }}</th>
+        {% for group in quality_analysis.grade_groups %}{% for grade in group.grades %}
+        <td>{{ checkbox(attrs={'data-matrix-cell': '', 'data-grade': grade.value, 'data-grade-group': group.value, 'data-importance': importance.value, 'aria-label': importance.label ~ ' · ' ~ grade.label}, checked=grade.checked) }}</td>
+        {% endfor %}{% endfor %}
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+</fieldset>
+<div class="analysis-filter-footer">
+  <p class="context" role="status" data-matrix-status data-pending="{{ t.quality_analysis.filters_pending }}" data-working="{{ t.quality_analysis.filters_working }}" data-applied="{{ t.quality_analysis.filters_applied }}" data-failed="{{ t.quality_analysis.filters_failed }}"><span class="quality-detail-loading" data-matrix-spinner hidden aria-hidden="true"></span><span data-matrix-message></span></p>
+  <div class="form-actions">
+    {% if quality_analysis.directory_url %}
+    <button type="button" class="cdx-button" data-article-query-open aria-haspopup="dialog" aria-controls="article-query-dialog" hidden>{{ t.article_query.heading }}</button>
+    {% endif %}
+    <button type="submit" class="cdx-button cdx-button--action-progressive cdx-button--weight-primary" data-matrix-apply hidden disabled>{{ t.quality_analysis.apply_filters }}</button>
+  </div>
+</div>
+</form>
+{% if quality_analysis.directory_url %}
+{% call popup("article-query-dialog", t.article_query.heading, "#analysis-articles", "article-query") %}
+<div data-article-query='{{ t.article_query | tojson }}'></div>
+{% endcall %}
+{% endif %}
+{% endif %}
+{% set defer_results = progressive_quality and (quality_analysis.available or quality_authorship.available) %}
+{% if defer_results %}
+<div class="page-loading quality-results-loading" data-quality-results-loading>
+  <p role="status">{{ t.quality_analysis.loading_catalog }}</p>
+  <div class="cdx-progress-bar" aria-hidden="true"><div class="cdx-progress-bar__bar"></div></div>
+  <noscript><a href="{{ navigation.html_url if navigation and navigation.html_url else '?render=html' }}">{{ t.nav.html_version }}</a></noscript>
+</div>
+<template data-quality-results-template>
+{% endif %}
+<div data-quality-results>
+<section id="analysis-overview" aria-labelledby="analysis-overview-heading">
+<h2 id="analysis-overview-heading">{{ t.quality_analysis.overview }}</h2>
+{% if not quality_analysis.available %}<p class="notice">{{ t.quality_analysis.unavailable }}</p>{% else %}
+<dl class="analysis-summary analysis-coverage" data-quality-coverage data-coverage-labels='{{ quality_analysis.coverage_labels | tojson }}'{% if not quality_analysis.matrix %} data-coverage-comparison='{{ quality_analysis.assessment_comparison | tojson }}'{% endif %}>
+{% for card in quality_analysis.coverage_cards %}<div class="analysis-coverage-card"><dt>{{ card.label }} <a href="#analysis-articles" class="analysis-authorship-info" data-coverage-open="{{ card.key }}" aria-haspopup="dialog" aria-controls="analysis-coverage-dialog" aria-label="{{ t.quality_coverage.info.format(label=card.label) }}"><svg width="16" height="16" viewBox="0 0 20 20" aria-hidden="true" focusable="false"><use href="{{ asset_url('assets/icons/report-icons.svg') }}#circle-ellipsis"></use></svg></a></dt><dd data-coverage-count="{{ card.key }}"{% if card.key == 'total' %} data-matrix-total{% endif %}>{{ card.count }}</dd><dd class="analysis-coverage-updated"><small>{% if card.updated_at %}{{ t.quality_coverage.updated }} <time datetime="{{ card.updated_at }}">{{ card.updated_label }} UTC</time>{% else %}{{ t.quality_coverage.unknown_time }}{% endif %}</small></dd></div>{% endfor %}
+</dl>
+{% call popup("analysis-coverage-dialog", t.quality_coverage.comparison, "#analysis-overview") %}
+<p data-coverage-empty hidden></p>
+<div class="page-loading" data-coverage-loading hidden>
+  <div class="cdx-progress-bar" role="progressbar" aria-label="{{ t.quality_analysis.loading_page }}"><div class="cdx-progress-bar__bar"></div></div>
+</div>
+{{ local_pager('coverage', t.quality_analysis.articles, quality_analysis.page_sizes) }}
+<div class="table-scroll" tabindex="0" role="region" aria-labelledby="analysis-coverage-dialog-heading"><table class="analysis-editor-table"><thead><tr><th scope="col">#</th><th scope="col">{{ t.quality_authorship.article }}</th><th scope="col" data-coverage-status-column hidden>{{ t.quality_coverage.lookup_status }}</th><th scope="col" data-coverage-comparison-column>{{ t.quality_coverage.category }}</th><th scope="col" data-coverage-comparison-column>{{ t.quality_coverage.pageassessments }}</th><th scope="col" data-coverage-comparison-column>{{ t.quality_coverage.difference }}</th></tr></thead><tbody data-coverage-rows></tbody></table></div>
+{% endcall %}
+<dl class="article-list-guide" aria-label="{{ t.quality_analysis.guide }}">
+  <div><dt>{{ t.quality_analysis.guide_lengths }}</dt><dd>
+    <p><strong>{{ t.quality_analysis.source_size }}</strong> {{ t.quality_analysis.guide_size }}</p>
+    <p><strong>{{ t.quality_analysis.prose }}</strong> {{ t.quality_analysis.guide_prose }}</p>
+  </dd></div>
+  <div><dt>{{ t.quality_authorship.listed }}</dt><dd>
+    <p>{{ t.quality_analysis.guide_assessment_date }}</p>
+    <p><strong>{{ t.quality_analysis.guide_quality }}</strong> {{ t.quality_analysis.guide_quality_date }}</p>
+  </dd></div>
+  <div><dt>{{ t.quality_analysis.guide_contributors }}</dt><dd>
+    <p><strong>{{ t.quality_analysis.contributors }}</strong> <a href="{{ quality_authorship.wikiwho_url }}">WikiWho</a>{{ t.quality_analysis.guide_main }}</p>
+    <p><strong>{{ t.quality_analysis.significant_contributors }}</strong> {{ t.quality_analysis.guide_significant }}</p>
+  </dd></div>
+</dl>
+<section id="analysis-distribution" aria-labelledby="analysis-distribution-heading"><h3 id="analysis-distribution-heading" data-heading-link>{{ t.quality_analysis.grades }}</h3>
+<div class="analysis-pies">{{ pie_chart(quality_analysis.grades, 'class', t.quality_analysis.grade_pie) }}{% if quality_analysis.importance_available %}{{ pie_chart(quality_analysis.importance_totals, 'importance', t.quality_analysis.importance_pie) }}{% else %}<section><h3>{{ t.quality_analysis.importance_pie }}</h3><p class="notice">{{ t.quality_analysis.importance_pending }}</p></section>{% endif %}</div>
+</section>
+{% set year_intro = t.quality_analysis.creation_years_intro if creation_years else t.quality_analysis.years_intro %}
+{% set year_note = t.quality_analysis.creation_years_note if creation_years else t.quality_analysis.years_note %}
+<section id="analysis-years" aria-labelledby="analysis-years-heading"><h3 id="analysis-years-heading" data-heading-link>{{ year_heading }}</h3><p class="context">{{ year_intro }} <span data-undated-count data-label="{{ year_note }}"{% if not quality_analysis.unknown_dates %} hidden{% endif %}>{% if quality_analysis.unknown_dates %}{{ year_note.format(count=quality_analysis.unknown_dates) }}{% endif %}</span></p>
+<div class="analysis-year-scroll" tabindex="0" role="region" aria-label="{{ year_heading }}">
+<div data-quality-chart="years" data-chart-caption="{{ year_heading }}">{{ quality_analysis.charts.years_svg }}</div></div>
+<ul class="analysis-legend" aria-label="{{ t.quality_analysis.grades }}">{% for grade in quality_analysis.year_legend %}<li><svg viewBox="0 0 12 12" width="12" height="12" aria-hidden="true"><rect width="12" height="12" class="analysis-grade-{{ grade.grade }}" fill="{{ grade.color }}"/></svg> {{ grade.label }}</li>{% endfor %}</ul>
+{% if quality_analysis.years %}
+<noscript><div class="table-scroll" tabindex="0" role="region" aria-labelledby="analysis-years-heading"><table class="analysis-pie-key">
+<thead><tr><th scope="col">{{ year_heading }}</th><th scope="col">{{ t.quality_analysis.count_column }}</th>{% for grade in quality_analysis.year_legend %}<th scope="col">{{ grade.label }}</th>{% endfor %}</tr></thead>
+<tbody>{% for row in quality_analysis.years %}<tr><th scope="row">{{ row.year }}</th><td class="analysis-number">{{ row.pages | grouped_number }}</td>{% for grade in quality_analysis.year_legend %}<td class="analysis-number">{{ row.get('grades', {}).get(grade.grade, 0) | grouped_number }}</td>{% endfor %}</tr>{% endfor %}</tbody>
+</table></div></noscript>
+{% endif %}
+</section>
+{% endif %}</section>
+<section id="analysis-articles" aria-labelledby="analysis-articles-heading"><h2 id="analysis-articles-heading">{{ t.quality_analysis.articles }}</h2>
+{% if quality_analysis.available %}
+<div class="analysis-directory" data-quality-analysis data-sort-caption="{{ t.quality_authorship.sort_caption }}" data-result-count="{{ t.quality_analysis.result_count }}">
+<div class="form-layout form-module" role="search" aria-labelledby="analysis-articles-heading" data-analysis-controls hidden>
+  <div class="form-fields form-columns">
+    <div class="form-fields">
+      <label class="form-field">
+        <span class="form-label">{{ t.quality_analysis.search }}</span>
+        <span class="cdx-text-input"><input class="cdx-text-input__input" type="search" data-analysis-search autocomplete="off" maxlength="200"></span>
+      </label>
+      <div class="form-options">
+        {{ checkbox(t.quality_analysis.case_sensitive, {'data-analysis-case-sensitive': ''}) }}
+        {{ checkbox(t.quality_analysis.script_sensitive, {'data-analysis-script-sensitive': ''}) }}
+        {{ checkbox(t.quality_analysis.regex, {'data-analysis-regex': ''}) }}
+      </div>
+    </div>
+    <div class="form-fields">
+      <label class="form-field">
+        <span class="form-label">{{ t.quality_analysis.author_filter }}</span>
+        <span class="cdx-text-input"><input class="cdx-text-input__input" type="search" data-analysis-author autocomplete="off" maxlength="200" list="analysis-author-names"></span>
+      </label>
+      <datalist id="analysis-author-names"></datalist>
+      <div class="form-options">
+        {{ checkbox(t.quality_analysis.include_significant, {'data-analysis-author-role': ''}) }}
+      </div>
+    </div>
+  </div>
+  <div class="form-actions">
+    <button type="button" class="cdx-button cdx-button--weight-quiet" data-analysis-reset>{{ t.quality_analysis.reset }}</button>
+  </div>
+</div>
+<p role="status" aria-live="polite" data-analysis-result-count></p>
+{{ local_pager('articles', t.quality_analysis.articles, quality_analysis.page_sizes, t.quality_analysis.all_rows if not quality_analysis.directory_url else none, hidden=true) }}
+<div class="ui-table"><div class="ui-table__table-wrapper table-scroll" tabindex="0" role="region" aria-label="{{ t.quality_analysis.articles }}"><table class="ui-table__table quality-data-table quality-article-directory">{{ quality_article_header(t.quality_analysis.articles) }}<tbody>
+{% for article in quality_analysis.articles %}<tr data-analysis-row data-page-id="{{ article.page_id }}" data-coverage-authorship="{{ 1 if article.authorship.available else 0 }}"{% if article.main_authors is defined %} data-main-authors='{{ article.main_authors | tojson }}' data-main-author-labels='{{ article.main_author_labels | tojson }}' data-significant-authors='{{ article.significant_authors | tojson }}'{% endif %}{% if quality_analysis.matrix and not article.default_selected %} hidden data-cohort="0"{% endif %} data-grade="{{ article.grade }}" data-importance="{{ article.importance }}" data-title="{{ article.title }}" data-year="{{ article.creation_year | default(article.assessment_year) or '' }}" data-assessment-year="{{ article.assessment_year or '' }}" data-measured="{{ 1 if article.prose_characters is not none else 0 }}"
+  {% if article.details %}{% if article.details.date_status %}data-assessment-date-status="{{ article.details.date_status }}"{% endif %}
+  {% if article.details.date_diagnostic_url %}data-date-diagnostic-url="{{ article.details.date_diagnostic_url }}"{% endif %}
+  {% if article.details.authorship_status %}data-authorship-status="{{ article.details.authorship_status }}"{% endif %}
+  {% if article.details.authorship_diagnostic_url %}data-authorship-diagnostic-url="{{ article.details.authorship_diagnostic_url }}"{% endif %}
+  {% if article.details.length_status %}data-length-status="{{ article.details.length_status }}"{% endif %}{% endif %}>
+{{ quality_article_cells(article, loop.index) }}
+</tr>{% endfor %}</tbody></table></div></div>
+<p data-analysis-regex-error role="status" hidden>{{ t.quality_analysis.regex_error }}</p><p data-analysis-no-matches hidden>{{ t.quality_analysis.no_matches }}</p>
+</div>
+{% call popup("analysis-chart-articles", t.quality_analysis.articles, "#analysis-overview") %}
+<div class="page-loading" data-chart-loading hidden>
+  <div class="cdx-progress-bar" role="progressbar" aria-label="{{ t.quality_analysis.loading_page }}"><div class="cdx-progress-bar__bar"></div></div>
+</div>
+<p class="notice" data-chart-error role="status" hidden></p>
+<div data-chart-results hidden>
+<p role="status" data-chart-article-count data-label="{{ t.quality_analysis.chart_article_count }}"></p>
+{{ local_pager('chart', t.quality_analysis.articles, quality_analysis.page_sizes) }}
+<div class="table-scroll" tabindex="0" role="region" aria-label="{{ t.quality_analysis.articles }}"><table class="analysis-chart-article-table quality-data-table quality-chart-articles">{{ quality_article_header(t.quality_analysis.articles, false) }}<tbody data-chart-article-rows></tbody></table></div>
+<div data-chart-page-dialogs></div>
+</div>
+{% endcall %}
+<div data-article-page-dialogs>{% for article in quality_analysis.articles if not article.article_detail_url %}{{ article_details_dialog(article, "#analysis-articles") }}{{ article_authorship_dialog(article, "#analysis-articles") }}{% endfor %}</div>
+{% else %}<p class="notice">{{ t.quality_analysis.unavailable }}</p>{% endif %}</section>
+<section aria-labelledby="quality-authors">
+<h2 id="quality-authors">{{ t.quality_analysis.by_author }}</h2>
+{% if not quality_authorship.available %}<p class="context">{{ t.quality_authorship.unavailable }}</p>
+{% elif not quality_authorship.authors and quality_authorship.total is undefined %}<p class="context">{{ t.quality_authorship.empty }}</p>
+{% else %}
+<div class="quality-authorship-table" {{ table_labels() }} data-default-sort="column3"{% if quality_authorship.total is defined %} data-author-total="{{ quality_authorship.total }}" data-author-empty="{{ t.quality_authorship.empty }}"{% endif %}>
+<div class="ui-table"><div class="ui-table__table-wrapper table-scroll" tabindex="0" role="region" aria-label="{{ t.quality_authorship.authors }}">
+<table class="ui-table__table quality-data-table quality-author-directory"><caption class="visually-hidden">{{ t.quality_authorship.authors }}</caption><colgroup><col class="quality-column-ordinal"><col class="quality-column-title"><col class="quality-column-count"><col class="quality-column-prose"><col class="quality-column-size"><col class="quality-column-active"></colgroup>
+<thead><tr><th scope="col" class="ui-table__table__cell--align-number">#</th><th scope="col">{{ t.quality_analysis.author_filter }}</th><th scope="col" data-sort-type="number">{{ t.quality_authorship.main_article_count }}</th><th scope="col" data-sort-type="number" aria-sort="descending">{{ t.quality_analysis.prose }}</th><th scope="col" data-sort-type="number">{{ t.quality_analysis.source_size }}</th><th scope="col" data-sort-type="date">{{ t.quality_authorship.latest_active }}</th></tr></thead>
+<tbody>{% for author in quality_authorship.authors %}
+{{ quality_author_row(author) }}{% endfor %}</tbody>
+</table></div></div></div>
+{% if quality_authorship.total is defined and quality_authorship.total > quality_authorship.authors | length %}<noscript><p><a href="{{ quality_authorship.url }}">{{ t.quality_authorship.authors }}</a></p></noscript>{% endif %}
+{% endif %}
+</section>
+{% for author in quality_authorship.authors %}{% if not author.detail_url %}
+{% call popup(author.popup_id, author.dialog_title, "#quality-authors") %}{{ author_statistics(author.articles, author.dialog_title, author.popup_id) }}{% endcall %}
+{% call popup(author.significant_popup_id, author.info_title, "#quality-authors") %}{{ author_profile(author) }}{{ author_statistics(author.significant_articles, t.quality_authorship.significant_article_list, author.significant_popup_id) }}{% endcall %}
+{% endif %}{% endfor %}
+
+</div>
+{% if defer_results %}</template>{% endif %}
+{% endblock %}

@@ -1,0 +1,138 @@
+/* Newsletter code displays follow the shared page colors and native controls. */
+.newsletter-query {
+    min-inline-size: 0;
+    margin: var(--spacing-150) 0;
+}
+
+.newsletter-query > legend {
+    padding-inline: var(--spacing-25);
+}
+
+.newsletter-controls,
+.newsletter-date-selection {
+    margin: 0;
+}
+
+.newsletter-controls .ui-button,
+.newsletter-date-selection .ui-button,
+.newsletter-copy-controls > .ui-button {
+    block-size: 2rem;
+    min-block-size: 2rem;
+    padding-block: 0;
+}
+
+.newsletter-issue-selection label {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--spacing-50);
+    min-inline-size: 0;
+    cursor: pointer;
+}
+
+.newsletter-issue-selection input {
+    flex: none;
+    margin: 0;
+}
+
+[data-newsletter-archived-issue] {
+    margin: 0;
+}
+
+.newsletter-archives,
+.newsletter-archives ul {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--spacing-25) var(--spacing-75);
+}
+
+.newsletter-archives {
+    color: var(--color-subtle);
+    font-size: var(--font-size-small);
+}
+
+.newsletter-archives ul {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.newsletter-observation {
+    overflow-wrap: anywhere;
+}
+
+.newsletter-draft {
+    min-width: 0;
+    margin-block: 2rem;
+    scroll-margin-top: 1rem;
+}
+
+.newsletter-text {
+    min-inline-size: 0;
+}
+
+.newsletter-text .ui-text-area__textarea {
+    box-sizing: border-box;
+    inline-size: 100%;
+    min-inline-size: 0;
+    max-inline-size: 100%;
+    min-block-size: 8rem;
+    field-sizing: content;
+    overflow: auto;
+    font-family: var(--font-family-monospace);
+    font-size: 0.875rem;
+    line-height: 1.6;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
+.newsletter-text > .wikitext-highlighted { display: none; }
+
+.newsletter-text > .wikitext-preview {
+    position: static;
+    box-sizing: border-box;
+    min-block-size: 8rem;
+}
+
+.newsletter-copy-controls {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.75rem;
+    margin-top: 0.75rem;
+}
+
+.newsletter-copy-controls button {
+    flex-shrink: 0;
+}
+.newsletter-charts {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
+    gap: 1rem;
+    margin-block: 1rem;
+}
+
+.newsletter-charts figure {
+    margin: 0;
+    min-inline-size: 0;
+}
+
+.newsletter-charts img {
+    display: block;
+    inline-size: 100%;
+    aspect-ratio: auto 76 / 43;
+}
+
+.newsletter-charts img[data-newsletter-chart-src] {
+    visibility: hidden;
+}
+
+@media (scripting: none) {
+    .newsletter-charts img[data-newsletter-chart-src] {
+        display: none;
+    }
+}
+
+.newsletter-charts figcaption {
+    padding-block-start: .25rem;
+    text-align: center;
+}

@@ -1,0 +1,101 @@
+[project]
+name = "aranami"
+version = "2026.1130.0"
+description = "Wikipedia reports and a read-only web dashboard."
+readme = "README.md"
+authors = [
+    { name = "For Each ... Next", email = "for_each_next@outlook.com" },
+]
+license = "CC0-1.0"
+license-files = ["LICENSE"]
+requires-python = ">=3.15"
+keywords = ["dashboard", "mediawiki", "pywikibot", "toolforge", "wikipedia"]
+classifiers = [
+    "Development Status :: 5 - Production/Stable",
+    "Environment :: Console",
+    "Environment :: Web Environment",
+    "Intended Audience :: Developers",
+    "Intended Audience :: Information Technology",
+    "Operating System :: OS Independent",
+    "Programming Language :: JavaScript",
+    "Programming Language :: Python",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.15",
+    "Topic :: Internet :: WWW/HTTP :: Dynamic Content :: Wiki",
+    "Topic :: Utilities",
+    "Private :: Do Not Upload",
+]
+dependencies = [
+    "apscheduler",
+    "dateparser",
+    "fastapi",
+    "jinja2",
+    "markupsafe",
+    "matplotlib>=3.11.2",
+    "mwparserfromhell",
+    "numpy",
+    "opencc-python-reimplemented",
+    "polars",
+    "pymysql",
+    "pywikibot[mwoauth]",
+    "python-dateutil",
+    "redis",
+    "regex",
+    "sqlalchemy",
+    "uvicorn",
+    "websockets",
+]
+
+[project.urls]
+Homepage = "https://aranami.toolforge.org/"
+Source = "https://github.com/For-Each-Next/wp-aranami"
+
+[dependency-groups]
+dev = [
+    "httpx2",
+    "ruff",
+]
+
+[tool.uv]
+package = false
+
+[tool.ruff]
+fix = true
+line-length = 79
+preview = true
+show-fixes = true
+target-version = "py315"
+
+[tool.ruff.format]
+docstring-code-format = true
+docstring-code-line-length = 72
+
+[tool.ruff.lint]
+ignore = [
+    # Contextlib accepts iterator annotations for generator functions.
+    "context-manager-iterator",
+    "missing-copyright-notice",
+    # The formatter handles trailing commas.
+    "missing-trailing-comma",
+    "unnecessary-assign",
+]
+select = ["ALL"]
+
+[tool.ruff.lint.per-file-ignores]
+"scripts/*.py" = ["implicit-namespace-package"]
+"tests/**/*.py" = [
+    "assert",
+    "implicit-namespace-package",
+    # Offline tests control the clocks their fixtures use.
+    "shared-clock-mock",
+]
+
+[tool.ruff.lint.isort]
+combine-as-imports = true
+
+[tool.ruff.lint.pycodestyle]
+max-doc-length = 72
+
+[tool.ruff.lint.pydocstyle]
+convention = "google"

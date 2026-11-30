@@ -1,0 +1,162 @@
+/* Verify bounded adjacent-page reads and the shared directory request slot. */
+const assert = require("node:assert/strict");
+const test = require("node:test");
+const {setImmediate: flush} = require("node:timers/promises");
+const {createAdjacentPageCache, runQualityDirectoryRequest} = require("../../src/webservice/public_html/page_fragments.js");
+const {createQualityPager} = require("../../src/webservice/public_html/quality_matrix.js");
+
+function browserClock(t) {
+    t.mock.timers.enable({apis: ["setTimeout", "Date"], now: 0});
+    return async (milliseconds = 101) => {
+        t.mock.timers.tick(milliseconds);
+        await flush();
+    };
+}
+
+test("only the displayed page and its immediate neighbors survive navigation", async t => {
+    const advance = browserClock(t);
+    const calls = [];
+    const pager = createAdjacentPageCache(async (page, _signal, speculative) => {
+        calls.push({page, speculative});
+        return {page};
+    });
+    t.after(() => pager.clear());
+    pager.show(3, {page: 3}, [4, 2]);
+    assert.deepEqual(calls, []);
+    await advance();
+    await advance();
+    assert.deepEqual(calls, [{page: 4, speculative: true}, {page: 2, speculative: true}]);
+
+    const navigate = page => pager.read(page, new AbortController().signal);
+    assert.deepEqual(await navigate(2), {page: 2});
+    const fourth = await navigate(4);
+    pager.show(4, fourth, [5, 3]);
+    assert.deepEqual(await navigate(3), {page: 3});
+    assert.equal(calls.length, 2);
+    assert.deepEqual(await navigate(2), {page: 2});
+    assert.deepEqual(calls.at(-1), {page: 2, speculative: false});
+});
+
+test("a foreground click joins its in-flight neighbor and closing releases the window", async t => {
+    const advance = browserClock(t);
+    const calls = [];
+    const pager = createAdjacentPageCache((page, signal, speculative) =>
+        new Promise(resolve => calls.push({page, signal, speculative, resolve})));
+    t.after(() => pager.clear());
+    const navigation = new AbortController();
+    pager.show(2, {page: 2}, [3, 1]);
+    await advance();
+    const third = pager.read(3, navigation.signal);
+    assert.equal(calls.length, 1);
+    calls[0].resolve({page: 3});
+    pager.show(3, await third, [4, 2]);
+    assert.equal(calls.length, 1);
+
+    await advance();
+    pager.clear();
+    assert.equal(calls[1].signal.aborted, true);
+    calls[1].resolve({page: 4});
+    await flush();
+    const reopened = pager.read(4, navigation.signal);
+    assert.equal(calls[2].speculative, false);
+    calls[2].resolve({page: 4});
+    assert.deepEqual(await reopened, {page: 4});
+});
+
+test("mutable pages warm only matching revisions and expire without extending cached reads", async t => {
+    const advance = browserClock(t);
+    let revision = "first";
+    let calls = 0;
+    const pager = createAdjacentPageCache(async page => ({page, revision, request: ++calls}), {
+        identity: page => page.revision,
+        lifetime: 500,
+    });
+    t.after(() => pager.clear());
+    const signal = new AbortController().signal;
+    pager.show(1, {page: 1, revision}, [2]);
+    revision = "second";
+    await advance();
+    const second = await pager.read(2, signal);
+    assert.deepEqual(second, {page: 2, revision: "second", request: 2});
+    pager.show(2, second, [1]);
+    await advance();
+    assert.equal((await pager.read(1, signal)).revision, "second");
+    await advance(200);
+    pager.show(2, await pager.read(2, signal), [1]);
+    await advance(200);
+    assert.equal((await pager.read(2, signal)).request, 4);
+});
+
+test("directory requests share the server slot and skip aborted queued work", async () => {
+    const calls = [];
+    let release;
+    const neighbor = runQualityDirectoryRequest(() => new Promise(resolve => {
+        calls.push("neighbor");
+        release = resolve;
+    }));
+    const canceled = new AbortController();
+    const obsolete = runQualityDirectoryRequest(() => calls.push("obsolete"), canceled.signal);
+    const current = runQualityDirectoryRequest(() => calls.push("current"));
+    canceled.abort();
+    assert.deepEqual(calls, ["neighbor"]);
+    release();
+    await neighbor;
+    await assert.rejects(obsolete, {name: "AbortError"});
+    await current;
+    assert.deepEqual(calls, ["neighbor", "current"]);
+});
+
+test("both directories warm the batches covering 100 results on each side of the visible page", async t => {
+    const advance = browserClock(t);
+    const record = Object.getOwnPropertyDescriptor(global, "location");
+    Object.defineProperty(global, "location", {
+        configurable: true,
+        value: new URL("https://aranami.example/article-list/"),
+    });
+    t.after(() => {
+        if (record) Object.defineProperty(global, "location", record);
+        else delete global.location;
+    });
+    const requests = [];
+    t.mock.method(global, "fetch", async (url, request) => {
+        const query = JSON.parse(Buffer.from(url.searchParams.get("q"), "base64url"));
+        const start = (query.page - 1) * query.size;
+        requests.push({path: url.pathname, query, priority: request.priority});
+        return {
+            ok: true,
+            headers: {get: () => "application/json"},
+            json: async () => ({page: query.page, total: 1000, rows: Array.from({length: query.size}, (_, index) => start + index + 1)}),
+        };
+    });
+    const form = {
+        dataset: {directoryUrl: "/article-list/resources/zh-hans/0/current/directory-first.json"},
+        qualitySelection: {chosen: new Set(["GA:High"])},
+    };
+    const pager = createQualityPager(form);
+    t.after(() => pager.clear());
+    const controls = {view: "articles", page: 53, size: 10, column: 1, descending: false, search: "Example", author: "Editor"};
+    const signal = new AbortController().signal;
+    for (const view of ["articles", "authors"]) {
+        const options = {...controls, view};
+        const firstRequest = requests.length;
+        pager.seed(options, {page: 53, total: 1000, rows: []});
+        for (let batch = 0; batch < 4; batch++) await advance();
+        assert.deepEqual(requests.slice(firstRequest), [6, 7, 5].map(page => ({
+            path: form.dataset.directoryUrl, priority: "low",
+            query: {cells: ["GA:High"], ...options, page, size: 100},
+        })));
+        for (const page of [43, 63]) {
+            const {response} = await pager.load({...options, page}, signal);
+            assert.equal(response.page, page);
+            assert.deepEqual(response.rows, Array.from({length: 10}, (_, index) => (page - 1) * 10 + index + 1));
+        }
+        assert.equal(requests.length, firstRequest + 3);
+    }
+    form.dataset.directoryUrl = "/article-list/resources/en/0/current/directory-second.json";
+    await pager.load({...controls, page: 2, size: 20, column: 4}, signal);
+    const foreground = requests.at(-1);
+    assert.equal(foreground.path, form.dataset.directoryUrl);
+    assert.equal(foreground.query.size, 20);
+    assert.equal(foreground.query.column, 4);
+    assert.equal(foreground.priority, "auto");
+});

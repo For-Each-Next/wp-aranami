@@ -1,0 +1,26 @@
+{% from "includes/reader_components.html" import accordion %}
+{% macro evidence_event(row) -%}
+{{ row.event_label }}{% if row.event_date %} <time datetime="{{ row.event_date }}">{{ row.event_date }}</time>{% endif %}{% if row.expected_field %} <code>{{ row.expected_field }}</code>{% endif %}
+{%- endmacro %}
+<div class="consistency-evidence-links">
+  {% if finding.appearances %}
+  {% call accordion(t.consistency.appearances, "consistency-evidence", "h4") %}
+    <ol class="consistency-appearance-list">
+      {% for row in finding.appearances %}
+      <li>{{ evidence_event(row) }}{% if row.source %} <bdi class="consistency-appearance-source" lang="zh">{{ row.source }}</bdi>{% endif %}</li>
+      {% endfor %}
+    </ol>
+  {% endcall %}
+  {% else %}
+  {% call accordion(t.consistency.check_sources, "consistency-evidence", "h4") %}
+    <dl class="consistency-evidence-list">
+      {% for row in finding.evidence %}
+      <div>
+        <dt>{{ evidence_event(row) }}</dt>
+        <dd>{% if row.source %}<bdi lang="zh">{{ row.source }}</bdi>{% endif %}{% if row.checked %}{% if row.source %} · {% endif %}{{ row.checked }}{% endif %}</dd>
+      </div>
+      {% endfor %}
+    </dl>
+  {% endcall %}
+  {% endif %}
+</div>

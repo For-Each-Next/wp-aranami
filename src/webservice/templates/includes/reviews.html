@@ -1,0 +1,6 @@
+{% if reviews %}
+<section class="reader-section" id="reviews" aria-labelledby="reviews-heading">
+  <header class="reader-section-header"><h2 id="reviews-heading">{{ t.reviews.heading }}</h2></header>
+  {% with section=reviews %}{% include "includes/article_cards.html" %}{% endwith %}
+</section>
+{% endif %}

@@ -1,0 +1,68 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+
+# Build and packaging
+node_modules/
+build/
+dist/
+test-results/
+*.egg
+*.egg-info/
+.eggs/
+wheels/
+MANIFEST
+
+# Virtual environments and local configuration
+.venv/
+venv/
+env/
+ENV/
+.env
+
+# Pywikibot runtime and private configuration
+user-config.py
+user-password.py
+user-password.cfg
+user-fixes.py
+*.lwp
+throttle.ctrl
+
+# Generated runtime output
+logs/
+*.log
+cache/
+dry-run/
+reports/
+/data/
+state/
+
+# Tests, coverage, and tool caches
+apicache/
+.cache/
+.coverage
+.coverage.*
+htmlcov/
+.pytest_cache/
+.hypothesis/
+.tox/
+.nox/
+.mypy_cache/
+.pyre/
+.pytype/
+.ruff_cache/
+
+# Local notebooks
+*.ipynb
+.ipynb_checkpoints/
+
+# Editors and local development tools
+.idea/
+.vscode/
+.codex/
+
+# Operating system files
+.DS_Store
+._*

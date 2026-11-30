@@ -1,0 +1,1048 @@
+"""Serve paged article and chart views from saved generations."""
+
+from __future__ import annotations
+
+import json
+import unicodedata
+from base64 import b64decode, urlsafe_b64encode
+from binascii import Error as Base64Error
+from functools import lru_cache, partial
+from operator import itemgetter
+from time import monotonic
+from typing import TYPE_CHECKING
+
+import regex
+
+from data.articles import quality_pages, query_index
+from data.articles.article_query import ArticleQuery, QueryOptions
+from data.articles.quality_selection import LEGACY_FIRST_YEAR, quartiles
+from shared.article_query import parse
+from shared.article_query_transport import (
+    ArticleQueryResults,
+    live_queries_enabled,
+)
+from webservice.presentation import Interface, display_title, kilobyte_label
+from webservice.quality_analysis import (
+    ARTICLE_PAGE_SIZE,
+    ARTICLE_PAGE_SIZES,
+    article_assessment_date,
+    article_rows,
+    author_contribution_totals,
+    catalog_article,
+    cohort_assessment_date,
+    cohort_year,
+    comparison_details,
+    contributor_names,
+    coverage_diagnostic_url,
+    prose_thousands,
+)
+from webservice.quality_authorship import article_count_label
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+    from pathlib import Path
+
+    from shared.article_query import Expression
+
+_VIEWS = {
+    "article",
+    "articles",
+    "chart",
+    "coverage",
+    "summary",
+    "authors",
+    "author",
+}
+_ARTICLE_DETAIL_KINDS = {"details", "authorship"}
+_MAX_PAGE_ID = (1 << 63) - 1
+_FIELD_TYPES = {
+    **dict.fromkeys(
+        (
+            "view",
+            "search",
+            "author",
+            "role",
+            "group",
+            "value",
+            "expression",
+            "query_generation",
+        ),
+        str,
+    ),
+    **dict.fromkeys(
+        (
+            "unknown",
+            "regex",
+            "case_sensitive",
+            "script_sensitive",
+            "descending",
+            "measured",
+            "query_redirects",
+            "query_variants",
+            "significant",
+            "author_totals",
+        ),
+        bool,
+    ),
+    **dict.fromkeys(
+        ("first", "last", "page", "size", "column", "year", "page_id"),
+        int,
+    ),
+    "cells": list,
+}
+_MAX_SEARCH = 200
+_MAX_PAGE = 30_000
+_COLUMNS = (
+    "",
+    "title",
+    "grade",
+    "importance",
+    "listed_date",
+    "authors",
+    "prose_characters",
+    "source_bytes",
+)
+_AUTHOR_COLUMNS = (
+    "",
+    "name",
+    "credit",
+    "contributed_prose",
+    "contributed_bytes",
+    "last_active",
+)
+_CONTRIBUTORS_COLUMN = _COLUMNS.index("authors")
+
+
+class DirectorySearchError(ValueError):
+    """Reject an invalid or excessively expensive regular expression."""
+
+
+def encode_directory_query(options: dict) -> str:
+    """Encode the controls for a selected directory view.
+
+    Returns:
+        An unpadded URL-safe directory selector.
+    """
+    text = json.dumps(options, ensure_ascii=False, separators=(",", ":"))
+    return urlsafe_b64encode(text.encode()).decode().rstrip("=")
+
+
+def directory_url(path: str, options: dict) -> str:
+    """Link to one saved directory view.
+
+    Returns:
+        A same-site URL containing the compact view selector.
+    """
+    return f"{path}?q={encode_directory_query(options)}"
+
+
+def default_selection(matrix: dict) -> dict:
+    """Return the preset's default grade and importance cells."""
+    return {
+        "cells": [
+            f"{grade['value']}:{level['value']}"
+            for grade in matrix["grades"]
+            if grade["checked"]
+            for level in matrix["importance"]
+        ],
+    }
+
+
+def link_author(author: dict, path: str, selection: dict) -> dict:
+    """Attach native links to one contributor's article tables.
+
+    Returns:
+        The contributor row with links retaining the selected cohort.
+    """
+    options = {
+        "view": "author",
+        "cells": selection["cells"],
+        "value": author["popup_id"],
+    }
+    return {
+        **author,
+        "detail_url": directory_url(path, options) + "#" + author["popup_id"],
+        "significant_detail_url": directory_url(
+            path,
+            {**options, "significant": True},
+        )
+        + "#"
+        + author["significant_popup_id"],
+    }
+
+
+def link_article(article: dict, path: str) -> dict:
+    """Link the row to details from its exact saved generation.
+
+    Returns:
+        The article row with native links for its available popups.
+    """
+    options = {"view": "article", "page_id": article["page_id"]}
+    linked = {
+        **article,
+        "article_detail_url": directory_url(
+            path,
+            {**options, "value": "details"},
+        )
+        + "#"
+        + article["article_popup_id"],
+    }
+    if article["authorship"]["available"]:
+        linked["authorship_detail_url"] = (
+            directory_url(
+                path,
+                {**options, "value": "authorship"},
+            )
+            + "#"
+            + article["authorship_popup_id"]
+        )
+    return linked
+
+
+@lru_cache(maxsize=1)
+def _snapshot(path: Path, name: str, identity: tuple) -> dict:
+    """Reuse one decoded directory until its saved resource changes.
+
+    Args:
+        path: Selected, locale-specific quality preset.
+        name: Exact directory named by the page.
+        identity: File identity used as part of the cache key.
+
+    Returns:
+        Private, validated saved data and reusable search lookups.
+
+    Raises:
+        LookupError: The requested generation is no longer available.
+    """
+    content = quality_pages.read_resource(path, name)
+    if content is None:
+        message = "The article directory has expired."
+        raise LookupError(message)
+    saved = json.loads(content)
+    return {
+        "data": saved,
+        "directory": (path, name, identity),
+        "articles_by_id": {row["page_id"]: row for row in saved["articles"]},
+        "roles": {},
+    }
+
+
+def _decode(encoded: str) -> dict:
+    """Decode the compact, bounded GET query without accepting aliases.
+
+    Returns:
+        The validated shape of the request before cohort validation.
+
+    Raises:
+        ValueError: The query is malformed or exceeds supported bounds.
+    """
+    try:
+        value = json.loads(
+            b64decode(
+                encoded + "=" * (-len(encoded) % 4),
+                altchars=b"-_",
+                validate=True,
+            ),
+        )
+    except (Base64Error, RecursionError) as error:
+        message = "Invalid directory query encoding."
+        raise ValueError(message) from error
+    return _validate_query(value)
+
+
+def _validate_query(value: object) -> dict:
+    """Check query types and limits before reading a saved directory.
+
+    Returns:
+        The validated selector shared by JSON and native controls.
+
+    Raises:
+        ValueError: A selector field is unsupported or out of bounds.
+    """
+    if not isinstance(value, dict) or any(
+        type(item) is not _FIELD_TYPES.get(key) for key, item in value.items()
+    ):
+        message = "Invalid directory query fields."
+        raise ValueError(message)
+    if (
+        value.get("view") not in _VIEWS
+        or any(
+            len(value.get(key, "")) > _MAX_SEARCH
+            for key in ("search", "author")
+        )
+        or value.get("role", "main") not in {"main", "significant"}
+    ):
+        message = "Invalid directory search controls."
+        raise ValueError(message)
+    if value["view"] == "article":
+        if (
+            set(value) != {"view", "page_id", "value"}
+            or not 1 <= value["page_id"] <= _MAX_PAGE_ID
+            or value["value"] not in _ARTICLE_DETAIL_KINDS
+        ):
+            message = "Invalid article detail controls."
+            raise ValueError(message)
+        return value
+    if "page_id" in value:
+        message = "Page IDs apply to article details."
+        raise ValueError(message)
+    if "expression" in value and value["view"] != "articles":
+        message = "Advanced queries apply to the article directory."
+        raise ValueError(message)
+    view = value["view"]
+    default_column = 3 if view == "authors" else 4
+    columns = _AUTHOR_COLUMNS if view == "authors" else _COLUMNS
+    if (
+        not 1 <= value.get("page", 1) <= _MAX_PAGE
+        or value.get("size", ARTICLE_PAGE_SIZE) not in ARTICLE_PAGE_SIZES
+        or not 1 <= value.get("column", default_column) < len(columns)
+        or (view == "author" and value.get("column") == _CONTRIBUTORS_COLUMN)
+    ):
+        message = "Invalid article directory controls."
+        raise ValueError(message)
+    # Older saved links still carry retired year controls.
+    return {
+        key: item
+        for key, item in value.items()
+        if key not in {"first", "last", "unknown"}
+    }
+
+
+def _selection(query: dict, saved: dict) -> set[str]:
+    """Check requested grades and importance levels against the grid.
+
+    Returns:
+        The exact selected grade/importance pairs.
+
+    Raises:
+        ValueError: A grade or importance level is outside the grid.
+    """
+    allowed = {
+        f"{grade}:{level}"
+        for grade in saved["grades"]
+        for level in saved["importance"]
+    }
+    cells = query.get("cells")
+    if len(cells or []) > len(allowed) or not all(
+        isinstance(cell, str) and cell in allowed for cell in (cells or [])
+    ):
+        message = "Selection is outside the saved directory."
+        raise ValueError(message)
+    return set(cells or [])
+
+
+def _importance(row: dict) -> str:
+    """Return the directory's explicit unknown-importance category."""
+    return row.get("importance") or "Unknown"
+
+
+def _cohort(saved: dict, cells: set[str]) -> list[dict]:
+    """Select rows for the requested grade and importance.
+
+    Returns:
+        Saved rows in source order for stable table sorting.
+    """
+    return [
+        row
+        for row in saved["articles"]
+        if f"{row['grade']}:{_importance(row)}" in cells
+    ]
+
+
+def _has_authorship(row: dict) -> bool:
+    """Return whether the row has observed authorship proof."""
+    return bool(
+        (row.get("authorship") or {}).get(
+            "available",
+            row.get("authorship_available"),
+        ),
+    )
+
+
+@lru_cache(maxsize=32_768)
+def _folded(
+    value: str,
+    *,
+    case_sensitive: bool = False,
+    script_sensitive: bool = False,
+) -> str:
+    """Return the normalized text used by literal search."""
+    text = unicodedata.normalize("NFKC", value)
+    if not script_sensitive:
+        text = display_title(text, "zh-hans")
+    return text if case_sensitive else text.lower()
+
+
+def _matcher(
+    text: str,
+    *,
+    regular: bool,
+    whole: bool = False,
+    case_sensitive: bool = False,
+    script_sensitive: bool = False,
+) -> Callable[[str], bool]:
+    """Build a literal or time-bounded match for one query field.
+
+    Returns:
+        A match predicate with a finite regex budget.
+
+    Raises:
+        DirectorySearchError: The expression is invalid or too slow.
+    """
+    if not regular or not text:
+        fold = partial(
+            _folded,
+            case_sensitive=case_sensitive,
+            script_sensitive=script_sensitive,
+        )
+        needle = fold(text)
+        if whole:
+            return lambda value: fold(value) == needle
+        return lambda value: needle in fold(value)
+    if not script_sensitive:
+        text = display_title(text, "zh-hant")
+    flags = regex.VERSION0
+    if not case_sensitive:
+        flags |= regex.IGNORECASE
+    try:
+        pattern = regex.compile(text, flags)
+    except regex.error as error:
+        message = "Invalid directory regular expression."
+        raise DirectorySearchError(message) from error
+    remaining = 0.25
+
+    def matches(value: str) -> bool:
+        nonlocal remaining
+        if not script_sensitive:
+            value = display_title(value, "zh-hant")
+        started = monotonic()
+        try:
+            return bool(pattern.search(value, timeout=remaining))
+        except TimeoutError as error:
+            message = "Directory regular expression timed out."
+            raise DirectorySearchError(message) from error
+        finally:
+            remaining = max(0.0, remaining - (monotonic() - started))
+
+    return matches
+
+
+def _role_names(record: dict, row: dict, interface: Interface) -> dict:
+    """Return cached contributor names for the given article."""
+    roles = record["roles"]
+    key = (interface.locale, row["page_id"])
+    if key not in roles:
+        roles[key] = contributor_names(row, interface)
+    return roles[key]
+
+
+def _article_filter(
+    rows: list[dict],
+    record: dict,
+    query: dict,
+    interface: Interface,
+) -> tuple[list[dict], list[str]]:
+    """Filter the whole cohort before slicing one directory page.
+
+    Returns:
+        Matching articles and at most twenty contributor suggestions.
+    """
+    search = query.get("search", "").strip()
+    author = query.get("author", "").strip()
+    role = query.get("role", "main")
+    matching = {
+        "regular": query.get("regex", False),
+        "case_sensitive": query.get("case_sensitive", False),
+        "script_sensitive": query.get("script_sensitive", False),
+    }
+    title_matches = _matcher(search, **matching)
+    name_matches = _matcher(author, whole=True, **matching)
+    suggests = _matcher(author, **{**matching, "regular": False})
+    suggestions = set()
+    filtered = []
+    for row in rows:
+        if author:
+            names = _role_names(record, row, interface)
+            labels = names["labels" if role == "main" else "significant"]
+            suggestions.update(name for name in labels if suggests(name))
+            if not any(name_matches(name) for name in [*names[role], *labels]):
+                continue
+        if search and not (
+            title_matches(row["title"])
+            or title_matches(
+                row["title"].replace("_", " ")
+                if matching["script_sensitive"]
+                else _display_title(row, interface),
+            )
+        ):
+            continue
+        filtered.append(row)
+    return filtered, sorted(suggestions, key=_folded)[:20]
+
+
+def _display_title(row: dict, interface: Interface) -> str:
+    """Return the localized title used in the result row."""
+    return display_title(row["title"].replace("_", " "), interface.locale)
+
+
+def _sort_articles(
+    rows: list[dict],
+    record: dict,
+    query: dict,
+    interface: Interface,
+) -> list[dict]:
+    """Sort saved values stably, keeping missing observations last.
+
+    Returns:
+        The requested article order before pagination.
+    """
+    key = _COLUMNS[query.get("column", 4)]
+    saved = record["data"]
+    metadata = saved.get("article_metadata", {})
+    keys = {
+        "title": lambda row: _display_title(row, interface).casefold(),
+        "grade": lambda row: saved["grades"].index(row["grade"]),
+        "importance": lambda row: saved["importance"].index(_importance(row)),
+        "listed_date": lambda row: article_assessment_date(
+            row,
+            metadata.get(str(row["page_id"]), {}),
+        )[0],
+        "authors": lambda row: (
+            ", ".join(
+                _role_names(record, row, interface)["labels"],
+            ).casefold()
+            or None
+        ),
+    }
+    return _sort_rows(
+        rows,
+        keys.get(key, lambda row: row.get(key)),
+        descending=query.get("descending", True),
+    )
+
+
+def _sort_rows(
+    rows: list[dict],
+    extract: Callable[[dict], object],
+    *,
+    descending: bool,
+) -> list[dict]:
+    """Order by one field with stable ties.
+
+    Returns:
+        The requested order with missing values at the end.
+    """
+    observed, missing = [], []
+    for row in rows:
+        value = extract(row)
+        if value is None:
+            missing.append(row)
+        else:
+            observed.append((value, row))
+    observed.sort(
+        key=itemgetter(0),
+        reverse=descending,
+    )
+    return [row for _, row in observed] + missing
+
+
+def _chart_articles(rows: list[dict], query: dict, saved: dict) -> list[dict]:
+    """Choose the chart mark independently of directory-local search.
+
+    Returns:
+        Entries for the selected chart category, year and measurement.
+
+    Raises:
+        ValueError: The chart category is unknown.
+    """
+    group, value = query.get("group"), query.get("value")
+    options = {"grade": saved["grades"], "importance": saved["importance"]}
+    if value not in options.get(group, []):
+        message = "Unknown chart group."
+        raise ValueError(message)
+    year = query.get("year")
+    return [
+        row
+        for row in rows
+        if (row["grade"] if group == "grade" else _importance(row)) == value
+        and (year is None or cohort_year(row) == year)
+        and (
+            not query.get("measured")
+            or row.get("prose_characters") is not None
+        )
+    ]
+
+
+def _page(rows: list, query: dict) -> dict:
+    """Return one valid result page and the total row count."""
+    size = query.get("size", ARTICLE_PAGE_SIZE)
+    page = min(query.get("page", 1), max(1, (len(rows) + size - 1) // size))
+    start = (page - 1) * size
+    return {
+        "rows": rows[start : start + size],
+        "page": page,
+        "total": len(rows),
+    }
+
+
+def _author_totals(
+    author: dict,
+    saved: dict,
+    ids: set[int],
+    interface: Interface,
+) -> dict:
+    """Present a contributor's selected measurements.
+
+    Returns:
+        The profile with selected counts and display labels.
+    """
+    name = author["name"]
+    credit = len(ids.intersection(saved["authors"][name]))
+    totals = author_contribution_totals(saved["contributions"][name], ids)
+    return {
+        **author,
+        "credit": credit,
+        **article_count_label(credit, interface),
+        "contributed_prose": totals["prose"],
+        "contributed_prose_label": prose_thousands(totals["prose"]),
+        "contributed_bytes": totals["bytes"],
+        "contributed_bytes_label": kilobyte_label(totals["bytes"]),
+    }
+
+
+def _authors_page(
+    saved: dict,
+    query: dict,
+    ids: set[int],
+    interface: Interface,
+) -> dict:
+    """Count, order and slice contributors in the active cohort.
+
+    Returns:
+        One page of localized profiles and the matching count.
+
+    Raises:
+        LookupError: This generation has no contributor profiles.
+    """
+    summaries = saved.get("author_profiles")
+    if summaries is None:
+        message = "The contributor directory has expired."
+        raise LookupError(message)
+    authors = [
+        _author_totals(author, saved, ids, interface)
+        for author in sorted(summaries.values(), key=itemgetter("number"))
+        if ids.intersection(saved["authors"][author["name"]])
+    ]
+    key = _AUTHOR_COLUMNS[query.get("column", 3)]
+    keys = {
+        "name": lambda author: author["name"].casefold(),
+        "last_active": lambda author: (author["last_active"] or {}).get(
+            "value",
+        ),
+    }
+    return _page(
+        _sort_rows(
+            authors,
+            keys.get(key, itemgetter(key)),
+            descending=query.get("descending", True),
+        ),
+        query,
+    )
+
+
+def _author_page(
+    record: dict,
+    cohort: list[dict],
+    query: dict,
+    interface: Interface,
+) -> dict:
+    """Order a contributor's articles before localizing one page.
+
+    Returns:
+        One article page, the total count and the author profile.
+
+    Raises:
+        LookupError: This generation does not include the contributor.
+    """
+    saved = record["data"]
+    author = saved.get("author_profiles", {}).get(query.get("value"))
+    if author is None:
+        message = "The contributor is unavailable."
+        raise LookupError(message)
+    name = author["name"]
+    contributions = {}
+    if query.get("significant"):
+        contributions = {
+            page_id: (prose, size)
+            for page_id, prose, size in saved["contributions"][name]
+        }
+        measured = [
+            {
+                **row,
+                "prose_characters": contributions[row["page_id"]][0],
+                "source_bytes": contributions[row["page_id"]][1],
+            }
+            for row in cohort
+            if row["page_id"] in contributions
+        ]
+    else:
+        main = set(saved["authors"][name])
+        measured = [row for row in cohort if row["page_id"] in main]
+    result = _page(_sort_articles(measured, record, query, interface), query)
+    original = {row["page_id"]: row for row in cohort}
+    kind = "significant_" if query.get("significant") else ""
+    dialog = author[f"{kind}popup_id"]
+    article_metadata = saved.get("article_metadata", {})
+    articles = article_rows(
+        {
+            "articles": [original[row["page_id"]] for row in result["rows"]],
+            "article_metadata": article_metadata,
+        },
+        interface,
+    )
+    for article in articles:
+        article["default_selected"] = True
+        article["article_popup_id"] = f"{dialog}-{article['article_popup_id']}"
+        if kind:
+            prose, size = contributions[article["page_id"]]
+            article.update(
+                characters_label=prose_thousands(prose),
+                prose_characters=prose,
+                source_label=kilobyte_label(size),
+                source_bytes=size,
+            )
+    return {
+        **result,
+        "rows": articles,
+        "author": _author_totals(author, saved, set(original), interface),
+    }
+
+
+def _coverage(
+    saved: dict,
+    cohort: list[dict],
+    query: dict,
+    chosen: set[str],
+    interface: Interface,
+) -> dict:
+    """Read one page of missing evidence or source comparison.
+
+    Returns:
+        The bounded evidence list and comparison availability.
+
+    Raises:
+        ValueError: The coverage category is unknown.
+    """
+    kind = query.get("value")
+    metadata = saved.get("article_metadata", {})
+    if kind == "total":
+        comparison = saved["comparison"] or {}
+        grades = {cell.split(":", 1)[0] for cell in chosen}
+        rows = [
+            row
+            for row in comparison.get("rows", [])
+            if row["pageassessments_grade"] in grades
+            or grades.intersection(row["category_grades"])
+        ]
+        result = _page(rows, query)
+        return {
+            **result,
+            "rows": comparison_details(
+                result["rows"],
+                saved["articles"],
+                metadata,
+                interface,
+            ),
+            "available": bool(comparison.get("available")),
+            "category_observed_at": comparison.get("category_observed_at"),
+            "pageassessments_observed_at": comparison.get(
+                "pageassessments_observed_at",
+            ),
+        }
+    acquired = {
+        "authorship": _has_authorship,
+        "dates": cohort_assessment_date,
+        "length": lambda row: row.get("prose_characters") is not None,
+    }.get(kind)
+    if acquired is None:
+        message = "Unknown quality coverage category."
+        raise ValueError(message)
+    missing = [row for row in cohort if not acquired(row)]
+    if kind == "authorship":
+        missing.sort(
+            key=lambda row: row.get("listed_date") or "",
+            reverse=True,
+        )
+    result = _page(missing, query)
+    status = "date_status" if kind == "dates" else f"{kind}_status"
+    details = []
+    for row in result["rows"]:
+        saved_row = metadata.get(str(row["page_id"]), {})
+        detail = {
+            "title": row["title"],
+            status: saved_row.get(status, "pending"),
+        }
+        if url := coverage_diagnostic_url(row, saved_row, kind):
+            detail["diagnostic_url"] = url
+        details.append(detail)
+    result["rows"] = details
+    return result
+
+
+def _violin_groups(cells: list[dict], saved: dict) -> dict:
+    """Derive each cohort's density and marks from its histogram.
+
+    Returns:
+        The rendered violin inputs without per-cell samples.
+    """
+    summary = {"grade": {}, "importance": {}}
+    for item in quartiles(
+        cells,
+        list({cell["grade"] for cell in cells}),
+        saved["last_year"],
+        first_year=saved.get("first_year", LEGACY_FIRST_YEAR),
+        include_density=True,
+    ):
+        dimension = item["group"]
+        summary[dimension][item[dimension]] = {
+            "minimum": item["minimum"],
+            "maximum": item["maximum"],
+            "mean": item["mean"],
+            "quartiles": [item["p25"], item["p75"]],
+            "quantiles": [None, None, item["p50"]],
+            "density": [
+                [point["position"], point["density"]]
+                for point in item["density"]
+            ],
+        }
+    return summary
+
+
+def _summary(
+    saved: dict,
+    cohort: list[dict],
+    query: dict,
+    chosen: set[str],
+) -> dict:
+    """Return only figure counts, plotted summaries and author totals.
+
+    Returns:
+        Shared graph and coverage figures for the confirmed cohort.
+    """
+    cells = [
+        cell
+        for cell in saved["cells"]
+        if f"{cell['grade']}:{cell['importance']}" in chosen
+    ]
+    ids = {row["page_id"] for row in cohort}
+    author_data = (
+        {
+            "author_counts": {
+                name: len(ids.intersection(pages))
+                for name, pages in saved["authors"].items()
+            },
+            "author_totals": {
+                name: author_contribution_totals(contributions, ids)
+                for name, contributions in saved.get(
+                    "contributions",
+                    {},
+                ).items()
+            },
+        }
+        if query.get("author_totals", True)
+        else {}
+    )
+    return {
+        "cells": [
+            {
+                key: cell[key]
+                for key in ("grade", "importance", "year", "pages", "measured")
+            }
+            for cell in cells
+        ],
+        "lengths": _violin_groups(cells, saved),
+        "undated": sum(
+            cell["pages"] for cell in cells if cell["year"] is None
+        ),
+        **author_data,
+        "coverage": {
+            "total": len(cohort),
+            "authorship": sum(_has_authorship(row) for row in cohort),
+            "dates": sum(
+                cohort_assessment_date(row) is not None for row in cohort
+            ),
+            "length": sum(
+                row.get("prose_characters") is not None for row in cohort
+            ),
+        },
+    }
+
+
+def _query_articles(  # ruff: ignore[too-many-arguments] - Saved and live query dependencies.
+    runtime: Path | None,
+    query: dict,
+    tree: Expression,
+    ids: list[int],
+    *,
+    query_results: ArticleQueryResults | None,
+    directory: tuple,
+) -> dict:
+    """Evaluate an advanced filter against the selected article IDs.
+
+    Returns:
+        Matches, coverage and English counterparts for this request.
+    """
+    options = QueryOptions(
+        redirects=query.get("query_redirects", True),
+        variants=query.get("query_variants", True),
+    )
+    if runtime is not None and live_queries_enabled(runtime):
+        return (query_results or ArticleQueryResults()).read(
+            query["expression"],
+            ids,
+            redirects=options.redirects,
+            variants=options.variants,
+            directory=directory,
+        )
+    index = (
+        query_index.load(runtime, query.get("query_generation"))
+        if runtime is not None
+        else None
+    )
+    evaluated = ArticleQuery(tree, index, options)
+    matches, unknown = evaluated.select(ids)
+    return {
+        "matches": matches,
+        "generation": index.generation if index is not None else None,
+        "observed_at": index.observed_at if index is not None else None,
+        "unknown": unknown,
+        "counterparts": evaluated.counterparts(sorted(matches)),
+    }
+
+
+def _article_detail(record: dict, query: dict, interface: Interface) -> dict:
+    """Localize one article's evidence from the requested generation.
+
+    Returns:
+        The retained article and its validated detail selector.
+
+    Raises:
+        LookupError: The saved article or attribution is unavailable.
+    """
+    page_id = query["page_id"]
+    row = record["articles_by_id"].get(page_id)
+    if row is None:
+        message = "The article is unavailable."
+        raise LookupError(message)
+    [article] = article_rows(
+        {
+            "articles": [row],
+            "article_metadata": record["data"].get("article_metadata", {}),
+        },
+        interface,
+    )
+    if (
+        query["value"] == "authorship"
+        and not article["authorship"]["available"]
+    ):
+        message = "The article's attribution is unavailable."
+        raise LookupError(message)
+    return {"article": article, "controls": query}
+
+
+def read_directory(  # ruff: ignore[too-many-arguments] - Saved resource and response controls.
+    path: Path,
+    name: str,
+    locale: str,
+    encoded: str,
+    *,
+    runtime: Path | None = None,
+    query_results: ArticleQueryResults | None = None,
+    html: bool = False,
+) -> dict:
+    """Read one directory page or evaluate the requested live filter.
+
+    Returns:
+        A bounded result from the saved generation and requested filter.
+    """
+    query = _decode(encoded)
+    record = _snapshot(path, name, quality_pages.identity(path))
+    if query["view"] == "article":
+        return _article_detail(record, query, Interface(locale))
+    saved = record["data"]
+    cells = _selection(query, saved)
+    cohort = _cohort(saved, cells)
+    if query["view"] == "summary":
+        return _summary(saved, cohort, query, cells)
+    interface = Interface(locale)
+    if query["view"] == "coverage":
+        result = _coverage(saved, cohort, query, cells, interface)
+        return {**result, "controls": query} if html else result
+    if query["view"] == "authors":
+        ids = {row["page_id"] for row in cohort}
+        return {
+            **_authors_page(saved, query, ids, interface),
+            "controls": query,
+        }
+    if query["view"] == "author":
+        return {
+            **_author_page(record, cohort, query, interface),
+            "controls": query,
+        }
+    if query["view"] == "chart":
+        filtered = _chart_articles(cohort, query, saved)
+        suggestions = []
+    else:
+        filtered, suggestions = _article_filter(
+            cohort,
+            record,
+            query,
+            interface,
+        )
+    result = {}
+    titles = {}
+    if expression := parse(query.get("expression", "")):
+        ids = [row["page_id"] for row in filtered]
+        details = _query_articles(
+            runtime,
+            query,
+            expression,
+            ids,
+            query_results=query_results,
+            directory=record["directory"],
+        )
+        matches = set(details["matches"])
+        titles = {
+            int(key): title for key, title in details["counterparts"].items()
+        }
+        result["advanced"] = {
+            key: details[key]
+            for key in ("generation", "observed_at", "unknown")
+        }
+        filtered = [row for row in filtered if row["page_id"] in matches]
+    page = _page(_sort_articles(filtered, record, query, interface), query)
+    metadata = saved.get("article_metadata", {})
+    if result:
+        result["counterparts"] = {
+            row["page_id"]: titles[row["page_id"]]
+            for row in page["rows"]
+            if row["page_id"] in titles
+        }
+    if html:
+        page["rows"] = article_rows(
+            {"articles": page["rows"], "article_metadata": metadata},
+            interface,
+            details=query["view"] != "articles",
+        )
+        page["controls"] = query
+    else:
+        page["rows"] = [
+            catalog_article(row, interface, metadata.get(str(row["page_id"])))
+            for row in page["rows"]
+        ]
+    return {
+        **result,
+        **page,
+        "cohort": len(cohort),
+        "suggestions": suggestions,
+    }

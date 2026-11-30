@@ -1,0 +1,225 @@
+"""Verify replica selection and saved article timeline collection."""
+
+# Fixture timestamps and revisions are deliberately exact.
+# ruff: file-ignore[magic-value-comparison,pytest-unittest-raises-assertion]
+
+from __future__ import annotations
+
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest import TestCase
+from unittest.mock import patch
+
+import polars as pl
+from sqlalchemy import (
+    Column,
+    Integer,
+    LargeBinary,
+    MetaData,
+    Table,
+    create_engine,
+    insert,
+    update,
+)
+from wiki_fixtures import OfflineSite
+
+from data.articles import quality_details, revision_timeline as store
+from shared.sources.quarry import Replica, revisions
+from tasks.articles import revision_timeline as collector
+
+
+class ArticleRevisionTimelineTests(TestCase):
+    """Exercise annual metadata selection and exact-head persistence."""
+
+    def setUp(self) -> None:
+        """Use a local database with the required source fields."""
+        temporary = TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.runtime = Path(temporary.name)
+        self.site = OfflineSite("zh", "wikipedia")
+        self.engine = create_engine("sqlite+pysqlite://")
+        self.addCleanup(self.engine.dispose)
+        schema = MetaData()
+        self.page = Table(
+            "page",
+            schema,
+            Column("page_id", Integer, primary_key=True),
+            Column("page_latest", Integer),
+            Column("page_namespace", Integer, default=0),
+            Column("page_is_redirect", Integer, default=0),
+        )
+        self.revision = Table(
+            "revision",
+            schema,
+            Column("rev_id", Integer, primary_key=True),
+            Column("rev_page", Integer),
+            Column("rev_timestamp", LargeBinary),
+            Column("rev_deleted", Integer),
+            Column("rev_len", Integer),
+        )
+        schema.create_all(self.engine)
+        with self.engine.begin() as connection:
+            db = connection.connection.driver_connection
+            db.create_function(
+                "lpad",
+                3,
+                lambda value, width, pad: str(value).rjust(width, pad),
+            )
+            db.create_function("concat", -1, lambda *parts: "".join(parts))
+            connection.execute(
+                insert(self.page),
+                [
+                    {"page_id": 7, "page_latest": 15},
+                    {"page_id": 39, "page_latest": 21},
+                ],
+            )
+        adapter = Replica("zhwiki")
+        adapter._engine = self.engine  # ruff: ignore[private-member-access]
+        self.enterContext(
+            patch.object(revisions, "_replica", return_value=adapter),
+        )
+
+    def _append(
+        self,
+        rows: list[tuple[int, int, bytes, int, int | None]],
+    ) -> None:
+        """Populate public and redacted revision observations."""
+        names = [
+            "rev_id",
+            "rev_page",
+            "rev_timestamp",
+            "rev_deleted",
+            "rev_len",
+        ]
+        with self.engine.begin() as connection:
+            connection.execute(
+                insert(self.revision),
+                [dict(zip(names, row, strict=True)) for row in rows],
+            )
+
+    def _refresh(self, first: int, second: int = 21) -> None:
+        """Collect any changed heads in a mixed-grade fixture cohort."""
+        collector.refresh(
+            self.site,
+            pl.DataFrame({
+                "page_id": [7, 39],
+                "page_namespace": [0, 0],
+                "page_is_redirect": [False, False],
+                "pa_class": ["丙", "典范"],
+                "rev_id": [first, second],
+            }),
+            runtime=self.runtime,
+        )
+
+    def test_retains_exact_samples_all_edits_and_incremental_history(
+        self,
+    ) -> None:
+        """Count redacted edits, keep zero, and resume exact heads."""
+        self._append([
+            (10, 7, b"20090102030405", 0, 0),
+            (11, 7, b"20090901000000", 0, 900),
+            (12, 7, b"20090901000000", 0, 800),
+            (13, 7, b"20110101000000", 1, 123),
+            (15, 7, b"20110304000000", 0, None),
+            (21, 39, b"20230502010203", 0, None),
+        ])
+        with patch.object(
+            collector,
+            "article_revision_years",
+            wraps=revisions.article_revision_years,
+        ) as source:
+            self._refresh(15)
+            self._refresh(15)
+        source.assert_called_once_with(self.site, {39: (21, 0), 7: (15, 0)})
+        assert list(source.call_args.args[1]) == [39, 7]
+        history = store.load(self.runtime, 7)
+        assert history is not None
+        assert history["created_at"] == "2009-01-02T03:04:05+00:00"
+        assert history["sizes"] == [
+            {"at": "2009-01-02T03:04:05+00:00", "bytes": 0},
+            {"at": "2009-09-01T00:00:00+00:00", "bytes": 800},
+        ]
+        assert history["years"] == [
+            {"year": 2009, "edits": 3},
+            {"year": 2011, "edits": 2},
+        ]
+        self._append([
+            (22, 7, b"20090101000000", 0, 1),
+            (23, 7, b"20120304000000", 4, 456),
+        ])
+        with patch.object(
+            collector,
+            "article_revision_years",
+            wraps=revisions.article_revision_years,
+        ) as source:
+            self._refresh(23)
+        source.assert_called_once_with(self.site, {7: (23, 15)})
+        history = store.load(self.runtime, 7)
+        assert history is not None
+        assert history["created_at"] == "2009-01-01T00:00:00+00:00"
+        assert history["years"] == [
+            {"year": 2009, "edits": 4},
+            {"year": 2011, "edits": 2},
+            {"year": 2012, "edits": 1},
+        ]
+        assert history["sizes"] == [
+            {"at": "2009-01-01T00:00:00+00:00", "bytes": 1},
+            {"at": "2009-09-01T00:00:00+00:00", "bytes": 800},
+            {"at": "2012-03-04T00:00:00+00:00", "bytes": 456},
+        ]
+        assert store.load(self.runtime, 39) == {
+            "created_at": "2023-05-02T01:02:03+00:00",
+            "sizes": [],
+            "years": [{"year": 2023, "edits": 1}],
+        }
+        assert store.edit_years(
+            self.runtime,
+            pl.DataFrame({
+                "page_id": [7, 39],
+                "head": [15, 21],
+            }),
+        )["page_id"].to_list() == [39]
+        assert quality_details.creation_years(
+            self.runtime,
+            pl.DataFrame({
+                "page_id": [7, 39],
+                "article_revision_id": [15, 21],
+            }),
+            {},
+        ).to_dicts() == [{"page_id": 39, "creation_year": 2023}]
+
+    def test_missing_heads_and_backwards_changes_preserve_consistency(
+        self,
+    ) -> None:
+        """Omit incomplete scans and verify backwards heads."""
+        self._append([
+            (10, 7, b"20090102000000", 0, 10),
+            (15, 7, b"20110101000000", 0, 15),
+        ])
+        self._refresh(15)
+        original = store.load(self.runtime, 7)
+        assert original is not None
+        assert store.load(self.runtime, 39) is None
+        self._refresh(31)
+        self._refresh(10)
+        assert store.load(self.runtime, 7) == original
+        with self.engine.begin() as connection:
+            connection.execute(
+                update(self.page)
+                .where(self.page.c.page_id == 7)
+                .values(page_latest=10),
+            )
+        self._refresh(10)
+        assert store.load(self.runtime, 7) == {
+            "created_at": "2009-01-02T00:00:00+00:00",
+            "sizes": [{"at": "2009-01-02T00:00:00+00:00", "bytes": 10}],
+            "years": [{"year": 2009, "edits": 1}],
+        }
+
+    def test_rejects_corrupt_saved_parquet(self) -> None:
+        """Reject corrupt Parquet for an otherwise known page."""
+        path = store.path_for(self.runtime, 7)
+        path.parent.mkdir(parents=True)
+        path.write_bytes(b"invalid")
+        with self.assertRaises(pl.exceptions.PolarsError):
+            store.load(self.runtime, 7)

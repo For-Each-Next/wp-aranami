@@ -1,0 +1,54 @@
+{% from "includes/quality_authorship_tables.html" import article_details_dialog, quality_article_cells, quality_author_row with context %}
+{% from "includes/quality_page_controls.html" import native_quality_pager with context %}
+{% if view == 'authors' %}
+<!doctype html>
+<html lang="{{ language_tag }}">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{ t.quality_authorship.authors }} · Aranami</title>
+  <link rel="stylesheet" href="{{ asset_url('codex.css') }}">
+  <link rel="stylesheet" href="{{ asset_url('styles.css') }}">
+  <link rel="stylesheet" href="{{ asset_url('quality_analysis.css') }}">
+</head>
+<body><main class="shell">
+  <h1>{{ t.quality_authorship.authors }}</h1>
+  <p><a href="{{ return_url }}#quality-authors">{{ t.quality_analysis.heading }}</a></p>
+{% endif %}
+<div data-quality-page="{{ view }}" data-page="{{ page }}" data-total="{{ total }}" data-size="{{ size }}"{% if details is defined %} data-details='{{ details | tojson }}'{% endif %}>
+{% if view == 'authors' %}{{ native_quality_pager(t.quality_authorship.authors) }}{% endif %}
+<div{% if view == 'authors' %} class="table-scroll" tabindex="0" role="region" aria-label="{{ t.quality_authorship.authors }}"{% endif %}>
+<table{% if view == 'authors' %} class="ui-table__table quality-data-table quality-author-directory"{% endif %}>
+{% if view == 'authors' %}
+<thead><tr><th scope="col">#</th><th scope="col">{{ t.quality_analysis.author_filter }}</th><th scope="col">{{ t.quality_authorship.main_article_count }}</th><th scope="col">{{ t.quality_analysis.prose }}</th><th scope="col">{{ t.quality_analysis.source_size }}</th><th scope="col">{{ t.quality_authorship.latest_active }}</th></tr></thead>
+{% endif %}
+<tbody>
+{% if view == 'authors' %}
+{% for author in rows %}{{ quality_author_row(author, start + loop.index) }}{% endfor %}
+{% elif view == 'coverage' %}
+{% for row in rows %}
+<tr{% if row.article %} data-coverage-article='{{ row.article | tojson }}'{% endif %}>
+  <td class="analysis-number">{{ start + loop.index }}</td>
+  <td><a href="{{ row.url }}">{{ row.title }}</a></td>
+  {% for value in row['values'] %}<td>{{ value }}{% if row.diagnostic_url %} · <a href="{{ row.diagnostic_url }}">{{ row.diagnostic_label }}</a>{% endif %}</td>{% endfor %}
+</tr>
+{% endfor %}
+{% else %}
+{% for article in rows %}
+<tr{% if view == 'chart' %} data-chart-article="{{ article.title }}"{% else %} data-analysis-row data-page-id="{{ article.page_id }}" data-title="{{ article.title }}"{% endif %}>
+  {{ quality_article_cells(article, start + loop.index, view == 'articles') }}
+</tr>
+{% endfor %}
+{% endif %}
+</tbody>
+</table>
+</div>
+{% if view == 'chart' %}
+<div data-quality-dialogs>
+{% for article in rows %}
+  {{ article_details_dialog(article, '#analysis-chart-articles') }}
+{% endfor %}
+</div>
+{% endif %}
+</div>
+{% if view == 'authors' %}</main>{% include "includes/footer.html" %}</body></html>{% endif %}

@@ -1,0 +1,5 @@
+{% from "includes/reader_components.html" import accordion %}
+{% set code_label %}<span id="newsletter-code-label-{{ draft_index }}"><span lang="zh">{{ draft.title }}</span>{{ t.newsletter.generated_source }}</span>{% endset %}
+{% call accordion(code_label, "newsletter-code") %}
+<div class="ui-text-area newsletter-text"><textarea id="newsletter-text-{{ draft_index }}" class="ui-text-area__textarea" aria-labelledby="newsletter-heading-{{ draft_index }} newsletter-code-label-{{ draft_index }}" lang="zh" dir="ltr" rows="8" spellcheck="false" data-newsletter-wikitext readonly>{{ '\n' }}{{ draft.text }}</textarea></div>
+{% endcall %}

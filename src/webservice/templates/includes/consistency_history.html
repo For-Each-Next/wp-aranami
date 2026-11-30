@@ -1,0 +1,31 @@
+{% from "includes/table_pager.html" import pager with context %}
+{% if history_fragment %}<div data-consistency-fragment>{% endif %}
+<section class="consistency-group" aria-labelledby="{{ section.key }}" tabindex="-1" data-consistency-history data-page="{{ section.pagination.page }}" data-generation="{{ section.generation }}" data-validator="{{ section.validator }}">
+  <header class="consistency-group-heading"><h2 id="{{ section.key }}">{{ section.label }}</h2><span class="consistency-count">{{ section.total_label }}</span></header>
+  <form class="form-layout form-module" action="{{ section.action }}" method="get" data-consistency-filters>
+    <input type="hidden" name="lang" value="{{ section.fields.lang }}">
+    <input type="hidden" name="size" value="{{ section.pagination.size }}">
+    <input type="hidden" name="issue" value="">
+    <fieldset class="form-fieldset">
+      <legend>{{ t.consistency.history_issues }}</legend>
+      <div class="form-options">
+        {% for issue in section.filters %}
+        <label class="cdx-checkbox cdx-checkbox--inline"><span class="cdx-checkbox__wrapper"><input class="cdx-checkbox__input" type="checkbox" name="issue" value="{{ issue.value }}"{% if issue.checked %} checked{% endif %}><span class="cdx-checkbox__icon" aria-hidden="true"></span><span class="cdx-checkbox__label">{{ issue.label }}</span></span></label>
+        {% endfor %}
+      </div>
+    </fieldset>
+    <div class="form-actions"><button type="submit" class="cdx-button cdx-button--action-progressive cdx-button--weight-primary">{{ t.quality_analysis.apply_filters }}</button></div>
+  </form>
+  <div class="consistency-findings consistency-cards consistency-history-cards">
+    {% for finding in section.findings %}{% with finding_ordinal=section.offset + loop.index %}{% include "includes/consistency_finding.html" %}{% endwith %}{% endfor %}
+  </div>
+  {% if not section.findings %}<p class="context">{{ t.consistency.history_no_matches }}</p>{% endif %}
+  {% set count = section.total_count | grouped_number %}
+  {{ pager(section.pagination, section.action, section.fields, section.label, 'consistency-history-pagination', range_width=t.backlog.range.format(start=count, end=count, count=count)) }}
+</section>
+{% if history_fragment %}
+<div class="language-switcher" hidden>
+{% for language in navigation.languages %}<a href="{{ language.url }}" lang="{{ language.tag }}">{{ language.label }}</a>{% endfor %}
+</div>
+</div>
+{% endif %}

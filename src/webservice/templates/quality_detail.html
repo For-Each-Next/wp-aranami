@@ -1,0 +1,36 @@
+{% from "includes/popup_dialog.html" import popup with context %}
+{% from "includes/quality_authorship_tables.html" import article_authorship_dialog, article_details_dialog, author_statistics, author_profile with context %}
+{% from "includes/quality_page_controls.html" import native_quality_pager with context %}
+<!doctype html>
+<html lang="{{ language_tag }}">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{ dialog_title }} · Aranami</title>
+  <link rel="stylesheet" href="{{ asset_url('codex.css') }}">
+  <link rel="stylesheet" href="{{ asset_url('styles.css') }}">
+  <link rel="stylesheet" href="{{ asset_url('quality_analysis.css') }}">
+  <script src="{{ asset_url('live.js') }}" defer></script>
+  <script type="module" src="{{ asset_url('components.js') }}"></script>
+</head>
+<body>
+<main class="shell">
+  <h1>{{ dialog_title }}</h1>
+  {% if article %}
+    {% set return_to = return_url ~ "#analysis-articles" %}
+    <p><a href="{{ return_to }}">{{ t.quality_analysis.articles }}</a></p>
+    {% if authorship_only %}{{ article_authorship_dialog(article, return_to, opened=true) }}
+    {% else %}{{ article_details_dialog(article, return_to, opened=true) }}{% endif %}
+  {% else %}
+  <p><a href="{{ return_url }}#quality-authors">{{ t.quality_analysis.by_author }}</a></p>
+  {% call popup(dialog_id, dialog_title, return_url ~ "#quality-authors", opened=true) %}
+    {% if author_info %}{{ author_profile(author_info) }}{% endif %}
+    {% if controls is defined %}<div data-quality-page="author" data-page="{{ page }}" data-total="{{ total }}" data-size="{{ size }}" data-controls='{{ controls | tojson }}' data-path="{{ path }}" data-loading-page="{{ t.quality_analysis.loading_page }}" data-failed="{{ t.quality_analysis.page_failed }}">{{ native_quality_pager(dialog_title) }}{% endif %}
+    {{ author_statistics(articles, dialog_title, dialog_id) }}
+    {% if controls is defined %}</div>{% endif %}
+  {% endcall %}
+  {% endif %}
+</main>
+{% include "includes/footer.html" %}
+</body>
+</html>

@@ -1,0 +1,26 @@
+{% macro accordion(label, class_name, title_tag='strong', separation='none', expanded=false) -%}
+<details class="{{ class_name }} cdx-accordion cdx-accordion--separation-{{ separation }}"{% if expanded %} open{% endif %}>
+  <summary><{{ title_tag }} class="cdx-accordion__header"><span class="cdx-accordion__header__title">{{ label }}</span></{{ title_tag }}></summary>
+  <div class="cdx-accordion__content">{{ caller() }}</div>
+</details>
+{%- endmacro %}
+
+{% macro notice_message(message) -%}
+<div class="cdx-message cdx-message--block cdx-message--notice" aria-live="polite">
+  <span class="cdx-message__icon" aria-hidden="true"></span>
+  <div class="cdx-message__content">{{ message }}</div>
+</div>
+{%- endmacro %}
+
+{% macro article_excerpt(card) -%}
+{% if card.extract %}<p class="article-extract"><bdi lang="{{ card.extract_language }}">{{ card.extract }}</bdi></p>{% endif %}
+{%- endmacro %}
+
+{% macro info_chip(status, activity=false) -%}
+{% if status %}
+<div class="cdx-info-chip cdx-info-chip--{{ status.tone }}"{% if activity %} data-discussion-activity="{{ status.key }}"{% endif %}>
+  {% if status.tone == 'success' %}<span class="cdx-info-chip__icon" aria-hidden="true"></span>{% endif %}
+  <span class="cdx-info-chip__text">{{ status.label }}</span>
+</div>
+{% endif %}
+{%- endmacro %}

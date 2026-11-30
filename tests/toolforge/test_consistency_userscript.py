@@ -1,0 +1,296 @@
+"""Verify saved correction URLs, userscript assets and read-only API."""
+
+# Protocol identities and status codes are intentionally literal.
+# ruff: file-ignore[magic-value-comparison,private-member-access]
+
+from __future__ import annotations
+
+import re
+from html import unescape
+from http import HTTPStatus
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest import TestCase
+from unittest.mock import patch
+from urllib.parse import parse_qs, urlsplit
+
+from starlette.testclient import TestClient
+from test_consistency_presentation import consistency_snapshot
+
+from data.consistency import review_repair
+from shared.deployment import project_version
+from webservice import server
+from webservice.consistency_review import repair_link
+from webservice.pages import render_consistency_checks, render_maintenance
+from webservice.presentation import Interface
+
+
+class TestConsistencyUserscript(TestCase):
+    """Keep correction handoffs exact and dependent on saved results."""
+
+    @staticmethod
+    def test_review_links_select_a_saved_action_by_digest() -> None:
+        """Open the section-zero editor directly for a saved action."""
+        snapshot = consistency_snapshot()
+        result = snapshot["consistency"]
+        repair_id = next(iter(result["section0_repairs"]))
+        repair = review_repair(result, repair_id)
+        assert repair is not None
+        for locale in ("en", "zh-hans", "zh-hant"):
+            interface = Interface(locale)
+            action = repair_link(repair, interface)
+            assert action is not None
+            target = urlsplit(action["url"])
+            assert target.scheme == "https"
+            assert target.netloc == "zh.wikipedia.org"
+            assert target.path == "/w/index.php"
+            assert parse_qs(target.query) == {
+                "title": ["Talk:Game_01"],
+                "aranami-action-id": [repair_id],
+                "useskin": ["timeless"],
+                "safemode": ["1"],
+                "action": ["edit"],
+                "section": ["0"],
+            }
+            assert action["label"] == interface.text("consistency.review_diff")
+        assert repair_link(None, Interface("en")) is None
+
+    @staticmethod
+    def test_pages_expose_install_link_and_only_ready_actions() -> None:
+        """Offer one native download and one exact ready page action."""
+        snapshot = consistency_snapshot()
+        for locale in ("en", "zh-hans", "zh-hant"):
+            output = render_maintenance(
+                snapshot,
+                {"task": ["consistency_history"]},
+                locale,
+            )
+            interface = Interface(locale)
+            assert interface.text("consistency.userscript_note") in unescape(
+                output,
+            )
+            assert 'href="/consistency-repair.user.js?v=' in output
+            assert output.count(' consistency-review-action"') == 1
+            controls = re.search(
+                r'<div class="consistency-repair-actions">(.*?)</div>',
+                output,
+                flags=re.DOTALL,
+            )
+            assert controls is not None
+            assert "consistency-review-action" in controls[1]
+            assert "ui-button--weight-primary" in controls[1]
+            assert 'target="_blank" rel="noopener"' in controls[1]
+            assert (
+                f"{interface.text('consistency.repair.edit_manually')}</a>"
+                in controls[1]
+            )
+            assert (
+                '<details class="consistency-manual-code cdx-accordion '
+                'cdx-accordion--separation-none">' in output
+            )
+            assert 'data-copy-target="history-code-1"' in output
+            assert "aranami-action-id=" in output
+            assert "wpTextbox1=" not in output
+            assert "wpPreview" not in output
+            assert 'id="consistency-userscript-code"' not in output
+            checks = render_consistency_checks(
+                snapshot,
+                None,
+                None,
+                locale,
+            )
+            assert 'href="/consistency-repair.user.js?v=' in checks
+        snapshot["consistency"]["section0_repairs"] = {}
+        pending = render_consistency_checks(snapshot, None, None, "en")
+        assert "consistency-review-action" not in pending
+        assert 'href="/consistency-repair.user.js?v=' in pending
+
+    @staticmethod
+    def test_legacy_only_cleanup_keeps_a_standalone_edit_action() -> None:
+        """Keep a ready cleanup usable without a parameter snippet."""
+        snapshot = consistency_snapshot()
+        for finding in snapshot["consistency"]["items"]:
+            if finding.get("repair_id"):
+                finding.update(
+                    expected_field=None,
+                    event_date=None,
+                    suggested_parameters={},
+                    removable_dyk_template_count=1,
+                )
+        snapshot["consistency"]["items"] = [
+            finding
+            for finding in snapshot["consistency"]["items"]
+            if finding.get("repair_id")
+        ]
+        output = render_maintenance(
+            snapshot,
+            {"task": ["consistency_history"]},
+            "en",
+        )
+        fallback = re.search(
+            r'<div class="consistency-repair-actions">(.*?)</div>',
+            output,
+            flags=re.DOTALL,
+        )
+        assert fallback is not None
+        assert "consistency-review-action" in fallback[1]
+        assert Interface("en").text("consistency.review_diff") in fallback[1]
+        assert 'data-copy-target="history-code-1"' not in output
+        assert 'class="consistency-repair-change"' in output
+
+    @staticmethod
+    def test_api_returns_only_one_validated_ready_record_without_writes() -> (
+        None
+    ):
+        """Read saved code and guards without creating runtime files."""
+        snapshot = consistency_snapshot()
+        result = snapshot["consistency"]
+        repair_id = next(iter(result["section0_repairs"]))
+        expected = review_repair(result, repair_id)
+        assert expected is not None
+        legacy_summary = expected["edit_summary"]
+        attributed = f"{legacy_summary} [[toolforge:aranami|🌊]]"
+        selector = {"aranami-action-id": repair_id}
+        with TemporaryDirectory() as directory:
+            runtime = Path(directory) / "missing"
+            with patch.object(
+                server._PublicViews,
+                "_dashboard",
+                return_value=snapshot,
+            ) as saved:
+                client = TestClient(server.create_app(runtime))
+                response = client.get(
+                    "/api/consistency-repair",
+                    params=selector,
+                )
+                assert response.status_code == HTTPStatus.OK
+                action = {
+                    "schema": 2,
+                    "action": {
+                        "type": "edit_section",
+                        "section": 0,
+                        **expected,
+                        "edit_summary": attributed,
+                    },
+                }
+                assert response.json() == action
+                retained = result["section0_repairs"][repair_id]
+                assert retained["edit_summary"] == legacy_summary
+                assert saved.call_count == 1
+                assert (
+                    "form-action 'self'"
+                    in response.headers["Content-Security-Policy"]
+                )
+                head = client.head(
+                    "/api/consistency-repair",
+                    params=selector,
+                )
+                assert head.status_code == HTTPStatus.OK
+                assert head.content == b""
+                denied = client.post(
+                    "/api/consistency-repair",
+                    params=selector,
+                )
+                assert denied.status_code == HTTPStatus.METHOD_NOT_ALLOWED
+                assert saved.call_count == 2
+                retained["edit_summary"] = attributed
+                assert (
+                    client.get(
+                        "/api/consistency-repair",
+                        params=selector,
+                    ).json()
+                    == action
+                )
+            assert not runtime.exists()
+
+    @staticmethod
+    def test_query_rejects_caller_payloads_and_duplicate_selectors() -> None:
+        """Accept one lowercase SHA-256 digest before reading data."""
+        repair_id = "a" * 64
+        selector = "aranami-action-id="
+        with (
+            TemporaryDirectory() as directory,
+            patch.object(server._PublicViews, "_dashboard") as saved,
+        ):
+            client = TestClient(server.create_app(Path(directory)))
+            for query in (
+                "",
+                "repair=201",
+                "repair=" + repair_id,
+                selector,
+                selector + "201",
+                selector + repair_id.upper(),
+                selector + repair_id[:-1],
+                selector + repair_id + "a",
+                selector + repair_id + "&" + selector + repair_id,
+                selector + repair_id + "&text=untrusted",
+                selector + repair_id + "&mode=preview",
+                selector + "%FF",
+            ):
+                response = client.get("/api/consistency-repair?" + query)
+                assert response.status_code == HTTPStatus.BAD_REQUEST
+            assert saved.call_count == 0
+
+    @staticmethod
+    def test_unready_missing_or_invalid_corrections_are_unavailable() -> None:
+        """Withhold missing, unfinished or invalid saved corrections."""
+        snapshot = consistency_snapshot()
+        result = snapshot["consistency"]
+        repair_id = next(iter(result["section0_repairs"]))
+        with (
+            TemporaryDirectory() as directory,
+            patch.object(
+                server._PublicViews,
+                "_dashboard",
+                return_value=snapshot,
+            ),
+        ):
+            client = TestClient(server.create_app(Path(directory)))
+            unknown = client.get(
+                "/api/consistency-repair",
+                params={"aranami-action-id": "a" * 64},
+            )
+            assert unknown.status_code == HTTPStatus.NOT_FOUND
+            result["section0_repairs"][repair_id]["edit_summary"] = ""
+            invalid = client.get(
+                "/api/consistency-repair",
+                params={"aranami-action-id": repair_id},
+            )
+            assert invalid.status_code == HTTPStatus.NOT_FOUND
+            result["section0_repairs"] = {}
+            pending = client.get(
+                "/api/consistency-repair",
+                params={"aranami-action-id": repair_id},
+            )
+            assert pending.status_code == HTTPStatus.NOT_FOUND
+
+    @staticmethod
+    def test_install_asset_is_fixed_readable_and_uses_no_save_action() -> None:
+        """Serve the same complete userscript from its install URL."""
+        with TemporaryDirectory() as directory:
+            client = TestClient(server.create_app(Path(directory)))
+            response = client.get("/consistency-repair.user.js")
+            assert response.status_code == HTTPStatus.OK
+            assert response.headers["Content-Type"].startswith(
+                "text/javascript",
+            )
+            assert "// ==UserScript==" in response.text
+            versions = re.findall(
+                r"^// @version[ \t]+(\S+)$",
+                response.text,
+                re.MULTILINE,
+            )
+            assert versions == [project_version()]
+            assert re.search(
+                r"^// @connect[ \t]+aranami\.toolforge\.org$",
+                response.text,
+                re.MULTILINE,
+            )
+            assert "controls.diff.click()" in response.text
+            assert "wpDiff" in response.text
+            assert "wpPreview" not in response.text
+            assert "wpSave" not in response.text
+            assert (
+                "form-action 'self'"
+                in response.headers["Content-Security-Policy"]
+            )

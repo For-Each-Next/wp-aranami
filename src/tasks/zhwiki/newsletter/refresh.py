@@ -1,0 +1,359 @@
+"""Prepare newsletter facts from shared article and assessment evidence.
+
+Scheduled acquisition owns source reads and immutable daily persistence.
+Website requests read prepared facts through their observation store.
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+from contextlib import suppress
+from functools import partial
+from typing import TYPE_CHECKING
+
+import polars as pl
+
+from data import project_assessments, project_data
+from data.articles import history_store, homepage_archive, rating_history
+from data.newsletter import schema, traffic
+from data.newsletter.historical import (
+    FrameFigureSource,
+    using_sources,
+)
+from data.newsletter.observations import save_observation
+from data.observations import membership_observed_at
+from shared.assessment_profiles import assessment_profile
+from shared.newsletter import DYK_PROJECT_DATABASE_TITLES
+from shared.sources.quarry.projects import (
+    project_revision_counts,
+    query_project_intersections,
+)
+from tasks.articles.history_archive import retained_sources
+from tasks.zhwiki.legacy.newsletter_figures import (
+    audited_source,
+    import_historical_data,
+)
+from tasks.zhwiki.newsletter import collection
+from tasks.zhwiki.newsletter.popularity import (
+    PopularitySource,
+    using_popularity_source,
+)
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+    from shared.sources.wiki import WikiReader
+
+
+def _article_counts(
+    membership: pl.DataFrame,
+    *,
+    site_name: str = "zhwiki",
+    project: str = "电子游戏",
+) -> dict[str, int] | None:
+    """Count observed articles and recognized assessment classes.
+
+    Args:
+        membership: Current replica rows or a retained daily snapshot.
+        site_name: Wiki identity used for audited grade resolution.
+        project: Exact project override or the site's general standard.
+
+    Returns:
+        Article totals and FA/FL/GA/Bplus counts, or none without class
+        columns. Topics and DYK totals cannot be inferred from classes.
+    """
+    if not {"page_namespace", "pa_class"}.issubset(membership.columns):
+        return None
+    profile = assessment_profile(site_name, project)
+    grade = profile.expression(
+        pl.col("pa_class").fill_null("Unassessed"),
+        "class",
+        preserve_unknown=False,
+    )
+    article_codes = [
+        label.code for label in profile.classes if label.is_article
+    ]
+    articles = membership.filter(pl.col("page_namespace") == 0)
+    return articles.select(
+        grade.is_in(article_codes).sum().alias("total"),
+        *(
+            (grade == code).sum().alias(code.lower())
+            for code in ("FA", "FL", "GA", "Bplus")
+        ),
+    ).row(0, named=True)
+
+
+def _overview_at(
+    read: WikiReader,
+    day: dt.date,
+) -> tuple[dict[str, int], str] | None:
+    """Read daily counts with their actual retained observation time.
+
+    Args:
+        read: Configured wiki identity for the internal report store.
+        day: Exclusive UTC boundary, without a nearest-date fallback.
+
+    Returns:
+        Counts and their actual observation time, or none for an
+        unobserved date. This function never collects missing history.
+    """
+    observation = _assessments_at(read, day)
+    if observation is None:
+        return None
+    members, observed_at = observation
+    counts = _article_counts(members, site_name=read.site.dbName())
+    return (counts, observed_at) if counts is not None else None
+
+
+def _assessments_at(
+    read: WikiReader,
+    day: dt.date,
+) -> tuple[pl.DataFrame, str] | None:
+    """Read exact retained assessments with their observation time.
+
+    Args:
+        read: Configured wiki identity for the internal report store.
+        day: Exclusive UTC date boundary. New snapshots use this date;
+            legacy filenames identify the preceding completed day.
+
+    Returns:
+        Full assessment rows and observation time, or none when the date
+        has no retained snapshot. Current grades never fill past dates.
+    """
+    snapshot = (
+        project_data.read_snapshot(read.site.dbName(), "电子游戏", day)
+        if day >= project_data.ACTIVATION_DATE
+        else project_assessments.read_snapshot(
+            read.site.dbName(),
+            "电子游戏",
+            day - dt.timedelta(days=1),
+        )
+    )
+    return (
+        (snapshot.tables["members"], snapshot.manifest["calculated_at"])
+        if snapshot is not None
+        else None
+    )
+
+
+def _add_bl_cohorts(
+    facts: dict,
+    membership: pl.DataFrame,
+    proofs: pl.DataFrame,
+    read: WikiReader,
+) -> None:
+    """Count BL entries when every list at the cutoff has a proved date.
+
+    Args:
+        facts: Prepared issues to enrich before saving observations.
+        membership: Current project membership for open annual periods.
+        proofs: Saved listing boundaries tied to exact talk revisions.
+        read: Wiki identity for closed-period assessment snapshots.
+    """
+    profile = assessment_profile(read.site.dbName(), "电子游戏")
+    keys = ["page_id", "talk_page_id", "scanned_talk_rev_id"]
+    dates = proofs.filter(
+        (profile.expression("class", "class", preserve_unknown=False) == "BL")
+        & (pl.col("banner_transition_status") == "proven"),
+    ).select(*keys, pl.col("banner_entry_timestamp").dt.date().alias("date"))
+    issues = facts.get("issues", {})
+    active = (facts.get("lifecycle") or {}).get("active", issues)
+    for key in active:
+        issue = issues[key]
+        review = issue.get("year_review") or {}
+        rows = review.get("quality_year_ends")
+        if not rows or rows[-1]["year"] != review.get("year"):
+            continue
+        if "BL" in rows[-1]["grades"]:
+            continue
+        through = dt.date.fromisoformat(review["observation_end"])
+        boundary = (
+            _assessments_at(read, through) if review["complete"] else None
+        )
+        if review["complete"] and boundary is None:
+            continue
+        assessed = boundary[0] if boundary else membership
+        revision = (
+            "talk_revision"
+            if "talk_revision" in assessed.columns
+            else "talk_page_rev"
+        )
+        if not {"talk_page_id", revision}.issubset(assessed.columns):
+            continue
+        grade = profile.expression("pa_class", "class", preserve_unknown=False)
+        lists = (
+            assessed
+            .filter(
+                (pl.col("page_namespace") == 0)
+                & (pl.col("page_is_redirect") == 0)
+                & (grade == "BL"),
+            )
+            .select(
+                "page_id",
+                "talk_page_id",
+                pl.col(revision).alias("scanned_talk_rev_id"),
+            )
+            .join(dates, on=keys, how="left", validate="1:1")
+        )
+        if lists["date"].null_count() == 0:
+            rows[-1]["grades"]["BL"] = lists.filter(
+                pl.col("date").is_between(
+                    dt.date(review["year"], 1, 1),
+                    through,
+                    closed="left",
+                ),
+            ).height
+
+
+def collect_newsletter(  # ruff: ignore[too-many-arguments,too-many-locals]
+    read: WikiReader,
+    membership: pl.DataFrame,
+    *,
+    now: dt.datetime,
+    observations_path: Path | None,
+    article_history: pl.DataFrame,
+    quality_history: pl.DataFrame,
+    today_history_path: Path | None,
+    homepage_path: Path | None = None,
+    shared_homepage: dict | None = None,
+) -> dict:
+    """Collect newsletter facts and retain complete observations.
+
+    Args:
+        read: Read-only wiki evidence owner for this acquisition pass.
+        membership: Complete current project assessment rows.
+        now: Actual aware UTC acquisition clock.
+        observations_path: Durable observations, or none for memory.
+        article_history: Current-member article recognition evidence.
+        quality_history: All retained article recognition evidence.
+        today_history_path: Existing shared anniversary subject cache.
+        homepage_path: Existing durable actual appearance ledger.
+        shared_homepage: Saved current homepage and schedules.
+
+    Returns:
+        Complete prepared facts after successful durable capture, where
+        configured. Existing daily observations remain immutable.
+    """
+    articles = membership.filter(pl.col("page_namespace") == 0).select(
+        "page_id",
+        "full_title",
+    )
+    dyk_projects = (
+        query_project_intersections(
+            read.site,
+            "电子游戏",
+            DYK_PROJECT_DATABASE_TITLES,
+        )
+        .join(articles, on="page_id", how="inner", validate="m:1")
+        .select("full_title", "project")
+    )
+    prior_facts = (
+        schema.read_newsletter_data(observations_path)
+        if observations_path is not None
+        else None
+    )
+    observed = membership_observed_at(read.site.dbName(), "电子游戏") or now
+    appearances = (
+        history_store.read_homepage(homepage_path)
+        if homepage_path is not None
+        else None
+    )
+    archive_through = (
+        homepage_archive.read(
+            homepage_path.with_name("homepage-archives.parquet"),
+        )[1]
+        if homepage_path is not None
+        else None
+    )
+    anniversaries = retained_sources(today_history_path)
+    profile = assessment_profile(read.site.dbName(), "电子游戏")
+    list_titles = set(
+        membership.filter(
+            profile.expression(
+                "pa_class",
+                "class",
+                preserve_unknown=False,
+            ).is_in(["FL", "AL", "BL", "CL", "SL", "List"]),
+        )["full_title"].to_list(),
+    )
+    providers = None
+    popularity = None
+    monthly_popularity = None
+    annual_popularity = traffic.read_annual
+    if observations_path is not None:
+        path = observations_path.absolute()
+        runtime = (
+            path.parents[3]
+            if path.parts[-4:]
+            == ("data", "parsed", "newsletter", "observations")
+            else path.parent
+        )
+        dry = runtime.name == "dry-run"
+        imported = import_historical_data(
+            runtime.parent if dry else runtime,
+            dry=dry,
+        )
+        popularity = PopularitySource(
+            runtime.parent if dry else runtime,
+            dry=dry,
+        )
+        monthly_popularity = partial(
+            traffic.read_monthly,
+            runtime=runtime.parent if dry else runtime,
+            dry=dry,
+        )
+        annual_popularity = partial(
+            traffic.read_annual,
+            runtime=runtime.parent if dry else runtime,
+            dry=dry,
+        )
+        providers = {
+            "audited-metadata": audited_source(),
+            "canonical": FrameFigureSource(
+                "canonical-historical",
+                imported.tables["figures"],
+            ),
+        }
+    with (
+        using_sources(providers),
+        using_popularity_source(
+            popularity,
+            monthly_pageviews=monthly_popularity,
+        ),
+    ):
+        facts = collection.collect_source_facts(
+            read,
+            now=max(now, observed),
+            current_observed_at=observed,
+            current_counts=_article_counts(
+                membership,
+                site_name=read.site.dbName(),
+            ),
+            revision_counts=partial(
+                project_revision_counts,
+                read.site,
+                "电子游戏",
+            ),
+            annual_pageviews=annual_popularity,
+            current_assessments=membership,
+            dyk_projects=dyk_projects,
+            overview_at=partial(_overview_at, read),
+            assessments_at=partial(_assessments_at, read),
+            prior_facts=prior_facts,
+            members=set(articles["full_title"].to_list()),
+            member_ids=set(articles["page_id"].to_list()),
+            article_history=article_history,
+            quality_history=quality_history,
+            today_history_path=today_history_path,
+            homepage_appearances=appearances,
+            homepage_archive_through=archive_through,
+            homepage_anniversaries=anniversaries,
+            shared_homepage=shared_homepage,
+            homepage_list_titles=list_titles,
+        )
+    if observations_path is not None:
+        with suppress(OSError, ValueError):
+            proofs = rating_history.load(runtime)["inference"]
+            _add_bl_cohorts(facts, membership, proofs, read)
+        save_observation(observations_path, facts, schema.valid_newsletter)
+    return facts

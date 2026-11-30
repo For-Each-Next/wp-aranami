@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="{{ language_tag }}">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#ffffff">
+  <link rel="icon" href="{{ asset_url('favicon.ico') }}" type="image/vnd.microsoft.icon" sizes="16x16 32x32 48x48">
+  <link rel="icon" href="{{ asset_url('assets/images/favicon.png') }}" type="image/png" sizes="32x32">
+  <link rel="apple-touch-icon" href="{{ asset_url('assets/images/aranami-icon.png') }}">
+  <link rel="stylesheet" href="{{ asset_url('codex.css') }}">
+  <link rel="stylesheet" href="{{ asset_url('styles.css') }}">
+  {% block assets %}{% endblock %}
+  {% if live %}<script src="{{ asset_url('live.js') }}" defer></script>{% endif %}
+  <script type="module" src="{{ asset_url('navigation.js') }}"></script>
+  {% if observation_generation %}<script type="module" src="{{ asset_url('observations.js') }}"></script>{% endif %}
+  {% block scripts %}{% endblock %}
+  <title>{{ heading }} · Aranami</title>
+</head>
+<body data-heading-copy-label="{{ t.nav.copy_section_link }}" data-heading-copy-success="{{ t.nav.section_link_copied }}" data-heading-copy-failure="{{ t.nav.section_link_fallback }}" data-heading-permalink-label="{{ t.nav.section_permalink }}" data-heading-page-permalink-label="{{ t.nav.page_permalink }}" data-heading-copy-close="{{ t.ops.close }}" data-table-page-labels='{{ [t.reports.page_size, t.reports.page_status, t.reports.first, t.backlog.previous, t.backlog.next, t.reports.last, t.quality_analysis.page_number, t.quality_analysis.go_to_page] | tojson }}'>
+  <a href="#main" class="skip">{{ t.nav.skip }}</a>
+  <header class="masthead" id="page-top">
+    <div class="shell header-inner">
+      <div class="header-brand">
+        <details class="contents-mobile navigation-tools">
+          <summary aria-label="{{ t.nav.contents }}">
+            <svg class="contents-icon" width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><use href="{{ asset_url('assets/icons/report-icons.svg') }}#list-bullet"></use></svg>
+          </summary>
+          <nav class="page-toc" aria-label="{{ t.nav.contents }}">
+            <ul{% if observation_generation %} data-observation-contents{% endif %}><li><a href="#page-top">{{ t.nav.page_top }}</a></li>{{ self.contents_links() }}</ul>
+          </nav>
+        </details>
+        <a href="/" class="brand"><img src="{{ asset_url('assets/images/aranami-wordmark.svg') }}" width="205" height="47" alt="Aranami"></a>
+      </div>
+      <nav class="global-navigation" aria-label="{{ t.nav.global }}">
+        <a href="/"{% if navigation and navigation.path == '/' %} aria-current="page"{% endif %}>{{ t.nav.dashboard }}</a>
+        <a href="/discussions/"{% if navigation and navigation.path == '/discussions/' %} aria-current="page"{% endif %}>{{ t.discussions.heading }}</a>
+        <div class="article-list-navigation">
+          <a href="/article-list/"{% if navigation and navigation.path == '/article-list/' %} aria-current="page"{% endif %}>{{ t.quality_analysis.heading }}</a>
+          <details class="navigation-tools article-list-menu">
+            <summary aria-label="{{ t.quality_analysis.guide_quality }}" title="{{ t.quality_analysis.guide_quality }}"></summary>
+            <ul class="navigation-tools-list">
+              <li><a href="/quality-history/"{% if navigation and navigation.path == '/quality-history/' %} aria-current="page"{% endif %}>{{ t.quality_analysis.guide_quality }}</a></li>
+            </ul>
+          </details>
+        </div>
+        <details class="navigation-tools">
+          <summary>{{ t.nav.tools }}</summary>
+          <ul class="navigation-tools-list">
+            <li><a href="/checks/"{% if navigation and navigation.path == '/checks/' %} aria-current="page"{% endif %}>{{ t.nav.checks }}</a></li>
+            <li><a href="/newsletter/"{% if navigation and navigation.path == '/newsletter/' %} aria-current="page"{% endif %}>{{ t.nav.newsletter }}</a></li>
+          </ul>
+        </details>
+      </nav>
+      <nav class="language-switcher" aria-label="{{ t.nav.language }}">
+        <details class="navigation-tools language-menu">
+        <summary aria-label="{{ t.nav.language }}"><svg class="language-icon" width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><use href="{{ asset_url('assets/icons/report-icons.svg') }}#language"></use></svg><span class="language-label">{{ t.nav.language }}</span></summary>
+        <ul class="navigation-tools-list">
+        {% if navigation %}
+          {% for language in navigation.languages %}<li><a href="{{ language.url }}" lang="{{ language.tag }}" hreflang="{{ language.tag }}"{% if language.current %} aria-current="true"{% endif %}>{{ language.label }}</a></li>{% endfor %}
+        {% else %}
+          <li><a href="?lang=en" lang="en">English</a></li>
+          <li><a href="?lang=zh-hans" lang="zh-Hans">简体中文</a></li>
+          <li><a href="?lang=zh-hant" lang="zh-Hant">繁体中文</a></li>
+        {% endif %}
+        </ul>
+        </details>
+      </nav>
+    </div>
+  </header>
+  <div class="shell page-layout{% block layout_class %}{% endblock %}">
+    <aside class="contents-panel">
+      <nav class="page-toc contents-desktop" aria-label="{{ t.nav.contents }}">
+        <p class="contents-heading">{{ t.nav.contents }}</p>
+        <ul{% if observation_generation %} data-observation-contents{% endif %}><li><a href="#page-top">{{ t.nav.page_top }}</a></li>{% block contents_links %}{% endblock %}</ul>
+      </nav>
+    </aside>
+    <main id="main" tabindex="-1">
+      <div class="page-heading"><h1>{{ heading }}</h1></div>
+      <div class="page-content"{% if observation_generation %} data-observation-generation="{{ observation_generation }}" data-observation-locale="{{ observation_locale }}"{% endif %}>{% block content %}{% endblock %}</div>
+    </main>
+  </div>
+  {% include "includes/footer.html" %}
+</body>
+</html>

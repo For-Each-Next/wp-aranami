@@ -1,0 +1,44 @@
+{% extends "observation_fragment.html" if observation_fragment else "base.html" %}
+{% block layout_class %} reader-layout{% endblock %}
+{% block contents_links %}
+  {% if reviews %}<li><a href="#reviews">{{ t.reviews.heading }}</a></li>{% endif %}
+  <li><a href="#discussions">{{ t.reviews.discussions }}</a></li>
+  {% for section in sections %}<li><a href="#homepage-{{ section.key }}">{{ section.title }}</a></li>{% endfor %}
+  <li><a href="#project-activity">{{ t.page.project_activity }}</a></li>
+{% endblock %}
+{% block content %}
+{% from "includes/reader_components.html" import notice_message %}
+<div class="dashboard-welcome">
+  <p><strong>{{ t.page.welcome }}</strong><span>{{ tagline }}</span></p>
+  {% if article_counts %}<p class="dashboard-article-counts">{{ article_counts }}</p>{% endif %}
+</div>
+{% if notice %}{{ notice_message(notice) }}{% endif %}
+<div class="dashboard-grid">
+  <div class="dashboard-activity reader-panel">
+    {% include "includes/reviews.html" %}
+    <section class="reader-section" id="discussions" aria-labelledby="discussions-heading">
+      <header class="reader-section-header"><h2 id="discussions-heading">{{ t.reviews.discussions }}</h2></header>
+      {% if discussions %}
+        {% with section=discussions %}{% include "includes/article_cards.html" %}{% endwith %}
+      {% endif %}
+    </section>
+  </div>
+  {% if sections %}<div class="dashboard-highlights reader-panel reader-panel--secondary">{% include "includes/highlights.html" %}</div>{% endif %}
+</div>
+<section class="reader-section reader-panel project-activity" id="project-activity" aria-labelledby="project-activity-heading">
+  <header class="reader-section-header"><h2 id="project-activity-heading">{{ t.page.project_activity }}</h2></header>
+  {% if project_activity.empty %}
+  <p class="reader-empty">{{ project_activity.empty }}</p>
+  {% else %}
+  {% if project_activity.notice %}<p class="reader-empty">{{ project_activity.notice }}</p>{% endif %}
+  {% for group in project_activity.groups %}
+  <h3>{{ group.title }}</h3>
+  <ul>
+    {% for entry in group.entries %}
+    <li>{% if entry.date %}<time datetime="{{ entry.date }}">{{ entry.date_label }}</time>{% else %}<span class="project-activity-date">{{ entry.date_label }}</span>{% endif %}{{ t.activity.date_separator }}{{ entry.sentence }}</li>
+    {% endfor %}
+  </ul>
+  {% endfor %}
+  {% endif %}
+</section>
+{% endblock %}

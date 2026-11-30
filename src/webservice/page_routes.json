@@ -1,0 +1,21 @@
+{
+  "pages": {
+    "/": "page.heading",
+    "/discussions/": "discussions.heading",
+    "/article-list/": "quality_analysis.heading",
+    "/quality-history/": "quality_analysis.guide_quality",
+    "/about/": "nav.about",
+    "/checks/": "consistency.heading",
+    "/monitor/": "nav.monitor",
+    "/data/": "data.heading",
+    "/logs/": "logs.heading",
+    "/newsletter/": "newsletter.heading"
+  },
+  "attributions": {
+    "/assets/icons/credits.html": "credits.title.content",
+    "/assets/icons/maintenance/credits.html": "credits.title.maintenance",
+    "/codex-license.html": "credits.title.codex",
+    "/assets/icons/gpl-2.0.html": "credits.title.gpl",
+    "/assets/icons/lgpl-2.1.html": "credits.title.lgpl"
+  }
+}

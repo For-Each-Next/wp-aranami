@@ -1,0 +1,16 @@
+<nav class="ui-table-pager" aria-label="{{ t.nav.checks }}">
+  <form class="page-size ui-table-pager__start" action="{{ worklist_path }}" method="get">
+    {% for name, value in selection.items() if name not in ['page', 'limit'] %}<input type="hidden" name="{{ name }}" value="{{ value }}">{% endfor %}
+    <label class="visually-hidden" for="maintenance-limit">{{ t.backlog.rows }}</label>
+    <select class="ui-select" id="maintenance-limit" name="limit">{% for size in ['10', '20', '50'] %}<option value="{{ size }}"{% if size == selection.get('limit', '10') %} selected{% endif %}>{{ size }}</option>{% endfor %}</select>
+    <noscript><button class="ui-button ui-button--action-default ui-button--weight-normal page-size-submit" type="submit">{{ t.backlog.go }}</button></noscript>
+  </form>
+  <div class="ui-table-pager__center">{{ range_label }}</div>
+  <div class="ui-table-pager__end">
+    {% for name, url, label, relation in [('first', first, t.reports.first, 'first'), ('previous', previous, t.backlog.previous, 'prev'), ('next', following, t.backlog.next, 'next'), ('last', last, t.reports.last, 'last')] %}
+    {% if url %}<a class="ui-button ui-button--fake-button ui-button--fake-button--enabled ui-button--icon-only ui-button--action-default ui-button--weight-quiet" href="{{ url }}" rel="{{ relation }}" data-page="{{ name }}" aria-label="{{ label }}" title="{{ label }}">{% else %}<button class="ui-button ui-button--icon-only ui-button--action-default ui-button--weight-quiet" type="button" data-page="{{ name }}" aria-label="{{ label }}" title="{{ label }}" disabled>{% endif %}
+      <span class="ui-icon ui-icon--medium"><svg viewBox="0 0 20 20" aria-hidden="true"><use href="{{ asset_url('assets/icons/report-icons.svg') }}#page-{{ name }}"></use></svg></span>
+    {% if url %}</a>{% else %}</button>{% endif %}
+    {% endfor %}
+  </div>
+</nav>

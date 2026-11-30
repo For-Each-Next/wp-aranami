@@ -1,0 +1,25 @@
+{% from "includes/reader_components.html" import article_excerpt, info_chip %}
+<article class="article-card-body" aria-labelledby="article-{{ section.key }}-{{ card_index }}">
+  <header class="reader-row-heading">
+    <h3 id="article-{{ section.key }}-{{ card_index }}" class="article-summary{% if card.long_title %} long-title{% endif %}"><bdi lang="{{ card.title_language }}">{{ card.link }}</bdi></h3>
+    {{ info_chip(card.review_status) }}
+  </header>
+  {% if section.is_review %}
+    {% if card.review_link or card.review_dates or card.review_counts or card.review_section_size %}
+    <ul class="reader-metadata" role="list">
+      {% with size_class="review-section-size" %}{% include "includes/review_indicators.html" %}{% endwith %}
+    </ul>
+    {% endif %}
+  {% elif card.pageviews_url %}
+    <ul class="reader-metadata" role="list">
+      <li><a href="{{ card.pageviews_url }}" class="pageviews-number">{{ card.views }}</a></li>
+      {% if card.site_rank %}<li><a class="site-rank" href="{{ card.site_rank_url }}">{{ card.site_rank }}</a></li>{% endif %}
+    </ul>
+  {% elif card.showcase_type or card.kind or card.date %}
+    <ul class="reader-metadata" role="list">
+      {% if card.showcase_type %}<li class="homepage-type">{{ card.showcase_type.description }}</li>{% elif card.kind %}<li>{{ card.kind }}</li>{% endif %}
+      {% if card.date %}<li><time datetime="{{ card.date.value }}" title="{{ card.date.title or card.date.value }}"{% if card.date.description %} aria-label="{{ card.date.description }}"{% endif %}>{{ card.date.label }}</time>{% if card.date_note %}<abbr class="date-note-marker" title="{{ card.date_note }}" aria-label="{{ card.date_note }}">†</abbr>{% endif %}</li>{% endif %}
+    </ul>
+  {% endif %}
+  {{ article_excerpt(card) }}
+</article>

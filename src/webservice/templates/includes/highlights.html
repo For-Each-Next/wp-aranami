@@ -1,0 +1,10 @@
+{% for section in sections %}
+<section class="reader-section" aria-labelledby="homepage-{{ section.key }}">
+  <header class="reader-section-header">
+    <h2 id="homepage-{{ section.key }}">{{ section.title }}</h2>
+    {% if section.period %}<time class="ranking-date" datetime="{{ section.period.value }}" title="{{ section.period.value }}">{{ section.period.label }}</time>{% endif %}
+  </header>
+  {% if section.description %}<p class="reader-section-intro">{{ section.description }}</p>{% endif %}
+  {% include "includes/article_cards.html" %}
+</section>
+{% endfor %}

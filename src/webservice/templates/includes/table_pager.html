@@ -1,0 +1,52 @@
+{% set page_actions = [('first', t.reports.first), ('previous', t.backlog.previous), ('next', t.backlog.next), ('last', t.reports.last)] %}
+{% macro page_number(page=1, total=1, field=false) -%}
+{% set parts = t.quality_analysis.page_number.split('{page}') -%}
+{% set tail = parts[1].split('{total}') -%}
+<label class="quality-page-number">{{ parts[0] }}<input class="cdx-text-input__input" type="number" inputmode="numeric"{% if field %} name="page"{% endif %} min="1" max="{{ total }}" value="{{ page }}"{% if field %} required{% endif %} aria-label="{{ t.quality_analysis.go_to_page }}"{% if field %} aria-description="{{ t.data.page.format(page=page, total=total|grouped_number) }}"{% endif %}>{{ tail[0] }}<span data-quality-page-total>{{ total | grouped_number }}</span>{{ tail[1] }}</label>
+{%- endmacro %}
+{% macro pager_range(label='', range_width=none) -%}
+<span class="ui-table-pager__center" role="status"{% if range_width is not none %} data-page-range-width="{{ range_width }}"{% endif %}><span class="ui-table-pager__range">{{ label }}</span></span>
+{%- endmacro %}
+{% macro local_pager(name, title, sizes, all_label=none, hidden=false) -%}
+<nav class="ui-table-pager" aria-label="{{ title }}" data-table-pager="{{ name }}" data-page-status="{{ t.reports.page_status }}"{% if hidden %} hidden{% endif %}>
+  <label class="ui-table-pager__start">{{ t.reports.page_size }}
+    <select>{% for size in sizes %}<option value="{{ size }}">{{ size }}</option>{% endfor %}{% if all_label %}<option value="all">{{ all_label }}</option>{% endif %}</select>
+  </label>
+  {{ pager_range() }}
+  <div class="ui-table-pager__end">
+    {% for key, label in page_actions %}<button type="button" class="ui-button" data-page-action="{{ key }}">{{ label }}</button>{% if key == 'previous' %}{{ page_number() }}{% endif %}{% endfor %}
+  </div>
+</nav>
+{%- endmacro %}
+{% macro pager_fields(fields) -%}
+{% for key, value in fields.items() %}{% for item in (value if value is sequence and value is not string else [value]) %}<input type="hidden" name="{{ key }}" value="{{ item }}">{% endfor %}{% endfor %}
+{%- endmacro %}
+{% macro pager(paging, action, size_fields, title, css='', dataset=false, range_width=none) -%}
+{% if range_width is none %}
+  {% set total = (paging.row_count if dataset else paging.total) | grouped_number %}
+  {% set range_width = t.reports.page_status.format(start=total, end=total, total=total) %}
+{% endif %}
+<nav class="ui-table-pager {{ css }}" aria-label="{{ title }}">
+  <form class="page-size ui-table-pager__start" action="{{ action }}" method="get">
+    {{ pager_fields(size_fields) }}
+    <label>{{ t.reports.page_size }}
+      <select name="size">{% for option in paging.size_choices %}<option value="{{ option }}"{% if option == paging.size %} selected{% endif %}>{{ option }}</option>{% endfor %}</select>
+    </label>
+    <noscript><button class="ui-button" type="submit">{{ t.backlog.go }}</button></noscript>
+  </form>
+  {{ pager_range(paging.label, range_width) }}
+  <div class="ui-table-pager__end">
+  {% for key, label in page_actions %}
+    {% if paging[key] %}<a class="ui-button ui-button--fake-button ui-button--fake-button--enabled" aria-label="{{ label }}"{% if key in ['previous', 'next'] %} rel="{{ 'prev' if key == 'previous' else 'next' }}"{% endif %}{% if dataset %} data-dataset-page{% endif %} href="{{ paging[key] }}">{{ label }}</a>{% else %}<button class="ui-button" type="button" disabled>{{ label }}</button>{% endif %}
+    {% if key == 'previous' %}
+      <form action="{{ action }}" method="get">
+        {{ pager_fields(size_fields) }}
+        <input type="hidden" name="size" value="{{ paging.size }}">
+        {{ page_number(paging.page, paging.page_count, field=true) }}
+        <button type="submit" hidden>{{ t.backlog.go }}</button>
+      </form>
+    {% endif %}
+  {% endfor %}
+  </div>
+</nav>
+{%- endmacro %}

@@ -1,0 +1,1327 @@
+"""Validate and retain saved dashboard observations.
+
+Collectors use the same bounded contracts as read-only HTTP consumers.
+Each successful report keeps its observed dates across failed refreshes.
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import json
+import math
+import re
+from typing import TYPE_CHECKING, Literal, NotRequired, TypedDict
+from urllib.parse import urlsplit
+
+from data import consistency as consistency_records
+from data.caching import consistency as consistency_cache
+from data.caching.extracts import MAX_EXTRACT_BYTES
+from data.newsletter import schema as newsletter
+from data.prepared import read_values, values_path
+from shared.config import HOMEPAGE_FORECAST_DAYS
+from shared.support.files import atomic_writer, read_json_object
+from shared.support.timestamps import parse_utc_timestamp
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+MAX_SNAPSHOT_BYTES = 8 * 1024 * 1024
+
+
+def read_snapshot(path: Path) -> dict[str, object]:
+    """Read a prepared JSON document or a retained legacy Parquet view.
+
+    Returns:
+        Complete frontend values with retired maintenance data removed.
+    """
+    current = path.with_suffix(".json") if path.suffix == ".parquet" else path
+    try:
+        value = read_json_object(current, MAX_SNAPSHOT_BYTES)
+    except FileNotFoundError:
+        value = read_values(path, MAX_SNAPSHOT_BYTES)
+    return _current_dashboard(value)
+
+
+def _current_dashboard(value: dict[str, object]) -> dict[str, object]:
+    """Remove retired maintenance observations from a frontend document.
+
+    Aggregate collection counters cannot separate the retired task from
+    its peers, so legacy snapshots omit those optional counters.
+
+    Returns:
+        A detached current document, or unchanged non-dashboard values.
+    """
+    reports = value.get("reports")
+    if value.get("schema") != SNAPSHOT_SCHEMA or not (
+        "backlog" in value
+        or (isinstance(reports, dict) and "backlog" in reports)
+    ):
+        return value
+    result = {
+        name: item
+        for name, item in value.items()
+        if name not in {"backlog", "collection"}
+    }
+    if isinstance(reports, dict):
+        result["reports"] = {
+            name: item for name, item in reports.items() if name != "backlog"
+        }
+    if isinstance(result.get("errors"), list):
+        result["errors"] = [
+            item
+            for item in result["errors"]
+            if not isinstance(item, dict) or item.get("section") != "backlog"
+        ]
+    return result
+
+
+SNAPSHOT_SCHEMA = 2
+REPORT_KEYS = (
+    "reviews",
+    "project_alerts",
+    "consistency",
+    "recognized",
+    "dyk",
+    "pageviews",
+    "news_history",
+    "newsletter",
+)
+APPEARANCE_SECTIONS = {
+    "recognized": ("featured", "good"),
+    "dyk": ("dyk",),
+    "news_history": ("news", "history"),
+}
+SHOWCASE_SECTIONS = ("featured", "good", "news", "history", "dyk")
+SHOWCASE_LIMIT = 6
+FEATURED_SCHEDULE_DAYS = 28
+_FORECAST_SECTIONS = {
+    "recognized": ("upcoming", "featured_schedule"),
+    "dyk": ("dyk",),
+    "news_history": ("news", "history"),
+}
+_SECTION_RECORD_LIMIT = 10_000
+_ASSESSMENT_MAX_BYTES = 192
+_ACCOUNT_MAX_BYTES = 1000
+_ALERT_REASON_MAX_BYTES = 4096
+_SUBJECT_TITLE_MAX_BYTES = 1000
+_PAGEVIEWS_LIMIT = 12
+_PAGEVIEWS_SITE_LIMIT = 1000
+_URL_MAX_BYTES = 4096
+MAX_DAYS = 365
+REVIEW_TYPES = (
+    "fac",
+    "flc",
+    "acc",
+    "gan",
+    "bpan",
+    "pr",
+    "ppr",
+    "dykc",
+    "reassess",
+)
+_REVIEW_ACTIVITY_TYPES = {"far": "fac", "flrc": "flc", "gar": "gan"}
+_DELETION_DISCUSSIONS = frozenset({"afd", "cfd", "tfd", "rfd", "ffd", "mfd"})
+PROJECT_ALERT_TYPES = frozenset({
+    *_DELETION_DISCUSSIONS,
+    "speedy",
+    "copyvio",
+    "rfc",
+    "edit_request",
+    "move",
+    "merge",
+    "split",
+    "llmprod",
+    "afc",
+    "ftc",
+    "gtc",
+    "ftrc",
+})
+
+
+class ProjectAlertTarget(TypedDict):
+    """A related page and its direction from the subject's viewpoint."""
+
+    title: str
+    url: str
+    direction: Literal["to", "from", "with"]
+
+
+class ProjectAlert(TypedDict):
+    """One current discussion or fallback tag for a project subject.
+
+    Openings retain source precision. Absent counts remain unknown.
+    """
+
+    page_id: int
+    kind: str
+    title: str
+    url: str
+    discussion_url: str | None
+    discussion_kind: NotRequired[Literal["discussion", "talk"] | None]
+    case_id: NotRequired[str | None]
+    opening_kind: NotRequired[Literal["tag"] | None]
+    started_at: NotRequired[str | None]
+    started_on: NotRequired[str | None]
+    nominator: NotRequired[str | None]
+    source_url: NotRequired[str | None]
+    source_revision_id: NotRequired[int | None]
+    targets: NotRequired[list[ProjectAlertTarget] | None]
+    reason: NotRequired[str | None]
+    participant_count: NotRequired[int | None]
+    delete_count: NotRequired[int | None]
+    keep_count: NotRequired[int | None]
+
+
+def read_timestamp(value: object) -> dt.datetime | None:
+    """Read a UTC seconds timestamp ending in ``Z`` or ``+00:00``.
+
+    Args:
+        value: Untrusted JSON field.
+
+    Returns:
+        UTC timestamp, or none for invalid values.
+    """
+    stamp = parse_utc_timestamp(value)
+    if stamp is None:
+        return None
+    canonical = stamp.isoformat(timespec="seconds")
+    zulu = canonical.removesuffix("+00:00") + "Z"
+    return stamp if value in {canonical, zulu} else None
+
+
+def _cache_wiki_url(value: object) -> bool:
+    """Validate a bounded public Chinese Wikipedia URL.
+
+    Args:
+        value: Untrusted cached link.
+
+    Returns:
+        Whether the URL satisfies the presentation contract.
+    """
+    if (
+        not isinstance(value, str)
+        or len(value.encode()) > _URL_MAX_BYTES
+        or re.search(
+            r"[\x00-\x20\\]",
+            value,
+        )
+    ):
+        return False
+    url = urlsplit(value)
+    return (
+        url.scheme == "https"
+        and url.netloc == "zh.wikipedia.org"
+        and (url.path.startswith("/wiki/") or url.path == "/w/index.php")
+    )
+
+
+def _cache_article(value: object) -> bool:
+    """Validate a cached article identity and optional assessments.
+
+    Args:
+        value: Untrusted JSON record.
+
+    Returns:
+        Whether the article can safely be reused.
+    """
+    return (
+        isinstance(value, dict)
+        and isinstance(value.get("title"), str)
+        and (
+            bool(value["title"].strip())
+            and _cache_wiki_url(value.get("url"))
+            and (
+                all(
+                    value.get(field) is None
+                    or (
+                        isinstance(value[field], str)
+                        and bool(value[field].strip())
+                        and len(value[field].encode()) <= MAX_EXTRACT_BYTES
+                        and re.search(r"[\x00-\x1f\x7f]", value[field]) is None
+                    )
+                    for field in (
+                        "extract",
+                        "extract_hant",
+                        "extract_zh",
+                        "extract_tw",
+                        "extract_hk",
+                    )
+                )
+            )
+            and all(
+                value.get(field) is None
+                or (
+                    isinstance(value[field], str)
+                    and bool(value[field].strip())
+                    and len(value[field].encode()) <= _ASSESSMENT_MAX_BYTES
+                    and re.search(r"[\x00-\x1f\x7f]", value[field]) is None
+                )
+                for field in ("assessment_class", "assessment_importance")
+            )
+        )
+    )
+
+
+def _valid_popularity_cache(
+    value: dict[str, object],
+) -> bool:
+    """Validate a complete measured daily ranking.
+
+    Returns:
+        Whether ranks, source identity, and measured counts are valid.
+    """
+    day = dt.date.fromisoformat(value["date"])
+    if (
+        day.isoformat() != value["date"]  # ruff: ignore[too-many-boolean-expressions]
+        or type(value["limit"]) is not int
+        or value["limit"] not in {10, _PAGEVIEWS_LIMIT}
+        or value["scope"] != "site_top_1000"
+        or value["source_url"]
+        != (
+            "https://wikimedia.org/api/rest_v1/metrics/pageviews/top/"
+            f"zh.wikipedia.org/all-access/{day:%Y/%m/%d}"
+        )
+        or not isinstance(value["items"], list)
+        or len(value["items"]) > value["limit"]
+    ):
+        return False
+    titles = set()
+    previous = 2**64 - 1
+    for index, row in enumerate(value["items"], start=1):
+        if (
+            not _cache_article(row)  # ruff: ignore[too-many-boolean-expressions]
+            or row["title"] in titles
+            or type(row.get("views")) is not int
+            or not 0 <= row["views"] <= previous
+            or type(row.get("rank")) is not int
+            or row["rank"] != index
+            or (
+                row.get("site_rank") is not None
+                and (
+                    type(row["site_rank"]) is not int
+                    or not 1 <= row["site_rank"] <= _PAGEVIEWS_SITE_LIMIT
+                )
+            )
+        ):
+            return False
+        titles.add(row["title"])
+        previous = row["views"]
+    return True
+
+
+def _valid_estimated_appearance(
+    row: dict[str, object],
+    section: str,
+    day: dt.date | None,
+    end: dt.date,
+) -> bool:
+    """Require a display date and explicit provenance for DYK estimates.
+
+    Returns:
+        Whether the estimate has a matching UTC slot and date.
+    """
+    if section != "dyk" or day is None or day < end - dt.timedelta(days=1):
+        return False
+    instant = read_timestamp(row.get("scheduled_at"))
+    return (
+        instant is not None
+        and instant.date() == day
+        and row.get("schedule_basis") == "source-order-cadence-estimate"
+    )
+
+
+def _valid_bulletin_display(
+    row: dict,
+    section: str,
+    day: dt.date | None,
+    end: dt.date,
+) -> bool:
+    """Validate optional DYK or ITN display-time evidence.
+
+    Returns:
+        Whether the recorded clocks agree with their dates and source.
+    """
+    if "displayed_on" in row and not (
+        section == "news"
+        and day is not None
+        and day < end
+        and row["displayed_on"] == (end - dt.timedelta(days=1)).isoformat()
+        and row.get("date_kind") in {"appearance", "window_start"}
+    ):
+        return False
+    if "appeared_at" not in row:
+        return True
+    instant = read_timestamp(row["appeared_at"])
+    return (
+        section in {"dyk", "news"}
+        and row.get("date_kind") == "appearance"
+        and instant is not None
+        and instant.date() == day
+    )
+
+
+def is_homepage_appearance(row: dict[str, object]) -> bool:
+    """Identify showcase displays with recorded dates.
+
+    Args:
+        row: Validated display observation or projection.
+
+    Returns:
+        Whether the row has a display date beyond a carry-in baseline.
+    """
+    return bool(row.get("date")) and row.get("date_kind") in {
+        None,
+        "appearance",
+        "observed",
+    }
+
+
+def homepage_observations(sections: dict) -> dict:
+    """Select recorded appearances and carry-in observations.
+
+    Returns:
+        Observed sections without newsletter schedules or estimates.
+    """
+    return {
+        section: [
+            row
+            for row in rows
+            if row.get("date_kind") not in {"scheduled", "estimated"}
+        ]
+        if rows is not None
+        else None
+        for section, rows in sections.items()
+        if section in SHOWCASE_SECTIONS
+    }
+
+
+def _valid_appearance_row(row: object, section: str, end: dt.date) -> bool:
+    """Check one display or legacy forecast against its source period.
+
+    Returns:
+        Whether the source category and date metadata agree.
+    """
+    if not _cache_article(row) or "date" not in row:
+        return False
+    date = row["date"]
+    day = dt.date.fromisoformat(date) if date is not None else None
+    if day is not None and day.isoformat() != row["date"]:
+        return False
+    kind = row.get("date_kind")
+    if kind not in {
+        None,
+        "appearance",
+        "window_start",
+        "observed",
+        "scheduled",
+        "estimated",
+    } or not _valid_bulletin_display(row, section, day, end):
+        return False
+    if kind == "estimated":
+        return _valid_estimated_appearance(row, section, day, end)
+    if section == "upcoming":
+        return (
+            day is not None
+            and end <= day < end + dt.timedelta(days=30)
+            and kind == "scheduled"
+            and row.get("kind") in {"fa", "fl", "ga"}
+        )
+    return True
+
+
+def _valid_featured_schedule(rows: object, end: dt.date) -> bool:
+    """Check one explicit featured article per assigned UTC day.
+
+    Returns:
+        Whether every in-range assignment has a blurb.
+    """
+    first = (end - dt.timedelta(days=1)).isoformat()
+    stop = (end + dt.timedelta(days=FEATURED_SCHEDULE_DAYS)).isoformat()
+    return (
+        isinstance(rows, list)
+        and len(rows) <= FEATURED_SCHEDULE_DAYS + 1
+        and all(
+            _valid_appearance_row(row, "featured_schedule", end)
+            and row.get("kind") == "fa"
+            and row.get("date_kind") == "scheduled"
+            and isinstance(row["date"], str)
+            and first <= row["date"] < stop
+            and _cache_wiki_url(row.get("source_url"))
+            for row in rows
+        )
+        and len({row["date"] for row in rows}) == len(rows)
+    )
+
+
+def valid_homepage_forecast(section: str, rows: object, end: dt.date) -> bool:
+    """Validate pending DYK slots and dated homepage schedules.
+
+    Args:
+        section: Forecast source section.
+        rows: Saved forecast rows to validate.
+        end: First UTC date after the observed display period.
+
+    Returns:
+        Whether all rows have the expected kind and date bounds.
+    """
+    status = "estimated" if section == "dyk" else "scheduled"
+    try:
+        if section == "featured_schedule":
+            return _valid_featured_schedule(rows, end)
+        first = end.isoformat()
+        stop = (end + dt.timedelta(days=HOMEPAGE_FORECAST_DAYS)).isoformat()
+        return (
+            isinstance(rows, list)
+            and len(rows) <= _SECTION_RECORD_LIMIT
+            and all(
+                _valid_appearance_row(row, section, end)
+                and row.get("date_kind") == status
+                and isinstance(row["date"], str)
+                and (section == "dyk" or first <= row["date"] < stop)
+                for row in rows
+            )
+        )
+    except TypeError, ValueError, OverflowError:
+        return False
+
+
+def _valid_appearance_cache(
+    name: str,
+    value: dict[str, object],
+    days: int,
+) -> bool:
+    """Validate one complete group of appearance records.
+
+    Returns:
+        Whether source periods and every article record are valid.
+    """
+    period = value["period"]
+    start, end = (
+        dt.date.fromisoformat(period[key]) for key in ("start", "end")
+    )
+    if (
+        end - start != dt.timedelta(days=days)
+        or start.isoformat() != period["start"]
+        or end.isoformat() != period["end"]
+        or not isinstance(period["label"], str)
+    ):
+        return False
+    sections = APPEARANCE_SECTIONS[name]
+    if name == "recognized" and "upcoming" in value["homepage"]:
+        sections = (*sections, "upcoming")
+    for section in sections:
+        records = value["homepage"][section]
+        if (
+            not isinstance(records, list)
+            or len(records) > _SECTION_RECORD_LIMIT
+            or not all(
+                _valid_appearance_row(row, section, end) for row in records
+            )
+        ):
+            return False
+    forecasts = value.get(
+        "homepage_forecasts",
+        value.get("newsletter_forecasts", {}),
+    )
+    return (
+        isinstance(forecasts, dict)
+        and all(
+            section in _FORECAST_SECTIONS[name]
+            and valid_homepage_forecast(section, rows, end)
+            for section, rows in forecasts.items()
+        )
+        and isinstance(value["sources"], list)
+        and len(value["sources"]) <= _SECTION_RECORD_LIMIT
+        and all(
+            isinstance(row, dict)
+            and isinstance(row.get("label"), str)
+            and _cache_wiki_url(row.get("url"))
+            for row in value["sources"]
+        )
+    )
+
+
+def _valid_review_times(row: dict[str, object]) -> bool:
+    """Validate observed review times while accepting older saved rows.
+
+    Returns:
+        Whether observed times are UTC timestamps or null, a known reply
+        does not precede its start, and the latest comment is not older
+        than a known reply. Missing additive fields remain valid.
+    """
+    started = read_timestamp(row.get("started_at"))
+    replied = read_timestamp(row.get("replied_at"))
+    latest = read_timestamp(row.get("latest_comment_at"))
+    ends = read_timestamp(row.get("ends_at"))
+    return (
+        "started_at" in row
+        and (row["started_at"] is None or started is not None)
+        and (
+            row.get("replied_at") is None
+            or (
+                replied is not None and (started is None or replied >= started)
+            )
+        )
+        and (row.get("latest_comment_at") is None or latest is not None)
+        and (latest is None or replied is None or latest >= replied)
+        and (
+            row.get("ends_at") is None
+            or (ends is not None and (started is None or ends > started))
+        )
+        and row.get("result") in {None, "passed", "failed", "ended"}
+    )
+
+
+def _valid_review_participants(row: dict[str, object]) -> bool:
+    """Validate optional observed counts without changing older records.
+
+    Returns:
+        Whether a known count is positive and bounded, with at least two
+        participants when another user's reply was observed.
+    """
+    count = row.get("participant_count")
+    return count is None or (
+        type(count) is int
+        and 1 <= count <= _SECTION_RECORD_LIMIT
+        and (row.get("replied_at") is None or count > 1)
+    )
+
+
+def _valid_discussion_metadata(row: dict[str, object]) -> bool:
+    """Validate optional authors, comment counts and exact reply links.
+
+    Returns:
+        Whether bounded metadata can safely enrich older saved rows.
+    """
+    return (
+        all(
+            row.get(field) is None
+            or (
+                isinstance(row[field], str)
+                and 0 < len(row[field].encode()) <= _ACCOUNT_MAX_BYTES
+                and re.search(r"[\x00-\x1f\x7f]", row[field]) is None
+            )
+            for field in ("nominator", "replied_by", "latest_comment_by")
+        )
+        and (
+            row.get("comment_count") is None
+            or (
+                type(row["comment_count"]) is int
+                and 0 <= row["comment_count"] <= _SECTION_RECORD_LIMIT
+            )
+        )
+        and (
+            row.get("replied_url") is None
+            or _cache_wiki_url(row["replied_url"])
+        )
+        and (
+            row.get("latest_comment_url") is None
+            or _cache_wiki_url(row["latest_comment_url"])
+        )
+        and (
+            row.get("section_bytes") is None
+            or (
+                type(row["section_bytes"]) is int
+                and 0 < row["section_bytes"] <= 64 * 1024 * 1024
+            )
+        )
+    )
+
+
+def _valid_discussions(items: object) -> bool:
+    """Validate saved topics without requiring another participant.
+
+    Returns:
+        Whether every bounded topic has valid activity and source links.
+    """
+    return (
+        isinstance(items, list)
+        and len(items) <= _SECTION_RECORD_LIMIT
+        and all(
+            _cache_article(row)
+            and row.get("review_type") == "discussion"
+            and _cache_wiki_url(row.get("review_url"))
+            and _valid_review_times(row)
+            and type(row.get("participant_count")) is int
+            and 1 <= row["participant_count"] <= _SECTION_RECORD_LIMIT
+            and _valid_discussion_metadata(row)
+            and (
+                (
+                    row.get("subject_title") is None
+                    and row.get("subject_url") is None
+                )
+                or (
+                    isinstance(row["subject_title"], str)
+                    and 0
+                    < len(row["subject_title"].encode())
+                    <= _SUBJECT_TITLE_MAX_BYTES
+                    and re.search(r"[\x00-\x1f\x7f]", row["subject_title"])
+                    is None
+                    and _cache_wiki_url(row.get("subject_url"))
+                )
+            )
+            for row in items
+        )
+    )
+
+
+def _valid_reviews_cache(value: dict[str, object]) -> bool:
+    """Validate bounded review records and observed discussion dates.
+
+    Returns:
+        Whether every article and discussion link is safe to display.
+    """
+    items = value.get("items")
+    return (
+        isinstance(items, list)
+        and len(items) <= _SECTION_RECORD_LIMIT
+        and all(
+            _cache_article(row)
+            and row.get("review_type") in REVIEW_TYPES
+            and (
+                row.get("activity_kind") is None
+                or _REVIEW_ACTIVITY_TYPES.get(row["activity_kind"])
+                == row["review_type"]
+            )
+            and _cache_wiki_url(row.get("review_url"))
+            and _valid_review_times(row)
+            and _valid_review_participants(row)
+            and _valid_discussion_metadata(row)
+            for row in items
+        )
+        and _valid_discussions(value.get("discussions", []))
+    )
+
+
+def _alert_text(value: object, limit: int) -> bool:
+    """Check bounded, nonblank saved text without ASCII controls.
+
+    Returns:
+        Whether the value is safe display text of the required size.
+    """
+    return (
+        isinstance(value, str)
+        and bool(value.strip())
+        and len(value.encode()) <= limit
+        and re.search(r"[\x00-\x1f\x7f]", value) is None
+    )
+
+
+def _valid_alert_opening(row: dict[str, object]) -> bool:
+    """Validate an opening recorded as a time, day, or month.
+
+    Returns:
+        Whether any saved opening date is canonical and unambiguous.
+    """
+    started_at = row.get("started_at")
+    started_on = row.get("started_on")
+    opening_kind = row.get("opening_kind")
+    if opening_kind is not None and (
+        opening_kind != "tag"
+        or started_at is None
+        or row.get("source_revision_id") is None
+    ):
+        return False
+    if started_at is not None:
+        return started_on is None and read_timestamp(started_at) is not None
+    if started_on is None:
+        return True
+    if not isinstance(started_on, str):
+        return False
+    day = f"{started_on}-01" if started_on.count("-") == 1 else started_on
+    return dt.date.fromisoformat(day).isoformat() == day
+
+
+def _valid_alert_links(row: dict[str, object]) -> bool:
+    """Check the discussion link and paired revision provenance.
+
+    Returns:
+        Whether the row has valid source links and evidence identity.
+    """
+    discussion = row["discussion_url"]
+    discussion_kind = row.get("discussion_kind")
+    source = row.get("source_url")
+    revision = row.get("source_revision_id")
+    return (
+        discussion_kind in {None, "talk", "discussion"}
+        and (
+            (discussion is None and discussion_kind is None)
+            or _cache_wiki_url(discussion)
+        )
+        and (
+            (revision is None and source is None)
+            or (
+                type(revision) is int
+                and revision > 0
+                and _cache_wiki_url(source)
+            )
+        )
+    )
+
+
+def _valid_alert_targets(targets: object) -> bool:
+    """Validate proposed related pages and their recorded direction.
+
+    Returns:
+        Whether every known related page has a safe, unique relation.
+    """
+    if targets is None:
+        return True
+    if not isinstance(targets, list) or len(targets) > _SECTION_RECORD_LIMIT:
+        return False
+    relations = set()
+    for target in targets:
+        if (
+            not isinstance(target, dict)
+            or not _alert_text(target.get("title"), _SUBJECT_TITLE_MAX_BYTES)
+            or not _cache_wiki_url(target.get("url"))
+            or target.get("direction") not in {"to", "from", "with"}
+        ):
+            return False
+        relations.add((target["url"], target["direction"]))
+    return len(relations) == len(targets)
+
+
+def _valid_alert_counts(row: dict[str, object]) -> bool:
+    """Check observed participation and deletion positions.
+
+    Returns:
+        Whether each observed count is a bounded number of respondents.
+    """
+    participants = row.get("participant_count")
+    counts = [row.get(field) for field in ("delete_count", "keep_count")]
+    if not all(
+        count is None
+        or (type(count) is int and 0 <= count <= _SECTION_RECORD_LIMIT)
+        for count in (participants, *counts)
+    ):
+        return False
+    if row["kind"] not in _DELETION_DISCUSSIONS:
+        return all(count is None for count in counts)
+    return participants is None or all(
+        count is None or count <= participants for count in counts
+    )
+
+
+def _valid_alert_details(row: dict[str, object]) -> bool:
+    """Check additive evidence fields on a saved maintenance alert.
+
+    Returns:
+        Whether saved facts can be used by presentation readers.
+    """
+    return (
+        _valid_alert_opening(row)
+        and _valid_alert_links(row)
+        and _valid_alert_targets(row.get("targets"))
+        and _valid_alert_counts(row)
+        and all(
+            row.get(field) is None or _alert_text(row[field], limit)
+            for field, limit in (
+                ("title", _SUBJECT_TITLE_MAX_BYTES),
+                ("nominator", _ACCOUNT_MAX_BYTES),
+                ("reason", _ALERT_REASON_MAX_BYTES),
+            )
+        )
+    )
+
+
+def _valid_alert_case(row: dict[str, object], case_id: object) -> bool:
+    """Validate the identity of a signed merge with a shared anchor.
+
+    Returns:
+        Whether the row identifies one signed proposal.
+    """
+    return (
+        (row["kind"], row.get("discussion_kind"), row.get("opening_kind"))
+        == ("merge", "discussion", None)
+        and isinstance(case_id, str)
+        and re.fullmatch(r"[0-9a-f]{64}", case_id) is not None
+        and all(
+            row.get(field)
+            for field in (
+                "started_at",
+                "nominator",
+                "targets",
+                "source_revision_id",
+            )
+        )
+    )
+
+
+def _valid_project_alerts(value: dict[str, object]) -> bool:
+    """Check alert rows and distinguish separate discussions.
+
+    Returns:
+        Whether saved alerts are valid and unique per discussion.
+    """
+    items = value.get("items")
+    if not isinstance(items, list) or len(items) > _SECTION_RECORD_LIMIT:
+        return False
+    identities: dict[tuple[int, str], dict[str | None, set[str | None]]] = {}
+    for row in items:
+        if (
+            not _cache_article(row)
+            or type(row.get("page_id")) is not int
+            or row["page_id"] < 1
+            or row.get("kind") not in PROJECT_ALERT_TYPES
+            or not _valid_alert_details(row)
+        ):
+            return False
+        case_id = row.get("case_id")
+        if case_id is not None and not _valid_alert_case(row, case_id):
+            return False
+        discussion = (
+            row["discussion_url"]
+            if row.get("discussion_kind") == "discussion"
+            else None
+        )
+        topics = identities.setdefault((row["page_id"], row["kind"]), {})
+        if topics and (discussion is None or None in topics):
+            return False
+        cases = topics.setdefault(discussion, set())
+        if cases and (case_id is None or None in cases or case_id in cases):
+            return False
+        cases.add(case_id)
+    return True
+
+
+def valid_report_data(  # ruff: ignore[too-many-return-statements]
+    name: str,
+    value: object,
+    days: int,
+) -> bool:
+    """Validate one independent result before persisting or reusing it.
+
+    Returns:
+        Whether all required source data and original dates are valid.
+    """
+    if not isinstance(value, dict):
+        return False
+    try:
+        if name == "newsletter":
+            return newsletter.valid_newsletter(value)
+        if name == "reviews":
+            return _valid_reviews_cache(value)
+        if name == "project_alerts":
+            return _valid_project_alerts(value)
+        if name == "consistency":
+            return consistency_records.valid_result(value)
+        if name == "pageviews":
+            return _valid_popularity_cache(value)
+        return _valid_appearance_cache(name, value, days)
+    except KeyError, TypeError, ValueError, OverflowError:
+        return False
+
+
+def _valid_report_metadata(value: object) -> bool:
+    """Validate refresh observations independently of report contents.
+
+    Returns:
+        Whether configuration, intervals, and UTC attempts are valid.
+    """
+    if not isinstance(value, dict):
+        return False
+    for key in ("config_id", "source_config_id"):
+        identity = value.get(key)
+        if key == "source_config_id" and identity is None:
+            continue
+        if (
+            not isinstance(identity, str)
+            or re.fullmatch(
+                r"[0-9a-f]{64}",
+                identity,
+            )
+            is None
+        ):
+            return False
+    interval = value.get("refresh_interval_seconds")
+    if (
+        isinstance(interval, bool)
+        or not isinstance(interval, int | float)
+        or not math.isfinite(interval)
+        or interval <= 0
+        or type(value.get("failed")) is not bool
+    ):
+        return False
+    for key in ("last_success_at", "last_attempt_at"):
+        if key not in value or (
+            value[key] is not None and read_timestamp(value[key]) is None
+        ):
+            return False
+    success = read_timestamp(value["last_success_at"])
+    attempt = read_timestamp(value["last_attempt_at"])
+    return success is None or (attempt is not None and success <= attempt)
+
+
+def _period_days(period: object) -> int:
+    """Read a canonical bounded half-open display window.
+
+    Returns:
+        Window length, or zero when the period is invalid.
+    """
+    if not isinstance(period, dict) or not isinstance(
+        period.get("label"),
+        str,
+    ):
+        return 0
+    try:
+        start, end = (
+            dt.date.fromisoformat(period[key]) for key in ("start", "end")
+        )
+    except KeyError, TypeError, ValueError:
+        return 0
+    days = (end - start).days
+    return (
+        days
+        if start.isoformat() == period["start"]
+        and end.isoformat() == period["end"]
+        and 1 <= days <= MAX_DAYS
+        else 0
+    )
+
+
+def _valid_dashboard_report(  # ruff: ignore[too-many-return-statements]
+    name: str,
+    snapshot: dict[str, object],
+) -> bool:
+    """Reuse private report validators for their public observations.
+
+    Returns:
+        Whether an independent report is absent or completely valid.
+    """
+    if (
+        name in {"reviews", "project_alerts", "newsletter", "consistency"}
+        and name not in snapshot["reports"]
+    ):
+        return snapshot.get(name) is None
+    metadata = snapshot["reports"][name]
+    if not _valid_report_metadata(metadata):
+        return False
+    if name in APPEARANCE_SECTIONS:
+        sections = {
+            key: snapshot["homepage"][key] for key in APPEARANCE_SECTIONS[name]
+        }
+        if name == "recognized" and "upcoming" in snapshot["homepage"]:
+            sections["upcoming"] = snapshot["homepage"]["upcoming"]
+        if all(value is None for value in sections.values()):
+            return True
+        period = metadata.get("period")
+        days = _period_days(period)
+        return bool(days) and valid_report_data(
+            name,
+            {"homepage": sections, "period": period, "sources": []},
+            days,
+        )
+    data = snapshot[name]
+    if data is None:
+        return True
+    if name == "pageviews":
+        success = read_timestamp(metadata["last_success_at"])
+        day = dt.date.fromisoformat(data["date"])
+        return (
+            valid_report_data(name, data, 1)
+            and success is not None
+            and (success.date() - dt.timedelta(days=7) <= day < success.date())
+        )
+    return valid_report_data(name, data, 1)
+
+
+def validate_dashboard_snapshot(value: object) -> bool:
+    """Validate the public saved dashboard without creating clients.
+
+    Public readers and private cache readers share the article, ranking,
+    and date contracts. Missing observations remain null;
+    successful empty collections remain valid and distinguishable.
+
+    Args:
+        value: Decoded schema-two dashboard envelope.
+
+    Returns:
+        Whether the complete snapshot can be displayed safely.
+    """
+    if (
+        not isinstance(value, dict)  # ruff: ignore[too-many-boolean-expressions]
+        or type(value.get("schema")) is not int
+        or value["schema"] != SNAPSHOT_SCHEMA
+        or not _period_days(value.get("period"))
+        or read_timestamp(value.get("updated_at")) is None
+        or not isinstance(value.get("reports"), dict)
+        or not isinstance(value.get("homepage"), dict)
+    ):
+        return False
+    collection = value.get("collection")
+    if "collection" in value and (
+        not isinstance(collection, dict)
+        or set(collection) != {"attempted", "failed"}
+        or any(
+            type(collection[key]) is not int for key in ("attempted", "failed")
+        )
+        or not 0
+        <= collection["failed"]
+        <= collection["attempted"]
+        <= len(REPORT_KEYS)
+    ):
+        return False
+    try:  # ruff: ignore[too-many-statements-in-try-clause]
+        reports_valid = all(
+            _valid_dashboard_report(name, value) for name in REPORT_KEYS
+        )
+        sources, errors = value["sources"], value["errors"]
+        popular = value.get("pageviews")
+        popularity_url = popular["source_url"] if popular else None
+        sources_valid = (
+            isinstance(sources, list)
+            and len(sources) <= _SECTION_RECORD_LIMIT
+            and all(
+                isinstance(source, dict)
+                and isinstance(source.get("label"), str)
+                and (
+                    _cache_wiki_url(source.get("url"))
+                    or (
+                        popularity_url is not None
+                        and source.get("url") == popularity_url
+                    )
+                )
+                for source in sources
+            )
+        )
+        errors_valid = (
+            isinstance(errors, list)
+            and len(errors) <= _SECTION_RECORD_LIMIT
+            and all(
+                isinstance(error, dict)
+                and isinstance(error.get("section"), str)
+                and isinstance(error.get("message"), str)
+                for error in errors
+            )
+        )
+    except (
+        KeyError,
+        TypeError,
+        ValueError,
+        AttributeError,
+        OverflowError,
+        RecursionError,
+    ):
+        return False
+    return reports_valid and sources_valid and errors_valid
+
+
+def read_dashboard(path: Path) -> dict[str, object]:
+    """Read a dashboard only after validating its saved observations.
+
+    Returns:
+        A complete validated dashboard document.
+
+    Raises:
+        ValueError: Saved dashboard data violates its contract.
+    """
+    value = read_snapshot(path)
+    if not validate_dashboard_snapshot(value):
+        message = "Invalid saved dashboard."
+        raise ValueError(message)
+    return value
+
+
+def read_report_cache(
+    path: Path | None,
+    name: str,
+    days: int | None,
+    now: dt.datetime,
+) -> dict[str, object] | None:
+    """Read a bounded validated report and its persisted attempt state.
+
+    Args:
+        path: Private report cache, or none to disable persistence.
+        name: Stable independent report key.
+        days: Configured historical window length, or none to accept the
+            saved window of an appearance report.
+        now: UTC clock for rejecting future metadata.
+
+    Returns:
+        Validated envelope with original successful source data.
+    """
+    if path is None:
+        return None
+    try:  # ruff: ignore[too-many-statements-in-try-clause]
+        record = (
+            consistency_cache.read(path)
+            if name == "consistency"
+            else read_snapshot(path)
+        )
+        required = {
+            "schema",
+            "config_id",
+            "attempt_config_id",
+            "observed_at",
+            "attempted_at",
+            "failed",
+            "data",
+        }
+        if not isinstance(record, dict) or not required.issubset(record):
+            return None
+        attempted = read_timestamp(record.get("attempted_at"))
+        observed = read_timestamp(record.get("observed_at"))
+        data = record["data"]
+        window = (
+            days
+            if days is not None
+            else _period_days((data or {}).get("period"))
+        )
+        if (
+            record.get("schema") != SNAPSHOT_SCHEMA  # ruff: ignore[too-many-boolean-expressions]
+            or any(
+                not isinstance(record[field], str)
+                or re.fullmatch(r"[0-9a-f]{64}", record[field]) is None
+                for field in ("config_id", "attempt_config_id")
+            )
+            or attempted is None
+            or attempted > now
+            or type(record.get("failed")) is not bool
+            or (
+                data is None
+                and (
+                    record.get("observed_at") is not None
+                    or not record["failed"]
+                )
+            )
+            or (
+                data is not None
+                and (
+                    observed is None
+                    or observed > attempted
+                    or not window
+                    or not valid_report_data(name, data, window)
+                )
+            )
+        ):
+            return None
+    except OSError, ValueError, TypeError, AttributeError, RecursionError:
+        return None
+    signature = record.get("review_source_signature")
+    if "review_source_signature" in record and (
+        not isinstance(signature, str)
+        or re.fullmatch(r"[0-9a-f]{64}", signature) is None
+    ):
+        record.pop("review_source_signature")
+    return record
+
+
+def saved_homepage_forecasts(data: dict) -> dict:
+    """Select private forecasts while supporting older mixed reports.
+
+    Returns:
+        Future rows grouped by section.
+    """
+    for key in ("homepage_forecasts", "newsletter_forecasts"):
+        if key in data:
+            return data[key]
+    homepage = data.get("homepage", {})
+    return {
+        section: [
+            row
+            for row in rows
+            if row.get("date_kind") in {"scheduled", "estimated"}
+        ]
+        for section, rows in homepage.items()
+        if section in {"upcoming", "dyk", "news", "history"}
+    }
+
+
+def read_homepage_forecasts(
+    root: Path,
+    now: dt.datetime,
+    *,
+    require_valid: bool = False,
+) -> dict:
+    """Read saved forecasts for current homepage and newsletter views.
+
+    Args:
+        root: Directory containing the private homepage report files.
+        now: Current aware UTC clock.
+        require_valid: Reject an invalid report during live refresh.
+
+    Returns:
+        Saved forecast sections, or an empty mapping before collection.
+
+    Raises:
+        ValueError: A present forecast report failed validation.
+    """
+    if any(
+        path.is_symlink() for path in (root, root.parent, root.parent.parent)
+    ):
+        return {}
+    forecasts = {}
+    for name in APPEARANCE_SECTIONS:
+        path = root / f"{name}.json"
+        record = read_report_cache(path, name, None, now)
+        if record is None:
+            if require_valid and values_path(path).exists():
+                message = "Invalid saved homepage forecast report."
+                raise ValueError(message)
+            continue
+        if record["data"] is None:
+            continue
+        forecasts.update(saved_homepage_forecasts(record["data"]))
+    return {"homepage": forecasts} if forecasts else {}
+
+
+def save_report_cache(path: Path | None, record: dict[str, object]) -> None:
+    """Persist one complete result without altering other report caches.
+
+    Args:
+        path: Private destination, or none to disable persistence.
+        record: Validated successful result or failed-attempt fallback.
+
+    Raises:
+        OSError: The destination is unsafe or cannot be replaced.
+    """
+    if path is None:
+        return
+    if (
+        path.parent.is_symlink()
+        or path.is_symlink()
+        or (
+            path.exists()
+            and not (
+                path.is_dir() if path.name == "consistency" else path.is_file()
+            )
+        )
+    ):
+        message = "Dashboard report cache must not follow symbolic links."
+        raise OSError(message)
+    if path.name in {"consistency", "consistency.parquet"}:
+        consistency_cache.save(path, record)
+    else:
+        save_snapshot(path, record)
+
+
+def save_snapshot(path: Path, snapshot: dict[str, object]) -> None:
+    """Atomically replace a bounded public presentation snapshot.
+
+    Args:
+        path: Destination outside the webservice's public directory.
+        snapshot: Collected JSON-compatible presentation values.
+
+    Raises:
+        OSError: The destination is linked or cannot be replaced.
+        ValueError: The snapshot exceeds the reader's size limit.
+    """
+    snapshot = _current_dashboard(snapshot)
+    content = json.dumps(
+        snapshot,
+        ensure_ascii=False,
+        allow_nan=False,
+        separators=(",", ":"),
+    ).encode()
+    if len(content) > MAX_SNAPSHOT_BYTES:
+        message = "The dashboard snapshot exceeds its eight MiB limit."
+        raise ValueError(message)
+    if path.suffix == ".parquet":
+        path = path.with_suffix(".json")
+    if path.is_symlink() or path.parent.is_symlink():
+        message = "Dashboard snapshots require regular paths."
+        raise OSError(message)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with atomic_writer(path, mode=0o640) as stream:
+        stream.write(content)

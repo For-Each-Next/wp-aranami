@@ -1,0 +1,5688 @@
+{
+  "ops.page_count": {
+    "en": "{count} pages",
+    "zh-hans": "{count}个页面",
+    "zh-hant": "{count}個頁面"
+  },
+  "about.icons": {
+    "en": "Codex icons by",
+    "zh-hans": "Codex图标作者：",
+    "zh-hant": "Codex圖示作者："
+  },
+  "logs.download": {
+    "en": "Download log",
+    "zh-hans": "下载日志",
+    "zh-hant": "下載日誌"
+  },
+  "about.review_icons": {
+    "en": "Content icon licenses",
+    "zh-hans": "内容图标许可",
+    "zh-hant": "內容圖示授權"
+  },
+  "about.maintenance_icons": {
+    "en": "Article maintenance icon licenses",
+    "zh-hans": "条目维护图标许可",
+    "zh-hant": "條目維護圖示授權"
+  },
+  "page.not_found": {
+    "en": "Page not found.",
+    "zh-hans": "未找到页面。",
+    "zh-hant": "找不到頁面。"
+  },
+  "page.invalid_request": {
+    "en": "Invalid request.",
+    "zh-hans": "请求无效。",
+    "zh-hant": "請求無效。"
+  },
+  "page.loading": {
+    "en": "Loading page…",
+    "zh-hans": "页面加载中…",
+    "zh-hant": "正在載入頁面…"
+  },
+  "page.load_failed": {
+    "en": "Page failed to load. Reload to try again.",
+    "zh-hans": "加载失败，请刷新重试。",
+    "zh-hant": "載入失敗，請重新整理。"
+  },
+  "page.heading": {
+    "en": "Project dashboard",
+    "zh-hans": "专题看板",
+    "zh-hant": "專題看板"
+  },
+  "page.welcome": {
+    "en": "Welcome to Aranami,",
+    "zh-hans": "欢迎莅临Aranami，",
+    "zh-hant": "歡迎蒞臨Aranami，"
+  },
+  "page.tagline": {
+    "en": "a tool for the {project}.",
+    "zh-hans": "{project}辅助工具。",
+    "zh-hant": "{project}輔助工具。"
+  },
+  "page.article_counts": {
+    "en": "The project maintains {total} articles, including {high_quality} high-quality articles.",
+    "zh-hans": "专题维护条目{total}篇，其中高品质条目{high_quality}篇。",
+    "zh-hant": "專題維護條目{total}篇，其中高品質條目{high_quality}篇。"
+  },
+  "page.high_quality_articles": {
+    "en": "High-quality articles",
+    "zh-hans": "高品质条目",
+    "zh-hant": "高品質條目"
+  },
+  "page.project_activity": {
+    "en": "Project activity",
+    "zh-hans": "专题动态",
+    "zh-hant": "專題動態"
+  },
+  "activity.tfa": {
+    "en": "Today's featured articles",
+    "zh-hans": "今日典范条目",
+    "zh-hant": "今日典範條目"
+  },
+  "activity.afd": {
+    "en": "Articles for deletion",
+    "zh-hans": "条目存废讨论",
+    "zh-hant": "條目存廢討論"
+  },
+  "activity.speedy": {
+    "en": "Speedy deletion",
+    "zh-hans": "快速删除",
+    "zh-hant": "快速刪除"
+  },
+  "activity.copyvio": {
+    "en": "Suspected copyright violations",
+    "zh-hans": "疑似侵权",
+    "zh-hant": "疑似侵權"
+  },
+  "activity.llmprod": {
+    "en": "AI content removal proposals",
+    "zh-hans": "人工智能推定移除",
+    "zh-hant": "人工智能推定移除"
+  },
+  "activity.cfd": {
+    "en": "Categories for discussion",
+    "zh-hans": "分类存废讨论",
+    "zh-hant": "分類存廢討論"
+  },
+  "activity.tfd": {
+    "en": "Templates for discussion",
+    "zh-hans": "模板存废讨论",
+    "zh-hant": "模板存廢討論"
+  },
+  "activity.rfd": {
+    "en": "Redirects for discussion",
+    "zh-hans": "重定向存废讨论",
+    "zh-hant": "重新導向存廢討論"
+  },
+  "activity.ffd": {
+    "en": "Files for discussion",
+    "zh-hans": "文件存废讨论",
+    "zh-hant": "檔案存廢討論"
+  },
+  "activity.mfd": {
+    "en": "Miscellaneous pages for deletion",
+    "zh-hans": "其他页面存废讨论",
+    "zh-hant": "其他頁面存廢討論"
+  },
+  "activity.ftc": {
+    "en": "Featured topic nominations",
+    "zh-hans": "典范话题评选",
+    "zh-hant": "典範話題評選"
+  },
+  "activity.gtc": {
+    "en": "Good topic nominations",
+    "zh-hans": "优良话题评选",
+    "zh-hant": "優良話題評選"
+  },
+  "activity.far": {
+    "en": "Featured article reviews",
+    "zh-hans": "典范条目重审",
+    "zh-hant": "典範條目重審"
+  },
+  "activity.flrc": {
+    "en": "Featured list removal candidates",
+    "zh-hans": "特色列表重审",
+    "zh-hant": "特色列表重審"
+  },
+  "activity.ftrc": {
+    "en": "Featured and good topic removal candidates",
+    "zh-hans": "话题除名",
+    "zh-hant": "話題除名"
+  },
+  "activity.gar": {
+    "en": "Good article reassessments",
+    "zh-hans": "优良条目重审",
+    "zh-hant": "優良條目重審"
+  },
+  "activity.rfc": {
+    "en": "Requests for comment",
+    "zh-hans": "征求意见",
+    "zh-hant": "徵求意見"
+  },
+  "activity.edit_request": {
+    "en": "Protected-page edit requests",
+    "zh-hans": "受保护页面编辑请求",
+    "zh-hant": "受保護頁面編輯請求"
+  },
+  "activity.move": {
+    "en": "Requested moves",
+    "zh-hans": "移动请求",
+    "zh-hant": "移動請求"
+  },
+  "activity.merge": {
+    "en": "Proposed merges",
+    "zh-hans": "合并提议",
+    "zh-hant": "合併提議"
+  },
+  "activity.split": {
+    "en": "Proposed splits",
+    "zh-hans": "拆分提议",
+    "zh-hant": "拆分提議"
+  },
+  "activity.afc": {
+    "en": "Articles for creation",
+    "zh-hans": "待审阅草稿",
+    "zh-hant": "待審閱草稿"
+  },
+  "activity.date_separator": {
+    "en": " – ",
+    "zh-hans": " — ",
+    "zh-hant": " — "
+  },
+  "activity.checked_date": {
+    "en": "Checked {date}",
+    "zh-hans": "{date}查阅",
+    "zh-hant": "{date}查閱"
+  },
+  "activity.tagged_date": {
+    "en": "Tagged {date}",
+    "zh-hans": "{date}加上标记",
+    "zh-hant": "{date}加上標記"
+  },
+  "activity.date_unknown": {
+    "en": "Opening date unknown",
+    "zh-hans": "开启日期不详",
+    "zh-hant": "開啟日期不詳"
+  },
+  "activity.article_links": {
+    "en": "{article} {shortcuts}",
+    "zh-hans": "{article}{shortcuts}",
+    "zh-hant": "{article}{shortcuts}"
+  },
+  "activity.article_shortcuts": {
+    "en": "({talk} · {edit} · {history})",
+    "zh-hans": "（{talk}·{edit}·{history}）",
+    "zh-hant": "（{talk}·{edit}·{history}）"
+  },
+  "activity.entry": {
+    "en": "{article} {action}",
+    "zh-hans": "{article} {action}",
+    "zh-hant": "{article} {action}"
+  },
+  "activity.attributed": {
+    "en": "{article} {action}{byline}",
+    "zh-hans": "{article} {byline}{action}",
+    "zh-hant": "{article} {byline}{action}"
+  },
+  "activity.merge_attributed": {
+    "en": "{article} {proposal} {action}{byline}",
+    "zh-hans": "{article} {byline}{proposal}{action}",
+    "zh-hant": "{article} {byline}{proposal}{action}"
+  },
+  "activity.merge_tag_attributed": {
+    "en": "{article} {proposal} {action} (tag added{byline})",
+    "zh-hans": "{article} {byline}{proposal}{action}",
+    "zh-hant": "{article} {byline}{proposal}{action}"
+  },
+  "activity.merge_proposal": {
+    "en": "is proposed",
+    "zh-hans": "提议",
+    "zh-hant": "提議"
+  },
+  "activity.alert_attributed": {
+    "en": "{article} {action}{byline}",
+    "zh-hans": "{article} {action}，{byline}提出",
+    "zh-hant": "{article} {action}，{byline}提出"
+  },
+  "activity.tag_attributed": {
+    "en": "{article} {action} (tag added{byline})",
+    "zh-hans": "{article} {action}（{byline}加上标记）",
+    "zh-hant": "{article} {action}（{byline}加上標記）"
+  },
+  "activity.review_unattributed": {
+    "en": "{article} {action}",
+    "zh-hans": "{article} 已被{action}",
+    "zh-hant": "{article} 已被{action}"
+  },
+  "activity.byline": {
+    "en": " by {user} {shortcuts}",
+    "zh-hans": "由{user}{shortcuts}",
+    "zh-hant": "由{user}{shortcuts}"
+  },
+  "activity.user_shortcuts": {
+    "en": "({talk} · {contributions})",
+    "zh-hans": "（{talk}·{contributions}）",
+    "zh-hant": "（{talk}·{contributions}）"
+  },
+  "activity.result": {
+    "en": "{entry} ({status})",
+    "zh-hans": "{entry}（{status}）",
+    "zh-hant": "{entry}（{status}）"
+  },
+  "activity.see": {
+    "en": "{entry}; see {source}",
+    "zh-hans": "{entry}；见{source}",
+    "zh-hant": "{entry}；見{source}"
+  },
+  "activity.no_discussion": {
+    "en": "{entry}; no {source}",
+    "zh-hans": "{entry}；无{source}",
+    "zh-hant": "{entry}；無{source}"
+  },
+  "activity.blurb": {
+    "en": "blurb",
+    "zh-hans": "首页摘要",
+    "zh-hant": "首頁摘要"
+  },
+  "activity.participants": {
+    "en": "{count} participants",
+    "zh-hans": "{count}人参与",
+    "zh-hant": "{count}人參與"
+  },
+  "activity.participants_one": {
+    "en": "{count} participant",
+    "zh-hans": "{count}人参与",
+    "zh-hant": "{count}人參與"
+  },
+  "activity.positions": {
+    "en": "Recorded positions",
+    "zh-hans": "已记录的意见",
+    "zh-hant": "已記錄的意見"
+  },
+  "activity.review_retained": {
+    "en": "Retained",
+    "zh-hans": "已保留",
+    "zh-hant": "已保留"
+  },
+  "activity.review_removed": {
+    "en": "Delisted",
+    "zh-hans": "已除名",
+    "zh-hant": "已除名"
+  },
+  "activity.position.delete": {
+    "en": "{count} for deletion",
+    "zh-hans": "{count}人主张删除",
+    "zh-hant": "{count}人主張刪除"
+  },
+  "activity.position.keep": {
+    "en": "{count} for retention",
+    "zh-hans": "{count}人主张保留",
+    "zh-hant": "{count}人主張保留"
+  },
+  "activity.position_separator": {
+    "en": " · ",
+    "zh-hans": "·",
+    "zh-hant": "·"
+  },
+  "activity.targets_separator": {
+    "en": ", ",
+    "zh-hans": "、",
+    "zh-hant": "、"
+  },
+  "activity.target_actions_separator": {
+    "en": " and ",
+    "zh-hans": "，并",
+    "zh-hant": "，並"
+  },
+  "activity.target.move.to": {
+    "en": "is requested to be moved to {targets}",
+    "zh-hans": "有移至{targets}的请求",
+    "zh-hant": "有移至{targets}的請求"
+  },
+  "activity.target.merge.to": {
+    "en": "is proposed for merging into {targets}",
+    "zh-hans": "有提议并至{targets}",
+    "zh-hant": "有提議併至{targets}"
+  },
+  "activity.target.merge.from": {
+    "en": "is proposed to receive a merge from {targets}",
+    "zh-hans": "有提议将{targets}并入此页面",
+    "zh-hant": "有提議將{targets}併入此頁面"
+  },
+  "activity.target.merge.with": {
+    "en": "is proposed for merging with {targets}",
+    "zh-hans": "有提议与{targets}合并",
+    "zh-hant": "有提議與{targets}合併"
+  },
+  "activity.target.merge_proposal.to": {
+    "en": "for merging into {targets}",
+    "zh-hans": "并至{targets}",
+    "zh-hant": "併至{targets}"
+  },
+  "activity.target.merge_proposal.from": {
+    "en": "to receive a merge from {targets}",
+    "zh-hans": "将{targets}并入此页面",
+    "zh-hant": "將{targets}併入此頁面"
+  },
+  "activity.target.merge_proposal.with": {
+    "en": "for merging with {targets}",
+    "zh-hans": "与{targets}合并",
+    "zh-hant": "與{targets}合併"
+  },
+  "activity.target.split.to": {
+    "en": "is proposed for splitting into {targets}",
+    "zh-hans": "有提议拆分至{targets}",
+    "zh-hant": "有提議拆分至{targets}"
+  },
+  "activity.target.split.from": {
+    "en": "is proposed to be split from {targets}",
+    "zh-hans": "有提议从{targets}拆分",
+    "zh-hant": "有提議從{targets}拆分"
+  },
+  "activity.target.split_proposal.to": {
+    "en": "is proposed for splitting into {targets}",
+    "zh-hans": "提议拆分至{targets}",
+    "zh-hant": "提議拆分至{targets}"
+  },
+  "activity.target.split_proposal.from": {
+    "en": "is proposed to be split from {targets}",
+    "zh-hans": "提议从{targets}拆分",
+    "zh-hant": "提議從{targets}拆分"
+  },
+  "activity.target.to": {
+    "en": "to {targets}",
+    "zh-hans": "目标为{targets}",
+    "zh-hant": "目標為{targets}"
+  },
+  "activity.target.from": {
+    "en": "from {targets}",
+    "zh-hans": "源自{targets}",
+    "zh-hant": "源自{targets}"
+  },
+  "activity.target.with": {
+    "en": "with {targets}",
+    "zh-hans": "涉及{targets}",
+    "zh-hant": "涉及{targets}"
+  },
+  "activity.discussion": {
+    "en": "discussion",
+    "zh-hans": "讨论",
+    "zh-hant": "討論"
+  },
+  "activity.link.talk": {
+    "en": "talk page",
+    "zh-hans": "讨论页",
+    "zh-hant": "討論頁"
+  },
+  "activity.link.edit": {
+    "en": "edit page",
+    "zh-hans": "编辑页面",
+    "zh-hant": "編輯頁面"
+  },
+  "activity.link.history": {
+    "en": "page history",
+    "zh-hans": "页面历史",
+    "zh-hant": "頁面歷史"
+  },
+  "activity.link.user_talk": {
+    "en": "user talk",
+    "zh-hans": "用户讨论",
+    "zh-hant": "使用者討論"
+  },
+  "activity.link.contributions": {
+    "en": "contributions",
+    "zh-hans": "用户贡献",
+    "zh-hant": "使用者貢獻"
+  },
+  "activity.short.talk": {
+    "en": "talk",
+    "zh-hans": "议",
+    "zh-hant": "議"
+  },
+  "activity.short.edit": {
+    "en": "edit",
+    "zh-hans": "纂",
+    "zh-hant": "纂"
+  },
+  "activity.short.history": {
+    "en": "hist",
+    "zh-hans": "志",
+    "zh-hant": "誌"
+  },
+  "activity.short.user_talk": {
+    "en": "t",
+    "zh-hans": "议",
+    "zh-hant": "議"
+  },
+  "activity.short.contributions": {
+    "en": "c",
+    "zh-hans": "勋",
+    "zh-hant": "勛"
+  },
+  "activity.action.tfa": {
+    "en": "is scheduled as Today's Featured Article",
+    "zh-hans": "预定登上首页的典范条目栏目",
+    "zh-hant": "預定登上首頁的典範條目欄目"
+  },
+  "activity.action.dykc": {
+    "en": "was nominated for DYK",
+    "zh-hans": "提名DYK",
+    "zh-hant": "提名DYK"
+  },
+  "activity.action.afd": {
+    "en": "is listed for deletion discussion",
+    "zh-hans": "已列入存废讨论",
+    "zh-hant": "已列入存廢討論"
+  },
+  "activity.action.afd_attributed": {
+    "en": "was nominated for deletion",
+    "zh-hans": "提出存废讨论",
+    "zh-hant": "提出存廢討論"
+  },
+  "activity.action.speedy": {
+    "en": "is tagged for speedy deletion",
+    "zh-hans": "被标记为快速删除候选",
+    "zh-hant": "被標記為快速刪除候選"
+  },
+  "activity.action.copyvio": {
+    "en": "is flagged for a possible copyright violation",
+    "zh-hans": "被标记为疑似侵权",
+    "zh-hant": "被標記為疑似侵權"
+  },
+  "activity.action.llmprod": {
+    "en": "is proposed for removal as suspected AI-generated content",
+    "zh-hans": "因疑似由人工智能生成而被提议移除",
+    "zh-hant": "因疑似由人工智能生成而被提議移除"
+  },
+  "activity.action.cfd": {
+    "en": "is nominated for category discussion",
+    "zh-hans": "已列入分类存废讨论",
+    "zh-hant": "已列入分類存廢討論"
+  },
+  "activity.action.cfd_attributed": {
+    "en": "was nominated for category discussion",
+    "zh-hans": "提出分类存废讨论",
+    "zh-hant": "提出分類存廢討論"
+  },
+  "activity.action.tfd": {
+    "en": "is nominated for template discussion",
+    "zh-hans": "已列入模板存废讨论",
+    "zh-hant": "已列入模板存廢討論"
+  },
+  "activity.action.tfd_attributed": {
+    "en": "was nominated for template discussion",
+    "zh-hans": "提出模板存废讨论",
+    "zh-hant": "提出模板存廢討論"
+  },
+  "activity.action.rfd": {
+    "en": "is nominated for redirect discussion",
+    "zh-hans": "已列入重定向存废讨论",
+    "zh-hant": "已列入重新導向存廢討論"
+  },
+  "activity.action.rfd_attributed": {
+    "en": "was nominated for redirect discussion",
+    "zh-hans": "提出重定向存废讨论",
+    "zh-hant": "提出重新導向存廢討論"
+  },
+  "activity.action.ffd": {
+    "en": "is nominated for file discussion",
+    "zh-hans": "已列入文件存废讨论",
+    "zh-hant": "已列入檔案存廢討論"
+  },
+  "activity.action.ffd_attributed": {
+    "en": "was nominated for file discussion",
+    "zh-hans": "提出文件存废讨论",
+    "zh-hant": "提出檔案存廢討論"
+  },
+  "activity.action.mfd": {
+    "en": "is nominated for deletion discussion",
+    "zh-hans": "已列入页面存废讨论",
+    "zh-hant": "已列入頁面存廢討論"
+  },
+  "activity.action.mfd_attributed": {
+    "en": "was nominated for deletion",
+    "zh-hans": "提出页面存废讨论",
+    "zh-hant": "提出頁面存廢討論"
+  },
+  "activity.action.fac": {
+    "en": "was nominated for featured article status",
+    "zh-hans": "提名参选典范条目",
+    "zh-hant": "提名參選典範條目"
+  },
+  "activity.action.flc": {
+    "en": "was nominated for featured list status",
+    "zh-hans": "提名参选特色列表",
+    "zh-hant": "提名參選特色列表"
+  },
+  "activity.action.ftc": {
+    "en": "is nominated as a featured topic",
+    "zh-hans": "已被提名参选典范话题",
+    "zh-hant": "已被提名參選典範話題"
+  },
+  "activity.action.acc": {
+    "en": "was submitted for A-class review",
+    "zh-hans": "提交甲级评审",
+    "zh-hant": "提交甲級評審"
+  },
+  "activity.action.acc_opened": {
+    "en": "has an A-class review opened",
+    "zh-hans": "开启甲级评审",
+    "zh-hant": "開啟甲級評審"
+  },
+  "activity.action.gan": {
+    "en": "was nominated for good article status",
+    "zh-hans": "提名参选优良条目",
+    "zh-hant": "提名參選優良條目"
+  },
+  "activity.action.bpan": {
+    "en": "was submitted for B-plus review",
+    "zh-hans": "提交乙上级条目评审",
+    "zh-hant": "提交乙上級條目評審"
+  },
+  "activity.action.bpan_opened": {
+    "en": "has a B-plus review opened",
+    "zh-hans": "开启乙上级条目评审",
+    "zh-hant": "開啟乙上級條目評審"
+  },
+  "activity.action.gtc": {
+    "en": "is nominated as a good topic",
+    "zh-hans": "已被提名参选优良话题",
+    "zh-hant": "已被提名參選優良話題"
+  },
+  "activity.action.far": {
+    "en": "was submitted for featured article review",
+    "zh-hans": "提请典范条目重审",
+    "zh-hant": "提請典範條目重審"
+  },
+  "activity.action.flrc": {
+    "en": "was nominated for featured list removal",
+    "zh-hans": "提请特色列表重审",
+    "zh-hant": "提請特色列表重審"
+  },
+  "activity.action.ftrc": {
+    "en": "is nominated for topic removal",
+    "zh-hans": "已被提请话题除名",
+    "zh-hant": "已被提請話題除名"
+  },
+  "activity.action.gar": {
+    "en": "was submitted for good article reassessment",
+    "zh-hans": "提请优良条目重审",
+    "zh-hant": "提請優良條目重審"
+  },
+  "activity.action.reassess": {
+    "en": "was submitted for reassessment",
+    "zh-hans": "提请重新评级",
+    "zh-hant": "提請重新評級"
+  },
+  "activity.action.reassess_opened": {
+    "en": "has a reassessment opened",
+    "zh-hans": "开启重新评级",
+    "zh-hant": "開啟重新評級"
+  },
+  "activity.action.rfc": {
+    "en": "has a request for comment",
+    "zh-hans": "有征求意见",
+    "zh-hant": "有徵求意見"
+  },
+  "activity.action.edit_request": {
+    "en": "has a protected-page edit request",
+    "zh-hans": "有受保护页面编辑请求",
+    "zh-hant": "有受保護頁面編輯請求"
+  },
+  "activity.action.pr": {
+    "en": "was submitted for peer review",
+    "zh-hans": "提交同行评审",
+    "zh-hant": "提交同行評審"
+  },
+  "activity.action.ppr": {
+    "en": "was submitted for project peer review",
+    "zh-hans": "提交专题同侪评审",
+    "zh-hant": "提交專題同儕評審"
+  },
+  "activity.action.ppr_opened": {
+    "en": "has a project peer review opened",
+    "zh-hans": "开启专题同侪评审",
+    "zh-hant": "開啟專題同儕評審"
+  },
+  "activity.action.move": {
+    "en": "has a move request",
+    "zh-hans": "有移动请求",
+    "zh-hant": "有移動請求"
+  },
+  "activity.action.merge": {
+    "en": "is proposed for merging",
+    "zh-hans": "有合并提议",
+    "zh-hant": "有合併提議"
+  },
+  "activity.action.merge_proposal": {
+    "en": "for merging",
+    "zh-hans": "合并",
+    "zh-hant": "合併"
+  },
+  "activity.action.split": {
+    "en": "is proposed for splitting",
+    "zh-hans": "有拆分提议",
+    "zh-hant": "有拆分提議"
+  },
+  "activity.action.split_proposal": {
+    "en": "is proposed for splitting",
+    "zh-hans": "提议拆分",
+    "zh-hant": "提議拆分"
+  },
+  "activity.action.afc": {
+    "en": "was submitted for draft review",
+    "zh-hans": "已提交草稿审阅",
+    "zh-hant": "已提交草稿審閱"
+  },
+  "activity.action.afc_attributed": {
+    "en": "was submitted for draft review",
+    "zh-hans": "提交草稿审阅",
+    "zh-hant": "提交草稿審閱"
+  },
+  "activity.alerts_unavailable": {
+    "en": "Maintenance alerts are temporarily unavailable.",
+    "zh-hans": "暂时无法获取维护动态。",
+    "zh-hant": "暫時無法取得維護動態。"
+  },
+  "activity.reviews_unavailable": {
+    "en": "Nomination reviews are temporarily unavailable.",
+    "zh-hans": "暂时无法获取内容评审。",
+    "zh-hant": "暫時無法取得內容評審。"
+  },
+  "nav.skip": {
+    "en": "Skip to content",
+    "zh-hans": "跳至内容区",
+    "zh-hant": "跳至內容區"
+  },
+  "nav.project": {
+    "en": "Video games WikiProject",
+    "zh-hans": "电子游戏专题",
+    "zh-hant": "電子遊戲專題"
+  },
+  "nav.about": {
+    "en": "About Aranami",
+    "zh-hans": "关于Aranami",
+    "zh-hant": "關於Aranami"
+  },
+  "nav.monitor": {
+    "en": "Operational status",
+    "zh-hans": "运行状态",
+    "zh-hant": "運作狀態"
+  },
+  "server.job_temporary": {"en": "On demand", "zh-hans": "按需", "zh-hant": "按需"},
+  "server.job_hourly": {
+    "en": "Hourly at :{minute}",
+    "zh-hans": "每小时第{minute}分",
+    "zh-hant": "每小時第{minute}分"
+  },
+  "server.job_daily": {
+    "en": "Daily at {time}",
+    "zh-hans": "每日{time}",
+    "zh-hant": "每日{time}"
+  },
+  "server.job_weekly": {
+    "en": "{day}s at {time}",
+    "zh-hans": "每周{day}{time}",
+    "zh-hant": "每週{day}{time}"
+  },
+  "server.weekday.0": {"en": "Sunday", "zh-hans": "日", "zh-hant": "日"},
+  "server.weekday.1": {"en": "Monday", "zh-hans": "一", "zh-hant": "一"},
+  "server.weekday.2": {"en": "Tuesday", "zh-hans": "二", "zh-hant": "二"},
+  "server.weekday.3": {"en": "Wednesday", "zh-hans": "三", "zh-hant": "三"},
+  "server.weekday.4": {"en": "Thursday", "zh-hans": "四", "zh-hant": "四"},
+  "server.weekday.5": {"en": "Friday", "zh-hans": "五", "zh-hant": "五"},
+  "server.weekday.6": {"en": "Saturday", "zh-hans": "六", "zh-hant": "六"},
+  "server.job_scheduled": {
+    "en": "Scheduled ({cron})",
+    "zh-hans": "定时运行（{cron}）",
+    "zh-hant": "排程執行（{cron}）"
+  },
+  "nav.contents": {
+    "en": "Contents",
+    "zh-hans": "目录",
+    "zh-hant": "目錄"
+  },
+  "nav.page_top": {
+    "en": "Page top",
+    "zh-hans": "页顶",
+    "zh-hant": "頁頂"
+  },
+  "about.intro": {
+    "en": "Aranami ({name}, “raging waves”) helps maintain the {project} on {wikipedia}. It updates on-wiki reports semi-automatically and provides an analytics dashboard.",
+    "zh-hans": "Aranami（{name}，意为「狂澜」）为{wikipedia}之{project}维护助手，半自动更新站内报告，兼提供分析展示面板。",
+    "zh-hant": "Aranami（{name}，意為「狂瀾」）是{wikipedia}之{project}的維護助手，半自動更新站內報告，並提供分析看板。"
+  },
+  "about.contact": {
+    "en": "Source on {source}. Contact {user}.",
+    "zh-hans": "源代码见{source}，联系{user}。",
+    "zh-hant": "原始碼見{source}，聯絡{user}。"
+  },
+  "ops.started": {
+    "en": "Started",
+    "zh-hans": "开始",
+    "zh-hant": "開始"
+  },
+  "ops.finished": {
+    "en": "Finished",
+    "zh-hans": "结束",
+    "zh-hant": "結束"
+  },
+  "empty.section": {
+    "en": "Data is temporarily unavailable.",
+    "zh-hans": "暂时无法获取数据。",
+    "zh-hant": "暫時無法取得資料。"
+  },
+  "empty.period": {
+    "en": "No records.",
+    "zh-hans": "无记录。",
+    "zh-hant": "無紀錄。"
+  },
+  "date.observed": {
+    "en": "Sampling date",
+    "zh-hans": "采样日期",
+    "zh-hant": "取樣日期"
+  },
+  "date.estimated": {
+    "en": "Estimated for {date}",
+    "zh-hans": "预计{date}",
+    "zh-hant": "預計{date}"
+  },
+  "date.scheduled": {
+    "en": "Scheduled for {date}",
+    "zh-hans": "预定于{date}",
+    "zh-hant": "預定於{date}"
+  },
+  "appearance.featured": {
+    "en": "Featured content on the main page",
+    "zh-hans": "典范内容展示",
+    "zh-hant": "典範內容展示"
+  },
+  "appearance.good": {
+    "en": "Good content on the main page",
+    "zh-hans": "优良内容展示",
+    "zh-hant": "優良內容展示"
+  },
+  "assessment.short_class.FA": {
+    "en": "FA",
+    "zh-hans": "典范",
+    "zh-hant": "典範"
+  },
+  "assessment.short_class.FL": {
+    "en": "FL",
+    "zh-hans": "特表",
+    "zh-hant": "特表"
+  },
+  "assessment.short_class.A": {
+    "en": "A",
+    "zh-hans": "甲级",
+    "zh-hant": "甲級"
+  },
+  "assessment.short_class.AL": {
+    "en": "AL",
+    "zh-hans": "甲表",
+    "zh-hant": "甲表"
+  },
+  "assessment.short_class.GA": {
+    "en": "GA",
+    "zh-hans": "优良",
+    "zh-hant": "優良"
+  },
+  "assessment.short_class.Bplus": {
+    "en": "B+",
+    "zh-hans": "乙上",
+    "zh-hant": "乙上"
+  },
+  "assessment.short_class.B": {
+    "en": "B",
+    "zh-hans": "乙级",
+    "zh-hant": "乙級"
+  },
+  "assessment.short_class.BL": {
+    "en": "BL",
+    "zh-hans": "乙表",
+    "zh-hant": "乙表"
+  },
+  "assessment.short_class.C": {
+    "en": "C",
+    "zh-hans": "丙级",
+    "zh-hant": "丙級"
+  },
+  "assessment.short_class.CL": {
+    "en": "CL",
+    "zh-hans": "丙表",
+    "zh-hant": "丙表"
+  },
+  "assessment.short_class.Start": {
+    "en": "Start",
+    "zh-hans": "初级",
+    "zh-hant": "初級"
+  },
+  "assessment.short_class.List": {
+    "en": "List",
+    "zh-hans": "初表",
+    "zh-hant": "初表"
+  },
+  "assessment.short_class.Stub": {
+    "en": "Stub",
+    "zh-hans": "小级",
+    "zh-hant": "小級"
+  },
+  "assessment.short_class.SL": {
+    "en": "SL",
+    "zh-hans": "小表",
+    "zh-hant": "小表"
+  },
+  "assessment.short_class.Unassessed": {
+    "en": "Unassessed",
+    "zh-hans": "未评",
+    "zh-hant": "未評"
+  },
+  "assessment.class.FA": {
+    "en": "FA",
+    "zh-hans": "典范",
+    "zh-hant": "典範"
+  },
+  "assessment.class.FL": {
+    "en": "FL",
+    "zh-hans": "特色列表",
+    "zh-hant": "特色列表"
+  },
+  "assessment.class.GA": {
+    "en": "GA",
+    "zh-hans": "优良",
+    "zh-hant": "優良"
+  },
+  "assessment.class.A": {
+    "en": "A",
+    "zh-hans": "甲",
+    "zh-hant": "甲"
+  },
+  "assessment.class.AL": {
+    "en": "AL",
+    "zh-hans": "甲级列表",
+    "zh-hant": "甲級列表"
+  },
+  "assessment.class.Bplus": {
+    "en": "B+",
+    "zh-hans": "乙上",
+    "zh-hant": "乙上"
+  },
+  "assessment.class.B": {
+    "en": "B",
+    "zh-hans": "乙",
+    "zh-hant": "乙"
+  },
+  "assessment.class.BL": {
+    "en": "BL",
+    "zh-hans": "乙级列表",
+    "zh-hant": "乙級列表"
+  },
+  "assessment.class.C": {
+    "en": "C",
+    "zh-hans": "丙",
+    "zh-hant": "丙"
+  },
+  "assessment.class.CL": {
+    "en": "CL",
+    "zh-hans": "丙级列表",
+    "zh-hant": "丙級列表"
+  },
+  "assessment.class.D": {
+    "en": "D",
+    "zh-hans": "丁",
+    "zh-hant": "丁"
+  },
+  "assessment.class.Start": {
+    "en": "Start",
+    "zh-hans": "初",
+    "zh-hant": "初"
+  },
+  "assessment.class.SL": {
+    "en": "SL",
+    "zh-hans": "小列表",
+    "zh-hant": "小列表"
+  },
+  "assessment.class.Stub": {
+    "en": "Stub",
+    "zh-hans": "小作品",
+    "zh-hant": "小作品"
+  },
+  "assessment.class.List": {
+    "en": "List",
+    "zh-hans": "列表",
+    "zh-hant": "列表"
+  },
+  "assessment.class.Substub": {
+    "en": "Substub",
+    "zh-hans": "小小作品",
+    "zh-hant": "小小作品"
+  },
+  "assessment.class.Disambig": {
+    "en": "Disambiguation",
+    "zh-hans": "消歧义",
+    "zh-hant": "消歧義"
+  },
+  "assessment.class.Unassessed": {
+    "en": "Unassessed",
+    "zh-hans": "未评",
+    "zh-hant": "未評"
+  },
+  "assessment.importance.Top": {
+    "en": "Top",
+    "zh-hans": "极高",
+    "zh-hant": "極高"
+  },
+  "assessment.importance.High": {
+    "en": "High",
+    "zh-hans": "高",
+    "zh-hant": "高"
+  },
+  "assessment.importance.Mid": {
+    "en": "Mid",
+    "zh-hans": "中",
+    "zh-hant": "中"
+  },
+  "assessment.importance.Low": {
+    "en": "Low",
+    "zh-hans": "低",
+    "zh-hant": "低"
+  },
+  "assessment.importance.Bottom": {
+    "en": "Bottom",
+    "zh-hans": "极低",
+    "zh-hant": "極低"
+  },
+  "assessment.importance.NA": {
+    "en": "Not applicable",
+    "zh-hans": "不适用",
+    "zh-hant": "不適用"
+  },
+  "assessment.importance.Unknown": {
+    "en": "Unknown",
+    "zh-hans": "未知",
+    "zh-hant": "未知"
+  },
+  "snapshot.updated": {
+    "en": "Data updated:",
+    "zh-hans": "数据更新：",
+    "zh-hant": "資料更新："
+  },
+  "notice.preparing": {
+    "en": "Preparing data. Check back shortly.",
+    "zh-hans": "数据准备中，请稍后再来。",
+    "zh-hant": "資料準備中，請稍後再來。"
+  },
+  "notice.partial": {
+    "en": "Some data is still unavailable.",
+    "zh-hans": "暂未取得全部资料。",
+    "zh-hant": "暫未取得全部資料。"
+  },
+  "column.article": {
+    "en": "Article",
+    "zh-hans": "条目",
+    "zh-hant": "條目"
+  },
+  "reports.heading": {
+    "en": "Wikipedia reports",
+    "zh-hans": "维基百科报告",
+    "zh-hant": "維基百科報告"
+  },
+  "reports.panel": {
+    "en": "Update status",
+    "zh-hans": "更新状态",
+    "zh-hant": "更新狀態"
+  },
+  "reports.log": {
+    "en": "Run history",
+    "zh-hans": "执行记录",
+    "zh-hant": "執行紀錄"
+  },
+  "reviews.heading": {
+    "en": "Content reviews",
+    "zh-hans": "内容评审",
+    "zh-hant": "內容評審"
+  },
+  "reviews.ended": {
+    "en": "Ended",
+    "zh-hans": "已结束",
+    "zh-hant": "已結束"
+  },
+  "reviews.passed": {
+    "en": "Selected",
+    "zh-hans": "已入选",
+    "zh-hant": "已入選"
+  },
+  "reviews.failed": {
+    "en": "Not selected",
+    "zh-hans": "已落选",
+    "zh-hant": "已落選"
+  },
+  "reviews.age_months": {
+    "en": "{count}mo ago",
+    "zh-hans": "{count}月前",
+    "zh-hant": "{count}月前"
+  },
+  "reviews.age_days": {
+    "en": "{count}d ago",
+    "zh-hans": "{count}日前",
+    "zh-hant": "{count}日前"
+  },
+  "reviews.age_hours": {
+    "en": "{count}h ago",
+    "zh-hans": "{count}小时前",
+    "zh-hant": "{count}小時前"
+  },
+  "reviews.age_minutes": {
+    "en": "{count}m ago",
+    "zh-hans": "{count}分钟前",
+    "zh-hant": "{count}分鐘前"
+  },
+  "reviews.participants": {
+    "en": "{count} participants",
+    "zh-hans": "{count}讨论者",
+    "zh-hant": "{count}討論者"
+  },
+  "reviews.participant_count": {
+    "en": "{count} people",
+    "zh-hans": "{count}人讨论",
+    "zh-hant": "{count}人討論"
+  },
+  "reviews.participant_count_one": {
+    "en": "{count} person",
+    "zh-hans": "{count}人讨论",
+    "zh-hant": "{count}人討論"
+  },
+  "reviews.discussion_participant_count": {
+    "en": "{count} people",
+    "zh-hans": "{count}人参与",
+    "zh-hant": "{count}人參與"
+  },
+  "reviews.discussion_participant_count_one": {
+    "en": "{count} person",
+    "zh-hans": "{count}人参与",
+    "zh-hant": "{count}人參與"
+  },
+  "reviews.fac": {
+    "en": "Featured article nomination",
+    "zh-hans": "典范条目评选",
+    "zh-hant": "典範條目評選"
+  },
+  "reviews.flc": {
+    "en": "Featured list nomination",
+    "zh-hans": "特色列表评选",
+    "zh-hant": "特色列表評選"
+  },
+  "reviews.acc": {
+    "en": "A-class review",
+    "zh-hans": "甲级评审",
+    "zh-hant": "甲級評審"
+  },
+  "reviews.gan": {
+    "en": "Good article nomination",
+    "zh-hans": "优良条目评选",
+    "zh-hant": "優良條目評選"
+  },
+  "reviews.bpan": {
+    "en": "B-plus review",
+    "zh-hans": "乙上级条目评审",
+    "zh-hant": "乙上級條目評審"
+  },
+  "reviews.pr": {
+    "en": "Peer review",
+    "zh-hans": "同行评审",
+    "zh-hant": "同行評審"
+  },
+  "reviews.ppr": {
+    "en": "Project peer review",
+    "zh-hans": "专题同侪评审",
+    "zh-hant": "專題同儕評審"
+  },
+  "reviews.dykc": {
+    "en": "Did-you-know nomination",
+    "zh-hans": "新条目推荐候选",
+    "zh-hant": "新條目推薦候選"
+  },
+  "reviews.reassess": {
+    "en": "Reassessment",
+    "zh-hans": "重新评级",
+    "zh-hant": "重新評級"
+  },
+  "pageviews.heading": {
+    "en": "Popular articles",
+    "zh-hans": "热门条目",
+    "zh-hant": "熱門條目"
+  },
+  "pageviews.views": {
+    "en": "{count} views",
+    "zh-hans": "{count}次浏览",
+    "zh-hant": "{count}次瀏覽"
+  },
+  "pageviews.views_one": {
+    "en": "{count} view",
+    "zh-hans": "{count}次浏览",
+    "zh-hant": "{count}次瀏覽"
+  },
+  "extracts.attribution": {
+    "en": "Dashboard excerpts come from the corresponding Wikipedia pages under {license}.",
+    "zh-hans": "专题看板摘录自维基百科相应页面，遵循{license}协议。",
+    "zh-hant": "專題看板摘錄自維基百科對應頁面，遵循{license}協議。"
+  },
+  "ops.details": {
+    "en": "{routine}: page updates",
+    "zh-hans": "{routine}：页面更新",
+    "zh-hant": "{routine}：頁面更新"
+  },
+  "ops.close": {
+    "en": "Close",
+    "zh-hans": "关闭",
+    "zh-hant": "關閉"
+  },
+  "pageviews.site_rank": {
+    "en": "{rank} site-wide",
+    "zh-hans": "全站第{rank}名",
+    "zh-hant": "全站第{rank}名"
+  },
+  "pageviews.unavailable": {
+    "en": "Daily pageviews are unavailable.",
+    "zh-hans": "暂未获取日浏览量资料。",
+    "zh-hant": "暫未取得每日瀏覽量資料。"
+  },
+  "homepage.recognized": {
+    "en": "Main-page highlights",
+    "zh-hans": "首页展示",
+    "zh-hant": "首頁展示"
+  },
+  "homepage.dyk": {
+    "en": "New article highlights",
+    "zh-hans": "新条目推荐",
+    "zh-hant": "新條目推薦"
+  },
+  "homepage.news": {
+    "en": "In the news",
+    "zh-hans": "新闻动态",
+    "zh-hant": "新聞動態"
+  },
+  "homepage.history": {
+    "en": "On this day",
+    "zh-hans": "历史上的今天",
+    "zh-hant": "歷史上的今天"
+  },
+  "backlog.empty": {
+    "en": "This category has no entries.",
+    "zh-hans": "此分类中无条目。",
+    "zh-hant": "此分類中無條目。"
+  },
+  "backlog.unavailable": {
+    "en": "The maintenance list is unavailable.",
+    "zh-hans": "暂未获取维护页面列表。",
+    "zh-hant": "暫未取得維護頁面清單。"
+  },
+  "backlog.previous": {
+    "en": "Previous page",
+    "zh-hans": "前页",
+    "zh-hant": "前頁"
+  },
+  "backlog.next": {
+    "en": "Next page",
+    "zh-hans": "次页",
+    "zh-hant": "次頁"
+  },
+  "ops.unavailable": {
+    "en": "Unavailable",
+    "zh-hans": "未获取",
+    "zh-hant": "未取得"
+  },
+  "ops.execution_started": {
+    "en": "Started at ",
+    "zh-hans": "开始时间：",
+    "zh-hant": "開始時間："
+  },
+  "progress.preparing": {
+    "en": "Preparing",
+    "zh-hans": "准备中",
+    "zh-hant": "準備中"
+  },
+  "progress.source_read": {
+    "en": "Reading source data",
+    "zh-hans": "读取源数据",
+    "zh-hant": "讀取來源資料"
+  },
+  "progress.publishing": {
+    "en": "Publishing",
+    "zh-hans": "发布中",
+    "zh-hant": "發布中"
+  },
+  "progress.pageviews_readiness": {
+    "en": "Checking daily availability",
+    "zh-hans": "检查当日数据",
+    "zh-hant": "檢查當日資料"
+  },
+  "progress.pageviews_download": {
+    "en": "Fetching pageviews",
+    "zh-hans": "抓取浏览量",
+    "zh-hant": "擷取瀏覽量"
+  },
+  "progress.pageviews_aggregate": {
+    "en": "Calculating rankings",
+    "zh-hans": "计算排名",
+    "zh-hant": "計算排名"
+  },
+  "progress.count": {
+    "en": "{phase}, {current}/{total}",
+    "zh-hans": "{phase}，{current}/{total}",
+    "zh-hant": "{phase}，{current}/{total}"
+  },
+  "progress.pageviews_date_sentence": {
+    "en": "Updating pageviews for {date}.",
+    "zh-hans": "正在更新{date}浏览量。",
+    "zh-hant": "正在更新{date}瀏覽量。"
+  },
+  "progress.pageviews_date": {
+    "en": "Updating pageviews for {date}",
+    "zh-hans": "更新{date}浏览量",
+    "zh-hant": "更新{date}瀏覽量"
+  },
+  "progress.report_date": {
+    "en": "Updating report for {date}",
+    "zh-hans": "更新{date}报告",
+    "zh-hant": "更新{date}報告"
+  },
+  "progress.routine.dyks": {
+    "en": "Updating DYK recommendations",
+    "zh-hans": "更新新条目推荐",
+    "zh-hant": "更新新條目推薦"
+  },
+  "progress.routine.new_pages": {
+    "en": "Updating new-page records",
+    "zh-hans": "更新新进条目记录",
+    "zh-hant": "更新新進條目紀錄"
+  },
+  "progress.routine.assessment_lists": {
+    "en": "Updating recognized content lists",
+    "zh-hans": "更新认证条目列表",
+    "zh-hant": "更新認證條目列表"
+  },
+  "progress.routine.assessment_log": {
+    "en": "Updating page assessment log",
+    "zh-hans": "更新页面评级日志",
+    "zh-hant": "更新頁面評級日誌"
+  },
+  "progress.routine.pageviews": {
+    "en": "Updating pageview records",
+    "zh-hans": "更新浏览量记录",
+    "zh-hant": "更新瀏覽量紀錄"
+  },
+  "progress.routine.enwp_key_articles": {
+    "en": "Updating key English Wikipedia articles",
+    "zh-hans": "更新英文版重点条目",
+    "zh-hant": "更新英文版重點條目"
+  },
+  "progress.routine.pexbot": {
+    "en": "Updating database reports",
+    "zh-hans": "更新数据库报告",
+    "zh-hant": "更新資料庫報告"
+  },
+  "ops.schedule_idle": {
+    "en": "Waiting for idle time",
+    "zh-hans": "等待空闲时执行",
+    "zh-hant": "等待空閒時執行"
+  },
+  "time.minutes_ago": {
+    "en": "({count}m ago)",
+    "zh-hans": "（{count}分钟前）",
+    "zh-hant": "（{count}分鐘前）"
+  },
+  "time.unit_years": {
+    "en": "{count}yr",
+    "zh-hans": "{count}年",
+    "zh-hant": "{count}年"
+  },
+  "time.unit_months": {
+    "en": "{count}mo",
+    "zh-hans": "{count}月",
+    "zh-hant": "{count}月"
+  },
+  "time.unit_weeks": {
+    "en": "{count}w",
+    "zh-hans": "{count}周",
+    "zh-hant": "{count}週"
+  },
+  "time.unit_days": {
+    "en": "{count}d",
+    "zh-hans": "{count}日",
+    "zh-hant": "{count}日"
+  },
+  "time.unit_hours": {
+    "en": "{count}h",
+    "zh-hans": "{count}小时",
+    "zh-hant": "{count}小時"
+  },
+  "time.unit_minutes": {
+    "en": "{count}m",
+    "zh-hans": "{count}分钟",
+    "zh-hant": "{count}分鐘"
+  },
+  "time.unit_seconds": {
+    "en": "{count}s",
+    "zh-hans": "{count}秒",
+    "zh-hant": "{count}秒"
+  },
+  "time.detailed_ago": {
+    "en": "({whole} {remainder} ago)",
+    "zh-hans": "（{whole}{remainder}前）",
+    "zh-hant": "（{whole}{remainder}前）"
+  },
+  "time.detailed_ahead": {
+    "en": "({whole} {remainder} from now)",
+    "zh-hans": "（{whole}{remainder}后）",
+    "zh-hant": "（{whole}{remainder}後）"
+  },
+  "time.hours_ago": {
+    "en": "({count}h ago)",
+    "zh-hans": "（{count}小时前）",
+    "zh-hant": "（{count}小時前）"
+  },
+  "time.days_ago": {
+    "en": "({count}d ago)",
+    "zh-hans": "（{count}日前）",
+    "zh-hant": "（{count}日前）"
+  },
+  "time.minutes_ahead": {
+    "en": "({count}m from now)",
+    "zh-hans": "（{count}分钟后）",
+    "zh-hant": "（{count}分鐘後）"
+  },
+  "time.hours_ahead": {
+    "en": "({count}h from now)",
+    "zh-hans": "（{count}小时后）",
+    "zh-hant": "（{count}小時後）"
+  },
+  "time.days_ahead": {
+    "en": "({count}d from now)",
+    "zh-hans": "（{count}日后）",
+    "zh-hant": "（{count}日後）"
+  },
+  "time.just_now": {
+    "en": "(just now)",
+    "zh-hans": "（刚刚）",
+    "zh-hant": "（剛剛）"
+  },
+  "time.today": {
+    "en": "today",
+    "zh-hans": "今日",
+    "zh-hant": "今日"
+  },
+  "time.soon": {
+    "en": "(within 1m)",
+    "zh-hans": "（1分钟内）",
+    "zh-hant": "（1分鐘內）"
+  },
+  "ops.schedule_stale": {
+    "en": "Scheduler state is stale",
+    "zh-hans": "调度状态已过期",
+    "zh-hant": "排程狀態已過期"
+  },
+  "server.heading": {
+    "en": "Server status",
+    "zh-hans": "服务器状态",
+    "zh-hant": "伺服器狀態"
+  },
+  "server.version": {
+    "en": "Aranami ({release})",
+    "zh-hans": "Aranami（{release}）",
+    "zh-hant": "Aranami（{release}）"
+  },
+  "server.uptime": {
+    "en": " started at {since} UTC and has been running for {duration}.",
+    "zh-hans": "自 {since}（UTC）开始执行，已连续执行 {duration}。",
+    "zh-hant": "自 {since}（UTC）開始執行，已連續執行 {duration}。"
+  },
+  "server.uptime_unknown": {
+    "en": " uptime is unavailable.",
+    "zh-hans": "的运行时间暂不可用。",
+    "zh-hant": "的執行時間暫時無法取得。"
+  },
+  "server.links.account": {
+    "en": "Tool account",
+    "zh-hans": "工具账户",
+    "zh-hant": "工具帳戶"
+  },
+  "server.links.maintainers": {
+    "en": "Maintainers",
+    "zh-hans": "维护者列表",
+    "zh-hant": "維護者列表"
+  },
+  "server.links.kubernetes": {
+    "en": "Kubernetes status",
+    "zh-hans": "Kubernetes 状态",
+    "zh-hant": "Kubernetes 狀態"
+  },
+  "server.links.grafana": {
+    "en": "Kubernetes Grafana",
+    "zh-hans": "Kubernetes Grafana",
+    "zh-hant": "Kubernetes Grafana"
+  },
+  "server.links.sal": {
+    "en": "SAL",
+    "zh-hans": "SAL",
+    "zh-hant": "SAL"
+  },
+  "server.links.toolviews": {
+    "en": "Traffic history (Toolviews)",
+    "zh-hans": "访问统计（Toolviews）",
+    "zh-hant": "流量統計（Toolviews）"
+  },
+  "ops.schedule_stopped": {
+    "en": "Scheduler stopped",
+    "zh-hans": "调度已停止",
+    "zh-hant": "排程已停止"
+  },
+  "ops.schedule_paused": {
+    "en": "Scheduler paused",
+    "zh-hans": "调度已暂停",
+    "zh-hant": "排程已暫停"
+  },
+  "ops.schedule_configured": {
+    "en": "Scheduled Toolforge start",
+    "zh-hans": "Toolforge计划启动",
+    "zh-hant": "Toolforge預定啟動"
+  },
+  "ops.schedule_missing": {
+    "en": "Schedule unavailable",
+    "zh-hans": "执行计划未获取",
+    "zh-hant": "排程資訊未取得"
+  },
+  "ops.no_record": {
+    "en": "No record",
+    "zh-hans": "尚无记录",
+    "zh-hant": "尚無紀錄"
+  },
+  "routine.dyks": {
+    "en": "Did-you-know report",
+    "zh-hans": "新条目推荐",
+    "zh-hant": "新條目推薦"
+  },
+  "routine.new_pages": {
+    "en": "New-page report",
+    "zh-hans": "新进条目",
+    "zh-hant": "新進條目"
+  },
+  "routine.assessment_lists": {
+    "en": "Recognized content",
+    "zh-hans": "认证条目",
+    "zh-hant": "認證條目"
+  },
+  "routine.assessment_log": {
+    "en": "Page assessment log",
+    "zh-hans": "页面评级日志",
+    "zh-hant": "頁面評級日誌"
+  },
+  "routine.pageviews": {
+    "en": "Pageview rankings",
+    "zh-hans": "浏览量榜",
+    "zh-hant": "瀏覽量榜"
+  },
+  "routine.enwp_key_articles": {
+    "en": "Key English Wikipedia articles",
+    "zh-hans": "英文版重点条目",
+    "zh-hant": "英文版重點條目"
+  },
+  "routine.pexbot": {
+    "en": "PexBot database report launcher",
+    "zh-hans": "PexBot数据库报告更新启动器",
+    "zh-hant": "PexBot資料庫報告更新啟動器"
+  },
+  "state.Updated": {
+    "en": "Updated",
+    "zh-hans": "已更新",
+    "zh-hant": "已更新"
+  },
+  "state.UpdatedReportDate": {
+    "en": "Updated report for {date}",
+    "zh-hans": "已更新{date}报告",
+    "zh-hant": "已更新{date}報告"
+  },
+  "state.UpdatedAt": {
+    "en": "Updated at {time}",
+    "zh-hans": "更新于{time}",
+    "zh-hant": "更新於{time}"
+  },
+  "state.NoUpdate": {
+    "en": "No update needed",
+    "zh-hans": "无需更新",
+    "zh-hant": "無需更新"
+  },
+  "state.Result unavailable": {
+    "en": "Result unavailable",
+    "zh-hans": "结果未明",
+    "zh-hant": "結果未明"
+  },
+  "state.Failed": {
+    "en": "Failed",
+    "zh-hans": "失败",
+    "zh-hant": "失敗"
+  },
+  "state.FailedRecordDate": {
+    "en": "Record update for {date} failed",
+    "zh-hans": "{date}记录更新失败",
+    "zh-hant": "{date}紀錄更新失敗"
+  },
+  "state.FailedReason": {
+    "en": "{failure}: {reason}",
+    "zh-hans": "{failure}：{reason}",
+    "zh-hant": "{failure}：{reason}"
+  },
+  "state.Deferred": {
+    "en": "Waiting to retry",
+    "zh-hans": "待重试",
+    "zh-hant": "待重試"
+  },
+  "failure.timeout": {
+    "en": "The request timed out",
+    "zh-hans": "请求超时",
+    "zh-hant": "請求逾時"
+  },
+  "failure.connection": {
+    "en": "External service connection failed",
+    "zh-hans": "外部服务连接失败",
+    "zh-hant": "外部服務連線失敗"
+  },
+  "failure.http": {
+    "en": "External request failed. See run logs",
+    "zh-hans": "外部请求失败，请查看日志",
+    "zh-hant": "外部請求失敗，請查看日誌"
+  },
+  "failure.http_unavailable": {
+    "en": "External service unavailable (HTTP {status})",
+    "zh-hans": "外部服务不可用（HTTP {status}）",
+    "zh-hant": "外部服務無法使用（HTTP {status}）"
+  },
+  "failure.http_permission": {
+    "en": "Access denied (HTTP {status})",
+    "zh-hans": "外部服务拒绝访问（HTTP {status}）",
+    "zh-hant": "外部服務拒絕存取（HTTP {status}）"
+  },
+  "failure.http_rate_limit": {
+    "en": "Rate limited (HTTP {status})",
+    "zh-hans": "请求过多（HTTP {status}）",
+    "zh-hant": "請求過多（HTTP {status}）"
+  },
+  "failure.http_missing": {
+    "en": "Source not found (HTTP {status})",
+    "zh-hans": "来源未找到（HTTP {status}）",
+    "zh-hant": "找不到來源（HTTP {status}）"
+  },
+  "failure.http_status": {
+    "en": "External request failed (HTTP {status})",
+    "zh-hans": "外部请求失败（HTTP {status}）",
+    "zh-hant": "外部請求失敗（HTTP {status}）"
+  },
+  "failure.multiple": {
+    "en": "Multiple updates failed. See run logs",
+    "zh-hans": "多项更新失败，请查看日志",
+    "zh-hant": "多項更新失敗，請查看日誌"
+  },
+  "failure.day_incomplete": {
+    "en": "Fewer than 24 hours of pageviews available",
+    "zh-hans": "当日浏览量未满24小时",
+    "zh-hant": "當日瀏覽量未滿24小時"
+  },
+  "failure.pageviews_unavailable": {
+    "en": "Daily pageviews pending",
+    "zh-hans": "当日浏览量尚未就绪",
+    "zh-hant": "當日瀏覽量尚未就緒"
+  },
+  "failure.pageviews_deferred": {
+    "en": "Pageviews unconfirmed, retry pending",
+    "zh-hans": "尚未确认浏览量，待重试",
+    "zh-hant": "尚未確認瀏覽量，待重試"
+  },
+  "failure.pageviews_missing": {
+    "en": "Daily pageviews missing for {missing} of {total} articles",
+    "zh-hans": "{total}篇中{missing}篇缺当日浏览量",
+    "zh-hant": "{total}篇中{missing}篇缺當日瀏覽量"
+  },
+  "failure.permission": {
+    "en": "Read or update permission denied",
+    "zh-hans": "无权读取或更新资源",
+    "zh-hant": "無權讀取或更新資源"
+  },
+  "failure.authentication": {
+    "en": "Wiki authentication failed",
+    "zh-hans": "维基账号认证失败",
+    "zh-hant": "維基帳號驗證失敗"
+  },
+  "failure.edit_conflict": {
+    "en": "Destination changed, retry pending",
+    "zh-hans": "目标页面已变更，待重试",
+    "zh-hant": "目標頁面已變更，待重試"
+  },
+  "failure.page_missing": {
+    "en": "Wiki page not found",
+    "zh-hans": "未找到维基页面",
+    "zh-hant": "找不到維基頁面"
+  },
+  "failure.file_missing": {
+    "en": "A required file could not be found",
+    "zh-hans": "未找到所需文件",
+    "zh-hant": "找不到所需檔案"
+  },
+  "failure.storage": {
+    "en": "Resource inaccessible. See run logs",
+    "zh-hans": "无法访问资源，请查看日志",
+    "zh-hant": "無法存取資源，請查看日誌"
+  },
+  "failure.invalid_data": {
+    "en": "Invalid source data or settings. See run logs",
+    "zh-hans": "数据或设置无效，请查看日志",
+    "zh-hant": "資料或設定無效，請查看日誌"
+  },
+  "failure.unknown": {
+    "en": "Update failed. See run logs",
+    "zh-hans": "更新失败，请查看日志",
+    "zh-hant": "更新失敗，請查看日誌"
+  },
+  "state.Running": {
+    "en": "Running",
+    "zh-hans": "更新中",
+    "zh-hant": "更新中"
+  },
+  "state.Queued": {
+    "en": "Waiting to run…",
+    "zh-hans": "等待执行…",
+    "zh-hant": "等待執行…"
+  },
+  "footer.uptime": {
+    "en": "Aranami ({version}) started {since}, running for {duration}.",
+    "zh-hans": "Aranami ({version}) 自{since}启动，已执行{duration}。",
+    "zh-hant": "Aranami ({version}) 自{since}啟動，已執行{duration}。"
+  },
+  "footer.uptime_unknown": {
+    "en": "Aranami ({version}) uptime: unavailable",
+    "zh-hans": "Aranami ({version}) 执行时间：未获取",
+    "zh-hant": "Aranami ({version}) 執行時間：未取得"
+  },
+  "duration.seconds": {
+    "en": "{seconds} sec",
+    "zh-hans": "{seconds}秒",
+    "zh-hant": "{seconds}秒"
+  },
+  "duration.minutes": {
+    "en": "{minutes} min {seconds} sec",
+    "zh-hans": "{minutes}分{seconds}秒",
+    "zh-hant": "{minutes}分{seconds}秒"
+  },
+  "duration.hours": {
+    "en": "{hours} hr {minutes} min {seconds} sec",
+    "zh-hans": "{hours}小时{minutes}分{seconds}秒",
+    "zh-hant": "{hours}小時{minutes}分{seconds}秒"
+  },
+  "duration.days": {
+    "en": "{days} d {hours} hr {minutes} min {seconds} sec",
+    "zh-hans": "{days}日{hours}小时{minutes}分{seconds}秒",
+    "zh-hant": "{days}日{hours}小時{minutes}分{seconds}秒"
+  },
+  "duration.calendar_year": {"en": "{count} years", "zh-hans": "{count}年", "zh-hant": "{count}年"},
+  "duration.calendar_year_one": {"en": "{count} year", "zh-hans": "{count}年", "zh-hant": "{count}年"},
+  "duration.calendar_month": {"en": "{count} months", "zh-hans": "{count}个月", "zh-hant": "{count}個月"},
+  "duration.calendar_month_one": {"en": "{count} month", "zh-hans": "{count}个月", "zh-hant": "{count}個月"},
+  "duration.calendar_day": {"en": "{count} days", "zh-hans": "{count}日", "zh-hant": "{count}日"},
+  "duration.calendar_day_one": {"en": "{count} day", "zh-hans": "{count}日", "zh-hant": "{count}日"},
+  "duration.calendar_subday": {"en": "less than a day", "zh-hans": "不足1日", "zh-hant": "不足1日"},
+  "logs.result.updated": {
+    "en": "completed successfully",
+    "zh-hans": "已完成",
+    "zh-hant": "已完成"
+  },
+  "logs.result.no_update": {
+    "en": "no changes needed",
+    "zh-hans": "无需更新",
+    "zh-hant": "無須更新"
+  },
+  "logs.result.failed": {
+    "en": "failed",
+    "zh-hans": "执行失败",
+    "zh-hant": "執行失敗"
+  },
+  "logs.result.deferred": {
+    "en": "was deferred for retry",
+    "zh-hans": "已推迟执行，等待重试",
+    "zh-hant": "已延後執行，等待重試"
+  },
+  "logs.result.unconfirmed": {
+    "en": "result unconfirmed",
+    "zh-hans": "结果待确认",
+    "zh-hant": "結果待確認"
+  },
+  "logs.result.partial": {
+    "en": "completed with some failures",
+    "zh-hans": "已部分完成",
+    "zh-hant": "已部分完成"
+  },
+  "logs.result.unknown": {
+    "en": "result unknown",
+    "zh-hans": "结果未知",
+    "zh-hant": "結果未知"
+  },
+  "logs.not_found": {
+    "en": "Log not found.",
+    "zh-hans": "未找到日志。",
+    "zh-hant": "未找到日誌。"
+  },
+  "logs.invalid_query": {
+    "en": "Invalid log date or filters.",
+    "zh-hans": "日志日期或筛选无效。",
+    "zh-hant": "日誌日期或篩選無效。"
+  },
+  "logs.heading": {
+    "en": "Run logs",
+    "zh-hans": "运行日志",
+    "zh-hant": "執行日誌"
+  },
+  "logs.empty": {
+    "en": "No daily logs are available yet.",
+    "zh-hans": "尚无每日日志。",
+    "zh-hant": "尚無每日日誌。"
+  },
+  "logs.column_date": {
+    "en": "Date",
+    "zh-hans": "日期",
+    "zh-hant": "日期"
+  },
+  "logs.column_file": {
+    "en": "Log file",
+    "zh-hans": "日志文件",
+    "zh-hant": "日誌檔案"
+  },
+  "logs.column_size": {
+    "en": "Size",
+    "zh-hans": "大小",
+    "zh-hant": "大小"
+  },
+  "nav.html_version": {
+    "en": "Read the HTML version",
+    "zh-hans": "查看 HTML 版本",
+    "zh-hant": "查看 HTML 版本"
+  },
+  "nav.dashboard": {
+    "en": "Dashboard",
+    "zh-hans": "专题看板",
+    "zh-hant": "專題看板"
+  },
+  "nav.global": {
+    "en": "Main navigation",
+    "zh-hans": "主导航",
+    "zh-hant": "主要導覽"
+  },
+  "nav.language": {
+    "en": "English",
+    "zh-hans": "简体中文",
+    "zh-hant": "繁体中文"
+  },
+  "assessment.dimension.class": {
+    "en": "Quality",
+    "zh-hans": "质量",
+    "zh-hant": "品質"
+  },
+  "assessment.dimension.importance": {
+    "en": "Importance",
+    "zh-hans": "重要度",
+    "zh-hant": "重要度"
+  },
+  "assessment.class.Unknown": {
+    "en": "Unknown",
+    "zh-hans": "未知",
+    "zh-hant": "未知"
+  },
+  "backlog.search": {
+    "en": "Search article titles",
+    "zh-hans": "搜索条目名",
+    "zh-hant": "搜尋條目名"
+  },
+  "backlog.search_action": {
+    "en": "Search",
+    "zh-hans": "搜索",
+    "zh-hant": "搜尋"
+  },
+  "backlog.clear": {
+    "en": "Clear settings",
+    "zh-hans": "清除设置",
+    "zh-hant": "清除設定"
+  },
+  "backlog.range": {
+    "en": "Articles {start}–{end} of {count}",
+    "zh-hans": "第{start}–{end}篇，共{count}篇",
+    "zh-hant": "第{start}–{end}篇，共{count}篇"
+  },
+  "backlog.go": {
+    "en": "Go",
+    "zh-hans": "前往",
+    "zh-hant": "前往"
+  },
+  "logs.status": {
+    "en": "Result",
+    "zh-hans": "结果",
+    "zh-hant": "結果"
+  },
+  "logs.duration_label": {
+    "en": "Duration",
+    "zh-hans": "用时",
+    "zh-hant": "用時"
+  },
+  "logs.archive": {
+    "en": "Daily log archive",
+    "zh-hans": "每日日志归档",
+    "zh-hant": "每日日誌封存"
+  },
+  "logs.task_label": {
+    "en": "Content",
+    "zh-hans": "内容",
+    "zh-hant": "內容"
+  },
+  "assessment.description.class.FA": {
+    "en": "FA-Class",
+    "zh-hans": "典范",
+    "zh-hant": "典範"
+  },
+  "assessment.description.class.FL": {
+    "en": "FL-Class",
+    "zh-hans": "特色列表",
+    "zh-hant": "特色列表"
+  },
+  "assessment.description.class.GA": {
+    "en": "GA-Class",
+    "zh-hans": "优良",
+    "zh-hant": "優良"
+  },
+  "assessment.description.class.A": {
+    "en": "A-Class",
+    "zh-hans": "甲级",
+    "zh-hant": "甲級"
+  },
+  "assessment.description.class.AL": {
+    "en": "AL-Class",
+    "zh-hans": "甲级列表",
+    "zh-hant": "甲級列表"
+  },
+  "assessment.description.class.Bplus": {
+    "en": "Bplus-Class",
+    "zh-hans": "乙上级",
+    "zh-hant": "乙上級"
+  },
+  "assessment.description.class.B": {
+    "en": "B-Class",
+    "zh-hans": "乙级",
+    "zh-hant": "乙級"
+  },
+  "assessment.description.class.BL": {
+    "en": "BL-Class",
+    "zh-hans": "乙级列表",
+    "zh-hant": "乙級列表"
+  },
+  "assessment.description.class.C": {
+    "en": "C-Class",
+    "zh-hans": "丙级",
+    "zh-hant": "丙級"
+  },
+  "assessment.description.class.CL": {
+    "en": "CL-Class",
+    "zh-hans": "丙级列表",
+    "zh-hant": "丙級列表"
+  },
+  "assessment.description.class.D": {
+    "en": "D-Class",
+    "zh-hans": "丁级",
+    "zh-hant": "丁級"
+  },
+  "assessment.description.class.Start": {
+    "en": "Start-Class",
+    "zh-hans": "初级",
+    "zh-hant": "初級"
+  },
+  "assessment.description.class.Stub": {
+    "en": "Stub-Class",
+    "zh-hans": "小作品",
+    "zh-hant": "小作品"
+  },
+  "assessment.description.class.SL": {
+    "en": "SL-Class",
+    "zh-hans": "小列表",
+    "zh-hant": "小列表"
+  },
+  "assessment.description.class.List": {
+    "en": "List-Class",
+    "zh-hans": "列表",
+    "zh-hant": "列表"
+  },
+  "assessment.description.class.Substub": {
+    "en": "Substub-Class",
+    "zh-hans": "小小作品",
+    "zh-hant": "小小作品"
+  },
+  "assessment.description.class.Disambig": {
+    "en": "Disambig-Class",
+    "zh-hans": "消歧义页",
+    "zh-hant": "消歧義頁"
+  },
+  "assessment.description.class.Unassessed": {
+    "en": "Unassessed-Class",
+    "zh-hans": "未评级",
+    "zh-hant": "未評級"
+  },
+  "assessment.description.class.Unknown": {
+    "en": "Quality rating unavailable.",
+    "zh-hans": "未取得品质评级。",
+    "zh-hant": "未取得品質評級。"
+  },
+  "assessment.description.importance.Top": {
+    "en": "Top-importance",
+    "zh-hans": "极高重要度",
+    "zh-hant": "極高重要度"
+  },
+  "assessment.description.importance.High": {
+    "en": "High-importance",
+    "zh-hans": "高重要度",
+    "zh-hant": "高重要度"
+  },
+  "assessment.description.importance.Mid": {
+    "en": "Mid-importance",
+    "zh-hans": "中重要度",
+    "zh-hant": "中重要度"
+  },
+  "assessment.description.importance.Low": {
+    "en": "Low-importance",
+    "zh-hans": "低重要度",
+    "zh-hant": "低重要度"
+  },
+  "assessment.description.importance.Bottom": {
+    "en": "Bottom-importance",
+    "zh-hans": "极低重要度",
+    "zh-hant": "極低重要度"
+  },
+  "assessment.description.importance.NA": {
+    "en": "NA-importance",
+    "zh-hans": "不适用重要度",
+    "zh-hant": "不適用重要度"
+  },
+  "assessment.description.importance.Unknown": {
+    "en": "Unknown-importance",
+    "zh-hans": "未知重要度",
+    "zh-hant": "未知重要度"
+  },
+  "ops.scroll_hint": {
+    "en": "Scroll horizontally to see the full table.",
+    "zh-hans": "可横向滚动查看全表。",
+    "zh-hant": "可橫向捲動查看全表。"
+  },
+  "report.Bplus": {
+    "en": "B-plus articles",
+    "zh-hans": "乙上级条目",
+    "zh-hant": "乙上級條目"
+  },
+  "report.BPAN": {
+    "en": "B-plus reviews",
+    "zh-hans": "乙上级评审",
+    "zh-hant": "乙上級評審"
+  },
+  "report.A": {
+    "en": "A-class articles",
+    "zh-hans": "甲级条目",
+    "zh-hant": "甲級條目"
+  },
+  "report.AL": {
+    "en": "A-class lists",
+    "zh-hans": "甲级列表",
+    "zh-hant": "甲級列表"
+  },
+  "report.ACC": {
+    "en": "A-class reviews",
+    "zh-hans": "甲级评审",
+    "zh-hant": "甲級評審"
+  },
+  "report.PPR": {
+    "en": "Project reviews",
+    "zh-hans": "专题评审",
+    "zh-hant": "專題評審"
+  },
+  "report.英文维基百科重要条目": {
+    "en": "Important English Wikipedia articles",
+    "zh-hans": "英文版重要条目",
+    "zh-hant": "英文版重要條目"
+  },
+  "report.英文维基百科优质条目": {
+    "en": "High-quality English Wikipedia articles",
+    "zh-hans": "英文版高品质条目",
+    "zh-hant": "英文版高品質條目"
+  },
+  "nav.newsletter": {
+    "en": "Newsletter drafts",
+    "zh-hans": "简讯草稿",
+    "zh-hant": "簡訊草稿"
+  },
+  "nav.tools": {
+    "en": "Tools",
+    "zh-hans": "工具",
+    "zh-hant": "工具"
+  },
+  "newsletter.heading": {
+    "en": "Video games newsletter drafts",
+    "zh-hans": "电子游戏专题简讯草稿",
+    "zh-hant": "電子遊戲專題簡訊草稿"
+  },
+  "newsletter.intro": {
+    "en": "Generate {newsletter} page templates with some fields prefilled.",
+    "zh-hans": "生成{newsletter}页面模板，预填写部分资料。",
+    "zh-hant": "生成{newsletter}頁面模板，預填部分資料。"
+  },
+  "newsletter.name": {
+    "en": "WikiProject Video Games Newsletter",
+    "zh-hans": "电子游戏专题简讯",
+    "zh-hant": "電子遊戲專題簡訊"
+  },
+  "newsletter.issue": {
+    "en": "Issue",
+    "zh-hans": "刊号",
+    "zh-hant": "刊號"
+  },
+  "newsletter.query": {
+    "en": "Query",
+    "zh-hans": "查询",
+    "zh-hant": "查詢"
+  },
+  "newsletter.issue_view": {
+    "en": "View this issue",
+    "zh-hans": "查看该期",
+    "zh-hant": "查看該期"
+  },
+  "newsletter.load_failed": {
+    "en": "Draft failed to load. Try again.",
+    "zh-hans": "草稿加载失败，请重试。",
+    "zh-hant": "草稿載入失敗，請重試。"
+  },
+  "newsletter.history.date": {
+    "en": "Data date",
+    "zh-hans": "数据日期",
+    "zh-hant": "資料日期"
+  },
+  "newsletter.history.view": {
+    "en": "View data for this date",
+    "zh-hans": "查看当日数据",
+    "zh-hant": "查看當日資料"
+  },
+  "newsletter.history.through": {
+    "en": "Data as of",
+    "zh-hans": "数据截至",
+    "zh-hant": "資料截至"
+  },
+  "newsletter.history.generated": {
+    "en": "Generated",
+    "zh-hans": "生成于",
+    "zh-hant": "產生於"
+  },
+  "newsletter.history.invalid_date": {
+    "en": "Choose a date.",
+    "zh-hans": "请选择日期。",
+    "zh-hant": "請選擇日期。"
+  },
+  "newsletter.history.read_error": {
+    "en": "Draft archive unavailable. Try again.",
+    "zh-hans": "草稿存档暂不可读，请重试。",
+    "zh-hant": "草稿封存暫時無法讀取，請重試。"
+  },
+  "newsletter.unavailable": {
+    "en": "Draft unavailable.",
+    "zh-hans": "暂未取得草稿。",
+    "zh-hant": "暫未取得草稿。"
+  },
+  "newsletter.copy": {
+    "en": "Copy",
+    "zh-hans": "复制",
+    "zh-hant": "複製"
+  },
+  "newsletter.chart_source": {
+    "en": "Source code",
+    "zh-hans": "源代码",
+    "zh-hant": "原始碼"
+  },
+  "newsletter.figure_files": {
+    "en": "Figure files",
+    "zh-hans": "图表文件",
+    "zh-hant": "圖表檔案"
+  },
+  "newsletter.download_figures": {
+    "en": "Download figures",
+    "zh-hans": "下载图表",
+    "zh-hant": "下載圖表"
+  },
+  "newsletter.view_page": {
+    "en": "View page",
+    "zh-hans": "查看页面",
+    "zh-hant": "查看頁面"
+  },
+  "newsletter.edit_page": {
+    "en": "Edit page",
+    "zh-hans": "编辑页面",
+    "zh-hant": "編輯頁面"
+  },
+  "newsletter.copied": {
+    "en": "Wikitext copied.",
+    "zh-hans": "已复制维基代码。",
+    "zh-hant": "已複製維基代碼。"
+  },
+  "newsletter.copy_fallback": {
+    "en": "Press Ctrl+C or Command+C to copy.",
+    "zh-hans": "按Ctrl+C或Command+C复制。",
+    "zh-hant": "按Ctrl+C或Command+C複製。"
+  },
+  "newsletter.page.main": {
+    "en": "Main page",
+    "zh-hans": "主页",
+    "zh-hant": "主頁"
+  },
+  "newsletter.page.quality": {
+    "en": "Quality content",
+    "zh-hans": "特优内容",
+    "zh-hant": "特優內容"
+  },
+  "newsletter.page.announcements": {
+    "en": "Announcements",
+    "zh-hans": "宣告",
+    "zh-hant": "宣告"
+  },
+  "newsletter.page.feature": {
+    "en": "Feature",
+    "zh-hans": "专题报道",
+    "zh-hant": "專題報導"
+  },
+  "newsletter.page.interview": {
+    "en": "Interview",
+    "zh-hans": "访谈",
+    "zh-hant": "訪談"
+  },
+  "newsletter.choice.current": {
+    "en": "Current draft",
+    "zh-hans": "当前草稿",
+    "zh-hant": "當前草稿"
+  },
+  "newsletter.choice.previous": {
+    "en": "Previous issue",
+    "zh-hans": "上一期",
+    "zh-hant": "上一期"
+  },
+  "newsletter.choice.selected": {
+    "en": "Selected issue",
+    "zh-hans": "所选期刊",
+    "zh-hant": "所選期刊"
+  },
+  "newsletter.choice.archived": {
+    "en": "Archived issue",
+    "zh-hans": "已归档期刊",
+    "zh-hant": "已封存期刊"
+  },
+  "newsletter.archives": {
+    "en": "Published issues",
+    "zh-hans": "已发布期刊",
+    "zh-hant": "已發布期刊"
+  },
+  "about.wikipedia": {
+    "en": "Chinese Wikipedia",
+    "zh-hans": "中文维基百科",
+    "zh-hant": "中文維基百科"
+  },
+  "about.project": {
+    "en": "video game WikiProject",
+    "zh-hans": "电子游戏专题",
+    "zh-hant": "電子遊戲專題"
+  },
+  "about.credits": {
+    "en": "Credits and thanks",
+    "zh-hans": "许可与鸣谢",
+    "zh-hant": "許可與鳴謝"
+  },
+  "about.aranami_license_title": {
+    "en": "Aranami code and wordmark layout",
+    "zh-hans": "Aranami 代码与字标排版",
+    "zh-hant": "Aranami 程式碼與字標排版"
+  },
+  "about.logo_artwork": {
+    "en": "Logo artwork (left square crop)",
+    "zh-hans": "标志图像（裁取左侧正方形）",
+    "zh-hant": "標誌圖像（裁取左側正方形）"
+  },
+  "about.logo_artwork_title": {
+    "en": "Katsushika Hokusai’s The Great Wave off Kanagawa",
+    "zh-hans": "葛饰北斋《神奈川沖浪裏》",
+    "zh-hant": "葛飾北齋《神奈川沖浪裏》"
+  },
+  "about.public_domain": {
+    "en": "Public domain",
+    "zh-hans": "公有领域",
+    "zh-hant": "公有領域"
+  },
+  "about.wikicode_colors": {
+    "en": "Wikicode colors",
+    "zh-hans": "维基代码配色",
+    "zh-hant": "維基代碼配色"
+  },
+  "about.newsletter_chart_fonts": {
+    "en": "Newsletter chart fonts",
+    "zh-hans": "简讯图表字体",
+    "zh-hant": "簡訊圖表字型"
+  },
+  "about.alert_categories": {
+    "en": "Maintenance alert category references",
+    "zh-hans": "维护动态分类参考",
+    "zh-hant": "維護動態分類參考"
+  },
+  "reports.intro": {
+    "en": "See when each Wikipedia report last ran and when it is due next. Select a result to see the execution details.",
+    "zh-hans": "查看各项维基百科报告的上次执行和下次排程。点击结果可查看执行详情。",
+    "zh-hant": "查看各項維基百科報告的上次執行和下次排程。選取結果可查看執行詳情。"
+  },
+  "reports.latest_run": {
+    "en": "Latest check:",
+    "zh-hans": "最近检查：",
+    "zh-hant": "最近檢查："
+  },
+  "reports.updated_daily": {
+    "en": "Confirmed for {date}",
+    "zh-hans": "已确认{date}报告",
+    "zh-hant": "已確認{date}報告"
+  },
+  "reports.updated_hourly": {
+    "en": "Checked through {date}, {hour}",
+    "zh-hans": "已检查至{date}{hour}时",
+    "zh-hant": "已檢查至{date}{hour}時"
+  },
+  "reports.last_execution": {
+    "en": "Last run",
+    "zh-hans": "上次执行",
+    "zh-hant": "上次執行"
+  },
+  "reports.next_execution": {
+    "en": "Next scheduled check",
+    "zh-hans": "下次排期",
+    "zh-hant": "下次排期"
+  },
+  "reports.edits_unknown": {"en": "Edit count unknown", "zh-hans": "编辑次数未知", "zh-hant": "編輯次數未知"},
+  "reports.edits_none": {"en": "No edits", "zh-hans": "无编辑", "zh-hant": "無編輯"},
+  "reports.edits_one": {"en": "1 confirmed edit", "zh-hans": "已确认1次编辑", "zh-hant": "已確認1次編輯"},
+  "reports.edits_many": {"en": "{count} confirmed edits", "zh-hans": "已确认{count}次编辑", "zh-hant": "已確認{count}次編輯"},
+  "reports.attempted_date": {"en": "Attempted {date} report", "zh-hans": "尝试更新{date}报告", "zh-hant": "嘗試更新{date}報告"},
+  "reports.return_to_monitor": {"en": "Back to reports", "zh-hans": "返回报告列表", "zh-hant": "返回報告列表"},
+  "reports.not_found": {"en": "This report or run is unavailable.", "zh-hans": "无法取得此报告或执行记录。", "zh-hant": "無法取得此報告或執行紀錄。"},
+  "reports.invalid": {"en": "Invalid report or run selection.", "zh-hans": "报告或执行记录选择无效。", "zh-hant": "報告或執行紀錄選擇無效。"},
+  "reports.execution_started": {
+    "en": "Execution started",
+    "zh-hans": "执行开始",
+    "zh-hant": "執行開始"
+  },
+  "reports.running.started": {
+    "en": "Starting the report…",
+    "zh-hans": "正在启动报告任务…",
+    "zh-hant": "正在啟動報告工作…"
+  },
+  "reports.running.fetching": {
+    "en": "Reading source data…",
+    "zh-hans": "正在读取来源数据…",
+    "zh-hant": "正在讀取來源資料…"
+  },
+  "reports.running.preparing": {
+    "en": "Processing data…",
+    "zh-hans": "正在处理资料…",
+    "zh-hant": "正在處理資料…"
+  },
+  "reports.running.database_updated": {
+    "en": "Report data retained; preparing publication…",
+    "zh-hans": "报告数据已保存，正在准备发布…",
+    "zh-hant": "報告資料已儲存，正在準備發佈…"
+  },
+  "reports.running.checking": {
+    "en": "Checking the destination page{scope}…",
+    "zh-hans": "正在检查目标页面{scope}…",
+    "zh-hant": "正在檢查目標頁面{scope}…"
+  },
+  "reports.running.saving": {
+    "en": "Submitting the destination page{scope}…",
+    "zh-hans": "正在提交目标页面{scope}…",
+    "zh-hant": "正在提交目標頁面{scope}…"
+  },
+  "reports.running.publishing": {
+    "en": "Publishing the report…",
+    "zh-hans": "正在发布报告…",
+    "zh-hant": "正在發佈報告…"
+  },
+  "reports.running.pageviews_readiness": {
+    "en": "Checking daily pageview availability…",
+    "zh-hans": "正在检查当日浏览量数据…",
+    "zh-hant": "正在檢查當日瀏覽量資料…"
+  },
+  "reports.running.pageviews_download": {
+    "en": "Fetching pageviews…",
+    "zh-hans": "正在抓取浏览量…",
+    "zh-hant": "正在擷取瀏覽量…"
+  },
+  "reports.running.pageviews_aggregate": {
+    "en": "Calculating rankings…",
+    "zh-hans": "正在计算排名…",
+    "zh-hant": "正在計算排名…"
+  },
+  "reports.running.source_read": {
+    "en": "Reading {dataset} from {provider}{scope}…",
+    "zh-hans": "正在从{provider}读取{dataset}{scope}…",
+    "zh-hant": "正在從{provider}讀取{dataset}{scope}…"
+  },
+  "reports.source.provider.saved": {
+    "en": "saved data",
+    "zh-hans": "已保存数据",
+    "zh-hant": "已儲存資料"
+  },
+  "reports.source.provider.replica": {
+    "en": "Wiki Replicas",
+    "zh-hans": "Wiki Replicas",
+    "zh-hant": "Wiki Replicas"
+  },
+  "reports.source.provider.mediawiki": {
+    "en": "the MediaWiki API",
+    "zh-hans": "MediaWiki API",
+    "zh-hant": "MediaWiki API"
+  },
+  "reports.source.provider.pageviews": {
+    "en": "the Wikimedia Pageviews API",
+    "zh-hans": "维基媒体浏览量API",
+    "zh-hant": "維基媒體瀏覽量API"
+  },
+  "reports.source.dataset.project_membership": {
+    "en": "project membership",
+    "zh-hans": "专题成员数据",
+    "zh-hant": "專題成員資料"
+  },
+  "reports.source.dataset.page_text": {
+    "en": "page source code",
+    "zh-hans": "源代码",
+    "zh-hant": "原始碼"
+  },
+  "reports.source.dataset.page_history": {
+    "en": "revision history",
+    "zh-hans": "修订记录",
+    "zh-hant": "修訂紀錄"
+  },
+  "reports.source.dataset.page_metadata": {
+    "en": "page metadata",
+    "zh-hans": "信息",
+    "zh-hant": "資訊"
+  },
+  "reports.source.dataset.pageviews": {
+    "en": "pageview observations",
+    "zh-hans": "浏览量数据",
+    "zh-hant": "瀏覽量資料"
+  },
+  "reports.source.dataset.query": {
+    "en": "query results",
+    "zh-hans": "查询结果",
+    "zh-hant": "查詢結果"
+  },
+  "reports.source.dataset.database_query": {
+    "en": "database query results",
+    "zh-hans": "数据库查询结果",
+    "zh-hant": "資料庫查詢結果"
+  },
+  "reports.source.dataset.site_traffic": {
+    "en": "site traffic",
+    "zh-hans": "全站流量",
+    "zh-hant": "全站流量"
+  },
+  "reports.source.dataset.top_pages": {
+    "en": "top-page rankings",
+    "zh-hans": "热门页面排名",
+    "zh-hant": "熱門頁面排名"
+  },
+  "reports.source.dataset.article_traffic": {
+    "en": "article traffic",
+    "zh-hans": "条目流量",
+    "zh-hant": "條目流量"
+  },
+  "reports.actions": {
+    "en": "Recorded actions",
+    "zh-hans": "操作记录",
+    "zh-hant": "操作紀錄"
+  },
+  "reports.finished_at": {
+    "en": "Finished at",
+    "zh-hans": "结束时间",
+    "zh-hant": "結束時間"
+  },
+  "reports.history_note": {
+    "en": "Last 7 days · UTC",
+    "zh-hans": "最近7天（UTC）",
+    "zh-hant": "最近7天（UTC）"
+  },
+  "reports.history.completed": {
+    "en": "Completed",
+    "zh-hans": "完成",
+    "zh-hant": "完成"
+  },
+  "reports.history.edits_none": {
+    "en": " (no edits needed)",
+    "zh-hans": "（无需编辑）",
+    "zh-hant": "（無需編輯）"
+  },
+  "reports.history.edits_one": {
+    "en": " (1 edit)",
+    "zh-hans": "（1笔编辑）",
+    "zh-hant": "（1筆編輯）"
+  },
+  "reports.history.edits_many": {
+    "en": " ({count} edits)",
+    "zh-hans": "（{count}笔编辑）",
+    "zh-hant": "（{count}筆編輯）"
+  },
+  "reports.empty": {
+    "en": "No saved job invocations are available yet.",
+    "zh-hans": "尚无任务执行记录。",
+    "zh-hant": "尚無任務執行紀錄。"
+  },
+  "reports.stage.started": {
+    "en": "Job started",
+    "zh-hans": "作业开始",
+    "zh-hant": "作業開始"
+  },
+  "reports.stage.fetching": {
+    "en": "Reading source data",
+    "zh-hans": "读取来源数据",
+    "zh-hant": "讀取來源資料"
+  },
+  "reports.stage.source_read": {
+    "en": "Reading source data",
+    "zh-hans": "读取来源数据",
+    "zh-hant": "讀取來源資料"
+  },
+  "reports.stage.preparing": {
+    "en": "Processing data",
+    "zh-hans": "处理资料",
+    "zh-hant": "處理資料"
+  },
+  "reports.stage.database_updated": {
+    "en": "Report data saved",
+    "zh-hans": "已更新报告数据",
+    "zh-hant": "已更新報告資料"
+  },
+  "reports.stage.saving": {
+    "en": "Checking and submitting page",
+    "zh-hans": "检查并提交页面",
+    "zh-hant": "檢查並提交頁面"
+  },
+  "reports.stage.checking": {
+    "en": "Checking destination page",
+    "zh-hans": "检查目标页面",
+    "zh-hant": "檢查目標頁面"
+  },
+  "reports.stage.saved": {
+    "en": "Page saved",
+    "zh-hans": "页面已保存",
+    "zh-hant": "頁面已儲存"
+  },
+  "reports.stage.save_failed": {
+    "en": "Page save failed",
+    "zh-hans": "页面保存失败",
+    "zh-hant": "頁面儲存失敗"
+  },
+  "reports.stage.no_update": {
+    "en": "No edit needed",
+    "zh-hans": "无需编辑",
+    "zh-hant": "無需編輯"
+  },
+  "reports.stage.deferred": {
+    "en": "Waiting to retry",
+    "zh-hans": "等待重试",
+    "zh-hant": "等待重試"
+  },
+  "reports.stage.unconfirmed": {
+    "en": "Save outcome unconfirmed",
+    "zh-hans": "保存结果未确认",
+    "zh-hant": "儲存結果未確認"
+  },
+  "reports.stage.finished": {
+    "en": "Job completed",
+    "zh-hans": "作业完成",
+    "zh-hant": "作業完成"
+  },
+  "reports.stage.failed": {
+    "en": "Job failed",
+    "zh-hans": "作业失败",
+    "zh-hant": "作業失敗"
+  },
+  "reports.stage.finished_duration": {
+    "en": "Job completed in {elapsed}.",
+    "zh-hans": "作业完成，用时{elapsed}。",
+    "zh-hant": "作業完成，用時{elapsed}。"
+  },
+  "reports.stage.failed_duration": {
+    "en": "Job failed after {elapsed}.",
+    "zh-hans": "作业失败，用时{elapsed}。",
+    "zh-hant": "作業失敗，用時{elapsed}。"
+  },
+  "reports.stage.deferred_duration": {
+    "en": "Job deferred after {elapsed}; waiting to retry.",
+    "zh-hans": "作业延后，用时{elapsed}，等待重试。",
+    "zh-hant": "作業延後，用時{elapsed}，等待重試。"
+  },
+  "reports.elapsed.hours": {
+    "en": "{count} hr",
+    "zh-hans": "{count}小时",
+    "zh-hant": "{count}小時"
+  },
+  "reports.elapsed.minutes": {
+    "en": "{count} min",
+    "zh-hans": "{count}分",
+    "zh-hant": "{count}分"
+  },
+  "reports.elapsed.seconds": {
+    "en": "{count} sec",
+    "zh-hans": "{count}秒",
+    "zh-hant": "{count}秒"
+  },
+  "reports.stage_truncated": {
+    "en": "Some log entries were omitted.",
+    "zh-hans": "因记录过多，略去部分内容。",
+    "zh-hant": "因紀錄過多，略去部分內容。"
+  },
+  "newsletter.choice.annual": {
+    "en": "Annual review",
+    "zh-hans": "年度回顾",
+    "zh-hant": "年度回顧"
+  },
+  "time.months_ago": {
+    "en": "({count}mo ago)",
+    "zh-hans": "（{count}月前）",
+    "zh-hant": "（{count}月前）"
+  },
+  "time.months_ahead": {
+    "en": "({count}mo from now)",
+    "zh-hans": "（{count}月后）",
+    "zh-hant": "（{count}月後）"
+  },
+  "time.minutes_ago_one": {
+    "en": "({count}m ago)",
+    "zh-hans": "（{count}分钟前）",
+    "zh-hant": "（{count}分鐘前）"
+  },
+  "time.minutes_ahead_one": {
+    "en": "({count}m from now)",
+    "zh-hans": "（{count}分钟后）",
+    "zh-hant": "（{count}分鐘後）"
+  },
+  "time.hours_ago_one": {
+    "en": "({count}h ago)",
+    "zh-hans": "（{count}小时前）",
+    "zh-hant": "（{count}小時前）"
+  },
+  "time.hours_ahead_one": {
+    "en": "({count}h from now)",
+    "zh-hans": "（{count}小时后）",
+    "zh-hant": "（{count}小時後）"
+  },
+  "time.days_ago_one": {
+    "en": "({count}d ago)",
+    "zh-hans": "（{count}日前）",
+    "zh-hant": "（{count}日前）"
+  },
+  "time.days_ahead_one": {
+    "en": "({count}d from now)",
+    "zh-hans": "（{count}日后）",
+    "zh-hant": "（{count}日後）"
+  },
+  "time.months_ago_one": {
+    "en": "({count}mo ago)",
+    "zh-hans": "（{count}月前）",
+    "zh-hant": "（{count}月前）"
+  },
+  "time.months_ahead_one": {
+    "en": "({count}mo from now)",
+    "zh-hans": "（{count}月后）",
+    "zh-hant": "（{count}月後）"
+  },
+  "backlog.rows": {
+    "en": "Rows per page",
+    "zh-hans": "每页条目数",
+    "zh-hant": "每頁條目數"
+  },
+  "assessment.tooltip.class": {
+    "en": "WikiProject quality assessment: {grade}",
+    "zh-hans": "专题品质评级：{grade}",
+    "zh-hant": "專題品質評級：{grade}"
+  },
+  "assessment.tooltip.importance": {
+    "en": "WikiProject importance assessment: {grade}",
+    "zh-hans": "专题重要度评级：{grade}",
+    "zh-hant": "專題重要度評級：{grade}"
+  },
+  "newsletter.generated_source": {
+    "en": " (automatically generated wikitext)",
+    "zh-hans": "（自动生成的维基代码）",
+    "zh-hant": "（自動產生的維基代碼）"
+  },
+  "consistency.heading": {
+    "en": "Consistency checks",
+    "zh-hans": "一致性检查",
+    "zh-hant": "一致性檢查"
+  },
+  "consistency.unavailable": {
+    "en": "No check records yet.",
+    "zh-hans": "暂无一致性检查记录。",
+    "zh-hant": "暫無一致性檢查紀錄。"
+  },
+  "consistency.coverage": {
+    "en": "{complete} complete · {unavailable} unavailable · {unsupported} unsupported",
+    "zh-hans": "{complete}项完成 · {unavailable}项暂不可用 · {unsupported}项不支持",
+    "zh-hant": "{complete}項完成 · {unavailable}項暫不可用 · {unsupported}項不支援"
+  },
+  "consistency.empty": {
+    "en": "No discrepancies in completed checks.",
+    "zh-hans": "已完成检查无差异。",
+    "zh-hant": "已完成檢查無差異。"
+  },
+  "consistency.task.nomination": {
+    "en": "Missing nomination banners",
+    "zh-hans": "缺少提名横幅",
+    "zh-hant": "缺少提名橫幅"
+  },
+  "consistency.task.award": {
+    "en": "Missing article recognition markers",
+    "zh-hans": "缺少条目荣誉标记",
+    "zh-hant": "缺少條目榮譽標記"
+  },
+  "consistency.task.history": {
+    "en": "Talk-page banner fixes",
+    "zh-hans": "讨论页横幅修复",
+    "zh-hant": "討論頁橫幅修復"
+  },
+  "consistency.history_issues": {
+    "en": "Show articles with these issues",
+    "zh-hans": "显示有以下问题的条目",
+    "zh-hant": "顯示有以下問題的條目"
+  },
+  "consistency.history_no_matches": {
+    "en": "No articles match the selected issues.",
+    "zh-hans": "没有符合所选问题的条目。",
+    "zh-hant": "沒有符合所選問題的條目。"
+  },
+  "consistency.article_count": {
+    "en": "{count} articles",
+    "zh-hans": "{count}篇条目",
+    "zh-hant": "{count}篇條目"
+  },
+  "consistency.article_count_one": {
+    "en": "{count} article",
+    "zh-hans": "{count}篇条目",
+    "zh-hant": "{count}篇條目"
+  },
+  "consistency.history_issue.featured": {
+    "en": "Featured article displays",
+    "zh-hans": "典范条目展示",
+    "zh-hant": "典範條目展示"
+  },
+  "consistency.history_issue.good": {
+    "en": "Good article displays",
+    "zh-hans": "优良条目展示",
+    "zh-hant": "優良條目展示"
+  },
+  "consistency.history_issue.dyk": {
+    "en": "Did you know entries",
+    "zh-hans": "新条目推荐记录",
+    "zh-hant": "新條目推薦紀錄"
+  },
+  "consistency.history_issue.news": {
+    "en": "In the news entries",
+    "zh-hans": "新闻动态记录",
+    "zh-hant": "新聞動態紀錄"
+  },
+  "consistency.history_issue.anniversary": {
+    "en": "On this day entries",
+    "zh-hans": "历史上的今天记录",
+    "zh-hant": "歷史上的今天紀錄"
+  },
+  "consistency.history_issue.banner": {
+    "en": "Project banner fixes",
+    "zh-hans": "专题横幅修复",
+    "zh-hant": "專題橫幅修復"
+  },
+  "consistency.history_issue.other": {
+    "en": "Other history issues",
+    "zh-hans": "其他历史记录问题",
+    "zh-hant": "其他歷史紀錄問題"
+  },
+  "consistency.task.quality_history": {
+    "en": "Missing project review history",
+    "zh-hans": "缺少专题评审历史",
+    "zh-hant": "缺少專題評審歷史"
+  },
+  "consistency.view_all": {
+    "en": "View all {count} articles",
+    "zh-hans": "查看全部{count}篇",
+    "zh-hant": "查看全部{count}篇"
+  },
+  "consistency.view_all_findings": {
+    "en": "View all {count} results",
+    "zh-hans": "查看全部{count}项结果",
+    "zh-hant": "查看全部{count}項結果"
+  },
+  "consistency.task.project_list_missing": {
+    "en": "Articles missing from project lists",
+    "zh-hans": "专题列表遗漏条目",
+    "zh-hant": "專題列表遺漏條目"
+  },
+  "consistency.task.project_list_extra": {
+    "en": "Extra articles in project lists",
+    "zh-hans": "专题列表多余条目",
+    "zh-hant": "專題列表多餘條目"
+  },
+  "consistency.finding.nomination": {
+    "en": "Nomination recorded. Talk page lacks {template}.",
+    "zh-hans": "提名已记录，讨论页缺少{template}。",
+    "zh-hant": "提名已記錄，討論頁缺少{template}。"
+  },
+  "consistency.finding.award": {
+    "en": "Article lacks the {template} recognition marker.",
+    "zh-hans": "条目缺少{template}荣誉标记。",
+    "zh-hant": "條目缺少{template}榮譽標記。"
+  },
+  "consistency.finding.quality_history": {
+    "en": "{template} lacks a successful {field} action for the current grade.",
+    "zh-hans": "{template}缺少当前评级的{field}通过记录。",
+    "zh-hant": "{template}缺少目前評級的{field}通過紀錄。"
+  },
+  "consistency.finding.history": {
+    "en": "The talk page is missing one or more verified homepage appearances.",
+    "zh-hans": "讨论页有已确认的首页展示尚未记录。",
+    "zh-hant": "討論頁有已確認的首頁展示尚未記錄。"
+  },
+  "consistency.finding.history_template": {
+    "en": "Main-page appearance recorded. {template} is missing.",
+    "zh-hans": "首页展示已记录，缺少{template}。",
+    "zh-hant": "首頁展示已記錄，缺少{template}。"
+  },
+  "consistency.finding.banner_parameters": {
+    "en": "{template} parameters to clean up ({field}).",
+    "zh-hans": "{template}有待清理参数（{field}）。",
+    "zh-hant": "{template}有待清理參數（{field}）。"
+  },
+  "consistency.finding.banner_name": {
+    "en": "Rename the project banner ({field}).",
+    "zh-hans": "更正专题横幅模板名称（{field}）。",
+    "zh-hant": "更正專題橫幅模板名稱（{field}）。"
+  },
+  "consistency.finding.project_list_missing": {
+    "en": "Article matches the grade and is missing from the project list.",
+    "zh-hans": "条目符合评级，但未收录于专题列表。",
+    "zh-hant": "條目符合評級，但未收錄於專題清單。"
+  },
+  "consistency.finding.project_list_extra": {
+    "en": "Project list includes an article that does not match the grade.",
+    "zh-hans": "专题列表收录了不符评级的条目。",
+    "zh-hant": "專題清單收錄了不符評級的條目。"
+  },
+  "consistency.talk": {
+    "en": "Talk page",
+    "zh-hans": "讨论页",
+    "zh-hant": "討論頁"
+  },
+  "consistency.evidence": {
+    "en": "Finding and evidence",
+    "zh-hans": "问题与依据",
+    "zh-hant": "問題與依據"
+  },
+  "consistency.source": {
+    "en": "Evidence",
+    "zh-hans": "依据",
+    "zh-hant": "依據"
+  },
+  "consistency.checked_revision": {
+    "en": "Checked revision",
+    "zh-hans": "已检查版本",
+    "zh-hant": "已檢查版本"
+  },
+  "consistency.checked_page": {
+    "en": "Checked page",
+    "zh-hans": "已检查页面",
+    "zh-hant": "已檢查頁面"
+  },
+  "consistency.event_date": {
+    "en": "Appearance date",
+    "zh-hans": "展示日期",
+    "zh-hant": "展示日期"
+  },
+  "consistency.review": {
+    "en": "Check the evidence and sampling time before editing.",
+    "zh-hans": "编辑前请核对依据和采样时间。",
+    "zh-hant": "編輯前請核對依據和取樣時間。"
+  },
+  "consistency.project": {
+    "en": "Project",
+    "zh-hans": "专题",
+    "zh-hant": "專題"
+  },
+  "consistency.task.quarterly": {
+    "en": "Missing quarterly challenge statistics",
+    "zh-hans": "缺少季度扩充挑战统计",
+    "zh-hant": "缺少季度擴充挑戰統計"
+  },
+  "consistency.finding.quarterly": {
+    "en": "Project milestones lack statistics for the completed quarter.",
+    "zh-hans": "专题里程碑缺少已结束季度的统计。",
+    "zh-hant": "專題里程碑缺少已結束季度的統計。"
+  },
+  "consistency.quarter_end": {
+    "en": "Quarter end",
+    "zh-hans": "季度末",
+    "zh-hant": "季度末"
+  },
+  "consistency.unknown": {
+    "en": "Unknown",
+    "zh-hans": "未知",
+    "zh-hant": "未知"
+  },
+  "consistency.page_range": {
+    "en": "{start}–{end} of {count} pages",
+    "zh-hans": "第{start}–{end}个，共{count}个页面",
+    "zh-hant": "第{start}–{end}個，共{count}個頁面"
+  },
+  "consistency.snapshot_note": {
+    "en": "Suggestions use quarter-end project snapshots. Unknown means no matching snapshot.",
+    "zh-hans": "建议值取自季末专题快照。无对应快照时显示未知。",
+    "zh-hant": "建議值取自季末專題快照。無對應快照時顯示未知。"
+  },
+  "consistency.quality_note": {
+    "en": "Quality index is a weighted mean from 1 to 10. Group weights are 10, 8, 7, 5, 3, and 1.",
+    "zh-hans": "质量指数为1–10分，六组权重依次为10、8、7、5、3、1。",
+    "zh-hant": "品質指數為1–10分，六組權重依序為10、8、7、5、3、1。"
+  },
+  "consistency.metrics.fa": {
+    "en": "FA / FL / A / AL",
+    "zh-hans": "典范／特色列表／甲／甲级列表",
+    "zh-hant": "典範／特色列表／甲／甲級列表"
+  },
+  "consistency.metrics.ga": {
+    "en": "GA / B+",
+    "zh-hans": "优良／乙上",
+    "zh-hant": "優良／乙上"
+  },
+  "consistency.metrics.b": {
+    "en": "B / BL",
+    "zh-hans": "乙／乙级列表",
+    "zh-hant": "乙／乙級列表"
+  },
+  "consistency.metrics.c": {
+    "en": "C / CL",
+    "zh-hans": "丙／丙级列表",
+    "zh-hant": "丙／丙級列表"
+  },
+  "consistency.metrics.start": {
+    "en": "Start / List",
+    "zh-hans": "初／列表",
+    "zh-hant": "初／列表"
+  },
+  "consistency.metrics.stub": {
+    "en": "Stub / SL / Unassessed",
+    "zh-hans": "小作品／小作品列表／未评级",
+    "zh-hant": "小作品／小作品列表／未評級"
+  },
+  "consistency.metrics.top": {
+    "en": "Top importance",
+    "zh-hans": "极高重要度",
+    "zh-hant": "極高重要度"
+  },
+  "consistency.metrics.high": {
+    "en": "High importance",
+    "zh-hans": "高重要度",
+    "zh-hant": "高重要度"
+  },
+  "consistency.metrics.total": {
+    "en": "Project total",
+    "zh-hans": "专题总数",
+    "zh-hant": "專題總數"
+  },
+  "consistency.metrics.start_percentage": {
+    "en": "Start and above",
+    "zh-hans": "初级及以上比例",
+    "zh-hant": "初級及以上比例"
+  },
+  "consistency.metrics.quality_index": {
+    "en": "Quality index (1–10)",
+    "zh-hans": "质量指数（1–10）",
+    "zh-hant": "品質指數（1–10）"
+  },
+  "consistency.metrics.en_total": {
+    "en": "English project total",
+    "zh-hans": "英文专题总数",
+    "zh-hant": "英文專題總數"
+  },
+  "credits.title.content": {
+    "en": "Content icon credits",
+    "zh-hans": "内容图标署名",
+    "zh-hant": "內容圖示署名"
+  },
+  "credits.title.maintenance": {
+    "en": "Maintenance image credits",
+    "zh-hans": "维护图片署名",
+    "zh-hant": "維護圖片署名"
+  },
+  "credits.title.codex": {
+    "en": "Codex and Vue licenses",
+    "zh-hans": "Codex与Vue许可协议",
+    "zh-hant": "Codex與Vue授權條款"
+  },
+  "credits.title.gpl": {
+    "en": "GNU General Public License, version 2",
+    "zh-hans": "GNU通用公共许可证第2版",
+    "zh-hant": "GNU通用公眾授權條款第2版"
+  },
+  "credits.title.lgpl": {
+    "en": "GNU Lesser General Public License, version 2.1",
+    "zh-hans": "GNU宽通用公共许可证第2.1版",
+    "zh-hant": "GNU較寬鬆通用公眾授權條款第2.1版"
+  },
+  "credits.images": {
+    "en": "Images and attribution",
+    "zh-hans": "图片与署名",
+    "zh-hant": "圖片與署名"
+  },
+  "credits.correspondence": {
+    "en": "Template correspondence",
+    "zh-hans": "模板对应关系",
+    "zh-hant": "模板對應關係"
+  },
+  "credits.main_category": {
+    "en": "Main categories",
+    "zh-hans": "主要分类",
+    "zh-hant": "主要分類"
+  },
+  "credits.author": {
+    "en": "Author",
+    "zh-hans": "作者",
+    "zh-hant": "作者"
+  },
+  "credits.source": {
+    "en": "Source",
+    "zh-hans": "来源",
+    "zh-hant": "來源"
+  },
+  "credits.license": {
+    "en": "License",
+    "zh-hans": "许可协议",
+    "zh-hant": "授權條款"
+  },
+  "credits.original_language": {
+    "en": "Attribution and license wording is preserved in its original English.",
+    "zh-hans": "署名及许可条款保留英文原文。",
+    "zh-hant": "署名及授權條款保留英文原文。"
+  },
+  "credits.interface_icons": {
+    "en": "Interface icons",
+    "zh-hans": "界面图标",
+    "zh-hant": "介面圖示"
+  },
+  "logs.started_at": {
+    "en": "Job start time",
+    "zh-hans": "作业开始时间",
+    "zh-hant": "作業開始時間"
+  },
+  "observability.services": {
+    "en": "Service health",
+    "zh-hans": "服务状况",
+    "zh-hant": "服務狀況"
+  },
+  "observability.schedule": {
+    "en": "Scheduled work",
+    "zh-hans": "作业计划",
+    "zh-hant": "作業排程"
+  },
+  "observability.datasets": {
+    "en": "Dataset freshness",
+    "zh-hans": "数据新鲜度",
+    "zh-hant": "資料新鮮度"
+  },
+  "observability.dataset": {
+    "en": "Dataset",
+    "zh-hans": "数据集",
+    "zh-hant": "資料集"
+  },
+  "observability.observed": {
+    "en": "Source observed",
+    "zh-hans": "来源观测",
+    "zh-hant": "來源觀測"
+  },
+  "observability.committed": {
+    "en": "Saved",
+    "zh-hans": "保存时间",
+    "zh-hant": "儲存時間"
+  },
+  "observability.coverage": {
+    "en": "Covered dates",
+    "zh-hans": "覆盖日期",
+    "zh-hant": "涵蓋日期"
+  },
+  "observability.publications": {
+    "en": "Publication results",
+    "zh-hans": "发布结果",
+    "zh-hant": "發佈結果"
+  },
+  "observability.target": {
+    "en": "Destination",
+    "zh-hans": "目标页面",
+    "zh-hant": "目標頁面"
+  },
+  "observability.confirmed_save": {
+    "en": "Last confirmed save",
+    "zh-hans": "最后确认保存",
+    "zh-hant": "最後確認儲存"
+  },
+  "observability.no_publications": {
+    "en": "No publication attempts.",
+    "zh-hans": "暂无发布记录。",
+    "zh-hant": "暫無發佈紀錄。"
+  },
+  "logs.activity": {
+    "en": "Activity",
+    "zh-hans": "活动记录",
+    "zh-hant": "活動記錄"
+  },
+  "logs.activity_note": {
+    "en": "Search logs by UTC date, run ID, or keyword.",
+    "zh-hans": "按UTC日期、作业ID或关键词查找日志。",
+    "zh-hant": "依UTC日期、作業ID或關鍵字查找日誌。"
+  },
+  "logs.query": {
+    "en": "Search events",
+    "zh-hans": "搜索事件",
+    "zh-hant": "搜尋事件"
+  },
+  "logs.run_id": {
+    "en": "Run ID",
+    "zh-hans": "作业ID",
+    "zh-hant": "作業ID"
+  },
+  "logs.apply": {
+    "en": "Apply filters",
+    "zh-hans": "筛选",
+    "zh-hant": "篩選"
+  },
+  "logs.level": {
+    "en": "Level",
+    "zh-hans": "级别",
+    "zh-hant": "級別"
+  },
+  "logs.event": {
+    "en": "Event",
+    "zh-hans": "事件",
+    "zh-hant": "事件"
+  },
+  "logs.details": {
+    "en": "Details",
+    "zh-hans": "详情",
+    "zh-hant": "詳細資料"
+  },
+  "logs.stream": {
+    "en": "Stream",
+    "zh-hans": "日志类型",
+    "zh-hant": "日誌類型"
+  },
+  "logs.stream_activity": {
+    "en": "Activity",
+    "zh-hans": "活动记录",
+    "zh-hant": "活動記錄"
+  },
+  "logs.stream_diagnostics": {
+    "en": "Diagnostics",
+    "zh-hans": "诊断记录",
+    "zh-hant": "診斷記錄"
+  },
+  "logs.no_events": {
+    "en": "No matching activity was found.",
+    "zh-hans": "没有匹配的活动记录。",
+    "zh-hant": "沒有符合條件的活動記錄。"
+  },
+  "logs.partial": {
+    "en": "Some activity logs could not be read.",
+    "zh-hans": "部分活动日志无法读取。",
+    "zh-hant": "部分活動日誌無法讀取。"
+  },
+  "logs.truncated": {
+    "en": "Showing the latest matches.",
+    "zh-hans": "仅显示最新匹配记录。",
+    "zh-hant": "僅顯示最新符合紀錄。"
+  },
+  "logs.missing": {
+    "en": "No matching activity logs.",
+    "zh-hans": "无匹配的活动日志。",
+    "zh-hant": "無符合的活動日誌。"
+  },
+  "observability.availability.available": {
+    "en": "Available",
+    "zh-hans": "可用",
+    "zh-hant": "可用"
+  },
+  "observability.availability.missing": {
+    "en": "No saved status.",
+    "zh-hans": "暂无状态记录。",
+    "zh-hant": "暫無狀態紀錄。"
+  },
+  "observability.availability.corrupt": {
+    "en": "Invalid saved status.",
+    "zh-hans": "状态记录无效。",
+    "zh-hant": "狀態紀錄無效。"
+  },
+  "observability.availability.unreadable": {
+    "en": "Saved status cannot be read.",
+    "zh-hans": "无法读取已保存的状态。",
+    "zh-hant": "無法讀取已儲存的狀態。"
+  },
+  "observability.freshness.current": {
+    "en": "Current",
+    "zh-hans": "最新",
+    "zh-hant": "最新"
+  },
+  "observability.freshness.stale": {
+    "en": "Heartbeat stale",
+    "zh-hans": "心跳已过期",
+    "zh-hant": "心跳已過期"
+  },
+  "observability.freshness.unknown": {
+    "en": "Unknown",
+    "zh-hans": "未知",
+    "zh-hant": "未知"
+  },
+  "observability.freshness.behind": {
+    "en": "Behind schedule",
+    "zh-hans": "未按期更新",
+    "zh-hant": "未按期更新"
+  },
+  "observability.freshness.waiting": {
+    "en": "Waiting for source",
+    "zh-hans": "等待来源",
+    "zh-hant": "等待來源"
+  },
+  "observability.service.starting": {
+    "en": "Starting",
+    "zh-hans": "启动中",
+    "zh-hant": "啟動中"
+  },
+  "observability.service.running": {
+    "en": "Running",
+    "zh-hans": "运行中",
+    "zh-hant": "執行中"
+  },
+  "observability.service.paused": {
+    "en": "Paused",
+    "zh-hans": "已暂停",
+    "zh-hant": "已暫停"
+  },
+  "observability.service.draining": {
+    "en": "Stopping",
+    "zh-hans": "停止中",
+    "zh-hant": "停止中"
+  },
+  "observability.service.stopped": {
+    "en": "Stopped",
+    "zh-hans": "已停止",
+    "zh-hant": "已停止"
+  },
+  "observability.execution.running": {
+    "en": "Running",
+    "zh-hans": "执行中",
+    "zh-hant": "執行中"
+  },
+  "observability.execution.succeeded": {
+    "en": "Completed",
+    "zh-hans": "已完成",
+    "zh-hant": "已完成"
+  },
+  "observability.execution.failed": {
+    "en": "Failed",
+    "zh-hans": "失败",
+    "zh-hant": "失敗"
+  },
+  "observability.execution.deferred": {
+    "en": "Deferred",
+    "zh-hans": "延后",
+    "zh-hant": "延後"
+  },
+  "reports.deferred_date": {
+    "en": "Deferred the {date} report",
+    "zh-hans": "{date}报表延后",
+    "zh-hant": "{date}報表延後"
+  },
+  "reports.deferred_reason": {
+    "en": "{result}: {reason}",
+    "zh-hans": "{result}：{reason}",
+    "zh-hant": "{result}：{reason}"
+  },
+  "observability.execution.interrupted": {
+    "en": "Interrupted",
+    "zh-hans": "中断",
+    "zh-hant": "中斷"
+  },
+  "observability.publication.queued": {
+    "en": "Queued",
+    "zh-hans": "排队中",
+    "zh-hant": "排隊中"
+  },
+  "observability.publication.running": {
+    "en": "Publishing",
+    "zh-hans": "发布中",
+    "zh-hant": "發佈中"
+  },
+  "observability.publication.saved": {
+    "en": "Saved",
+    "zh-hans": "已保存",
+    "zh-hant": "已儲存"
+  },
+  "observability.publication.unchanged": {
+    "en": "Unchanged",
+    "zh-hans": "无需更改",
+    "zh-hant": "無需更改"
+  },
+  "observability.publication.failed": {
+    "en": "Failed",
+    "zh-hans": "失败",
+    "zh-hant": "失敗"
+  },
+  "observability.publication.deferred": {
+    "en": "Deferred",
+    "zh-hans": "延后",
+    "zh-hant": "延後"
+  },
+  "observability.publication.unconfirmed": {
+    "en": "Unconfirmed",
+    "zh-hans": "未确认",
+    "zh-hant": "未確認"
+  },
+  "observability.publication.interrupted": {"en": "Interrupted", "zh-hans": "中断", "zh-hant": "中斷"},
+  "logs.utc_time": {"en": "UTC time", "zh-hans": "UTC时间", "zh-hant": "UTC時間"},
+  "logs.utc_date": {"en": "UTC date", "zh-hans": "UTC日期", "zh-hant": "UTC日期"},
+  "logs.view_run": {"en": "View run logs", "zh-hans": "查看此作业的日志", "zh-hant": "查看此作業的日誌"},
+  "logs.no_files_for_date": {"en": "No log files for this date.", "zh-hans": "当天没有日志文件。", "zh-hant": "當天沒有日誌檔案。"},
+  "logs.preview": {"en": "Preview", "zh-hans": "预览", "zh-hant": "預覽"},
+  "logs.warning": {"en": "Warning", "zh-hans": "警告", "zh-hant": "警告"},
+  "logs.error": {"en": "Error", "zh-hans": "错误", "zh-hant": "錯誤"},
+  "logs.critical": {"en": "Critical error", "zh-hans": "严重错误", "zh-hant": "嚴重錯誤"},
+  "logs.failed_count": {"en": "{count} failures", "zh-hans": "{count}项失败", "zh-hant": "{count}項失敗"},
+  "logs.failed_count_one": {"en": "1 failure", "zh-hans": "1项失败", "zh-hant": "1項失敗"},
+  "logs.deferred_count": {"en": "{count} waiting to retry", "zh-hans": "{count}项等待重试", "zh-hant": "{count}項等待重試"},
+  "logs.task_count": {"en": "{count} tasks", "zh-hans": "{count}项作业", "zh-hant": "{count}項作業"},
+  "logs.task_count_one": {"en": "1 task", "zh-hans": "1项作业", "zh-hant": "1項作業"},
+  "logs.dropped_count": {"en": "{count} events lost", "zh-hans": "丢失{count}条事件", "zh-hant": "遺失{count}則事件"},
+  "logs.dropped_count_one": {"en": "1 event lost", "zh-hans": "丢失1条事件", "zh-hant": "遺失1則事件"},
+  "reports.stage.source_written": {"en": "Source data saved", "zh-hans": "已保存来源数据", "zh-hant": "已儲存來源資料"},
+  "reports.stage.source_unchanged": {"en": "Source data unchanged", "zh-hans": "来源数据无变化", "zh-hant": "來源資料無變化"},
+  "ops.live_stale": {
+    "en": "Status updates delayed.",
+    "zh-hans": "状态更新延迟。",
+    "zh-hant": "狀態更新延遲。"
+  },
+  "observability.service_name.scheduler": {
+    "en": "Scheduler",
+    "zh-hans": "调度服务",
+    "zh-hant": "排程服務"
+  },
+  "observability.service_name.hub": {"en": "Update hub", "zh-hans": "更新协调服务", "zh-hant": "更新協調服務"},
+  "observability.service_name.website": {"en": "Website data refresh", "zh-hans": "网页数据更新", "zh-hant": "網頁資料更新"},
+  "logs.kind.service_started": {
+    "en": "Service started",
+    "zh-hans": "服务启动",
+    "zh-hant": "服務啟動"
+  },
+  "logs.kind.service_stopping": {
+    "en": "Service stopping",
+    "zh-hans": "服务正在停止",
+    "zh-hant": "服務正在停止"
+  },
+  "logs.kind.service_stopped": {
+    "en": "Service stopped",
+    "zh-hans": "服务已停止",
+    "zh-hant": "服務已停止"
+  },
+  "logs.kind.routine_started": {
+    "en": "Report task started",
+    "zh-hans": "报告作业开始",
+    "zh-hant": "報告作業開始"
+  },
+  "logs.kind.routine_stage": {
+    "en": "Execution stage",
+    "zh-hans": "执行阶段",
+    "zh-hant": "執行階段"
+  },
+  "logs.kind.routine_finished": {
+    "en": "Report task finished",
+    "zh-hans": "报告作业结束",
+    "zh-hant": "報告作業結束"
+  },
+  "logs.kind.collection_started": {
+    "en": "Collection started",
+    "zh-hans": "数据采集开始",
+    "zh-hant": "資料擷取開始"
+  },
+  "logs.kind.collection_finished": {
+    "en": "Collection finished",
+    "zh-hans": "数据采集结束",
+    "zh-hant": "資料擷取結束"
+  },
+  "logs.kind.logging_recovered": {
+    "en": "Logging recovered",
+    "zh-hans": "日志记录恢复",
+    "zh-hant": "日誌記錄恢復"
+  },
+  "logs.kind.website_started": {
+    "en": "Website data refresh started",
+    "zh-hans": "网页数据更新开始",
+    "zh-hant": "網頁資料更新開始"
+  },
+  "logs.kind.website_finished": {
+    "en": "Website data refresh finished",
+    "zh-hans": "网页数据更新结束",
+    "zh-hant": "網頁資料更新結束"
+  },
+  "logs.kind.run_started": {
+    "en": "Batch started",
+    "zh-hans": "批量作业开始",
+    "zh-hant": "批次作業開始"
+  },
+  "logs.kind.run_finished": {
+    "en": "Batch finished",
+    "zh-hans": "批量作业结束",
+    "zh-hant": "批次作業結束"
+  },
+  "logs.kind.publication_started": {
+    "en": "Publication started",
+    "zh-hans": "发布开始",
+    "zh-hant": "發佈開始"
+  },
+  "logs.kind.publication_finished": {
+    "en": "Publication attempt finished",
+    "zh-hans": "发布尝试结束",
+    "zh-hant": "發佈嘗試結束"
+  },
+  "logs.kind.dataset_accepted": {
+    "en": "Dataset accepted",
+    "zh-hans": "数据已接受",
+    "zh-hant": "資料已接受"
+  },
+  "observability.service_name.web": {
+    "en": "Web service",
+    "zh-hans": "网页服务",
+    "zh-hant": "網頁服務"
+  },
+  "routine.website": {
+    "en": "Website data refresh",
+    "zh-hans": "网页数据更新",
+    "zh-hant": "網頁資料更新"
+  },
+  "routine.project-data": {
+    "en": "Daily project snapshots",
+    "zh-hans": "每日专题快照",
+    "zh-hant": "每日專題快照"
+  },
+  "routine.newsletter-history": {
+    "en": "Newsletter history collection",
+    "zh-hans": "简讯历史资料采集",
+    "zh-hant": "簡訊歷史資料擷取"
+  },
+  "routine.newsletter-daily": {
+    "en": "Daily newsletter facts",
+    "zh-hans": "每日简讯数据",
+    "zh-hant": "每日簡訊資料"
+  },
+  "reports.report_date": {
+    "en": "Report date: {date}",
+    "zh-hans": "报告日期：{date}",
+    "zh-hant": "報告日期：{date}"
+  },
+  "nav.checks": {
+    "en": "Maintenance tag checks",
+    "zh-hans": "维护标记检查",
+    "zh-hant": "維護標記檢查"
+  },
+  "consistency.copy_code": {
+    "en": "Copy wikicode",
+    "zh-hans": "复制维基代码",
+    "zh-hant": "複製維基代碼"
+  },
+  "consistency.code_copied": {
+    "en": "Copied",
+    "zh-hans": "已复制",
+    "zh-hant": "已複製"
+  },
+  "reports.source.action.source_read": {
+    "en": "{verb} {dataset} from {provider}{wiki}{date}{targets}.",
+    "zh-hans": "{provider}{verb}{wiki}{dataset}{date}{targets}。",
+    "zh-hant": "{provider}{verb}{wiki}{dataset}{date}{targets}。"
+  },
+  "reports.source.purpose.query": {
+    "en": "Querying Wiki Replicas for {purpose}{details}.",
+    "zh-hans": "从Wiki Replicas查询{purpose}{details}。",
+    "zh-hant": "從Wiki Replicas查詢{purpose}{details}。"
+  },
+  "reports.source.purpose.tables": {
+    "en": " using {wiki}.{tables}",
+    "zh-hans": "，使用{wiki}.{tables}",
+    "zh-hant": "，使用{wiki}.{tables}"
+  },
+  "reports.source.purpose.saved": {
+    "en": "Loading {purpose} from local cache.",
+    "zh-hans": "从本地缓存调取{purpose}。",
+    "zh-hant": "從本地快取調取{purpose}。"
+  },
+  "reports.source.purpose.project_membership": {
+    "en": "member pages of project \"{project}\"",
+    "zh-hans": "专题「{project}」的成员页面",
+    "zh-hant": "專題「{project}」的成員頁面"
+  },
+  "reports.source.purpose.category_members": {
+    "en": "{page_kind} in categories {categories}",
+    "zh-hans": "分类{categories}中的{page_kind}",
+    "zh-hant": "分類{categories}中的{page_kind}"
+  },
+  "reports.source.purpose.page_tags": {
+    "en": "selected {page_kind} matching {selections}",
+    "zh-hans": "{selections}中已选的{page_kind}",
+    "zh-hant": "{selections}中已選的{page_kind}"
+  },
+  "reports.source.purpose.latest_revisions": {
+    "en": "revision IDs (page_latest) of selected {page_kind}",
+    "zh-hans": "已选{page_kind}的版本号（page_latest）",
+    "zh-hant": "已選{page_kind}的版本號（page_latest）"
+  },
+  "reports.source.purpose.template_aliases": {
+    "en": "aliases of {template}",
+    "zh-hans": "{template}的别名",
+    "zh-hant": "{template}的別名"
+  },
+  "reports.source.selection.pages": {
+    "en": "pages",
+    "zh-hans": "页面",
+    "zh-hant": "頁面"
+  },
+  "reports.source.selection.talk_pages": {
+    "en": "talk pages",
+    "zh-hans": "讨论页",
+    "zh-hant": "討論頁"
+  },
+  "reports.source.selection.categories": {
+    "en": "categories {names}",
+    "zh-hans": "分类{names}",
+    "zh-hant": "分類{names}"
+  },
+  "reports.source.selection.templates": {
+    "en": "templates {names}",
+    "zh-hans": "模板{names}",
+    "zh-hant": "模板{names}"
+  },
+  "reports.source.membership.file": {
+    "en": "Loaded project member pages from \"{file}\".",
+    "zh-hans": "从「{file}」调取专题成员页面。",
+    "zh-hant": "從「{file}」調取專題成員頁面。"
+  },
+  "reports.source.membership.file_project": {
+    "en": "Loaded member pages for \"{project}\" from \"{file}\".",
+    "zh-hans": "从「{file}」调取专题「{project}」的成员页面。",
+    "zh-hant": "從「{file}」調取專題「{project}」的成員頁面。"
+  },
+  "reports.source.membership.legacy": {
+    "en": "Loaded project member pages from {source}.",
+    "zh-hans": "从{source}调取专题成员页面。",
+    "zh-hant": "從{source}調取專題成員頁面。"
+  },
+  "reports.source.action.query": {
+    "en": "Querying database {wiki}{targets} through {provider}{date}.",
+    "zh-hans": "从{provider}查询{wiki}{targets}{date}。",
+    "zh-hant": "從{provider}查詢{wiki}{targets}{date}。"
+  },
+  "reports.source.action.loaded": {
+    "en": "Loaded {dataset}{wiki}{date}{targets}.",
+    "zh-hans": "已读取{wiki}{dataset}{date}{targets}。",
+    "zh-hant": "已讀取{wiki}{dataset}{date}{targets}。"
+  },
+  "reports.source.action.checking": {
+    "en": "Checking the destination page{targets}.",
+    "zh-hans": "正在检查{targets}。",
+    "zh-hant": "正在檢查{targets}。"
+  },
+  "reports.source.action.saving": {
+    "en": "Submitting the destination page{targets}.",
+    "zh-hans": "正在提交{targets}。",
+    "zh-hant": "正在提交{targets}。"
+  },
+  "reports.source.wiki": {
+    "en": " on {wiki}",
+    "zh-hans": "{wiki}上的",
+    "zh-hant": "{wiki}上的"
+  },
+  "reports.source.targets": {
+    "en": ": {targets}",
+    "zh-hans": "：{targets}",
+    "zh-hant": "：{targets}"
+  },
+  "reports.source.tables": {
+    "en": ".{targets}",
+    "zh-hans": ".{targets}",
+    "zh-hant": ".{targets}"
+  },
+  "reports.source.date": {
+    "en": " for {date}",
+    "zh-hans": "（数据日期：{date}）",
+    "zh-hant": "（資料日期：{date}）"
+  },
+  "reports.source.metadata": {
+    "en": "{file}, captured from {observed} to {finished} UTC.",
+    "zh-hans": "{file}，{observed}至{finished} UTC。",
+    "zh-hant": "{file}，{observed}至{finished} UTC。"
+  },
+  "reports.source.page_id": {
+    "en": "page ID {value}",
+    "zh-hans": "页面ID {value}",
+    "zh-hant": "頁面ID {value}"
+  },
+  "reports.source.more": {
+    "en": "{count} more",
+    "zh-hans": "另有{count}项",
+    "zh-hant": "另有{count}項"
+  },
+  "reports.target.database_updated": {
+    "en": "Generated report data for \"{target}\".",
+    "zh-hans": "已生成「{target}」的报告数据。",
+    "zh-hant": "已生成「{target}」的報告資料。"
+  },
+  "reports.target.checking": {
+    "en": "Checking destination page \"{target}\".",
+    "zh-hans": "正在检查「{target}」。",
+    "zh-hant": "正在檢查「{target}」。"
+  },
+  "reports.target.saving": {
+    "en": "Submitting destination page \"{target}\".",
+    "zh-hans": "正在提交「{target}」。",
+    "zh-hant": "正在提交「{target}」。"
+  },
+  "reports.target.saved": {
+    "en": "Saved wiki page \"{target}\".",
+    "zh-hans": "已向维基保存「{target}」。",
+    "zh-hant": "已向維基儲存「{target}」。"
+  },
+  "reports.target.no_update": {
+    "en": "No edit needed for \"{target}\".",
+    "zh-hans": "无需编辑「{target}」。",
+    "zh-hant": "無需編輯「{target}」。"
+  },
+  "reports.target.save_failed": {
+    "en": "The save of \"{target}\" failed.",
+    "zh-hans": "「{target}」保存失败。",
+    "zh-hant": "「{target}」儲存失敗。"
+  },
+  "reports.target.unconfirmed": {
+    "en": "The save outcome for \"{target}\" is unconfirmed.",
+    "zh-hans": "「{target}」的保存结果未确认。",
+    "zh-hant": "「{target}」的儲存結果未確認。"
+  },
+  "reports.stage.source_loaded": {
+    "en": "Saved data loaded",
+    "zh-hans": "已读取已保存数据",
+    "zh-hant": "已讀取已儲存資料"
+  },
+  "reports.running.source_loaded": {
+    "en": "Saved data loaded; processing data…",
+    "zh-hans": "已读取已保存数据，正在处理资料…",
+    "zh-hant": "已讀取已儲存資料，正在處理資料…"
+  },
+  "reports.source.action.mediawiki": {
+    "en": "{verb} {dataset} from {provider}{targets}{date}.",
+    "zh-hans": "调用{provider}{verb}{targets}的{dataset}{date}。",
+    "zh-hant": "呼叫{provider}{verb}{targets}的{dataset}{date}。"
+  },
+  "reports.source.new_pages.read": {
+    "en": "{verb} source text for {new_pages} new pages and {redirects} redirect conversions through the MediaWiki API.",
+    "zh-hans": "调用MediaWiki API{verb}{new_pages}个新页面和{redirects}个重定向改写页面的源代码。",
+    "zh-hant": "呼叫MediaWiki API{verb}{new_pages}個新頁面和{redirects}個重新導向改寫頁面的原始碼。"
+  },
+  "reports.source.new_pages.loaded": {
+    "en": "Loaded source text for {new_pages} new pages and {redirects} redirect conversions.",
+    "zh-hans": "已读取{new_pages}个新页面和{redirects}个重定向改写页面的源代码。",
+    "zh-hant": "已讀取{new_pages}個新頁面和{redirects}個重新導向改寫頁面的原始碼。"
+  },
+  "reports.source.action.mediawiki_unscoped": {
+    "en": "{verb} {dataset} from {provider}{wiki}{date}.",
+    "zh-hans": "调用{provider}{verb}{wiki}{dataset}{date}。",
+    "zh-hant": "呼叫{provider}{verb}{wiki}{dataset}{date}。"
+  },
+  "reports.source.verb": {
+    "en": "Read",
+    "zh-hans": "获取",
+    "zh-hant": "獲取"
+  },
+  "reports.source.membership.file_dated": {
+    "en": "the {date} project membership file \"{file}\"",
+    "zh-hans": "{date}的专题成员数据文件「{file}」",
+    "zh-hant": "{date}的專題成員資料檔案「{file}」"
+  },
+  "reports.source.membership.file_undated": {
+    "en": "the saved project membership file \"{file}\"",
+    "zh-hans": "已保存的专题成员数据文件「{file}」",
+    "zh-hant": "已儲存的專題成員資料檔案「{file}」"
+  },
+  "reports.source.membership.data_dated": {
+    "en": "the {date} project membership data",
+    "zh-hans": "{date}的专题成员数据",
+    "zh-hant": "{date}的專題成員資料"
+  },
+  "reports.source.membership.data_undated": {
+    "en": "the saved project membership data",
+    "zh-hans": "已保存的专题成员数据",
+    "zh-hant": "已儲存的專題成員資料"
+  },
+  "reports.source.membership.scope": {
+    "en": "{wiki}, {project}",
+    "zh-hans": "{wiki}，{project}",
+    "zh-hant": "{wiki}，{project}"
+  },
+  "reports.source.membership.capture": {
+    "en": "captured from {observed} to {finished} UTC",
+    "zh-hans": "采集时间{observed}至{finished} UTC",
+    "zh-hant": "擷取時間{observed}至{finished} UTC"
+  },
+  "reports.source.membership.written": {
+    "en": "file serialization started at {written} UTC",
+    "zh-hans": "文件写入始于{written} UTC",
+    "zh-hant": "檔案寫入始於{written} UTC"
+  },
+  "reports.source.membership.details": {
+    "en": " ({details})",
+    "zh-hans": "（{details}）",
+    "zh-hant": "（{details}）"
+  },
+  "reports.source.membership.reading": {
+    "en": "Reading target pages from {source}{details}.",
+    "zh-hans": "从{source}读取待查页面{details}。",
+    "zh-hant": "從{source}讀取待查頁面{details}。"
+  },
+  "reports.source.membership.loaded": {
+    "en": "Read target pages from {source}{details}.",
+    "zh-hans": "已从{source}读取待查页面{details}。",
+    "zh-hant": "已從{source}讀取待查頁面{details}。"
+  },
+  "reports.source.pages": {
+    "en": " {targets}",
+    "zh-hans": "{targets}",
+    "zh-hant": "{targets}"
+  },
+  "reports.source.quoted_page": {
+    "en": "\"{page}\"",
+    "zh-hans": "「{page}」",
+    "zh-hant": "「{page}」"
+  },
+  "reports.source.revision": {
+    "en": "revision {value}",
+    "zh-hans": "历史版本{value}",
+    "zh-hant": "歷史版本{value}"
+  },
+  "reports.source.dataset.revision_text": {
+    "en": "revision text",
+    "zh-hans": "正文",
+    "zh-hant": "正文"
+  },
+  "consistency.missing": {
+    "en": "Missing ",
+    "zh-hans": "缺失",
+    "zh-hant": "缺失"
+  },
+  "consistency.ambiguous_history": {
+    "en": "Multiple Article history templates require manual review.",
+    "zh-hans": "存在多个Article history模板，需人工核对。",
+    "zh-hant": "存在多個Article history模板，需人工核對。"
+  },
+  "consistency.parameter_code": {
+    "en": "Article history parameters",
+    "zh-hans": "Article history参数",
+    "zh-hant": "Article history參數"
+  },
+  "consistency.appearances": {
+    "en": "Homepage appearances",
+    "zh-hans": "首页展示记录",
+    "zh-hant": "首頁展示紀錄"
+  },
+  "consistency.check_sources": {
+    "en": "Sources used in this check",
+    "zh-hans": "检查所用的页面与版本",
+    "zh-hant": "檢查所用的頁面與版本"
+  },
+  "consistency.latest_appearance": {
+    "en": "Latest affected appearance",
+    "zh-hans": "最近一次受影响的展示",
+    "zh-hant": "最近一次受影響的展示"
+  },
+  "consistency.remove_parameters": {
+    "en": "After checking the numbered replacements, remove ",
+    "zh-hans": "确认编号字段已经填好后，移除旧参数 ",
+    "zh-hant": "確認編號欄位已經填好後，移除舊參數 "
+  },
+  "consistency.remove_dyk": {
+    "en": "After transferring the recorded displays, remove {count} standalone DYK templates.",
+    "zh-hans": "转移展示记录后，移除 {count} 个独立的 DYK 模板。",
+    "zh-hant": "轉移展示紀錄後，移除 {count} 個獨立的 DYK 模板。"
+  },
+  "quality_coverage.total": {"en": "Total articles", "zh-hans": "总条目", "zh-hant": "總條目"},
+  "quality_coverage.authorship": {"en": "Contributor information", "zh-hans": "获取贡献者信息", "zh-hant": "取得貢獻者資訊"},
+  "quality_coverage.dates": {"en": "Assessment dates", "zh-hans": "获取评级时间信息", "zh-hant": "取得評級時間資訊"},
+  "quality_coverage.length": {"en": "Prose lengths", "zh-hans": "获取页面字数信息", "zh-hant": "取得頁面字數資訊"},
+  "quality_coverage.updated": {"en": "Updated", "zh-hans": "更新于", "zh-hant": "更新於"},
+  "quality_coverage.unknown_time": {"en": "Update time not recorded", "zh-hans": "更新时间未记录", "zh-hant": "更新時間未記錄"},
+  "quality_coverage.info": {"en": "{label}: details", "zh-hans": "{label}：查看详情", "zh-hant": "{label}：檢視詳情"},
+  "quality_coverage.comparison": {"en": "Category and PageAssessments differences", "zh-hans": "分类与PageAssessments评级差异", "zh-hant": "分類與PageAssessments評級差異"},
+  "quality_coverage.missing_authorship": {"en": "Pages without contributor information", "zh-hans": "尚未获取贡献者信息的页面", "zh-hant": "尚未取得貢獻者資訊的頁面"},
+  "quality_coverage.missing_dates": {"en": "Pages without assessment dates", "zh-hans": "尚未获取评级时间的页面", "zh-hant": "尚未取得評級時間的頁面"},
+  "quality_coverage.lookup_status": {"en": "Lookup status", "zh-hans": "查询状态", "zh-hant": "查詢狀態"},
+  "quality_coverage.lookup_pending": {"en": "No lookup recorded yet", "zh-hans": "暂无查询记录", "zh-hant": "尚無查詢紀錄"},
+  "quality_coverage.lookup_retry": {"en": "Attempted, awaiting retry", "zh-hans": "已尝试，待重试", "zh-hant": "已嘗試，待重試"},
+  "quality_coverage.lookup_unassessed": {"en": "Unassessed", "zh-hans": "未评级", "zh-hant": "未評級"},
+  "quality_coverage.lookup_unrecorded": {"en": "Status unavailable", "zh-hans": "状态未记录", "zh-hant": "狀態未記錄"},
+  "quality_coverage.date_pending": {"en": "Awaiting talk-page history analysis", "zh-hans": "尚待分析讨论页历史", "zh-hant": "尚待分析討論頁歷史"},
+  "quality_coverage.date_unassessed": {"en": "Awaiting talk-page history analysis", "zh-hans": "尚待分析讨论页历史", "zh-hant": "尚待分析討論頁歷史"},
+  "quality_coverage.date_failed": {"en": "Analysis failed", "zh-hans": "分析失败", "zh-hant": "分析失敗"},
+  "quality_coverage.date_automatic_list": {"en": "List inferred from the title with blank banner class fields", "zh-hans": "标题自动评为列表级，横幅评级字段留空", "zh-hant": "標題自動評為列表級，橫幅評級欄位留空"},
+  "quality_coverage.date_diagnostic": {"en": "Revision diff", "zh-hans": "出错版本的差异", "zh-hant": "出錯版本的差異"},
+  "quality_coverage.date_no_talk": {"en": "Talk-page information unavailable", "zh-hans": "缺少讨论页资料", "zh-hant": "缺少討論頁資料"},
+  "quality_coverage.date_awaiting_update": {"en": "Date found, awaiting update", "zh-hans": "已查到日期，待更新", "zh-hant": "已查到日期，待更新"},
+  "quality_coverage.date_interrupted": {"en": "Lookup interrupted, awaiting retry", "zh-hans": "查询中断，待重试", "zh-hant": "查詢中斷，待重試"},
+  "quality_coverage.date_in_progress": {"en": "Lookup incomplete", "zh-hans": "查询未完成，待续查", "zh-hant": "查詢未完成，待續查"},
+  "quality_coverage.date_no_date": {"en": "Checked, no date confirmed", "zh-hans": "已查询，日期未确认", "zh-hant": "已查詢，日期未確認"},
+  "quality_coverage.authorship_no_date": {"en": "Assessment date needed", "zh-hans": "缺少评级时间", "zh-hant": "缺少評級時間"},
+  "quality_coverage.authorship_unassessed": {"en": "Assessment date needed", "zh-hans": "缺少评级时间", "zh-hant": "缺少評級時間"},
+  "quality_coverage.authorship_diagnostic": {"en": "WikiWho API", "zh-hans": "WikiWho API", "zh-hant": "WikiWho API"},
+  "quality_coverage.authorship_revision_retry": {"en": "Assessment revision unavailable, retry pending", "zh-hans": "评级版本未找到，待重试", "zh-hant": "找不到評級版本，待重試"},
+  "quality_coverage.missing_length": {"en": "Pages without prose lengths", "zh-hans": "尚未获取页面字数的页面", "zh-hant": "尚未取得頁面字數的頁面"},
+  "quality_coverage.length_needs_measurement": {"en": "Prose count pending", "zh-hans": "待补正文字数", "zh-hant": "待補正文字數"},
+  "quality_coverage.no_missing": {"en": "No matching pages.", "zh-hans": "没有符合条件的页面。", "zh-hant": "沒有符合條件的頁面。"},
+  "quality_coverage.no_differences": {"en": "No differences for the selected grades.", "zh-hans": "所选评级没有差异。", "zh-hant": "所選評級沒有差異。"},
+  "quality_coverage.comparison_unavailable": {"en": "Comparison unavailable.", "zh-hans": "暂未取得对照数据。", "zh-hant": "暫未取得對照資料。"},
+  "quality_coverage.category": {"en": "Category grades", "zh-hans": "分类评级", "zh-hant": "分類評級"},
+  "quality_coverage.pageassessments": {"en": "PageAssessments grade", "zh-hans": "PageAssessments评级", "zh-hant": "PageAssessments評級"},
+  "quality_coverage.difference": {"en": "Difference", "zh-hans": "差异类型", "zh-hant": "差異類型"},
+  "quality_coverage.only_categories": {"en": "Categories only", "zh-hans": "仅分类存在", "zh-hant": "僅分類存在"},
+  "quality_coverage.only_pageassessments": {"en": "PageAssessments only", "zh-hans": "仅PageAssessments存在", "zh-hant": "僅PageAssessments存在"},
+  "quality_coverage.grade_mismatch": {"en": "Different grades", "zh-hans": "评级不一致", "zh-hant": "評級不一致"},
+  "quality_coverage.categories_updated": {"en": "Categories collected", "zh-hans": "分类采集时间", "zh-hant": "分類擷取時間"},
+  "quality_coverage.pa_updated": {"en": "PageAssessments collected", "zh-hans": "PageAssessments采集时间", "zh-hant": "PageAssessments擷取時間"},
+  "data.heading": {
+    "en": "Saved Parquet data",
+    "zh-hans": "保存的Parquet数据",
+    "zh-hant": "儲存的Parquet資料"
+  },
+  "data.description": {
+    "en": "Saved metadata and up to 50 records per page.",
+    "zh-hans": "所选文件的保存信息和记录，每页最多50条。",
+    "zh-hant": "所選檔案的儲存資訊和紀錄，每頁最多50筆。"
+  },
+  "data.choose": {
+    "en": "Select a Parquet file in the report activity log.",
+    "zh-hans": "在报告操作记录中选择Parquet文件。",
+    "zh-hant": "在報告操作紀錄中選擇Parquet檔案。"
+  },
+  "data.invalid": {
+    "en": "Choose a valid Parquet file.",
+    "zh-hans": "请选择有效的Parquet文件。",
+    "zh-hant": "請選擇有效的Parquet檔案。"
+  },
+  "data.missing": {
+    "en": "Saved file unavailable.",
+    "zh-hans": "暂未找到保存的文件。",
+    "zh-hant": "暫未找到儲存的檔案。"
+  },
+  "data.unavailable": {
+    "en": "Parquet file could not be read or verified.",
+    "zh-hans": "Parquet文件无法读取或验证。",
+    "zh-hant": "Parquet檔案無法讀取或驗證。"
+  },
+  "data.metadata": {
+    "en": "File details",
+    "zh-hans": "文件信息",
+    "zh-hant": "檔案資訊"
+  },
+  "data.schema": {
+    "en": "Stored columns",
+    "zh-hans": "保存字段",
+    "zh-hant": "儲存欄位"
+  },
+  "data.preview": {
+    "en": "Data preview",
+    "zh-hans": "数据预览",
+    "zh-hant": "資料預覽"
+  },
+  "data.column": {
+    "en": "Column",
+    "zh-hans": "字段",
+    "zh-hant": "欄位"
+  },
+  "data.type": {
+    "en": "Stored type",
+    "zh-hans": "保存类型",
+    "zh-hant": "儲存型別"
+  },
+  "data.unknown": {
+    "en": "Not recorded",
+    "zh-hans": "未记录",
+    "zh-hant": "未記錄"
+  },
+  "data.null": {
+    "en": "null",
+    "zh-hans": "空值",
+    "zh-hant": "空值"
+  },
+  "data.field.file": {
+    "en": "File",
+    "zh-hans": "文件",
+    "zh-hant": "檔案"
+  },
+  "data.field.wiki": {
+    "en": "Wiki",
+    "zh-hans": "维基",
+    "zh-hant": "維基"
+  },
+  "data.field.project": {
+    "en": "Project",
+    "zh-hans": "专题",
+    "zh-hant": "專題"
+  },
+  "data.field.snapshot_date": {
+    "en": "Data day",
+    "zh-hans": "数据日期",
+    "zh-hant": "資料日期"
+  },
+  "data.field.boundary_date": {
+    "en": "Capture boundary day",
+    "zh-hans": "采集边界日期",
+    "zh-hant": "擷取邊界日期"
+  },
+  "data.field.started_at": {
+    "en": "Acquisition started (UTC)",
+    "zh-hans": "采集开始（UTC）",
+    "zh-hant": "擷取開始（UTC）"
+  },
+  "data.field.finished_at": {
+    "en": "Acquisition completed (UTC)",
+    "zh-hans": "采集完成（UTC）",
+    "zh-hant": "擷取完成（UTC）"
+  },
+  "data.field.written_at": {
+    "en": "File write started (UTC)",
+    "zh-hans": "文件写入开始（UTC）",
+    "zh-hant": "檔案寫入開始（UTC）"
+  },
+  "data.field.schema": {
+    "en": "Dataset schema",
+    "zh-hans": "数据模式",
+    "zh-hant": "資料結構版本"
+  },
+  "data.field.generation": {
+    "en": "Capture generation",
+    "zh-hans": "采集批次",
+    "zh-hant": "擷取批次"
+  },
+  "data.field.application_version": {
+    "en": "Capture application version",
+    "zh-hans": "采集程序版本",
+    "zh-hant": "擷取程式版本"
+  },
+  "data.field.row_count": {
+    "en": "Total records",
+    "zh-hans": "记录总数",
+    "zh-hant": "記錄總數"
+  },
+  "data.field.column_count": {
+    "en": "Columns",
+    "zh-hans": "列数",
+    "zh-hant": "欄數"
+  },
+  "data.field.sha256": {
+    "en": "Content SHA-256",
+    "zh-hans": "内容SHA-256",
+    "zh-hant": "內容SHA-256"
+  },
+  "reports.source.written": {
+    "en": "File serialization started at {written} UTC.",
+    "zh-hans": "文件写入始于{written} UTC。",
+    "zh-hant": "檔案寫入始於{written} UTC。"
+  },
+  "reviews.discussions": {
+    "en": "Active discussions",
+    "zh-hans": "活跃讨论",
+    "zh-hant": "活躍討論"
+  },
+  "reviews.discussion": {
+    "en": "Discussion",
+    "zh-hans": "讨论",
+    "zh-hant": "討論"
+  },
+  "reviews.activity_ordinary": {
+    "en": "Discussion",
+    "zh-hans": "讨论",
+    "zh-hant": "討論"
+  },
+  "reviews.activity_recent": {
+    "en": "New topic",
+    "zh-hans": "新议题",
+    "zh-hant": "新議題"
+  },
+  "reviews.activity_hot": {
+    "en": "Active topic",
+    "zh-hans": "活跃议题",
+    "zh-hant": "活躍議題"
+  },
+  "reviews.activity_recent_hot": {
+    "en": "New and active",
+    "zh-hans": "活跃新议题",
+    "zh-hant": "活躍新議題"
+  },
+  "reviews.author_details": {
+    "en": "{user} {action} at {time} {event}",
+    "zh-hans": "由{user}{action}于{time}{event}",
+    "zh-hant": "由{user}{action}於{time}{event}"
+  },
+  "reviews.started_action": {
+    "en": "started",
+    "zh-hans": "发起",
+    "zh-hant": "發起"
+  },
+  "reviews.replied_action": {
+    "en": "last commented",
+    "zh-hans": "最后留言",
+    "zh-hant": "最後留言"
+  },
+  "reviews.started_age": {
+    "en": "Started {age}",
+    "zh-hans": "{age}发起",
+    "zh-hant": "{age}發起"
+  },
+  "reviews.replied_age": {
+    "en": "Last comment {age}",
+    "zh-hans": "{age}最后留言",
+    "zh-hant": "{age}最後留言"
+  },
+  "reviews.started_time": {
+    "en": "Started at {time} {event}",
+    "zh-hans": "发起于{time}{event}",
+    "zh-hant": "發起於{time}{event}"
+  },
+  "reviews.replied_time": {
+    "en": "Last comment at {time} {event}",
+    "zh-hans": "最后留言于{time}{event}",
+    "zh-hant": "最後留言於{time}{event}"
+  },
+  "reviews.participants_comments": {
+    "en": "{count} participants, {comments} comments",
+    "zh-hans": "{count}人参与讨论，{comments}条留言",
+    "zh-hant": "{count}人參與討論，{comments}條留言"
+  },
+  "reviews.comments": {
+    "en": "{count} comments",
+    "zh-hans": "{count}条留言",
+    "zh-hant": "{count}條留言"
+  },
+  "reviews.comments_one": {
+    "en": "{count} comment",
+    "zh-hans": "{count}条留言",
+    "zh-hant": "{count}條留言"
+  },
+  "reports.failed_task": {
+    "en": "Failed to update the {task} report",
+    "zh-hans": "更新{task}报告失败",
+    "zh-hant": "更新{task}報告失敗"
+  },
+  "reports.started_task": {
+    "en": "Preparing the {task} task.",
+    "zh-hans": "开始准备{task}作业。",
+    "zh-hant": "開始準備{task}作業。"
+  },
+  "reports.source.traffic.action": {
+    "en": "Fetching {traffic} for {wiki} via Wikimedia Pageviews API.",
+    "zh-hans": "从维基媒体浏览量API获取{wiki}{traffic}。",
+    "zh-hant": "從維基媒體瀏覽量API取得{wiki}{traffic}。"
+  },
+  "reports.source.traffic.site": {
+    "en": "site-wide traffic for {date}",
+    "zh-hans": "{date}全站流量",
+    "zh-hant": "{date}全站流量"
+  },
+  "reports.source.traffic.top": {
+    "en": "top-page traffic for {date}",
+    "zh-hans": "{date}热门页面流量",
+    "zh-hant": "{date}熱門頁面流量"
+  },
+  "credits.content_intro": {
+    "en": "These icons identify main-page highlights, popularity ranks, and content reviews. Highlight icons represent saved featured, good, or did-you-know appearances independently of current assessments. The highlight, candidate, and community peer-review SVGs are unchanged Commons files; the project peer-review SVG is a vector redraw of its Commons PNG source. Each image retains its own license.",
+    "zh-hans": "这些图标表示首页展示、浏览量排名与内容评审。首页图标依据已保存的典范、优良或新条目推荐展示记录，独立于当前评级。首页展示、候选与社群同行评审SVG沿用维基共享资源原文件；专题同行评审SVG根据其PNG来源重绘。各图像保留自己的许可协议。",
+    "zh-hant": "這些圖示表示首頁展示、瀏覽量排名與內容評審。首頁圖示依據已儲存的典範、優良或新條目推薦展示紀錄，獨立於目前評級。首頁展示、候選與社群同行評審SVG沿用維基共享資源原檔案；專題同行評審SVG根據其PNG來源重繪。各圖像保留自己的授權條款。"
+  },
+  "reports.first": {
+    "en": "First page",
+    "zh-hans": "首页",
+    "zh-hant": "首頁"
+  },
+  "reports.last": {
+    "en": "Last page",
+    "zh-hans": "末页",
+    "zh-hant": "末頁"
+  },
+  "reports.page_size": {
+    "en": "Results per page :",
+    "zh-hans": "每页项目数 :",
+    "zh-hant": "每頁項目數 :"
+  },
+  "reports.page_status": {
+    "en": "Showing results {start}–{end} of {total}",
+    "zh-hans": "第{start}–{end}项，共{total}项",
+    "zh-hant": "第{start}–{end}項，共{total}項"
+  },
+  "reviews.section_size": {
+    "en": "Section source, {bytes} bytes",
+    "zh-hans": "话题源码{bytes}字节",
+    "zh-hant": "話題原始碼{bytes}位元組"
+  },
+  "nav.copy_section_link": {
+    "en": "Copy link to {heading}",
+    "zh-hans": "复制「{heading}」的链接",
+    "zh-hant": "複製「{heading}」的連結"
+  },
+  "nav.section_link_copied": {
+    "en": "Wikilink copied.",
+    "zh-hans": "已复制维基链接。",
+    "zh-hant": "已複製維基連結。"
+  },
+  "nav.section_link_fallback": {
+    "en": "Copy the wikilink manually.",
+    "zh-hans": "请手动复制维基链接。",
+    "zh-hant": "請手動複製維基連結。"
+  },
+  "nav.section_permalink": {
+    "en": "Open this section",
+    "zh-hans": "打开本章节",
+    "zh-hant": "開啟本章節"
+  },
+  "nav.page_permalink": {
+    "en": "Open this page",
+    "zh-hans": "打开本页面",
+    "zh-hant": "開啟本頁面"
+  },
+  "homepage.type.tfa": {
+    "en": "Today's featured article",
+    "zh-hans": "今日典范条目",
+    "zh-hant": "今日典範條目"
+  },
+  "homepage.type.tfl": {
+    "en": "Today's featured list",
+    "zh-hans": "今日特色列表",
+    "zh-hant": "今日特色列表"
+  },
+  "homepage.type.tga": {
+    "en": "Today's good article",
+    "zh-hans": "今日优良条目",
+    "zh-hant": "今日優良條目"
+  },
+  "homepage.type.dyk": {
+    "en": "Did you know",
+    "zh-hans": "新条目推荐",
+    "zh-hant": "新條目推薦"
+  },
+  "homepage.type.itn": {
+    "en": "In the news",
+    "zh-hans": "新闻动态",
+    "zh-hant": "新聞動態"
+  },
+  "homepage.type.otd": {
+    "en": "On this day",
+    "zh-hans": "历史上的今天",
+    "zh-hant": "歷史上的今天"
+  },
+  "reports.source.dataset.discussion_comments": {
+    "en": "rendered discussion comments",
+    "zh-hans": "已渲染讨论留言",
+    "zh-hant": "已渲染討論留言"
+  },
+  "time.weeks_ago": {
+    "en": "({count}w ago)",
+    "zh-hans": "（{count}周前）",
+    "zh-hant": "（{count}週前）"
+  },
+  "time.weeks_ago_one": {
+    "en": "({count}w ago)",
+    "zh-hans": "（{count}周前）",
+    "zh-hant": "（{count}週前）"
+  },
+  "time.weeks_ahead": {
+    "en": "({count}w from now)",
+    "zh-hans": "（{count}周后）",
+    "zh-hant": "（{count}週後）"
+  },
+  "time.weeks_ahead_one": {
+    "en": "({count}w from now)",
+    "zh-hans": "（{count}周后）",
+    "zh-hant": "（{count}週後）"
+  },
+  "reviews.age_years": {
+    "en": "{count}yr ago",
+    "zh-hans": "{count}年前",
+    "zh-hant": "{count}年前"
+  },
+  "time.years_ago": {
+    "en": "({count}yr ago)",
+    "zh-hans": "（{count}年前）",
+    "zh-hant": "（{count}年前）"
+  },
+  "time.years_ago_one": {
+    "en": "({count}yr ago)",
+    "zh-hans": "（{count}年前）",
+    "zh-hant": "（{count}年前）"
+  },
+  "time.years_ahead": {
+    "en": "({count}yr from now)",
+    "zh-hans": "（{count}年后）",
+    "zh-hant": "（{count}年後）"
+  },
+  "time.years_ahead_one": {
+    "en": "({count}yr from now)",
+    "zh-hans": "（{count}年后）",
+    "zh-hant": "（{count}年後）"
+  },
+  "reviews.age_just_now": {
+    "en": "just now",
+    "zh-hans": "刚刚",
+    "zh-hant": "剛剛"
+  },
+  "discussions.heading": {
+    "en": "Recent discussions",
+    "zh-hans": "近期讨论",
+    "zh-hant": "近期討論"
+  },
+  "discussions.recent_intro": {
+    "en": "General discussions with comments in the past 7 days.",
+    "zh-hans": "近7天有留言的一般讨论。",
+    "zh-hant": "近7天有留言的一般討論。"
+  },
+  "discussions.archive_intro": {
+    "en": "Topics with comments in the past 28 days.",
+    "zh-hans": "近28天有留言的议题。",
+    "zh-hant": "近28天有留言的議題。"
+  },
+  "discussions.all": {
+    "en": "All discussions from the past 28 days",
+    "zh-hans": "近28天的全部讨论",
+    "zh-hant": "近28天的全部討論"
+  },
+  "discussions.articles": {
+    "en": "Article discussions",
+    "zh-hans": "条目讨论",
+    "zh-hant": "條目討論"
+  },
+  "discussions.week_1": {
+    "en": "Article discussions in the past week",
+    "zh-hans": "近1周内条目讨论",
+    "zh-hant": "近1週內條目討論"
+  },
+  "discussions.week_2": {
+    "en": "Article discussions from 1–2 weeks ago",
+    "zh-hans": "1至2周前的条目讨论",
+    "zh-hant": "1至2週前的條目討論"
+  },
+  "discussions.week_3": {
+    "en": "Article discussions from 2–3 weeks ago",
+    "zh-hans": "2至3周前的条目讨论",
+    "zh-hant": "2至3週前的條目討論"
+  },
+  "discussions.week_4": {
+    "en": "Article discussions from 3–4 weeks ago",
+    "zh-hans": "3至4周前的条目讨论",
+    "zh-hant": "3至4週前的條目討論"
+  },
+  "discussions.drafts": {
+    "en": "Draft discussions",
+    "zh-hans": "草稿讨论",
+    "zh-hant": "草稿討論"
+  },
+  "discussions.projects": {
+    "en": "Project and portal discussions",
+    "zh-hans": "专题与主题讨论",
+    "zh-hant": "專題與主題討論"
+  },
+  "discussions.categories_templates": {
+    "en": "Category and template discussions",
+    "zh-hans": "分类与模板讨论",
+    "zh-hant": "分類與模板討論"
+  },
+  "discussions.other": {
+    "en": "Other discussions",
+    "zh-hans": "其他讨论",
+    "zh-hant": "其他討論"
+  },
+  "quality_authorship.authors": {
+    "en": "Authors",
+    "zh-hans": "作者",
+    "zh-hant": "作者"
+  },
+  "quality_authorship.latest_active": {
+    "en": "Latest active date",
+    "zh-hans": "最后活跃日期",
+    "zh-hant": "最後活躍日期"
+  },
+  "quality_authorship.article": {
+    "en": "Article",
+    "zh-hans": "条目",
+    "zh-hant": "條目"
+  },
+  "quality_authorship.grade": {
+    "en": "Quality",
+    "zh-hans": "品质",
+    "zh-hant": "品質"
+  },
+  "quality_authorship.listed": {
+    "en": "Quality assessment date",
+    "zh-hans": "评级时间",
+    "zh-hant": "評級時間"
+  },
+  "quality_authorship.articles": {
+    "en": "{count} articles",
+    "zh-hans": "{count}条目",
+    "zh-hant": "{count}條目"
+  },
+  "quality_authorship.articles_one": {
+    "en": "{count} article",
+    "zh-hans": "{count}条目",
+    "zh-hant": "{count}條目"
+  },
+  "quality_authorship.unavailable": {
+    "en": "Contributor data unavailable.",
+    "zh-hans": "暂未取得贡献者资料。",
+    "zh-hant": "暫未取得貢獻者資料。"
+  },
+  "quality_authorship.empty": {
+    "en": "No contributors identified.",
+    "zh-hans": "未识别出贡献者。",
+    "zh-hant": "未辨識出貢獻者。"
+  },
+  "quality_authorship.days_ago": {
+    "en": "{count} days ago",
+    "zh-hans": "{count}日前",
+    "zh-hant": "{count}日前"
+  },
+  "quality_authorship.days_ahead": {
+    "en": "in {count} days",
+    "zh-hans": "{count}日后",
+    "zh-hant": "{count}日後"
+  },
+  "quality_authorship.days_ago_one": {
+    "en": "{count} day ago",
+    "zh-hans": "{count}日前",
+    "zh-hant": "{count}日前"
+  },
+  "quality_authorship.days_ahead_one": {
+    "en": "in {count} day",
+    "zh-hans": "{count}日后",
+    "zh-hant": "{count}日後"
+  },
+  "quality_authorship.today": {
+    "en": "today",
+    "zh-hans": "今日",
+    "zh-hant": "今日"
+  },
+  "quality_authorship.weeks_ago": {
+    "en": "{count} weeks ago",
+    "zh-hans": "{count}周前",
+    "zh-hant": "{count}週前"
+  },
+  "quality_authorship.weeks_ahead": {
+    "en": "in {count} weeks",
+    "zh-hans": "{count}周后",
+    "zh-hant": "{count}週後"
+  },
+  "quality_authorship.weeks_ago_one": {
+    "en": "{count} week ago",
+    "zh-hans": "{count}周前",
+    "zh-hant": "{count}週前"
+  },
+  "quality_authorship.weeks_ahead_one": {
+    "en": "in {count} week",
+    "zh-hans": "{count}周后",
+    "zh-hant": "{count}週後"
+  },
+  "quality_authorship.months_ago": {
+    "en": "{count} months ago",
+    "zh-hans": "{count}个月前",
+    "zh-hant": "{count}個月前"
+  },
+  "quality_authorship.months_ahead": {
+    "en": "in {count} months",
+    "zh-hans": "{count}个月后",
+    "zh-hant": "{count}個月後"
+  },
+  "quality_authorship.months_ago_one": {
+    "en": "{count} month ago",
+    "zh-hans": "{count}个月前",
+    "zh-hant": "{count}個月前"
+  },
+  "quality_authorship.months_ahead_one": {
+    "en": "in {count} month",
+    "zh-hans": "{count}个月后",
+    "zh-hant": "{count}個月後"
+  },
+  "quality_authorship.years_ago": {
+    "en": "{count} years ago",
+    "zh-hans": "{count}年前",
+    "zh-hant": "{count}年前"
+  },
+  "quality_authorship.years_ahead": {
+    "en": "in {count} years",
+    "zh-hans": "{count}年后",
+    "zh-hant": "{count}年後"
+  },
+  "quality_authorship.years_ago_one": {
+    "en": "{count} year ago",
+    "zh-hans": "{count}年前",
+    "zh-hant": "{count}年前"
+  },
+  "quality_authorship.years_ahead_one": {
+    "en": "in {count} year",
+    "zh-hans": "{count}年后",
+    "zh-hant": "{count}年後"
+  },
+  "quality_authorship.sort_caption": {
+    "en": "{caption}. Select a column button to sort.",
+    "zh-hans": "{caption}（点击列标题排序）。",
+    "zh-hant": "{caption}（點選欄標題排序）。"
+  },
+  "reports.source.parquet.read": {
+    "en": "Read local Parquet file {file}.",
+    "zh-hans": "读取本地Parquet文件{file}。",
+    "zh-hant": "讀取本地Parquet檔案{file}。"
+  },
+  "reports.source.parquet.written": {
+    "en": "Committed local Parquet file {file}.",
+    "zh-hans": "已写入本地Parquet文件{file}。",
+    "zh-hant": "已寫入本地Parquet檔案{file}。"
+  },
+  "reports.source.parquet.unchanged": {
+    "en": "Parquet file {file} unchanged.",
+    "zh-hans": "Parquet文件{file}无变化。",
+    "zh-hant": "Parquet檔案{file}無變化。"
+  },
+  "reports.source.parse_templates": {
+    "en": "Parse pages ({templates}).",
+    "zh-hans": "解析页面（{templates}）。",
+    "zh-hant": "解析頁面（{templates}）。"
+  },
+  "reports.source.purpose.latest_revisions_batch": {
+    "en": "revision IDs (page_latest) of {count} {page_kind}, batch {batch}/{batches}",
+    "zh-hans": "{count}个{page_kind}的版本号（page_latest），第{batch}/{batches}批",
+    "zh-hant": "{count}個{page_kind}的版本號（page_latest），第{batch}/{batches}批"
+  },
+  "reports.source.purpose.latest_revisions_count": {
+    "en": "revision IDs (page_latest) of {count} selected {page_kind}",
+    "zh-hans": "已选{count}个{page_kind}的版本号（page_latest）",
+    "zh-hant": "已選{count}個{page_kind}的版本號（page_latest）"
+  },
+  "data.page": {
+    "en": "Page {page} of {total}",
+    "zh-hans": "第{page}页，共{total}页",
+    "zh-hant": "第{page}頁，共{total}頁"
+  },
+  "data.field.contract": {
+    "en": "Data contract",
+    "zh-hans": "数据契约",
+    "zh-hant": "資料契約"
+  },
+  "data.field.size_bytes": {
+    "en": "File size (bytes)",
+    "zh-hans": "文件大小（字节）",
+    "zh-hant": "檔案大小（位元組）"
+  },
+  "quality_analysis.chart_zoom_in": {"en": "Zoom in", "zh-hans": "放大", "zh-hant": "放大"},
+  "quality_analysis.chart_zoom_out": {"en": "Zoom out", "zh-hans": "缩小", "zh-hant": "縮小"},
+  "quality_analysis.chart_pan": {"en": "Pan / scroll zoom", "zh-hans": "平移／滚动缩放", "zh-hant": "平移／捲動縮放"},
+  "quality_analysis.chart_reset": {"en": "Reset view", "zh-hans": "重置视图", "zh-hant": "重設檢視"},
+  "quality_analysis.heading": {
+    "en": "Article list",
+    "zh-hans": "条目列表",
+    "zh-hant": "條目列表"
+  },
+  "quality_history.intro": {
+    "en": "Recognitions and withdrawals recorded in Article history on article talk pages.",
+    "zh-hans": "收录条目讨论页 Article history 已记载的入选和撤销。",
+    "zh-hant": "收錄條目討論頁 Article history 已記載的入選和撤銷。"
+  },
+  "quality_history.annual": {
+    "en": "Annual quality history",
+    "zh-hans": "历年质量记录",
+    "zh-hant": "歷年品質記錄"
+  },
+  "quality_history.recognitions": {
+    "en": "New recognitions by year",
+    "zh-hans": "历年新入选与晋级",
+    "zh-hant": "歷年新入選與晉級"
+  },
+  "quality_history.recognition_description": {
+    "en": "Each article counts under the latest grade it earned that year and still held at year end. The latest year uses the most recent saved observation.",
+    "zh-hans": "每篇条目计入当年获得且年底仍持有的最新级别。最近一年以最新保存记录为准。",
+    "zh-hant": "每篇條目計入當年獲得且年底仍持有的最新級別。最近一年以最新儲存記錄為準。"
+  },
+  "quality_history.chart_description": {
+    "en": "Dated Article history records show the grades still held at year end. The latest year uses the most recent saved observation.",
+    "zh-hans": "按 Article history 的有日期记录统计各年年底仍持有的级别。最近一年以最新保存记录为准。",
+    "zh-hant": "按 Article history 的有日期記錄統計各年年底仍持有的級別。最近一年以最新儲存記錄為準。"
+  },
+  "quality_history.grade_name.FA": {
+    "en": "featured article",
+    "zh-hans": "典范条目",
+    "zh-hant": "典範條目"
+  },
+  "quality_history.grade_name.FL": {
+    "en": "featured list",
+    "zh-hans": "特色列表",
+    "zh-hant": "特色列表"
+  },
+  "quality_history.grade_name.A": {
+    "en": "A-class article",
+    "zh-hans": "甲级条目",
+    "zh-hant": "甲級條目"
+  },
+  "quality_history.grade_name.AL": {
+    "en": "A-class list",
+    "zh-hans": "甲级列表",
+    "zh-hant": "甲級列表"
+  },
+  "quality_history.grade_name.GA": {
+    "en": "good article",
+    "zh-hans": "优良条目",
+    "zh-hant": "優良條目"
+  },
+  "quality_history.grade_name.Bplus": {
+    "en": "B+ class article",
+    "zh-hans": "乙上级条目",
+    "zh-hant": "乙上級條目"
+  },
+  "quality_history.events": {
+    "en": "Event records",
+    "zh-hans": "事件记录",
+    "zh-hant": "事件記錄"
+  },
+  "quality_history.added": {
+    "en": "Recognitions",
+    "zh-hans": "入选",
+    "zh-hant": "入選"
+  },
+  "quality_history.removed": {
+    "en": "Withdrawals",
+    "zh-hans": "撤销",
+    "zh-hant": "撤銷"
+  },
+  "quality_history.all": {
+    "en": "All events",
+    "zh-hans": "全部记录",
+    "zh-hant": "全部記錄"
+  },
+  "quality_history.year": {
+    "en": "Year",
+    "zh-hans": "年份",
+    "zh-hant": "年份"
+  },
+  "quality_history.any_year": {
+    "en": "All years",
+    "zh-hans": "所有年份",
+    "zh-hant": "所有年份"
+  },
+  "quality_history.article": {
+    "en": "Article",
+    "zh-hans": "条目",
+    "zh-hant": "條目"
+  },
+  "quality_history.grade": {
+    "en": "Recorded grade",
+    "zh-hans": "记录级别",
+    "zh-hant": "記錄級別"
+  },
+  "quality_history.any_grade": {
+    "en": "All grades",
+    "zh-hans": "所有级别",
+    "zh-hant": "所有級別"
+  },
+  "quality_history.event": {
+    "en": "Action",
+    "zh-hans": "事件",
+    "zh-hant": "事件"
+  },
+  "quality_history.date": {
+    "en": "Date",
+    "zh-hans": "日期",
+    "zh-hant": "日期"
+  },
+  "quality_history.note": {
+    "en": "Notes",
+    "zh-hans": "备注",
+    "zh-hant": "備註"
+  },
+  "quality_history.promoted_from": {
+    "en": "Promoted from {grade} status",
+    "zh-hans": "从{grade}晋级",
+    "zh-hant": "從{grade}升格"
+  },
+  "quality_history.unknown_date": {
+    "en": "Date unknown",
+    "zh-hans": "日期不详",
+    "zh-hant": "日期不詳"
+  },
+  "quality_history.reset": {
+    "en": "Clear filters",
+    "zh-hans": "清除筛选",
+    "zh-hant": "清除篩選"
+  },
+  "quality_analysis.intro": {
+    "en": "This page presents article information with a focus on assessments.",
+    "zh-hans": "本页以条目评级为中心列出条目信息。",
+    "zh-hant": "本頁以條目評級為中心列出條目資訊。"
+  },
+  "quality_analysis.guide": {
+    "en": "How to read the article list",
+    "zh-hans": "条目列表说明",
+    "zh-hant": "條目列表說明"
+  },
+  "quality_analysis.guide_lengths": {
+    "en": "Page length",
+    "zh-hans": "页面长度",
+    "zh-hant": "頁面長度"
+  },
+  "quality_analysis.guide_size": {
+    "en": "Wikitext length in bytes.",
+    "zh-hans": "维基源代码字节数。",
+    "zh-hant": "維基原始碼位元組數。"
+  },
+  "quality_analysis.guide_prose": {
+    "en": "Readable-text count. Each Chinese character counts as one. Each Western word or group of digits counts as two.",
+    "zh-hans": "内文可读字数。每汉字计1字，每西文单词和数字记2字。",
+    "zh-hant": "內文可讀字數。每漢字計1字，每西文單詞和數字記2字。"
+  },
+  "quality_analysis.guide_quality": {
+    "en": "High-quality articles",
+    "zh-hans": "高品质条目",
+    "zh-hant": "高品質條目"
+  },
+  "quality_analysis.guide_quality_date": {
+    "en": "An icon after the date shows any different listing date recorded in the article milestones.",
+    "zh-hans": "若条目里程碑登记入选日期不同，则在后方标识。",
+    "zh-hant": "若條目里程碑登記入選日期不同，則在後方標識。"
+  },
+  "quality_analysis.guide_assessment_date": {
+    "en": "Shows the date the WikiProject banner changed to the current grade.",
+    "zh-hans": "显示专题横幅变更为当前评级的日期。",
+    "zh-hant": "顯示專題橫幅變更為目前評級的日期。"
+  },
+  "quality_analysis.guide_contributors": {
+    "en": "Contributors",
+    "zh-hans": "贡献者",
+    "zh-hant": "貢獻者"
+  },
+  "quality_analysis.guide_main": {
+    "en": " credits them with over 33% of eligible bytes and at least 500 prose units.",
+    "zh-hans": "贡献者身份超过33%，且正文归属至少500字。",
+    "zh-hant": "貢獻者身分超過33%，且正文歸屬至少500字。"
+  },
+  "quality_analysis.guide_significant": {
+    "en": "WikiWho credits them with at least 10% of eligible bytes.",
+    "zh-hans": "WikiWho贡献者身份至少10%。",
+    "zh-hant": "WikiWho貢獻者身分至少10%。"
+  },
+  "quality_analysis.background": {
+    "en": "Collected hourly in the background. This page reads saved results.",
+    "zh-hans": "数据每小时在后台收集，本页读取已保存的分析结果。",
+    "zh-hant": "資料每小時在背景收集，本頁讀取已儲存的分析結果。"
+  },
+  "quality_analysis.observed": {
+    "en": "Analysis updated:",
+    "zh-hans": "分析更新：",
+    "zh-hant": "分析更新："
+  },
+  "quality_analysis.unavailable": {
+    "en": "Preparing the first analysis.",
+    "zh-hans": "首份分析数据准备中。",
+    "zh-hant": "首份分析資料準備中。"
+  },
+  "quality_analysis.overview": {
+    "en": "Overview",
+    "zh-hans": "概览",
+    "zh-hant": "概覽"
+  },
+  "quality_analysis.grades": {
+    "en": "Content distribution",
+    "zh-hans": "品质分布",
+    "zh-hant": "品質分布"
+  },
+  "quality_analysis.years": {
+    "en": "Listings by year",
+    "zh-hans": "入选年份",
+    "zh-hant": "入選年份"
+  },
+  "quality_analysis.years_intro": {
+    "en": "The year refers to the latest rating change in the WikiProject banner on the talk page, rather than the page creation date.",
+    "zh-hans": "年份代表讨论页专题横幅评级最后变更时间，并非页面创建时间。",
+    "zh-hant": "年份代表討論頁專題橫幅評級最後變更時間，並非頁面建立時間。"
+  },
+  "quality_analysis.years_note": {
+    "en": "Assessment dates unknown for {count} other articles.",
+    "zh-hans": "另有{count}篇条目未获取评级时间。",
+    "zh-hant": "另有{count}篇條目未取得評級時間。"
+  },
+  "quality_analysis.creation_year": {
+    "en": "Creation year",
+    "zh-hans": "创建年份",
+    "zh-hant": "建立年份"
+  },
+  "quality_analysis.creation_years_intro": {
+    "en": "Articles and lists are grouped by creation year and their current WikiProject assessment.",
+    "zh-hans": "按创建年份和当前专题评级统计条目及列表。",
+    "zh-hant": "依建立年份和目前專題評級統計條目及列表。"
+  },
+  "quality_analysis.creation_years_note": {
+    "en": "Creation dates are unknown for {count} articles and lists.",
+    "zh-hans": "另有{count}篇条目及列表的创建时间未知。",
+    "zh-hant": "另有{count}篇條目及列表的建立時間未知。"
+  },
+  "quality_analysis.lengths": {
+    "en": "Prose length comparison",
+    "zh-hans": "正文长度比较",
+    "zh-hant": "正文長度比較"
+  },
+  "quality_analysis.articles": {
+    "en": "Article list",
+    "zh-hans": "条目清单",
+    "zh-hant": "條目清單"
+  },
+  "article_query.heading": {
+    "en": "Advanced filter",
+    "zh-hans": "进阶筛选",
+    "zh-hant": "進階筛选"
+  },
+  "article_query.blocks": {
+    "en": "Blocks",
+    "zh-hans": "积木",
+    "zh-hant": "積木"
+  },
+  "article_query.code": {
+    "en": "Query code",
+    "zh-hans": "查询代码",
+    "zh-hant": "查詢程式碼"
+  },
+  "article_query.add": {
+    "en": "Add condition",
+    "zh-hans": "添加条件",
+    "zh-hant": "新增條件"
+  },
+  "article_query.functions": {
+    "en": "Query functions",
+    "zh-hans": "查询函数",
+    "zh-hant": "查詢函式"
+  },
+  "article_query.add_value": {
+    "en": "Add value",
+    "zh-hans": "添加值",
+    "zh-hant": "新增值"
+  },
+  "article_query.remove": {
+    "en": "Remove",
+    "zh-hans": "移除",
+    "zh-hant": "移除"
+  },
+  "article_query.edit_group": {
+    "en": "Boolean operator",
+    "zh-hans": "布尔运算符",
+    "zh-hant": "布林運算子"
+  },
+  "article_query.wrap": {
+    "en": "Group with",
+    "zh-hans": "组合条件",
+    "zh-hant": "組合條件"
+  },
+  "article_query.and": {
+    "en": "AND",
+    "zh-hans": "且",
+    "zh-hant": "且"
+  },
+  "article_query.or": {
+    "en": "OR",
+    "zh-hans": "或",
+    "zh-hant": "或"
+  },
+  "article_query.not": {
+    "en": "NOT",
+    "zh-hans": "非",
+    "zh-hant": "非"
+  },
+  "article_query.predicate": {
+    "en": "Condition",
+    "zh-hans": "条件",
+    "zh-hant": "條件"
+  },
+  "article_query.value": {
+    "en": "Value",
+    "zh-hans": "值",
+    "zh-hant": "值"
+  },
+  "article_query.cat": {
+    "en": "Category",
+    "zh-hans": "分类",
+    "zh-hant": "分類"
+  },
+  "article_query.tl": {
+    "en": "Transcludes template",
+    "zh-hans": "嵌入模板",
+    "zh-hant": "嵌入模板"
+  },
+  "article_query.link": {
+    "en": "Links to",
+    "zh-hans": "链接到",
+    "zh-hant": "連結到"
+  },
+  "article_query.backlink": {
+    "en": "Linked from",
+    "zh-hans": "被链接自",
+    "zh-hant": "被連結自"
+  },
+  "article_query.wp": {
+    "en": "WikiProject",
+    "zh-hans": "维基专题",
+    "zh-hant": "維基專題"
+  },
+  "article_query.class": {
+    "en": "Assessment class",
+    "zh-hans": "评级",
+    "zh-hant": "評級"
+  },
+  "article_query.imp": {
+    "en": "Importance",
+    "zh-hans": "重要度",
+    "zh-hant": "重要度"
+  },
+  "article_query.has_wiki": {
+    "en": "Has a counterpart",
+    "zh-hans": "有跨语言对应条目",
+    "zh-hant": "有跨語言對應條目"
+  },
+  "article_query.site": {
+    "en": "Wikipedia",
+    "zh-hans": "维基百科",
+    "zh-hant": "維基百科"
+  },
+  "article_query.zh": {
+    "en": "Chinese",
+    "zh-hans": "中文",
+    "zh-hant": "中文"
+  },
+  "article_query.en": {
+    "en": "English",
+    "zh-hans": "英文",
+    "zh-hant": "英文"
+  },
+  "article_query.on": {
+    "en": "Page",
+    "zh-hans": "页面",
+    "zh-hant": "頁面"
+  },
+  "article_query.main": {
+    "en": "Main page",
+    "zh-hans": "条目或列表",
+    "zh-hant": "條目或列表"
+  },
+  "article_query.talk": {
+    "en": "Talk page",
+    "zh-hans": "讨论页",
+    "zh-hant": "討論頁"
+  },
+  "article_query.depth": {
+    "en": "Subcategory depth",
+    "zh-hans": "子分类深度",
+    "zh-hant": "子分類深度"
+  },
+  "article_query.precheck": {
+    "en": "Pre-check",
+    "zh-hans": "预检",
+    "zh-hant": "預檢"
+  },
+  "article_query.run": {
+    "en": "Run",
+    "zh-hans": "运行",
+    "zh-hant": "執行"
+  },
+  "article_query.clear": {
+    "en": "Clear query",
+    "zh-hans": "清除查询",
+    "zh-hant": "清除查詢"
+  },
+  "article_query.fix": {
+    "en": "Auto-fix Chinese titles",
+    "zh-hans": "自动修正繁简标题",
+    "zh-hant": "自動修正繁簡標題"
+  },
+  "article_query.redirects": {
+    "en": "Follow redirects",
+    "zh-hans": "跟随重定向",
+    "zh-hant": "跟隨重新導向"
+  },
+  "article_query.exists": {
+    "en": "Exists",
+    "zh-hans": "存在",
+    "zh-hant": "存在"
+  },
+  "article_query.missing": {
+    "en": "Missing",
+    "zh-hans": "不存在",
+    "zh-hant": "不存在"
+  },
+  "article_query.unverified": {
+    "en": "Unverified",
+    "zh-hans": "待核实",
+    "zh-hant": "待查證"
+  },
+  "article_query.variant": {
+    "en": "Chinese title corrected",
+    "zh-hans": "已修正繁简标题",
+    "zh-hant": "已修正繁簡標題"
+  },
+  "article_query.redirect": {
+    "en": "Redirect resolved",
+    "zh-hans": "已解析重定向",
+    "zh-hant": "已解析重新導向"
+  },
+  "article_query.ambiguous": {
+    "en": "Multiple possible titles",
+    "zh-hans": "有多个可能的标题",
+    "zh-hant": "有多個可能的標題"
+  },
+  "article_query.loading": {
+    "en": "Checking query…",
+    "zh-hans": "正在检查查询…",
+    "zh-hant": "正在檢查查詢…"
+  },
+  "article_query.failed": {
+    "en": "Query failed to load. Try again.",
+    "zh-hans": "查询加载失败，请重试。",
+    "zh-hant": "查詢載入失敗，請重試。"
+  },
+  "article_query.syntax": {
+    "en": "Invalid query at character {position}.",
+    "zh-hans": "查询第{position}个字符无效。",
+    "zh-hant": "查詢第{position}個字元無效。"
+  },
+  "article_query.unavailable": {
+    "en": "Preparing query data.",
+    "zh-hans": "查询数据准备中。",
+    "zh-hant": "查詢資料準備中。"
+  },
+  "article_query.observed": {
+    "en": "Sampled {time}.",
+    "zh-hans": "采样于{time}。",
+    "zh-hant": "取樣於{time}。"
+  },
+  "article_query.unknown": {
+    "en": "Could not check {count} candidates.",
+    "zh-hans": "{count}篇候选条目无法检查。",
+    "zh-hant": "{count}篇候選條目無法檢查。"
+  },
+  "quality_analysis.total": {
+    "en": "Articles and lists",
+    "zh-hans": "条目及列表",
+    "zh-hant": "條目及列表"
+  },
+  "quality_analysis.measured": {
+    "en": "Prose measured",
+    "zh-hans": "已测量正文",
+    "zh-hant": "已測量正文"
+  },
+  "quality_analysis.dated": {
+    "en": "Known listing dates",
+    "zh-hans": "评级时间已知",
+    "zh-hant": "評級時間已知"
+  },
+  "quality_analysis.median": {
+    "en": "Median prose length",
+    "zh-hans": "正文长度中位数",
+    "zh-hant": "正文長度中位數"
+  },
+  "quality_analysis.words": {
+    "en": "k chars",
+    "zh-hans": "千字",
+    "zh-hant": "千字"
+  },
+  "quality_analysis.importance": {
+    "en": "Importance",
+    "zh-hans": "重要度",
+    "zh-hant": "重要度"
+  },
+  "quality_analysis.sample": {
+    "en": "Measured / total",
+    "zh-hans": "测量数／总数",
+    "zh-hant": "測量數／總數"
+  },
+  "quality_analysis.range_68": {
+    "en": "Central 68%",
+    "zh-hans": "中央68%区间",
+    "zh-hant": "中央68%區間"
+  },
+  "quality_analysis.range_95": {
+    "en": "Central 95%",
+    "zh-hans": "中央95%区间",
+    "zh-hant": "中央95%區間"
+  },
+  "quality_analysis.search": {
+    "en": "Article title",
+    "zh-hans": "条目名",
+    "zh-hant": "條目名"
+  },
+  "quality_analysis.all_rows": {
+    "en": "All rows",
+    "zh-hans": "全部行",
+    "zh-hant": "全部列"
+  },
+  "quality_analysis.reset": {
+    "en": "Reset filters",
+    "zh-hans": "重置筛选",
+    "zh-hant": "重設篩選"
+  },
+  "quality_analysis.result_count": {
+    "en": "{count} of {total} articles and lists",
+    "zh-hans": "共{total}条目及列表，符合条件{count}项",
+    "zh-hant": "共{total}條目及列表，符合條件{count}項"
+  },
+  "quality_analysis.no_matches": {
+    "en": "No matching articles.",
+    "zh-hans": "无匹配条目。",
+    "zh-hant": "無符合條目。"
+  },
+  "quality_analysis.prose": {
+    "en": "Prose",
+    "zh-hans": "正文",
+    "zh-hant": "正文"
+  },
+  "quality_analysis.source_size": {
+    "en": "Size",
+    "zh-hans": "大小",
+    "zh-hant": "大小"
+  },
+  "routine.quality-authorship": {
+    "en": "Article authorship and rating history",
+    "zh-hans": "条目作者与评级历史",
+    "zh-hant": "條目作者與評級歷史"
+  },
+  "routine.data-fetch": {
+    "en": "Hourly data fetch",
+    "zh-hans": "每小时数据采集",
+    "zh-hant": "每小時資料擷取"
+  },
+  "routine.report-update": {
+    "en": "Data analysis and report updates",
+    "zh-hans": "数据分析与报告更新",
+    "zh-hant": "資料分析與報告更新"
+  },
+  "routine.article-statistics": {
+    "en": "Article Statistics backfill",
+    "zh-hans": "条目统计资料回填",
+    "zh-hant": "條目統計資料回填"
+  },
+  "routine.article-assessment-history": {
+    "en": "Article assessment history",
+    "zh-hans": "条目评级历史",
+    "zh-hant": "條目評級歷史"
+  },
+  "routine.data-maintenance": {
+    "en": "Data completeness check",
+    "zh-hans": "数据完整性检查",
+    "zh-hant": "資料完整性檢查"
+  },
+  "routine.talk-revisions": {
+    "en": "Talk page revision indexing",
+    "zh-hans": "讨论页修订索引",
+    "zh-hant": "討論頁修訂索引"
+  },
+  "routine.website-fetch": {
+    "en": "Website source data",
+    "zh-hans": "网页资料采集",
+    "zh-hant": "網頁資料擷取"
+  },
+  "routine.website-pageviews": {
+    "en": "Homepage popular articles",
+    "zh-hans": "首页热门条目",
+    "zh-hant": "首頁熱門條目"
+  },
+  "routine.project-hourly": {
+    "en": "Hourly project data",
+    "zh-hans": "每小时专题数据",
+    "zh-hant": "每小時專題資料"
+  },
+  "routine.web-query": {
+    "en": "Article List query data",
+    "zh-hans": "条目清单查询数据",
+    "zh-hant": "條目清單查詢資料"
+  },
+  "routine.fetch-newsletter-daily": {
+    "en": "Newsletter source data",
+    "zh-hans": "简讯资料采集",
+    "zh-hant": "簡訊資料擷取"
+  },
+  "routine.article-statistics-output": {
+    "en": "Article Statistics outputs",
+    "zh-hans": "生成条目统计",
+    "zh-hant": "產生條目統計"
+  },
+  "routine.quality-analysis": {
+    "en": "Article/list text lengths",
+    "zh-hans": "条目与列表字数",
+    "zh-hant": "條目與列表字數"
+  },
+  "quality_analysis.group": {
+    "en": "Group",
+    "zh-hans": "分组",
+    "zh-hant": "分組"
+  },
+  "quality_analysis.grade_pie": {
+    "en": "By grade",
+    "zh-hans": "按品质",
+    "zh-hant": "按品質"
+  },
+  "quality_analysis.importance_pie": {
+    "en": "By importance",
+    "zh-hans": "按重要度",
+    "zh-hant": "按重要度"
+  },
+  "quality_analysis.share": {
+    "en": "Share",
+    "zh-hans": "占比",
+    "zh-hant": "占比"
+  },
+  "quality_analysis.importance_pending": {
+    "en": "Importance distribution pending.",
+    "zh-hans": "重要度分布待更新。",
+    "zh-hant": "重要度分布待更新。"
+  },
+  "consistency.review_diff": {
+    "en": "Edit with this proposal",
+    "zh-hans": "用这个方案修改",
+    "zh-hant": "用這個方案修改"
+  },
+  "consistency.repair.ready": {
+    "en": "Prepared edit",
+    "zh-hans": "已准备的修改",
+    "zh-hant": "已準備的修改"
+  },
+  "consistency.repair.manual": {
+    "en": "Suggested manual edit",
+    "zh-hans": "手动修改建议",
+    "zh-hant": "手動修改建議"
+  },
+  "consistency.repair.expired": {
+    "en": "Fresh check needed",
+    "zh-hans": "需要重新检查",
+    "zh-hant": "需要重新檢查"
+  },
+  "consistency.repair.unavailable": {
+    "en": "Manual review",
+    "zh-hans": "手动核对",
+    "zh-hant": "手動核對"
+  },
+  "consistency.repair.ready_description": {
+    "en": "Review the proposed changes to {template} in section 0 of the talk page on Wikipedia.",
+    "zh-hans": "请在维基百科核对讨论页第 0 节中 {template} 的修改。",
+    "zh-hant": "請在維基百科核對討論頁第 0 節中 {template} 的修改。"
+  },
+  "consistency.repair.ready_migration_description": {
+    "en": "Update {template} in the opening section of the talk page (section 0) and remove the older notices.",
+    "zh-hans": "在讨论页开头（第 0 节）更新 {template}，并移除旧通告。",
+    "zh-hant": "在討論頁開頭（第 0 節）更新 {template}，並移除舊通告。"
+  },
+  "consistency.repair.manual_description": {
+    "en": "Compare these suggested fields for {template} with the opening section of the live talk page (section 0).",
+    "zh-hans": "在维基百科打开讨论页开头（第 0 节），核对 {template} 的内容及下方建议的字段。",
+    "zh-hant": "在維基百科開啟討論頁開頭（第 0 節），核對 {template} 的內容及下方建議的欄位。"
+  },
+  "consistency.repair.manual_add_description": {
+    "en": "If {template} is still missing, add this template in the opening section of the talk page (section 0).",
+    "zh-hans": "如果目前仍缺少 {template}，在讨论页开头（第 0 节）加入下方模板。",
+    "zh-hant": "如果目前仍缺少 {template}，在討論頁開頭（第 0 節）加入下方模板。"
+  },
+  "consistency.repair.expired_description": {
+    "en": "The checked revision changed or is unavailable. Check {template} in the current opening section of the talk page (section 0).",
+    "zh-hans": "已检查的版本有变动或无法读取。请到目前讨论页开头（第 0 节）核对 {template}。",
+    "zh-hant": "已檢查的版本有變動或無法讀取。請到目前討論頁開頭（第 0 節）核對 {template}。"
+  },
+  "consistency.repair.unavailable_description": {
+    "en": "Use the evidence to review {template} in the opening section of the talk page (section 0).",
+    "zh-hans": "请参考核对依据，在讨论页开头（第 0 节）检查 {template}。",
+    "zh-hant": "請參考核對依據，在討論頁開頭（第 0 節）檢查 {template}。"
+  },
+  "consistency.repair.both_templates": {
+    "en": "Article history and WikiProject Video games",
+    "zh-hans": "Article history 和 WikiProject Video games",
+    "zh-hant": "Article history 和 WikiProject Video games"
+  },
+  "consistency.repair.before": {
+    "en": "Checked source",
+    "zh-hans": "修改前",
+    "zh-hant": "修改前"
+  },
+  "consistency.repair.after": {
+    "en": "Proposed source",
+    "zh-hans": "修改后",
+    "zh-hant": "修改後"
+  },
+  "consistency.repair.line_one": {
+    "en": "line {start}",
+    "zh-hans": "第 {start} 行",
+    "zh-hant": "第 {start} 行"
+  },
+  "consistency.repair.line_range": {
+    "en": "lines {start}–{end}",
+    "zh-hans": "第 {start} 至 {end} 行",
+    "zh-hant": "第 {start} 至 {end} 行"
+  },
+  "consistency.repair.no_lines": {
+    "en": "No source lines at this position",
+    "zh-hans": "此处无代码",
+    "zh-hant": "此處無代碼"
+  },
+  "consistency.repair.absent": {
+    "en": "Parameter absent",
+    "zh-hans": "没有此参数",
+    "zh-hant": "沒有此參數"
+  },
+  "consistency.repair.blank": {
+    "en": "Empty value",
+    "zh-hans": "参数值为空",
+    "zh-hant": "參數值為空"
+  },
+  "consistency.repair.insert_field": {
+    "en": "Add the {field} parameter",
+    "zh-hans": "添加参数 {field}",
+    "zh-hant": "新增參數 {field}"
+  },
+  "consistency.repair.delete_field": {
+    "en": "Remove the {field} parameter",
+    "zh-hans": "移除参数 {field}",
+    "zh-hant": "移除參數 {field}"
+  },
+  "consistency.repair.replace_field": {
+    "en": "Change the {field} parameter",
+    "zh-hans": "修改参数 {field}",
+    "zh-hant": "修改參數 {field}"
+  },
+  "consistency.repair.insert_lines": {
+    "en": "Insert source",
+    "zh-hans": "插入代码",
+    "zh-hant": "插入代碼"
+  },
+  "consistency.repair.delete_lines": {
+    "en": "Remove source",
+    "zh-hans": "移除代码",
+    "zh-hant": "移除代碼"
+  },
+  "consistency.repair.replace_lines": {
+    "en": "Replace source",
+    "zh-hans": "替换代码",
+    "zh-hant": "替換代碼"
+  },
+  "consistency.repair.shortened": {
+    "en": "These excerpts are shortened.",
+    "zh-hans": "此处仅显示部分代码。",
+    "zh-hant": "此處僅顯示部分代碼。"
+  },
+  "consistency.repair.complete": {
+    "en": "View complete Article history comparison",
+    "zh-hans": "查看完整的 Article history 对比",
+    "zh-hant": "查看完整的 Article history 對照"
+  },
+  "consistency.repair.complete_heading": {
+    "en": "Complete Article history comparison",
+    "zh-hans": "Article history 完整对比",
+    "zh-hant": "Article history 完整對照"
+  },
+  "consistency.repair.complete_description": {
+    "en": "Open the Wikipedia diff to review the complete edit.",
+    "zh-hans": "完整修改可在维基百科差异页核对。",
+    "zh-hant": "可在維基百科差異頁核對完整修改。"
+  },
+  "consistency.repair.complete_expired": {
+    "en": "The checked revision changed or is unavailable. Choose a proposal from the latest checks.",
+    "zh-hans": "已检查的版本有变动或无法读取。请回到检查页，从最新结果选择修改方案。",
+    "zh-hant": "已檢查的版本有變動或無法讀取。請回到檢查頁，從最新結果選擇修改方案。"
+  },
+  "consistency.repair.complete_unavailable": {
+    "en": "This proposal is unavailable. Return to the latest checks.",
+    "zh-hans": "此修改方案已不可用。请回到检查页查看最新结果。",
+    "zh-hant": "此修改方案已無法使用。請回到檢查頁查看最新結果。"
+  },
+  "consistency.repair.manual_shortened": {
+    "en": "Some suggested code is omitted here. Review the live source before editing.",
+    "zh-hans": "此处省略部分建议代码。请核对维基百科上的现行代码后再修改。",
+    "zh-hant": "此處省略部分建議代碼。請核對維基百科上的現行代碼後再修改。"
+  },
+  "consistency.repair.manual_code": {
+    "en": "Suggested wikitext for manual editing",
+    "zh-hans": "供手动修改的建议代码",
+    "zh-hant": "供手動修改的建議代碼"
+  },
+  "consistency.repair.edit_manually": {
+    "en": "Edit manually",
+    "zh-hans": "手动编辑",
+    "zh-hant": "手動編輯"
+  },
+  "consistency.repair.script_setup": {
+    "en": "First-time setup",
+    "zh-hans": "首次使用",
+    "zh-hant": "首次使用"
+  },
+  "consistency.userscript_note": {
+    "en": "Install or update the Aranami Tampermonkey script. “Edit with this proposal” fills the source and summary in Wikipedia and opens the diff. Publish after reviewing it.",
+    "zh-hans": "安装或更新 Aranami Tampermonkey 脚本后，点击「用这个方案修改」即可在维基百科填入代码及摘要，并显示差异。请核对后再发布。",
+    "zh-hant": "安裝或更新 Aranami Tampermonkey 指令碼後，點擊「用這個方案修改」即可在維基百科填入代碼及摘要，並顯示差異。請核對後再發佈。"
+  },
+  "consistency.userscript_install": {
+    "en": "Install / download script",
+    "zh-hans": "安装／下载脚本",
+    "zh-hant": "安裝／下載指令碼"
+  },
+  "quality_analysis.contributors": {
+    "en": "Main contributors",
+    "zh-hans": "主要贡献者",
+    "zh-hant": "主要貢獻者"
+  },
+  "quality_analysis.article_details": {
+    "en": "Details for {title}",
+    "zh-hans": "{title}的资料",
+    "zh-hant": "{title}的資料"
+  },
+  "quality_analysis.created": {
+    "en": "Created",
+    "zh-hans": "创建时间",
+    "zh-hant": "建立時間"
+  },
+  "quality_analysis.last_edited": {
+    "en": "Last edited",
+    "zh-hans": "最近编辑时间",
+    "zh-hant": "最近編輯時間"
+  },
+  "quality_analysis.edit_history": {
+    "en": "Edit count",
+    "zh-hans": "编辑次数",
+    "zh-hant": "編輯次數"
+  },
+  "quality_analysis.edit_tooltip": {
+    "en": "Edits in {year} · {value}",
+    "zh-hans": "{year}年 {value}次编辑",
+    "zh-hant": "{year}年 {value}次編輯"
+  },
+  "quality_analysis.assessment_history": {
+    "en": "Assessment history",
+    "zh-hans": "评级历史",
+    "zh-hant": "評級歷史"
+  },
+  "quality_analysis.assessment_period": {
+    "en": "{grade}: {start}–{end} ({duration})",
+    "zh-hans": "{grade}：{start}—{end}（{duration}）",
+    "zh-hant": "{grade}：{start}—{end}（{duration}）"
+  },
+  "quality_analysis.assessment_period_ongoing": {
+    "en": "{grade}: {start}–present ({duration})",
+    "zh-hans": "{grade}：{start}至今（{duration}）",
+    "zh-hant": "{grade}：{start}至今（{duration}）"
+  },
+  "quality_analysis.no_project_banner": {
+    "en": "No project banner",
+    "zh-hans": "无专题横幅",
+    "zh-hant": "無專題橫幅"
+  },
+  "quality_analysis.size_trend": {
+    "en": "Page size",
+    "zh-hans": "页面大小",
+    "zh-hant": "頁面大小"
+  },
+  "quality_analysis.size_tooltip": {
+    "en": "{year} · {value}",
+    "zh-hans": "{year}年 {value}",
+    "zh-hant": "{year}年 {value}"
+  },
+  "quality_analysis.authorship_details": {
+    "en": "Significant contributors to {title}",
+    "zh-hans": "{title}的重大贡献者",
+    "zh-hant": "{title}的重大貢獻者"
+  },
+  "quality_analysis.editor_share": {
+    "en": "Share",
+    "zh-hans": "比例",
+    "zh-hant": "比例"
+  },
+  "quality_analysis.editors_other": {
+    "en": "{count} other editors",
+    "zh-hans": "其他{count}编者",
+    "zh-hant": "其他{count}編者"
+  },
+  "quality_analysis.editors_other_one": {
+    "en": "{count} other editor",
+    "zh-hans": "其他{count}编者",
+    "zh-hant": "其他{count}編者"
+  },
+  "quality_analysis.editor_total": {
+    "en": "Total",
+    "zh-hans": "合计",
+    "zh-hant": "合計"
+  },
+  "quality_analysis.editors_total": {
+    "en": "{count} editors",
+    "zh-hans": "{count}编者",
+    "zh-hant": "{count}編者"
+  },
+  "quality_analysis.editors_total_one": {
+    "en": "{count} editor",
+    "zh-hans": "{count}编者",
+    "zh-hant": "{count}編者"
+  },
+  "quality_analysis.editor_bytes": {
+    "en": "Attributed source",
+    "zh-hans": "归属源代码",
+    "zh-hant": "歸屬原始碼"
+  },
+  "quality_analysis.editor_characters": {
+    "en": "Attributed prose",
+    "zh-hans": "归属正文",
+    "zh-hant": "歸屬正文"
+  },
+  "quality_analysis.regex": {"en": "Use regular expressions", "zh-hans": "使用正则表达式", "zh-hant": "使用正規表示式"},
+  "quality_analysis.case_sensitive": {
+    "en": "Match case",
+    "zh-hans": "区分大小写",
+    "zh-hant": "區分大小寫"
+  },
+  "quality_analysis.script_sensitive": {
+    "en": "Distinguish Simplified and Traditional Chinese",
+    "zh-hans": "区分简繁体",
+    "zh-hant": "區分簡繁體"
+  },
+  "quality_analysis.regex_error": {"en": "Invalid regular expression", "zh-hans": "正则表达式无效", "zh-hant": "正規表示式無效"},
+  "quality_analysis.editor_bytes_hint": {
+    "en": "Attributed UTF-8 bytes, including references",
+    "zh-hans": "归属源码字节（UTF-8，含参考资料）",
+    "zh-hant": "歸屬原始碼位元組（UTF-8，含參考資料）"
+  },
+  "quality_analysis.editor_characters_hint": {
+    "en": "Attributed prose using the article list’s counting rules",
+    "zh-hans": "归属版本正文，采用条目列表计数规则",
+    "zh-hant": "歸屬版本正文，採用條目清單計數規則"
+  },
+  "quality_analysis.authorship_unavailable": {
+    "en": "Contributor data unavailable for this revision.",
+    "zh-hans": "暂未取得此版本的贡献者资料。",
+    "zh-hant": "暫未取得此版本的貢獻者資料。"
+  },
+  "quality_analysis.no_top_editors": {
+    "en": "No editor accounts for at least 10%.",
+    "zh-hans": "无贡献占比达到10%的编者。",
+    "zh-hant": "無貢獻占比達10%的編者。"
+  },
+  "quality_analysis.review": {
+    "en": "review",
+    "zh-hans": "评审",
+    "zh-hant": "評審"
+  },
+  "quality_analysis.page_number": {
+    "en": "Page {page} / {total}",
+    "zh-hans": "第{page} / {total}页",
+    "zh-hant": "第{page} / {total}頁"
+  },
+  "quality_analysis.go_to_page": {
+    "en": "Go to page",
+    "zh-hans": "跳转到页码",
+    "zh-hant": "跳轉到頁碼"
+  },
+  "quality_analysis.unknown_editor": {
+    "en": "Unnamed editor {editor}",
+    "zh-hans": "未具名编辑者{editor}",
+    "zh-hant": "未具名編輯者{editor}"
+  },
+  "quality_analysis.by_author": {
+    "en": "Contributor list",
+    "zh-hans": "贡献者清单",
+    "zh-hant": "貢獻者清單"
+  },
+  "quality_analysis.chart_article_count": {
+    "en": "{count} articles and lists",
+    "zh-hans": "共{count}篇条目及列表",
+    "zh-hant": "共{count}篇條目及列表"
+  },
+  "quality_analysis.xtools_description": {
+    "en": "{link} on XTools (the analysis method differs slightly from this tool’s).",
+    "zh-hans": "在XTools上{link}（分析方法和本工具略有不同）",
+    "zh-hant": "在XTools上{link}（分析方法和本工具略有不同）"
+  },
+  "quality_analysis.xtools_details": {
+    "en": "View details",
+    "zh-hans": "查看详情",
+    "zh-hant": "查看詳情"
+  },
+  "quality_analysis.assessment_filter": {
+    "en": "Assessment grade and importance",
+    "zh-hans": "评级与重要度",
+    "zh-hant": "評級與重要度"
+  },
+  "quality_analysis.select_all": {
+    "en": "Select all",
+    "zh-hans": "全选",
+    "zh-hant": "全選"
+  },
+  "quality_analysis.partly_selected": {
+    "en": "Some options are selected",
+    "zh-hans": "已选择部分选项",
+    "zh-hant": "已選擇部分選項"
+  },
+  "quality_analysis.featured_grade": {
+    "en": "FC",
+    "zh-hans": "典范",
+    "zh-hant": "典範"
+  },
+  "quality_analysis.matrix_article": {
+    "en": "Prose",
+    "zh-hans": "文",
+    "zh-hant": "文"
+  },
+  "quality_analysis.matrix_list": {
+    "en": "List",
+    "zh-hans": "表",
+    "zh-hant": "表"
+  },
+  "quality_analysis.unknown_listing": {
+    "en": "Date not obtained",
+    "zh-hans": "未取得日期",
+    "zh-hant": "未取得日期"
+  },
+  "quality_analysis.milestone_date_source": {
+    "en": "The date recorded in the article milestone is {date}.",
+    "zh-hans": "条目里程碑登记的日期为{date}。",
+    "zh-hant": "條目里程碑登記的日期為{date}。"
+  },
+  "quality_authorship.author_all_articles": {
+    "en": "Articles with {name} as a main contributor",
+    "zh-hans": "{name}的主要贡献条目",
+    "zh-hant": "{name}的主要貢獻條目"
+  },
+  "quality_authorship.author_info": {
+    "en": "About {name}",
+    "zh-hans": "{name}的贡献资料",
+    "zh-hant": "{name}的貢獻資料"
+  },
+  "quality_authorship.basic_info": {
+    "en": "Basic information",
+    "zh-hans": "基本信息",
+    "zh-hant": "基本資料"
+  },
+  "quality_authorship.video_game_project": {
+    "en": "WikiProject Video Games",
+    "zh-hans": "电子游戏专题",
+    "zh-hant": "電子遊戲專題"
+  },
+  "quality_authorship.significant_article_list": {
+    "en": "Articles with significant contributions",
+    "zh-hans": "重大贡献条目列表",
+    "zh-hant": "重大貢獻條目列表"
+  },
+  "quality_authorship.public_edits": {
+    "en": "Public edits",
+    "zh-hans": "编辑记录",
+    "zh-hant": "編輯紀錄"
+  },
+  "quality_authorship.main_article_count": {
+    "en": "Main contributions",
+    "zh-hans": "主要贡献",
+    "zh-hant": "主要貢獻"
+  },
+  "quality_analysis.author_filter": {
+    "en": "Contributor",
+    "zh-hans": "贡献者",
+    "zh-hant": "貢獻者"
+  },
+  "quality_analysis.apply_filters": {
+    "en": "Apply filters",
+    "zh-hans": "确认筛选",
+    "zh-hant": "確認篩選"
+  },
+  "quality_analysis.filters_pending": {
+    "en": "Apply filters to update the figures and tables.",
+    "zh-hans": "确认筛选后将更新图表和表格。",
+    "zh-hant": "確認篩選後將更新圖表和表格。"
+  },
+  "quality_analysis.filters_working": {
+    "en": "Updating results…",
+    "zh-hans": "更新结果中…",
+    "zh-hant": "更新結果中…"
+  },
+  "quality_analysis.filters_applied": {
+    "en": "Filters applied.",
+    "zh-hans": "筛选已完成。",
+    "zh-hant": "篩選已完成。"
+  },
+  "quality_analysis.filters_failed": {
+    "en": "Update failed. Apply the filters again.",
+    "zh-hans": "更新失败，请重新应用筛选。",
+    "zh-hant": "更新失敗，請重新套用篩選。"
+  },
+  "quality_analysis.count_column": {
+    "en": "Count",
+    "zh-hans": "数量",
+    "zh-hant": "數量"
+  },
+  "quality_analysis.length_distribution": {
+    "en": "Length distribution",
+    "zh-hans": "长度分布",
+    "zh-hant": "長度分布"
+  },
+  "quality_analysis.loading_catalog": {
+    "en": "Loading article statistics…",
+    "zh-hans": "正在加载条目统计…",
+    "zh-hant": "正在載入條目統計…"
+  },
+  "quality_analysis.catalog_failed": {
+    "en": "Filters failed to load. Try again or reload.",
+    "zh-hans": "筛选加载失败，请重试或刷新。",
+    "zh-hant": "篩選載入失敗，請重試或重新整理。"
+  },
+  "quality_analysis.loading_page": {
+    "en": "Loading articles…",
+    "zh-hans": "正在加载条目…",
+    "zh-hant": "正在載入條目…"
+  },
+  "quality_analysis.page_failed": {
+    "en": "Articles failed to load. Try again or reload.",
+    "zh-hans": "条目加载失败，请重试或刷新。",
+    "zh-hant": "條目載入失敗，請重試或重新整理。"
+  },
+  "quality_analysis.retry": {
+    "en": "Retry",
+    "zh-hans": "重试",
+    "zh-hant": "重試"
+  },
+  "quality_analysis.loading_details": {
+    "en": "Loading author details…",
+    "zh-hans": "正在加载作者详情…",
+    "zh-hant": "正在載入作者詳細資料…"
+  },
+  "quality_analysis.details_failed": {
+    "en": "Contributor details failed to load. Try again or reload.",
+    "zh-hans": "贡献者详情加载失败，请重试或刷新。",
+    "zh-hant": "貢獻者詳情載入失敗，請重試或重新整理。"
+  },
+  "quality_analysis.include_significant": {
+    "en": "Include other significant contributions",
+    "zh-hans": "也列出「重大贡献」条目",
+    "zh-hant": "也列出「重大貢獻」條目"
+  },
+  "quality_analysis.significant_contributors": {
+    "en": "Significant contributors",
+    "zh-hans": "重大贡献者",
+    "zh-hant": "重大貢獻者"
+  },
+  "quality_analysis.violin_summary": {
+    "en": "Lengths for {measured} of {pages} articles. Min {minimum}, P25 {p25}, median {p50}, P75 {p75}, max {maximum}.",
+    "zh-hans": "{pages}篇中已测{measured}篇。最短{minimum}，下四分位{p25}，中位{p50}，上四分位{p75}，最长{maximum}。",
+    "zh-hant": "{pages}篇中已測{measured}篇。最短{minimum}，下四分位{p25}，中位{p50}，上四分位{p75}，最長{maximum}。"
+  },
+  "quality_analysis.violin_range": {
+    "en": "Lengths for {measured} of {pages} articles and lists, {minimum}–{maximum} characters.",
+    "zh-hans": "{pages}篇中已测{measured}篇，{minimum}–{maximum}字。",
+    "zh-hant": "{pages}篇中已測{measured}篇，{minimum}–{maximum}字。"
+  },
+  "quality_analysis.violin_single": {
+    "en": "{value} characters for {measured} of {pages} articles and lists.",
+    "zh-hans": "{value}字（{pages}篇中已测{measured}篇）",
+    "zh-hant": "{value}字（{pages}篇中已測{measured}篇）"
+  },
+  "quality_analysis.violin_minimum": {
+    "en": "{value} {unit} (minimum)",
+    "zh-hans": "{value}{unit}（最小值）",
+    "zh-hant": "{value}{unit}（最小值）"
+  },
+  "quality_analysis.violin_p25": {
+    "en": "{value} {unit} (lower quartile)",
+    "zh-hans": "{value}{unit}（下四分位值）",
+    "zh-hant": "{value}{unit}（下四分位值）"
+  },
+  "quality_analysis.violin_p50": {
+    "en": "{value} {unit} (median)",
+    "zh-hans": "{value}{unit}（中位值）",
+    "zh-hant": "{value}{unit}（中位值）"
+  },
+  "quality_analysis.violin_p75": {
+    "en": "{value} {unit} (upper quartile)",
+    "zh-hans": "{value}{unit}（上四分位值）",
+    "zh-hant": "{value}{unit}（上四分位值）"
+  },
+  "quality_analysis.violin_maximum": {
+    "en": "{value} {unit} (maximum)",
+    "zh-hans": "{value}{unit}（最大值）",
+    "zh-hant": "{value}{unit}（最大值）"
+  },
+  "quality_analysis.violin_mean": {
+    "en": "{value} {unit} (mean)",
+    "zh-hans": "{value}{unit}（平均值）",
+    "zh-hant": "{value}{unit}（平均值）"
+  },
+  "quality_analysis.anonymous_user": {
+    "en": "Anonymous user",
+    "zh-hans": "匿名用户",
+    "zh-hant": "匿名使用者"
+  },
+  "quality_analysis.no_main_contributors": {
+    "en": "None",
+    "zh-hans": "无",
+    "zh-hant": "無"
+  },
+  "quality_analysis.main_unavailable": {
+    "en": "Not obtained",
+    "zh-hans": "未取得数据",
+    "zh-hant": "未取得資料"
+  }
+}

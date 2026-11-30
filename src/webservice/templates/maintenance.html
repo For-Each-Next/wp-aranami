@@ -1,0 +1,40 @@
+{% extends "base.html" %}
+{% block scripts %}<script type="module" src="{{ asset_url('components.js') }}"></script>{% endblock %}
+{% block content %}
+{% include "includes/consistency_userscript.html" %}
+<a href="{{ worklist_path }}" class="back">{{ t.nav.checks }}</a>
+<div id="maintenance-browser">
+<nav class="maintenance-navigation" aria-label="{{ t.nav.checks }}">
+  <details class="navigation-tools maintenance-menu">
+    <summary class="ui-button ui-button--action-default ui-button--weight-normal">{{ t.nav.checks }}</summary>
+    <ul class="navigation-tools-list">
+      {% for choice in task_choices %}<li><a href="{{ choice.url }}"{% if choice.current %} aria-current="page"{% endif %}>{{ choice.label }}</a></li>{% endfor %}
+    </ul>
+  </details>
+</nav>
+<form class="maintenance-search form-layout form-module" role="search" action="{{ worklist_path }}" method="get">
+  {% for name, value in selection.items() if name not in ['page', 'q', 'regex'] %}<input type="hidden" name="{{ name }}" value="{{ value }}">{% endfor %}
+  <div class="form-fields">
+    <div class="form-field">
+      <label class="form-label" for="maintenance-query">{{ t.backlog.search }}</label>
+      <div class="ui-text-input">
+        <input class="ui-text-input__input" id="maintenance-query" name="q" type="search" maxlength="200" value="{{ selection.get('q', '') }}">
+      </div>
+    </div>
+  </div>
+  <div class="form-actions">
+    {% if selection.get('q') or selection.get('quality') or selection.get('importance') or selection.get('quality_to') or selection.get('importance_to') or selection.get('genre', 'all') != 'all' %}
+    <a class="ui-button ui-button--fake-button ui-button--fake-button--enabled ui-button--action-default ui-button--weight-quiet" href="{{ clear_url }}">{{ t.backlog['clear'] }}</a>
+    {% endif %}
+    <button type="submit" class="ui-button ui-button--action-progressive ui-button--weight-primary">{{ t.backlog.search_action }}</button>
+  </div>
+</form>
+<div class="consistency-worklist">
+  <div class="ui-table__header">
+    <div class="ui-table__header__caption">{{ category_heading }}</div>
+  </div>
+{% include "includes/consistency.html" %}
+{% include "includes/maintenance_pagination.html" %}
+</div>
+</div>
+{% endblock %}

@@ -1,0 +1,106 @@
+{% extends "base.html" %}
+{% from "includes/table_pager.html" import pager, pager_fields with context %}
+{% block assets %}
+<link rel="stylesheet" href="{{ asset_url('quality_analysis.css') }}">
+{% endblock %}
+{% block scripts %}
+<script type="module" src="{{ asset_url('components.js') }}"></script>
+<script type="module" src="{{ asset_url('quality_history.js') }}"></script>
+{% endblock %}
+{% block contents_links %}
+{% if history.available %}
+  {% if history.recognition_chart %}<li><a href="#quality-history-recognitions">{{ t.quality_history.recognitions }}</a></li>{% endif %}
+  {% if history.chart %}<li><a href="#quality-history-annual">{{ t.quality_history.annual }}</a></li>{% endif %}
+  <li><a href="#quality-history-events">{{ t.quality_history.events }}</a></li>
+{% endif %}
+{% endblock %}
+{% block content %}
+<p class="page-description">{{ t.quality_history.intro }} <a href="{{ history.catalog_url }}">{{ t.quality_analysis.heading }}</a></p>
+{% if not history.available %}
+<p>{{ t.empty.section }}</p>
+{% else %}
+{% if history.recognition_chart %}
+<section class="section-flat" aria-labelledby="quality-history-recognitions">
+  <h2 id="quality-history-recognitions">{{ t.quality_history.recognitions }}</h2>
+  <p>{{ t.quality_history.recognition_description }}</p>
+  <div class="quality-history-figure">
+    <div class="table-scroll" tabindex="0" role="region" aria-labelledby="quality-history-recognitions">{{ history.recognition_chart }}</div>
+    <span class="quality-history-tooltip" aria-hidden="true" hidden></span>
+  </div>
+  <ul class="quality-history-legend">
+    {% for entry in history.recognition_legend %}
+    <li><svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><rect class="quality-history-bar" x=".5" y=".5" width="11" height="11" fill="{{ entry.color }}" data-history-grade="{{ entry.grade }}"></rect></svg> {{ entry.label }}</li>
+    {% endfor %}
+  </ul>
+</section>
+{% endif %}
+{% if history.chart %}
+<section class="section-flat" aria-labelledby="quality-history-annual">
+  <h2 id="quality-history-annual">{{ t.quality_history.annual }}</h2>
+  <p>{{ t.quality_history.chart_description }}</p>
+  <div class="quality-history-figure">
+    <div class="table-scroll" tabindex="0" role="region" aria-labelledby="quality-history-annual">{{ history.chart }}</div>
+    <span class="quality-history-tooltip" aria-hidden="true" hidden></span>
+  </div>
+  {% if history.legend %}
+  <ul class="quality-history-legend">
+    {% for entry in history.legend %}
+    <li><svg width="26" height="12" viewBox="0 0 26 12" data-history-grade="{{ entry.grade }}" aria-hidden="true"><line class="quality-history-line-edge" x1="3" y1="6" x2="23" y2="6"></line><line class="quality-history-line" x1="3" y1="6" x2="23" y2="6" stroke="{{ entry.color }}"></line><circle class="quality-history-dot" cx="13" cy="6" r="3" fill="{{ entry.color }}"></circle></svg> {{ entry.label }}</li>
+    {% endfor %}
+  </ul>
+  {% endif %}
+</section>
+{% endif %}
+<section class="section-flat" aria-labelledby="quality-history-events">
+  <h2 id="quality-history-events">{{ t.quality_history.events }}</h2>
+  <form class="quality-history-controls" action="{{ history.event_url }}" method="get">
+    {{ pager_fields(history.filter_fields) }}
+    <label class="form-field"><span class="form-label">{{ t.quality_history.grade }}</span>
+      <select class="ui-select" name="grade">
+        <option value="">{{ t.quality_history.any_grade }}</option>
+        {% for grade, label in history.grades.items() %}<option value="{{ grade }}"{% if history.grade == grade %} selected{% endif %}>{{ label }}</option>{% endfor %}
+      </select>
+    </label>
+    <label class="form-field"><span class="form-label">{{ t.quality_history.event }}</span>
+      <select class="ui-select" name="view">
+        {% for mode in history.modes %}<option value="{{ mode }}"{% if history.mode == mode %} selected{% endif %}>{{ t.quality_history[mode] }}</option>{% endfor %}
+      </select>
+    </label>
+    <label class="form-field"><span class="form-label">{{ t.quality_history.year }}</span>
+      <select class="ui-select" name="year">
+        <option value="">{{ t.quality_history.any_year }}</option>
+        {% for year in history.event_years %}<option value="{{ year }}"{% if history.year == year %} selected{% endif %}>{{ year }}</option>{% endfor %}
+      </select>
+    </label>
+    <div class="quality-history-actions">
+      <button class="cdx-button cdx-button--action-progressive cdx-button--weight-primary" type="submit">{{ t.quality_analysis.apply_filters }}</button>
+      {% if history.reset %}<a href="{{ history.reset }}">{{ t.quality_history.reset }}</a>{% endif %}
+    </div>
+  </form>
+  {% if history.events %}
+  {{ pager(history.pagination, history.event_url, history.pager_fields, t.quality_history.events) }}
+  <div class="table-scroll" tabindex="0" role="region" aria-label="{{ t.quality_history.events }}">
+    <table class="ui-table__table quality-history-table" data-no-pagination>
+      <caption class="visually-hidden">{{ t.quality_authorship.sort_caption }}</caption>
+      <thead><tr>{% for column in history.columns %}
+        <th scope="col"{% if column.order %} aria-sort="{{ column.order }}"{% endif %}>{% if column.url %}<a class="ui-table__table__sort-button" href="{{ column.url }}">{{ column.label }}</a>{% else %}{{ column.label }}{% endif %}</th>
+      {% endfor %}</tr></thead>
+      <tbody>
+        {% for event in history.events %}
+        <tr>
+          <th scope="row">{{ event.article }}</th>
+          <td>{{ event.grade }}</td>
+          <td><a href="{{ event.source }}">{{ event.action }}</a></td>
+          <td>{% if event.date %}<time datetime="{{ event.date }}">{{ event.date_label }}</time>{% else %}{{ event.date_label }}{% endif %}</td>
+          <td>{{ event.note }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <p>{{ t.empty.period }}</p>
+  {% endif %}
+</section>
+{% endif %}
+{% endblock %}

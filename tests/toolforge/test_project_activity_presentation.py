@@ -1,0 +1,244 @@
+"""Verify project activity facts in the dashboard's saved-data views."""
+
+import datetime as dt
+import json
+from unittest import TestCase
+
+from webservice.browser import browser_document
+from webservice.pages import render_dashboard
+from webservice.presentation import Interface
+
+_NOW = dt.datetime(2026, 10, 18, 12, tzinfo=dt.UTC)
+_ARTICLE = {"title": "Games", "url": "https://zh.wikipedia.org/wiki/Games"}
+_SOURCE = "https://zh.wikipedia.org/w/index.php?oldid=123#Games"
+
+
+def _activity(rendered: str) -> str:
+    """Read the independent activity section of a native document.
+
+    Returns:
+        The activity section's native-rendered markup.
+    """
+    return rendered.partition('id="project-activity"')[2].partition(
+        "</section>"
+    )[0]
+
+
+class ProjectActivityPresentationTests(TestCase):
+    """Keep date precision, links and saved evidence in both views."""
+
+    def test_participation_breakdowns_distinguish_zero_and_unknown(
+        self,
+    ) -> None:
+        """Keep signed opinions even without a participant total."""
+        alerts = [
+            {
+                **_ARTICLE,
+                "page_id": 1,
+                "kind": "afd",
+                "discussion_url": "https://zh.wikipedia.org/wiki/AfD#Games",
+                "discussion_kind": "discussion",
+                "started_at": "2026-10-16T10:00:00Z",
+                "nominator": "Editor & Company",
+                "reason": "See <draft> & source evidence.",
+                "participant_count": 0,
+                "delete_count": 0,
+                "keep_count": 0,
+                "source_url": _SOURCE,
+                "source_revision_id": 123,
+            },
+            {
+                **_ARTICLE,
+                "page_id": 2,
+                "kind": "tfd",
+                "discussion_url": "https://zh.wikipedia.org/wiki/TfD#Games",
+                "discussion_kind": "discussion",
+                "delete_count": 1,
+            },
+        ]
+        snapshot = {
+            "reviews": {"items": []},
+            "project_alerts": {"items": alerts},
+            "reports": {
+                "project_alerts": {"last_success_at": "2026-10-17T10:00:00Z"},
+            },
+        }
+        for locale in ("en", "zh-hans", "zh-hant"):
+            with self.subTest(locale=locale):
+                t = Interface(locale).text
+                result = _activity(
+                    render_dashboard(snapshot, None, None, locale, _NOW)
+                )
+                zero_positions = t("activity.position_separator").join(
+                    t(f"activity.position.{stance}", count=0)
+                    for stance in ("delete", "keep")
+                )
+                one_position = t("activity.position.delete", count=1)
+                assert (
+                    f">{t('activity.participants', count=0)}</button>"
+                ) in result
+                assert f">{t('activity.positions')}</button>" in result
+                assert f'role="tooltip">{zero_positions}</span>' in result
+                assert f'role="tooltip">{one_position}</span>' in result
+                assert result.count('-reason" aria-describedby=') == 1
+                assert (
+                    'role="tooltip">See &lt;draft&gt; &amp; source evidence.'
+                    "</span>"
+                ) in result
+                assert result.count("source evidence.") == 1
+                byline = result.index("Editor &amp; Company")
+                action = result.index(t("activity.action.afd_attributed"))
+                assert (action < byline) == (locale == "en")
+                assert (
+                    result.index('datetime="2026-10-16"')
+                    < byline
+                    < result.index("/wiki/AfD#Games")
+                    < result.index(zero_positions)
+                    < result.index('datetime="2026-10-17"')
+                )
+                assert _SOURCE not in result
+                checked = "17 Oct 2026" if locale == "en" else "2026年10月17日"
+                assert t("activity.checked_date", date=checked) in result
+
+    @staticmethod
+    def test_case_identity_and_dates_in_browser_data() -> None:
+        """Keep case identity, partial dates and safe target links."""
+        shared = {
+            **_ARTICLE,
+            "page_id": 1,
+            "kind": "merge",
+            "discussion_kind": "discussion",
+        }
+        alerts = [
+            {
+                **shared,
+                "discussion_url": "https://zh.wikipedia.org/wiki/Talk:Games#A",
+                "started_on": "2026-10",
+            },
+            {
+                **shared,
+                "discussion_url": "https://zh.wikipedia.org/wiki/Talk:Games#B",
+                "started_at": "2026-10-15T13:00:00Z",
+                "opening_kind": "tag",
+                "nominator": "Tag editor",
+                "source_url": _SOURCE,
+                "source_revision_id": 123,
+                "targets": [
+                    {
+                        "title": "Tricks & Games",
+                        "url": "https://zh.wikipedia.org/wiki/Tricks_%26_Games",
+                        "direction": "from",
+                    },
+                ],
+            },
+            {
+                **_ARTICLE,
+                "page_id": 2,
+                "kind": "rfc",
+                "discussion_url": "https://zh.wikipedia.org/wiki/Talk:Games",
+            },
+        ]
+        snapshot = {"project_alerts": {"items": alerts}}
+        with browser_document("/?render=html", data_only=True):
+            rendered = render_dashboard(snapshot, None, None, "en", _NOW)
+        model = json.loads(rendered)
+        request, merge = model["context"]["project_activity"]["groups"]
+        undated = request["entries"][0]
+        exact, month = merge["entries"]
+        assert undated["date"] is None
+        assert undated["date_label"] == "Opening date unknown"
+        assert "; see <a " in undated["sentence"]
+        assert ">discussion</a>" in undated["sentence"]
+        assert exact["key"] != month["key"]
+        assert (exact["date"], month["date"]) == ("2026-10-15", "2026-10")
+        assert exact["date_label"] == "Tagged 15 Oct 2026"
+        assert month["date_label"] == "October 2026"
+        assert ">discussion</a>" in exact["sentence"]
+        assert "a merge from <a href=" in exact["sentence"]
+        assert ">Tricks &amp; Games</a>" in exact["sentence"]
+        assert "(tag added by <a " in exact["sentence"]
+        assert ["project_activity", "groups", 1, "entries", 0, "sentence"] in (
+            model["markup"]
+        )
+
+    @staticmethod
+    def test_signed_merge_cases_keep_distinct_keys_at_one_anchor() -> None:
+        """Keep independent signed requests on one board section."""
+        shared = {
+            **_ARTICLE,
+            "page_id": 1,
+            "kind": "merge",
+            "discussion_kind": "discussion",
+            "discussion_url": "https://zh.wikipedia.org/wiki/WP:Merge#October",
+        }
+        alerts = [
+            {
+                **shared,
+                "started_at": f"2026-10-{day}T13:00:00Z",
+                "nominator": f"Editor {day}",
+                "case_id": case_id,
+            }
+            for day, case_id in ((16, "a" * 64), (17, "b" * 64))
+        ]
+        with browser_document("/?render=html", data_only=True):
+            rendered = render_dashboard(
+                {"project_alerts": {"items": alerts}}, None, None, "en", _NOW
+            )
+        groups = json.loads(rendered)["context"]["project_activity"]["groups"]
+        (group,) = groups
+        entries = group["entries"]
+        discussion = shared["discussion_url"]
+        assert len(entries) == len(alerts)
+        assert len({entry["key"] for entry in entries}) == len(alerts)
+        assert all(discussion in entry["sentence"] for entry in entries)
+
+    @staticmethod
+    def test_scheduled_featured_slots_have_pinned_blurbs() -> None:
+        """Display current and future slots ahead of active reviews."""
+        scheduled = {
+            **_ARTICLE,
+            "kind": "fa",
+            "date_kind": "scheduled",
+            "source_url": _SOURCE,
+        }
+        forecasts = {
+            "featured_schedule": [
+                {**scheduled, "date": "2026-10-17", "title": "Expired game"},
+                {**scheduled, "date": "2026-10-24", "title": "Later game"},
+                {**scheduled, "date": "2026-10-18"},
+            ],
+            "upcoming": [
+                {**scheduled, "date": "2026-10-19", "title": "Legacy game"},
+            ],
+        }
+        review = {
+            **_ARTICLE,
+            "review_type": "gan",
+            "activity_kind": "gar",
+            "result": "passed",
+            "started_at": "2026-10-10T10:00:00Z",
+            "review_url": "https://zh.wikipedia.org/wiki/GAR#Games",
+            "participant_count": 1,
+        }
+        snapshot = {"reviews": {"items": [review]}}
+        result = _activity(
+            render_dashboard(
+                snapshot, None, None, "en", _NOW, forecasts=forecasts
+            )
+        )
+        assert "Expired game" not in result
+        assert "Legacy game" not in result
+        assert f'href="{_SOURCE}">blurb</a>' in result
+        assert (
+            result.index('datetime="2026-10-18"')
+            < result.index('datetime="2026-10-24"')
+            < result.index("Good article reassessments")
+        )
+        assert '<strong class="project-activity-subject">' in result
+        future = result.partition('datetime="2026-10-24"')[2]
+        assert (
+            '<span class="project-activity-subject">'
+            in future.split("</li>", 1)[0]
+        )
+        assert "(Retained)" in result
+        assert "(1 participant)" not in result

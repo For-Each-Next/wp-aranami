@@ -1,0 +1,173 @@
+{% from "includes/popup_dialog.html" import popup with context %}
+
+{% macro table_labels() %}data-quality-authorship-table data-page-number="{{ t.quality_analysis.page_number }}" data-go-to-page="{{ t.quality_analysis.go_to_page }}" data-first="{{ t.reports.first }}" data-last="{{ t.reports.last }}" data-next="{{ t.backlog.next }}" data-previous="{{ t.backlog.previous }}" data-page-size="{{ t.reports.page_size }}" data-page-status="{{ t.reports.page_status }}" data-sort-caption="{{ t.quality_authorship.sort_caption }}"{% endmacro %}
+
+{% macro assessment_date(date, label, milestone) -%}
+{% if date -%}
+  <time datetime="{{ date }}">{{ label }}</time>
+{% else -%}
+  <span class="context">{{ t.quality_analysis.unknown_listing }}</span>
+{%- endif -%}
+{% if milestone %}<span class="analysis-date-source" role="img" tabindex="0" aria-label="{{ t.quality_analysis.milestone_date_source.format(date=milestone) }}"><svg width="16" height="16" viewBox="0 0 20 20" aria-hidden="true" focusable="false"><use href="{{ asset_url('assets/icons/report-icons.svg') }}#message-notice"></use></svg></span>{% endif -%}
+{%- endmacro %}
+
+{% macro quality_article_header(title, show_contributors=true) %}
+<caption class="visually-hidden">{{ title }}</caption><colgroup><col class="quality-column-ordinal"><col class="quality-column-title"><col class="quality-column-grade"><col class="quality-column-importance"><col class="quality-column-listed">{% if show_contributors %}<col class="quality-column-authors">{% endif %}<col class="quality-column-prose"><col class="quality-column-size"></colgroup><thead><tr><th scope="col">#</th><th scope="col">{{ t.quality_authorship.article }}</th><th scope="col" data-sort-type="number">{{ t.quality_authorship.grade }}</th><th scope="col" data-sort-type="number">{{ t.quality_analysis.importance }}</th><th scope="col" data-sort-type="date">{{ t.quality_authorship.listed }}</th>{% if show_contributors %}<th scope="col">{{ t.quality_analysis.contributors }}</th>{% endif %}<th scope="col" data-sort-type="number">{{ t.quality_analysis.prose }}</th><th scope="col" data-sort-type="number">{{ t.quality_analysis.source_size }}</th></tr></thead>
+{% endmacro %}
+
+{% macro detail_info(id, title, url=none, more=false, significant=false) -%}
+{% if id %} <a class="analysis-authorship-info" href="{{ url or ('#' ~ id) }}" aria-controls="{{ id }}" aria-haspopup="dialog" title="{{ title }}" aria-label="{{ title }}"{% if url %} data-quality-detail="{{ id }}"{% if significant %} data-significant-detail{% endif %} data-loading="{{ t.quality_analysis.loading_details }}" data-load-failed="{{ t.quality_analysis.details_failed }}"{% endif %}><svg{% if more %} class="analysis-more-authors"{% endif %} width="16" height="16" viewBox="0 0 20 20" aria-hidden="true" focusable="false"><use href="{{ asset_url('assets/icons/report-icons.svg') }}#circle-ellipsis"></use></svg></a>{% endif %}
+{%- endmacro %}
+
+{% macro measurement_unit(label) -%}
+<small class="analysis-unit" data-unit="{{ label | trim }}"> {{ label | trim }}</small>
+{%- endmacro %}
+
+{% macro prose_measurement(label, value) -%}
+{{ label }}{% if value is not none %}{{ measurement_unit(t.quality_analysis.words) }}{% endif %}
+{%- endmacro %}
+
+{% macro size_measurement(label, value) -%}
+{{ label }}{% if value is not none %}{{ measurement_unit('kB') }}{% endif %}
+{%- endmacro %}
+
+{% macro article_count(author) -%}
+{{ author.article_count_label }}{{ measurement_unit(author.article_count_unit) }}
+{%- endmacro %}
+
+{% macro assessment_label(label, color) -%}
+<span class="analysis-assessment-label"><svg viewBox="0 0 12 12" width="12" height="12" class="analysis-swatch" aria-hidden="true"><rect width="12" height="12" fill="{{ color }}"/></svg>{{ label }}</span>
+{%- endmacro %}
+
+{% macro contributor_links(article) -%}
+{% for author in article.contributors %}{% if not loop.first %}、{% endif %}{% if author.url %}<a href="{{ author.url }}"{% if author.article_label %} title="{{ author.label }}"{% endif %}>{{ author.article_label or author.label }}</a>{% else %}<span>{{ author.label }}</span>{% endif %}{% else %}<span class="context">{{ t.quality_analysis.no_main_contributors if article.authorship.main_available | default(article.authorship.available) else t.quality_analysis.main_unavailable }}</span>{% endfor %}
+{%- endmacro %}
+
+{% macro quality_article_cells(article, number, show_contributors=true) -%}
+<td class="analysis-number">{{ number }}</td>
+<td data-sort="{{ article.title_label }}"><a href="{{ article.url }}">{{ article.title_label }}</a>{{ detail_info(article.article_popup_id, article.article_popup_title, article.article_detail_url) }}{% if article.counterpart_url %}<a href="{{ article.counterpart_url }}" class="article-query-counterpart" lang="en">{{ article.counterpart_label }}</a>{% endif %}</td>
+<td data-sort="{{ article.grade_order }}">{{ assessment_label(article.grade_label, article.grade_color) }}</td>
+<td data-sort="{{ article.importance_order }}">{{ assessment_label(article.importance_label, article.importance_color) }}</td>
+{% if article.grade in ('FA', 'FL', 'A', 'AL', 'GA', 'Bplus') %}
+  {% set date = article.assessment_date | default(none) if article.listed_date_source == 'banner' else none %}
+{% else %}
+  {% set date = article.assessment_date | default(none) or article.listed_date %}
+{% endif %}
+{% set milestone = article.milestone_date_label if article.milestone_date and article.milestone_date != date else none %}
+<td data-sort="{{ date or '' }}">{{ assessment_date(date, article.date_label, milestone) }}</td>
+{% if show_contributors %}
+<td data-sort="{{ article.contributors | map(attribute='label') | join(', ') }}">{{ contributor_links(article) }}{% if article.authorship.available %}{{ detail_info(article.authorship_popup_id, article.authorship_popup_title, article.authorship_detail_url, more=true) }}{% endif %}</td>
+{% endif %}
+<td data-sort="{{ article.prose_characters if article.prose_characters is not none else '' }}" class="analysis-number">{{ prose_measurement(article.characters_label, article.prose_characters) }}</td>
+<td data-sort="{{ article.source_bytes if article.source_bytes is not none else '' }}" class="analysis-number">{{ size_measurement(article.source_label, article.source_bytes) }}</td>
+{%- endmacro %}
+
+{% macro editor_row(editor, index) %}
+<tr{% if editor.total %} class="analysis-editor-total"{% endif %}>
+  <td class="analysis-number">{{ index }}</td>
+  <th scope="row">{% if editor.total %}<strong>{{ editor.label }}</strong>{% elif editor.url %}<a href="{{ editor.url }}">{{ editor.name }}</a>{% else %}{{ editor.name or editor.label }}{% endif %}</th>
+  <td class="analysis-number">{{ prose_measurement(editor.characters_label, editor.prose_characters) }}</td>
+  <td class="analysis-number"{% if editor.bytes_title %} title="{{ editor.bytes_title }}"{% endif %}>{{ size_measurement(editor.bytes_label, editor.raw_bytes) }}</td>
+  <td class="analysis-number">{{ editor.share_label }}</td>
+</tr>
+{% endmacro %}
+
+{% macro article_authorship(article) %}
+{% if not article.authorship.available %}<p class="notice">{{ t.quality_analysis.authorship_unavailable }}</p>{% else %}
+{% if article.authorship.visualization_url %}{% set xtools = t.quality_analysis.xtools_description.split('{link}') %}<p class="analysis-authorship-evidence">{{ xtools[0] }}<a href="{{ article.authorship.visualization_url }}">{{ t.quality_analysis.xtools_details }}</a>{{ xtools[1] }}</p>{% endif %}
+<div class="table-scroll" tabindex="0" role="region" aria-label="{{ article.authorship_popup_title }}"><table class="analysis-editor-table" data-no-pagination><thead><tr><th scope="col">#</th><th scope="col">{{ t.quality_analysis.author_filter }}</th><th scope="col" title="{{ t.quality_analysis.editor_characters_hint }}">{{ t.quality_analysis.editor_characters }}</th><th scope="col" title="{{ t.quality_analysis.editor_bytes_hint }}">{{ t.quality_analysis.editor_bytes }}</th><th scope="col">{{ t.quality_analysis.editor_share }}</th></tr></thead><tbody>{% for author in article.authorship.editors %}{{ editor_row(author, loop.index) }}{% else %}<tr><td colspan="5">{{ t.quality_analysis.no_top_editors }}</td></tr>{% endfor %}{% for summary in article.authorship.summary_rows %}{{ editor_row(summary, summary.index) }}{% endfor %}</tbody></table></div>
+{% endif %}
+{% endmacro %}
+
+{% macro article_authorship_dialog(article, return_to, opened=false) %}
+{% if article.authorship_popup_id and article.authorship.available %}
+{% call popup(article.authorship_popup_id, article.authorship_popup_title, return_to, "analysis-authorship-dialog", opened=opened) %}
+  {{ article_authorship(article) }}
+{% endcall %}
+{% endif %}
+{% endmacro %}
+
+{% macro edit_activity(chart, page_id, history) %}
+{% if chart or page_id %}
+<div class="analysis-activity" data-quality-edit-activity='{{ chart | tojson }}' data-activity-label="{{ t.quality_analysis.edit_history }}" data-edit-tooltip="{{ t.quality_analysis.edit_tooltip }}"{% if page_id %} data-page-id="{{ page_id }}" data-assessment-label="{{ t.quality_analysis.assessment_history }}" data-size-trend-label="{{ t.quality_analysis.size_trend }}" data-size-tooltip="{{ t.quality_analysis.size_tooltip }}"{% endif %}{% if history is defined %} data-quality-history='{{ history | tojson }}'{% endif %}>
+  {% if chart %}<noscript>{{ t.quality_analysis.edit_history }} · {{ chart.peak_label }}</noscript>{% endif %}
+</div>
+{% endif %}
+{% endmacro %}
+
+{% macro detail_time(value) -%}
+{% if value %}<time datetime="{{ value.value }}">{{ value.label }}</time>{% else %}{{ t.data.unknown }}{% endif %}
+{%- endmacro %}
+
+{% macro article_details_dialog(article, return_to, opened=false) %}
+{% if article.article_popup_id %}
+{% set details = article.details %}
+{% call popup(article.article_popup_id, article.article_popup_title, return_to, "analysis-article-dialog", opened=opened) %}
+<div class="analysis-detail-grid">
+  <dl class="analysis-detail-fields">
+    <dt>{{ t.quality_authorship.article }}</dt><dd><a href="{{ article.url }}">{{ article.title_label }}</a></dd>
+    <dt>{{ t.quality_analysis.created }}</dt><dd>{{ detail_time(details.created) }}</dd>
+    <dt>{{ t.quality_analysis.last_edited }}</dt><dd>{{ detail_time(details.latest) }}</dd>
+    <dt>{{ t.quality_analysis.prose }}</dt><dd>{{ prose_measurement(details.characters_label, details.prose_characters) }}</dd>
+    <dt>{{ t.quality_analysis.source_size }}</dt><dd>{{ size_measurement(details.source_label, details.source_bytes) }}</dd>
+  </dl>
+  {{ edit_activity(details.activity, article.page_id, details.history) }}
+</div>
+<section class="analysis-article-contributors">
+  <h4>{{ t.quality_analysis.significant_contributors }}</h4>
+  {{ article_authorship(article) }}
+</section>
+{% endcall %}
+{% endif %}
+{% endmacro %}
+
+{% macro author_profile(author) %}
+<div class="quality-author-info analysis-detail-grid">
+  <section>
+  <h4>{{ t.quality_authorship.basic_info }}</h4>
+  <dl class="analysis-detail-fields">
+    <dt>{{ t.quality_analysis.author_filter }}</dt><dd><a href="{{ author.url }}">{{ author.name }}</a></dd>
+    <dt>{{ t.quality_authorship.latest_active }}</dt><dd>{% if author.last_active %}<time datetime="{{ author.last_active.value }}" title="{{ author.last_active.title }}">{{ author.last_active.label }}</time>{{ measurement_unit(author.last_active.age) }}{% else %}{{ t.data.unknown }}{% endif %}</dd>
+  </dl>
+  <p><a href="{{ author.talk_url }}">{{ t.consistency.talk }}</a> · <a href="{{ author.contributions_url }}">{{ t.quality_authorship.public_edits }}</a></p>
+  </section>
+  <section>
+  <h4><a href="{{ quality_analysis.project_url }}">{{ t.quality_authorship.video_game_project }}</a></h4>
+  <dl class="analysis-detail-fields">
+    <dt>{{ t.quality_authorship.main_article_count }}</dt><dd data-author-main>{{ article_count(author) }}</dd>
+    <dt>{{ t.quality_analysis.prose }}</dt><dd data-author-prose>{{ prose_measurement(author.contributed_prose_label, author.contributed_prose) }}</dd>
+    <dt>{{ t.quality_analysis.source_size }}</dt><dd data-author-size>{{ size_measurement(author.contributed_bytes_label, author.contributed_bytes) }}</dd>
+  </dl>
+  </section>
+</div>
+<h4>{{ t.quality_authorship.significant_article_list }}</h4>
+{% endmacro %}
+
+{% macro author_statistics(articles, title, dialog_id) %}
+<div class="quality-authorship-table" {{ table_labels() }} data-default-sort="column4">
+  <div class="ui-table"><div class="ui-table__table-wrapper table-scroll" tabindex="0" role="region" aria-label="{{ title }}">
+    <table class="ui-table__table quality-data-table quality-article-directory quality-author-article-directory">
+      {{ quality_article_header(title, false) }}
+      <tbody>
+      {% for article in articles %}
+        <tr data-matrix-page="{{ article.page_id }}" data-matrix-grade="{{ article.grade }}" data-matrix-importance="{{ article.importance }}"{% if not article.default_selected %} hidden data-cohort="0"{% endif %}>{{ quality_article_cells(article, article.display_number | default(loop.index), false) }}</tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div></div>
+</div>
+<div data-quality-dialogs>{% for article in articles %}
+  {{ article_details_dialog(article, '#' ~ dialog_id) }}
+{% endfor %}</div>
+{% endmacro %}
+
+{% macro quality_author_row(author, number=none) %}
+<tr data-matrix-author="{{ author.name }}"{% if author.default_selected is defined and not author.default_selected %} hidden data-cohort="0"{% endif %}{% if author.page_ids is defined %} data-page-ids='{{ author.page_ids | tojson }}'{% endif %}{% if author.contributions is defined %} data-author-contributions='{{ author.contributions | tojson }}'{% endif %}>
+  <td class="analysis-number">{{ number if number is not none else author.number }}</td>
+  <td data-sort="{{ author.name }}"><a href="{{ author.url }}">{{ author.name }}</a>{{ detail_info(author.significant_popup_id, author.info_title, author.significant_detail_url, significant=true) }}</td>
+  <td data-sort="{{ author.credit }}" class="analysis-number"><a href="{{ author.detail_url or ('#' ~ author.popup_id) }}"{% if author.detail_url %} data-quality-detail="{{ author.popup_id }}" data-loading="{{ t.quality_analysis.loading_details }}" data-load-failed="{{ t.quality_analysis.details_failed }}"{% endif %} aria-controls="{{ author.popup_id }}" aria-haspopup="dialog">{{ article_count(author) }}</a></td>
+  <td data-contributed-prose data-sort="{{ author.contributed_prose if author.contributed_prose is not none else '' }}" class="analysis-number">{{ prose_measurement(author.contributed_prose_label, author.contributed_prose) }}</td>
+  <td data-contributed-bytes data-sort="{{ author.contributed_bytes if author.contributed_bytes is not none else '' }}" class="analysis-number">{{ size_measurement(author.contributed_bytes_label, author.contributed_bytes) }}</td>
+  <td data-sort="{{ author.last_active.value if author.last_active else '' }}">{% if author.last_active %}<a href="{{ author.contributions_url }}"><time datetime="{{ author.last_active.value }}" title="{{ author.last_active.title }}">{{ author.last_active.label }}</time></a>{{ measurement_unit(author.last_active.age) }}{% else %}<span class="context">{{ t.data.unknown }}</span>{% endif %}</td>
+</tr>
+{% endmacro %}

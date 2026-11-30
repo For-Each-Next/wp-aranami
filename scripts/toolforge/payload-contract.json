@@ -1,0 +1,113 @@
+{
+  "schema": 1,
+  "packages": [
+    "runtime",
+    "tasks",
+    "data",
+    "updater",
+    "webservice",
+    "shared"
+  ],
+  "suffixes": [
+    ".py",
+    ".html",
+    ".css",
+    ".js",
+    ".json",
+    ".svg",
+    ".png",
+    ".ico",
+    ".otf",
+    ".LICENSE"
+  ],
+  "scripts": [
+    "setup-env.sh",
+    "deploy-source.sh",
+    "migrate-scalar-parquet.py",
+    "run-job.sh",
+    "run-frontend.sh",
+    "frontend.mjs",
+    "run-web.sh",
+    "services/activate.sh",
+    "runtime-env.sh",
+    "source-files.json",
+    "validate-source.py",
+    "payload-contract.json"
+  ],
+  "frontend_archive": "src/webservice/public_html/aranami-frontend-source.tar.gz",
+  "frontend_sources": [
+    "LICENSE",
+    "frontend/README.md",
+    "frontend/about.jsx",
+    "frontend/app.jsx",
+    "frontend/articles.jsx",
+    "frontend/attribution.jsx",
+    "frontend/checks.jsx",
+    "frontend/consistency-repair.js",
+    "frontend/consistency.jsx",
+    "frontend/dashboard.jsx",
+    "frontend/dataset.jsx",
+    "frontend/discussions.jsx",
+    "frontend/error.jsx",
+    "frontend/logs.jsx",
+    "frontend/maintenance.jsx",
+    "frontend/monitor.jsx",
+    "frontend/newsletter.jsx",
+    "frontend/quality_analysis.jsx",
+    "frontend/rendering.js",
+    "frontend/shared.jsx",
+    "frontend/status.jsx",
+    "package-lock.json",
+    "package.json",
+    "pyproject.toml",
+    "scripts/build_web.mjs",
+    "src/webservice/public_html/assets/icons/codex-select-disabled.svg",
+    "src/webservice/public_html/assets/icons/codex-select.svg",
+    "src/webservice/public_html/assets/icons/codex-status-error.svg",
+    "src/webservice/public_html/assets/icons/codex-status-notice-ar.svg",
+    "src/webservice/public_html/assets/icons/codex-status-notice.svg",
+    "src/webservice/public_html/assets/icons/codex-status-success.svg",
+    "src/webservice/public_html/assets/icons/codex-status-warning.svg",
+    "src/webservice/public_html/number_format.js",
+    "src/webservice/public_html/page_fragments.js",
+    "src/webservice/public_html/quality_activity.js",
+    "src/webservice/public_html/quality_matrix.js",
+    "src/webservice/public_html/table_pager.js",
+    "src/webservice/templates/attribution/codex.html",
+    "src/webservice/templates/attribution/gpl.html"
+  ],
+  "frontend_outputs": [
+    "src/webservice/public_html/app.js",
+    "src/webservice/public_html/codex.css",
+    "src/webservice/public_html/consistency-repair.user.js"
+  ],
+  "private_names": [
+    "user-config.py",
+    "user-password.py",
+    "user-password.cfg",
+    "user-fixes.py",
+    ".my.cnf",
+    ".env"
+  ],
+  "runtime_parts": [
+    "cache",
+    "dry-run",
+    "reports",
+    "state",
+    ".git",
+    ".venv",
+    "logs"
+  ],
+  "metadata": {
+    "project_name": "aranami",
+    "version_pattern": "[1-9][0-9]{3}\\.(?:0[1-9]|1[0-2])\\.(?:0[1-9]|[12][0-9]|3[01])\\.0|\\d+\\.\\d+\\.\\d+(?:\\.[1-9]\\d*|a[1-9]\\d*|\\.(?:dev|post)\\d+)?",
+    "version_padding_pattern": "(?<=\\.)0+(?=[0-9])",
+    "python_version": "3.15.0",
+    "requires_python": ">=3.15",
+    "lock_requires_python": [
+      ">=3.15",
+      "==3.15.*"
+    ],
+    "required_dependency": "pywikibot[mwoauth]"
+  }
+}
