@@ -23,6 +23,7 @@ from data.newsletter.layout import valid_main_layout
 from shared.newsletter import ROOT, Issue
 from tasks.zhwiki.newsletter.collection import collect_source_facts
 from tasks.zhwiki.newsletter.layout import prepare_main_layout
+from updater.services.newsletter import render_issue
 
 _FIXTURE = (
     Path(__file__).parents[2] / "fixtures/newsletter-main-2026-10.wikitext"
@@ -256,6 +257,67 @@ class NewsletterSourceLayoutTests(unittest.TestCase):
         assert not any(
             title.endswith(("/專題", "/訪談")) for title in reader.reads
         )
+
+    @staticmethod
+    def test_overview_uses_all_seven_counts_and_register_deltas() -> None:
+        """Render all overview rows from dated project sources."""
+        reader = SourceReader({f"{ROOT}/2026-10": _original()})
+        start = dt.datetime(2026, 10, 1, tzinfo=dt.UTC)
+        now = dt.datetime(2026, 11, 30, tzinfo=dt.UTC)
+
+        def at(title: str, boundary: dt.datetime) -> str:
+            """Return a register fixture at the selected cutoff."""
+            if title.endswith("/新条目推荐"):
+                if boundary <= start:
+                    return (
+                        '<!-- update start="dyk" -->共計1,470篇條目'
+                        '<!-- old chart data -->\n<!-- update end="dyk" -->'
+                    )
+                return (
+                    '<!-- aranami begin="dyk" -->共計1,484篇條目\n'
+                    '<!-- aranami end="dyk" -->'
+                )
+            if title.endswith("/话题"):
+                good_topics = ["Alpha", "Beta"]
+                if boundary > start:
+                    good_topics.append("Gamma")
+                return (
+                    "=== 专题典范级话题 ===\n"
+                    "{{WikiProject:电子游戏/话题/Featured}}\n"
+                    "=== 专题优良级话题 ===\n"
+                    + "\n".join(
+                        "{{WikiProject:电子游戏/话题/" + topic + "}}"
+                        for topic in good_topics
+                    )
+                    + "\n== 参见 ==\n"
+                )
+            return SourceReader.at(title, boundary)
+
+        reader.at = Mock(side_effect=at)
+        issue = Issue.parse("2027-01")
+        facts = collect_source_facts(
+            reader,
+            now=now,
+            current_counts={
+                "total": 13100,
+                "fa": 25,
+                "fl": 11,
+                "ga": 217,
+                "bplus": 8,
+            },
+        )["issues"][issue.value]
+        assert facts["overview"]["dyk"] == 1484
+        assert facts["overview"]["topics"] == 3
+        assert facts["previous_overview"]["dyk"] == 1470
+        assert facts["previous_overview"]["topics"] == 2
+        text = render_issue(issue, facts)["pages"][0]["text"]
+        overview = text.split(">專題概覽</div>", 1)[1].split(
+            ">本期內容</div>", 1
+        )[0]
+        rows = re.findall(r"^\* [\d,]+(?:篇|組)", overview, re.MULTILINE)
+        assert len(rows) == 7
+        assert '|新條目推薦]]<small style="color: grey;">（+14）' in overview
+        assert '|專題優良話題]]<small style="color: grey;">（+1）' in overview
 
     @staticmethod
     def test_older_layout_never_supplies_an_immediate_prior_count() -> None:

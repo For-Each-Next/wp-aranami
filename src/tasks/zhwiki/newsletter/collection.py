@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING
 
 import mwparserfromhell
 import polars as pl
+from mwparserfromhell.nodes import Comment, Template
 from pywikibot.exceptions import IsRedirectPageError, NoPageError
 
 from data.newsletter.publication import archive_window, issue_retired
@@ -23,6 +24,7 @@ from shared.support.regions import region_content
 from shared.support.titles import page_url
 from tasks.articles.history import prepared_news
 from tasks.zhwiki.legacy.newsletter_figures import (
+    legacy_dyk_history,
     prepare_dyk_series,
     source_for_issue,
 )
@@ -56,11 +58,20 @@ if TYPE_CHECKING:
     from shared.sources.wiki import WikiReader
 
 _DYK_PAGE = "WikiProject:电子游戏/新条目推荐"
+_TOPICS_PAGE = "WikiProject:电子游戏/话题"
 _AWARDS_PAGE = "Module:ACGaward/list"
 _MAX_COUNT = 10_000_000
 _AWARD_PLACES = 5
 _AWARD_THRESHOLD = 10
 _LAYOUT_LOOKBACK = 4
+_DYK_OVERVIEW_TOTAL = re.compile(
+    r"\s*共[計计]\s*([0-9]{1,8}|[0-9]{1,3}(?:,[0-9]{3}){1,2})"
+    r"\s*篇[條条]目(?=\s|<!--|$)",
+)
+_TOPIC_SUBPAGE = re.compile(
+    r"WikiProject:\s*[电電]子[游遊][戏戲]/[话話][题題]/([^\[\]{}|\r\n]+)",
+    re.IGNORECASE,
+)
 _SCORE = re.compile(
     r'^\s*\["([^"\\\n]+)"\]\s*=\s*(\d+(?:\.5)?),?\s*$',
     re.MULTILINE,
@@ -77,6 +88,85 @@ def _read_optional(read: Callable[[str], str], title: str) -> str | None:
         return read(title)
     except NoPageError:
         return None
+
+
+def _dyk_overview_count(text: str | None) -> int | None:
+    """Read the cumulative headline from the managed DYK history.
+
+    Returns:
+        The observed total or none for an unavailable register.
+    """
+    if text is None:
+        return None
+    region = (
+        region_content(text, "dyk")
+        if 'begin="dyk"' in text
+        else legacy_dyk_history(text)
+    )
+    if (match := _DYK_OVERVIEW_TOTAL.match(region or "")) is None:
+        return None
+    count = int(match[1].replace(",", ""))
+    return count if count <= _MAX_COUNT else None
+
+
+def _good_topic_count(text: str | None) -> int | None:
+    """Count distinct transcluded subpages in the good-topic section.
+
+    Returns:
+        The observed total or none for an unsupported source layout.
+    """
+    sections = mwparserfromhell.parse(text or "").get_sections(
+        levels=[3],
+        matches=r"^\s*[专專][题題][优優]良[级級][话話][题題]\s*$",
+        flat=True,
+        include_headings=False,
+    )
+    if len(sections) != 1:
+        return None
+    entries = [
+        node
+        for node in sections[0].nodes
+        if not isinstance(node, Comment) and str(node).strip()
+    ]
+    if len(entries) == 1 and str(entries[0]).strip() in {
+        "\uff08暂无\uff09",
+        "\uff08暫無\uff09",
+    }:
+        return 0
+    subpages = set()
+    for node in entries:
+        if (
+            not isinstance(node, Template)
+            or (
+                match := _TOPIC_SUBPAGE.fullmatch(
+                    str(node.name).replace("_", " ").strip(),
+                )
+            )
+            is None
+        ):
+            return None
+        subpages.add(match[1])
+    return len(subpages) if entries else None
+
+
+def _wiki_overview_counts(
+    read: Callable[[str, dt.datetime], str],
+    boundary: dt.datetime,
+) -> dict[str, int]:
+    """Collect independent wiki counts at an exclusive UTC boundary.
+
+    Returns:
+        Observed DYK and good-topic counts.
+    """
+    counts = {}
+    for key, title, extract in (
+        ("dyk", _DYK_PAGE, _dyk_overview_count),
+        ("topics", _TOPICS_PAGE, _good_topic_count),
+    ):
+        text = _read_optional(lambda page: read(page, boundary), title)
+        if (count := extract(text)) is not None:
+            counts[key] = count
+    return counts
 
 
 def _dyk(
@@ -726,6 +816,10 @@ def _issue_facts(  # ruff: ignore[complex-structure, too-many-arguments, too-man
             facts["overview_observed_at"] = current_observed_at.isoformat(
                 timespec="seconds",
             )
+        facts["previous_overview"].update(
+            _wiki_overview_counts(historical, start),
+        )
+        facts["overview"].update(_wiki_overview_counts(historical, end))
         if article_history is None:
             facts["dyk"] = _dyk(
                 _read_optional(
@@ -772,6 +866,12 @@ def _issue_facts(  # ruff: ignore[complex-structure, too-many-arguments, too-man
             baseline, _ = overview_at(issue.start) or ({}, None)
             facts["previous_overview"].update(baseline)
         facts["overview"].update(current_counts)
+        facts["overview"].update(
+            _wiki_overview_counts(
+                historical,
+                dt.datetime.combine(issue.start, dt.time.min, dt.UTC),
+            ),
+        )
         facts["overview_observed_at"] = current_observed_at.isoformat(
             timespec="seconds",
         )

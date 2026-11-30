@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING
 
 from data.newsletter import historical
 from shared.support.files import read_json_object
+from shared.support.regions import region_content
 
 if TYPE_CHECKING:
     import datetime as dt
@@ -20,6 +21,20 @@ if TYPE_CHECKING:
     from data.reports import ReportBundle
 
 _MAX_BYTES = 256 * 1024
+
+
+def legacy_dyk_history(text: str) -> str | None:
+    """Read the pre-Aranami DYK register region from revision 94673149.
+
+    Returns:
+        Enclosed history or none when the original markers are absent.
+    """
+    return region_content(
+        text.replace(
+            '<!-- update start="dyk" -->', '<!-- aranami begin="dyk" -->'
+        ).replace('<!-- update end="dyk" -->', '<!-- aranami end="dyk" -->'),
+        "dyk",
+    )
 
 
 def audited_metadata() -> dict:

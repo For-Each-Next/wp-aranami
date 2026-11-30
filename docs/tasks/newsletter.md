@@ -51,6 +51,7 @@ and draft preparation times.
 | Newsletter fact | Evidence |
 |---|---|
 | Stock counts, classes, importance | Committed project population at the selected boundary |
+| Overview DYK and good-topic totals | Dated revisions of the project DYK and good-topic registers |
 | Curated new-article counts | Register and year archive, restricted to completed dates within the issue |
 | Quality/DYK/reviews | Exact talk histories, nomination/archive sources and durable milestones |
 | Homepage appearances | Shared durable appearance evidence and saved homepage observations |
@@ -80,6 +81,14 @@ canonical titles/page IDs across moves, and join the selected assessments.
 Keep registration and grade timestamps separate. Counts reconcile to
 registered articles. Use grade observations for the selected historical
 boundary and display missing grades as unassessed.
+
+The main overview uses the October 2026 issue's seven rows. For the cumulative
+DYK count, read the published total from the managed history region on the
+project DYK register, including the older markers in revision 94673149. For
+good topics, count distinct topic subpages transcluded under
+`专题优良级话题` on the project topics page, as in revision 91798272. Read each
+register at the exclusive boundary for the overview and again at the quarter
+start for its delta. An absent or unsupported register supplies no count.
 
 ## Annual calculations
 
