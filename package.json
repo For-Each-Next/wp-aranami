@@ -18,7 +18,7 @@
     "@vue/runtime-dom": "3.5.46"
   },
   "devDependencies": {
-    "@for-each-next/wp": "git+https://github.com/For-Each-Next/wp.git#7debc3662dc08e64ada729437b8b3ea6d57090d3",
+    "@for-each-next/wp": "git+https://github.com/For-Each-Next/wp.git#cb9a62bb4fefdbd84e69a668b3c6663bde1a2739",
     "@wikimedia/codex": "2.8.0",
     "@wikimedia/codex-design-tokens": "2.8.0",
     "vite": "8.4.0"
