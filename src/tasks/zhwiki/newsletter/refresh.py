@@ -333,6 +333,7 @@ def collect_newsletter(  # ruff: ignore[too-many-arguments,too-many-locals]
                 project_revision_counts,
                 read.site,
                 "电子游戏",
+                article_classes=profile.article_class_values,
             ),
             annual_pageviews=annual_popularity,
             current_assessments=membership,

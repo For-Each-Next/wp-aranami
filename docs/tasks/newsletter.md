@@ -57,7 +57,7 @@ and draft preparation times.
 | Homepage appearances | Shared durable appearance evidence and saved homepage observations |
 | Authorship | Retained listing-revision token attribution and explicit source roles |
 | Popularity | Durable detailed daily Pageviews and exact calendar periods |
-| Revision counts | Replica aggregation of available edits in the half-open year |
+| Revision counts | Replica aggregation of available edits in the half-open year for pages with an eligible WikiProject class |
 | Awards | Verified dated scoring source observations |
 
 Retain article history, milestones and authorship across all required years.
@@ -97,6 +97,12 @@ year's boundary, using actual promotion and removal evidence through that
 boundary. Dated counts require known dates. Current or exact-boundary grades
 can gate the final year's cohort. Older years use their own evidence.
 Keep FA/FL, A/AL, GA and Bplus distinctions in source facts.
+
+Annual revision rankings use the current Video games WikiProject class from
+PageAssessments. The replica query counts revisions for nonredirect pages in
+the main namespace with a class listed under the project's article and list
+grades. Eligibility applies before ordering the revision counts.
+[WikiProject class definitions](https://zh.wikipedia.org/wiki/Template:WikiProject_Video_games/class/doc#条目页面)
 
 DYK cumulative statistics count first appearances.
 Completed quarter points and a separate current point extend an evidenced
@@ -139,6 +145,7 @@ Saved files use flat names under `data/parsed/`.
 
 Every retained date is a self-contained JSON observation with digest, actual
 capture time and validated inline facts. Render it directly from those facts.
+Changes to the collection contract make the active draft due for a new read.
 Atomic catalogs index available dates and keep gaps unavailable.
 Archive failure prevents replacing the current presentation. Annual and
 quarterly availability are independent.

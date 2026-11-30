@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026.1130.2
+
+- Count edits in the annual newsletter ranking only for nonredirect pages in
+  the Video games WikiProject's article and list classes.
+
 ## 2026.1130.1
 
 - Preserve wiki editors' category placements in the January newsletter's

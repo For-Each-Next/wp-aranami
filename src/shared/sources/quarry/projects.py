@@ -1374,6 +1374,8 @@ def project_revision_counts(
     project_name: str,
     start: dt.date,
     stop: dt.date,
+    *,
+    article_classes: tuple[str, ...],
 ) -> pl.DataFrame:
     """Count replicated article revisions during a reporting period.
 
@@ -1382,14 +1384,15 @@ def project_revision_counts(
         project_name: Exact current PageAssessments project title.
         start: Inclusive UTC reporting date.
         stop: Exclusive UTC reporting date.
+        article_classes: Eligible raw PageAssessments class values.
 
     Returns:
-        All edited project articles with page ID, current title, and
-        revision count, ordered by count descending then title. The
+        Edited nonredirect project articles with page ID, current title,
+        and revision count, ordered by count descending then title. The
         query includes creation edits and available revision metadata.
     """
     schema = {"page_id": pl.Int64, "title": pl.String, "revisions": pl.Int64}
-    if stop <= start:
+    if stop <= start or not article_classes:
         return pl.DataFrame(schema=schema)
     page, revision = tables.Page, tables.Revision
     assessment, project = (
@@ -1410,6 +1413,8 @@ def project_revision_counts(
         .where(
             project.pap_project_title == project_name,
             page.page_namespace == Namespace.MAIN,
+            page.page_is_redirect == 0,
+            assessment.pa_class.in_(article_classes),
             revision.rev_timestamp >= start.strftime("%Y%m%d000000"),
             revision.rev_timestamp < stop.strftime("%Y%m%d000000"),
         )

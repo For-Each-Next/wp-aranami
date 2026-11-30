@@ -14,6 +14,7 @@ import test_section_cache
 
 from data.articles import milestone_store as article_milestones
 from data.website import read_homepage_forecasts, validate_dashboard_snapshot
+from shared.assessment_profiles import assessment_profile
 
 
 class TestNewsletterCollection(test_section_cache.DashboardFixture):
@@ -264,7 +265,7 @@ class TestNewsletterCollection(test_section_cache.DashboardFixture):
         assert not recovered["reports"]["newsletter"]["failed"]
 
     def test_current_total_excludes_nonarticle_assessments(self) -> None:
-        """Match the wiki counter's supported article classes."""
+        """Use the project's article classes for stock and revisions."""
         self.membership.return_value = pl.DataFrame({
             "page_id": [1, 2, 3, 4, 5, 6],
             "page_namespace": [0, 0, 0, 0, 0, 14],
@@ -293,6 +294,11 @@ class TestNewsletterCollection(test_section_cache.DashboardFixture):
             "fl": 0,
             "ga": 1,
             "bplus": 0,
+        }
+        profile = assessment_profile("zhwiki", "电子游戏")
+        revision_counts = self.newsletter.call_args.kwargs["revision_counts"]
+        assert revision_counts.keywords == {
+            "article_classes": profile.article_class_values,
         }
 
     def test_current_total_accepts_chinese_assessment_labels(self) -> None:

@@ -174,8 +174,8 @@ class TestProjectRevisionCounts(TestCase):
     """Verify annual revision queries stay bounded and read-only."""
 
     @staticmethod
-    def test_exact_utc_boundaries_and_main_namespace() -> None:
-        """Bind UTC year limits and project article scope."""
+    def test_exact_utc_boundaries_and_article_classes() -> None:
+        """Bind the UTC period and eligible pages."""
         with patch(
             "shared.sources.quarry.query._fetch",
             return_value=(("page_id", "title", "revisions"), []),
@@ -185,18 +185,23 @@ class TestProjectRevisionCounts(TestCase):
                 "电子游戏",
                 dt.date(2026, 1, 1),
                 dt.date(2027, 1, 1),
+                article_classes=("优良", "列表"),
             )
         fetch.assert_called_once()
         _, statement, _ = fetch.call_args.args
         compiled = statement.compile()
-        assert set(compiled.params.values()) == {
-            "电子游戏",
-            0,
-            "20260101000000",
-            "20270101000000",
+        assert compiled.params == {
+            "pap_project_title_1": "电子游戏",
+            "page_namespace_1": 0,
+            "page_is_redirect_1": 0,
+            "pa_class_1": ["优良", "列表"],
+            "rev_timestamp_1": "20260101000000",
+            "rev_timestamp_2": "20270101000000",
         }
         sql = str(compiled)
         assert "page_namespace =" in sql
+        assert "page_is_redirect =" in sql
+        assert "pa_class IN" in sql
         assert "rev_timestamp >=" in sql
         assert "rev_timestamp <" in sql
         assert "count(revision.rev_id) DESC" in sql
