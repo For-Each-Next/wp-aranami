@@ -79,12 +79,17 @@ unsupported roles remain unknown.
 The first chart groups FA with FL and A with AL, then shows GA and B+.
 Groups whose counts are zero in every year are omitted from the legend.
 
-DYK statistics count each subject's first appearance. Supported game-year
-categories precede observed fictional-character, biography/company and music
-memberships; unknown classifications remain `待分類`. Annual charts extend
-only evidenced historical series. Article stock uses observed membership and
-new-article counts use the curated register. Edit counts use retained replica
-aggregates.
+DYK statistics count each subject's first appearance. Category and subgroup
+placements in the January issue's wiki `專題` take priority in the next draft
+refresh.
+Subjects without a unique placement use supported game-year categories and
+observed fictional-character, biography, company and music memberships.
+When `角色與元素` has manual subgroups, its articles without a subgroup go
+under a nested `待分類`. Subjects that still lack any category appear under
+the top-level `待分類`. Annual charts
+extend only evidenced historical series. Article stock uses observed
+membership and new-article counts use the curated register. Edit counts use
+retained replica aggregates.
 
 Pageviews uses observations within the calendar year. Measured daily rows
 support annual totals and rankings. With incomplete coverage, totals remain

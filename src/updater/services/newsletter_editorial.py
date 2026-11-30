@@ -26,7 +26,15 @@ from data.newsletter.figures import (
     figure_filename,
 )
 from data.newsletter.grades import QUALITY_HISTORY_GRADES, annual_quality_rows
-from shared.newsletter import DYK_PROJECT_DATABASE_TITLES, DYK_PROJECTS, ROOT
+from shared.newsletter import (
+    DYK_CHARACTER_CATEGORY,
+    DYK_GAME_HEADING,
+    DYK_PROJECT_DATABASE_TITLES,
+    DYK_PROJECTS,
+    DYK_UNCLASSIFIED_HEADING,
+    ROOT,
+    annual_dyk_category_labels,
+)
 from updater.services.newsletter_layout import DRAFT_SOURCE_LINK
 
 if TYPE_CHECKING:
@@ -51,11 +59,11 @@ _ANNUAL_QUALITY_GROUPS = (
     (("GA",), "[[PJ:VG/GA|優良條目]]"),
     (("Bplus",), "[[PJ:VG/BPCA|乙上級條目]]"),
 )
-_DYK_PROJECT_HEADINGS = {
-    "虚构角色": "角色與元素",
-    "传记": "公司與人物",
-    "公司": "公司與人物",
-    "音乐": "音樂",
+_DYK_PROJECT_CATEGORIES = {
+    "虚构角色": DYK_CHARACTER_CATEGORY,
+    "传记": "companies_and_people",
+    "公司": "companies_and_people",
+    "音乐": "music",
 }
 LITERAL_ESCAPES = str.maketrans({
     **{character: f"&#{ord(character)};" for character in "[]{}|\r\n"},
@@ -442,8 +450,102 @@ def _users(users: list[str]) -> str:
     return "、".join(_link("User:" + user, user) for user in users)
 
 
+def _dyk_category_line(
+    marker: str,
+    label: str,
+    count: int,
+    row: dict | None,
+) -> str:
+    """Format a DYK category with its total and any direct articles.
+
+    Returns:
+        A list bullet with grade icons and confirmed appearance dates.
+    """
+    if row is None:
+        text = "" if count else "（無）"
+    else:
+        text = "、".join(
+            _dated_articles(
+                map(_article, row["title"], row["grade"], strict=True),
+                row["date"],
+            ),
+        )
+    return f"{marker} '''{label}（{count}）'''：{text}"
+
+
+def _dyk_category_list(
+    grouped: pl.DataFrame,
+    year: int,
+    character_subgroups: list[str],
+) -> str:
+    """Project category totals and editorial subgroups in draft order.
+
+    Returns:
+        The complete DYK list with any unresolved titles last.
+    """
+    categories = annual_dyk_category_labels(year)
+    by_category = {
+        (row["category"], row["subcategory"]): row
+        for row in grouped.iter_rows(named=True)
+    }
+    counts = dict(
+        grouped
+        .group_by("category")
+        .agg(pl.col("title").list.len().sum())
+        .iter_rows(),
+    )
+    game_count = sum(
+        counts.get(key, 0)
+        for key, (marker, _) in categories.items()
+        if marker == "**"
+    )
+    lines = [f"* '''{DYK_GAME_HEADING}（{_count(game_count)}）'''："]
+    for key, (marker, label) in categories.items():
+        direct = by_category.get((key, None))
+        subgroups = (
+            character_subgroups if key == DYK_CHARACTER_CATEGORY else []
+        )
+        lines.append(
+            _dyk_category_line(
+                marker,
+                label,
+                counts.get(key, 0),
+                None if subgroups else direct,
+            ),
+        )
+        for subgroup in subgroups:
+            row = by_category.get((key, subgroup))
+            lines.append(
+                _dyk_category_line(
+                    "**",
+                    _literal(subgroup),
+                    len(row["title"]) if row else 0,
+                    row,
+                ),
+            )
+        if subgroups and direct is not None:
+            lines.append(
+                _dyk_category_line(
+                    "**",
+                    DYK_UNCLASSIFIED_HEADING,
+                    len(direct["title"]),
+                    direct,
+                ),
+            )
+    if None in counts:
+        lines.append(
+            _dyk_category_line(
+                "*",
+                DYK_UNCLASSIFIED_HEADING,
+                counts[None],
+                by_category[None, None],
+            ),
+        )
+    return "\n".join(lines)
+
+
 def _dyk(review: Mapping, year: int) -> str:
-    """Group games and observed project subjects without duplicates.
+    """Apply saved DYK placements before automatic categories.
 
     Returns:
         Five game era bands, verified subject groups, and unknowns.
@@ -465,105 +567,58 @@ def _dyk(review: Mapping, year: int) -> str:
                 "release_year": pl.Int32,
                 "grade": pl.String,
                 "projects": pl.List(pl.String),
+                "category": pl.String,
+                "subcategory": pl.String,
             },
         )
         .sort("date", "title")
         .unique("title", keep="first", maintain_order=True)
     )
-    bands = [
-        "2009年及以前",
-        "2010年—2019年",
-        f"2020年—{year - 1}年",
-        f"{year}年",
-        "其他",
-    ]
+    release_year = pl.col("release_year")
+    game = (
+        pl
+        .when(release_year <= _FIRST_BAND_END)
+        .then(pl.lit("game_before_2010"))
+        .when(release_year <= _SECOND_BAND_END)
+        .then(pl.lit("game_2010s"))
+        .when(release_year < year)
+        .then(pl.lit("game_recent"))
+        .when(release_year == year)
+        .then(pl.lit("game_current"))
+        .otherwise(pl.lit("game_other"))
+    )
+    topic = pl.coalesce([
+        pl
+        .when(
+            pl.any_horizontal([
+                pl.col("projects").list.contains(spelling)
+                for spelling, label in DYK_PROJECT_DATABASE_TITLES.items()
+                if label == project
+            ]),
+        )
+        .then(pl.lit(_DYK_PROJECT_CATEGORIES[project]))
+        .otherwise(None)
+        for project in DYK_PROJECTS
+    ])
     grouped = (
         frame
         .with_columns(
-            pl
-            .when(pl.col("is_game") & pl.col("release_year").is_not_null())
-            .then(
+            pl.coalesce(
+                pl.col("category"),
                 pl
-                .when(pl.col("release_year") <= _FIRST_BAND_END)
-                .then(pl.lit(bands[0]))
-                .when(pl.col("release_year") <= _SECOND_BAND_END)
-                .then(pl.lit(bands[1]))
-                .when(pl.col("release_year") < year)
-                .then(pl.lit(bands[2]))
-                .when(pl.col("release_year") == year)
-                .then(pl.lit(bands[3]))
-                .otherwise(pl.lit("game_other")),
-            )
-            .otherwise(
-                pl.coalesce([
-                    pl
-                    .when(
-                        pl.any_horizontal([
-                            pl.col("projects").list.contains(spelling)
-                            for spelling, label in (
-                                DYK_PROJECT_DATABASE_TITLES.items()
-                            )
-                            if label == project
-                        ]),
-                    )
-                    .then(pl.lit(_DYK_PROJECT_HEADINGS[project]))
-                    .otherwise(None)
-                    for project in DYK_PROJECTS
-                ]),
-            )
-            .alias("band"),
+                .when(pl.col("is_game") & release_year.is_not_null())
+                .then(game)
+                .otherwise(topic),
+            ).alias("category"),
         )
-        .group_by("band")
+        .group_by("category", "subcategory")
         .agg(pl.col("title"), pl.col("grade"), pl.col("date"))
     )
-    by_band = {row["band"]: row for row in grouped.iter_rows(named=True)}
-    game_count = (
-        grouped
-        .filter(
-            pl.col("band").is_in([*bands[:-1], "game_other"]),
-        )
-        .select(pl.col("title").list.len().sum())
-        .item()
+    return _dyk_category_list(
+        grouped,
+        year,
+        review.get("dyk_character_subgroups", []),
     )
-    count = _count(game_count)
-    lines = [f"* '''遊戲作品（{count}）'''："]
-    labels = [
-        *(("**", band, band) for band in bands[:-1]),
-        ("**", bands[-1], "game_other"),
-        *(
-            ("*", label, label)
-            for label in (
-                "角色與元素",
-                "公司與人物",
-                "音樂",
-                "開發與業界",
-                "其他",
-            )
-        ),
-    ]
-    if None in by_band:
-        labels.append(("*", "待分類", None))
-    for marker, label, key in labels:
-        row = by_band.get(key)
-        text = (
-            "、".join(
-                _dated_articles(
-                    map(
-                        _article,
-                        row["title"],
-                        row["grade"],
-                        strict=True,
-                    ),
-                    row["date"],
-                ),
-            )
-            if row
-            else ""
-        )
-        count = str(len(row["title"]) if row else 0)
-        text = text or "（無）"
-        lines.append(f"{marker} '''{label}（{count}）'''：{text}")
-    return "\n".join(lines)
 
 
 def _figure_file(issue_year: int, number: int, options: str) -> str:

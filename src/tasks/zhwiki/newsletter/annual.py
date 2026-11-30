@@ -1,9 +1,12 @@
 """Prepare annual newsletter facts independently of quarter totals.
 
 January features use the preceding year's recorded milestones and
-new-page register. All source reads share the issue observation cutoff;
-missing dates and author evidence remain unknown.
+new-page register. Historical evidence uses the issue observation
+cutoff. Editorial placements come from the current feature revision.
 """
+
+# Match Chinese punctuation from the generated wiki draft.
+# ruff: file-ignore[ambiguous-unicode-character-string]
 
 from __future__ import annotations
 
@@ -14,16 +17,32 @@ from typing import TYPE_CHECKING
 
 import mwparserfromhell
 import polars as pl
-from pywikibot.exceptions import NoPageError
+from mwparserfromhell.nodes import Comment, Text
+from pywikibot import Link
+from pywikibot.exceptions import (
+    InvalidTitleError,
+    NoPageError,
+    SiteDefinitionError,
+)
 
 from data.newsletter.grades import QUALITY_HISTORY_GRADES
-from data.newsletter.validation import year_quarters
+from data.newsletter.validation import valid_dyk_subcategory, year_quarters
 from shared.assessment_profiles import assessment_profile
-from shared.newsletter import DYK_PROJECT_DATABASE_TITLES, DYK_PROJECTS, Issue
+from shared.newsletter import (
+    DYK_CHARACTER_CATEGORY,
+    DYK_GAME_HEADING,
+    DYK_PROJECT_DATABASE_TITLES,
+    DYK_PROJECTS,
+    DYK_UNCLASSIFIED_HEADING,
+    Issue,
+    annual_dyk_category_labels,
+)
 from tasks.zhwiki.newsletter.newpages import collect_new_pages
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Iterator
+
+    from pywikibot.site import BaseSite
 
 _ASSESSMENTS = assessment_profile("zhwiki", "电子游戏")
 _DYK_SCHEMA = {
@@ -37,6 +56,11 @@ _GRADE_PRIORITY = {
     for code, rank in _ASSESSMENTS.ranks("class").items()
     if code in QUALITY_HISTORY_GRADES
 }
+_CATEGORY_BULLET = re.compile(
+    r"^(\*{1,2})[ \t]*'''([^'\r\n]+?)"
+    r"(?:（[\d,\u202f \t]+）|\([\d,\u202f \t]+\))?[ \t]*"
+    r"(?:'''[ \t]*[：:]|[：:][ \t]*''')",
+)
 
 
 def _quality_grade() -> pl.Expr:
@@ -224,6 +248,131 @@ def _game_release(text: str) -> tuple[bool | None, int | None]:
         release,
     )
     return True, min(map(int, years)) if years else None
+
+
+def _dyk_title(site: BaseSite, target: str) -> str | None:
+    """Normalize an article link to its local title.
+
+    Returns:
+        A canonical article title or none for an unsupported link.
+    """
+    try:
+        link = Link(target, source=site)
+        if link.site == site and link.namespace == 0:
+            return link.title
+    except InvalidTitleError, SiteDefinitionError, ValueError:
+        return None
+    return None
+
+
+def _dyk_category_bullets(
+    lines: list[str],
+    year: int,
+) -> Iterator[tuple[str, str, str | None]]:
+    """Identify the category of each supported list bullet.
+
+    Yields:
+        Link markup, category keys and optional character subgroups.
+    """
+    categories = {
+        label: category
+        for category, label in annual_dyk_category_labels(year).items()
+    }
+    parent = None
+    for line in lines:
+        if line.startswith("*") and not line.startswith("**"):
+            parent = None
+        if (match := _CATEGORY_BULLET.match(line)) is None:
+            continue
+        marker, label = match[1], match[2].strip()
+        category = categories.get((marker, label))
+        subgroup = None
+        if marker == "*":
+            parent = (
+                DYK_GAME_HEADING if label == DYK_GAME_HEADING else category
+            )
+        elif parent == DYK_CHARACTER_CATEGORY:
+            category = parent
+            subgroup = None if label == DYK_UNCLASSIFIED_HEADING else label
+            if subgroup is not None and not valid_dyk_subcategory(subgroup):
+                continue
+        elif parent != DYK_GAME_HEADING:
+            continue
+        if category is not None:
+            yield line[match.end() :], category, subgroup
+
+
+def _dyk_categories(
+    text: str,
+    year: int,
+    site: BaseSite,
+) -> dict[str, tuple[str, str | None]]:
+    """Read unique category placements in the annual DYK section.
+
+    Returns:
+        Category keys and optional subgroups by local article title, in
+        source order. Conflicting placements give no category.
+    """
+    sections = mwparserfromhell.parse(text).get_sections(
+        levels=[4],
+        matches=r"^\s*新章推[薦荐]\s*$",
+        flat=True,
+        include_headings=False,
+    )
+    if len(sections) != 1:
+        return {}
+    # Only line breaks outside templates, tags and links start a bullet.
+    lines = "".join(
+        str(node) if isinstance(node, Text) else str(node).replace("\n", " ")
+        for node in sections[0].nodes
+        if not isinstance(node, Comment)
+    ).split("\n")
+    placements: dict[str, set[tuple[str, str | None]]] = {}
+    for body, category, subgroup in _dyk_category_bullets(lines, year):
+        links = mwparserfromhell.parse(body).filter_wikilinks(recursive=False)
+        for link in links:
+            title = _dyk_title(site, str(link.title))
+            if title is not None:
+                placements.setdefault(title, set()).add((category, subgroup))
+    return {
+        title: next(iter(choices))
+        for title, choices in placements.items()
+        if len(choices) == 1
+    }
+
+
+def apply_dyk_categories(
+    review: dict,
+    text: str,
+    year: int,
+    site: BaseSite,
+) -> bool:
+    """Attach editorial categories to matching DYK subjects.
+
+    Returns:
+        Whether any observed title received an editorial placement.
+    """
+    categories = _dyk_categories(text, year, site)
+    if not categories:
+        return False
+    matched = set()
+    for row in review["dyk"]:
+        title = _dyk_title(site, row["title"])
+        if title is not None and title in categories:
+            row["category"], subgroup = categories[title]
+            if subgroup is not None:
+                row["subcategory"] = subgroup
+            matched.add(title)
+    subgroups = list(
+        dict.fromkeys(
+            subgroup
+            for title, (_, subgroup) in categories.items()
+            if subgroup is not None and title in matched
+        )
+    )
+    if subgroups:
+        review["dyk_character_subgroups"] = subgroups
+    return bool(matched)
 
 
 def enrich_year_dyk(

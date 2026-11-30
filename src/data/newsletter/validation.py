@@ -9,10 +9,27 @@ from __future__ import annotations
 import datetime as dt
 
 from data.newsletter.grades import NEW_PAGE_GRADES
-from shared.newsletter import Issue
+from shared.newsletter import DYK_UNCLASSIFIED_HEADING, Issue
 
 _MAX_MONTHLY_ARTICLES = 100_000
+_MAX_DYK_SUBCATEGORY_LENGTH = 1000
 _LAST_MONTH = 12
+
+
+def valid_dyk_subcategory(value: object) -> bool:
+    """Check an editorial subgroup label.
+
+    Returns:
+        Whether the label is bounded plain text for a manual subgroup.
+    """
+    return (
+        isinstance(value, str)
+        and 0 < len(value) <= _MAX_DYK_SUBCATEGORY_LENGTH
+        and value.isprintable()
+        and value == value.strip()
+        and value != DYK_UNCLASSIFIED_HEADING
+        and not any(character in value for character in "[]{}|<>'")
+    )
 
 
 def year_quarters(issue: Issue) -> tuple[Issue, ...]:

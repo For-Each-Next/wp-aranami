@@ -7,15 +7,18 @@ from __future__ import annotations
 
 import datetime as dt
 from copy import deepcopy
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest import TestCase
 from unittest.mock import Mock
 
 import polars as pl
 
+from data.newsletter.archive import NewsletterDraftArchive
 from data.newsletter.schema import valid_newsletter
 from data.newsletter.validation import year_quarters
 from newsletter.test_newsletter_data import Reader
-from shared.newsletter import Issue
+from shared.newsletter import ROOT, Issue
 from tasks.zhwiki.newsletter.annual import (
     collect_year_new_pages,
     enrich_year_dyk,
@@ -397,6 +400,120 @@ class TestYearReview(TestCase):
             "Older",
             dt.datetime(2026, 10, 31, tzinfo=dt.UTC),
         ) in [call.args for call in reader.at.call_args_list]
+
+    @staticmethod
+    def test_annual_dyk_preserves_captured_wiki_placements() -> None:
+        """Refresh wiki placements and retain the original capture."""
+        issue = Issue.parse("2027-01")
+        now = dt.datetime(2027, 1, 5, tzinfo=dt.UTC)
+        reader = Reader()
+        reader.dyk_text = """<!-- aranami begin="dyk" -->
+# {{PJ:VG/DYK/item|Game|GA|date=2026-09-03、2026-10-04}}
+# {{PJ:VG/DYK/item|Game Other|GA|date=2026-09-04}}
+# {{PJ:VG/DYK/item|Regular Game|GA|date=2026-09-05}}
+# {{PJ:VG/DYK/item|Topic|GA|date=2026-09-06}}
+# {{PJ:VG/DYK/item|Other Topic|GA|date=2026-09-07}}
+# {{PJ:VG/DYK/item|New Music|GA|date=2026-09-08}}
+# {{PJ:VG/DYK/item|Unknown|GA|date=2026-09-02}}
+# {{PJ:VG/DYK/item|Conflict|GA|date=2026-09-09}}
+# {{PJ:VG/DYK/item|Fighter|GA|date=2026-09-10}}
+# {{PJ:VG/DYK/item|Traveler|GA|date=2026-09-11}}
+# {{PJ:VG/DYK/item|World|GA|date=2026-09-12}}
+# {{PJ:VG/DYK/item|New Character|GA|date=2026-09-13}}
+<!-- aranami end="dyk" -->"""
+        feature_page = f"{ROOT}/{issue.value}/專題"
+        reader.existing[feature_page] = (
+            "==== 內容評審 ====\n"
+            "* '''音樂（1）'''：[[:Unknown]]\n"
+            "==== 新章推薦 ====\n"
+            "<!--\n* '''音樂（1）'''：[[:Unknown]]\n-->\n"
+            "* '''遊戲作品（99）'''：\n"
+            "** '''2026年（99）'''：[[:Game]]<!-- 9999 -->\n"
+            "** '''其他（0）'''：[[:Game_Other#History|label]]\n"
+            "* '''角色與元素（0）'''：\n"
+            "** '''米哈遊（0）：'''[[:Traveler]]\n"
+            "** '''武士道（0）'''：[[:Fighter]]\n"
+            "** '''其他（0）'''：[[:World]]\n"
+            "* '''音樂（0）'''：[[:Conflict]]\n"
+            "* '''開發與業界（0）'''：{{icon|FA}}&thinsp;[[:Topic]]、"
+            "[[:Conflict]]<ref>[[Unknown]]</ref>\n"
+            "* '''其他（0）'''：[[:Other Topic]]、[[:Unobserved]]\n"
+            "* '''待分類（0）'''：[[:New Music]]\n"
+        )
+        source = {
+            "label": feature_page,
+            "url": "https://zh.wikipedia.org/w/index.php?oldid=101",
+        }
+        reader.sources[feature_page] = source
+        original_read = reader.at
+        games = {
+            "Game": "[[Category:2009年电子游戏]]",
+            "Regular Game": "[[Category:2014年电子游戏]]",
+        }
+        reader.at = Mock(
+            side_effect=lambda title, boundary: (
+                games[title]
+                if title in games
+                else original_read(title, boundary)
+            ),
+        )
+        projects = pl.DataFrame({
+            "full_title": ["Topic", "New Music", "New Character"],
+            "project": ["音乐", "音乐", "虚构角色"],
+        })
+        facts = collect_source_facts(reader, now=now, dyk_projects=projects)[
+            "issues"
+        ][issue.value]
+        review = facts["year_review"]
+        assert source in facts["sources"]
+        assert review["dyk_category_source"] == source
+        assert (
+            "* '''遊戲作品（3）'''：\n"
+            "** '''2009年及以前（0）'''：（無）\n"
+            "** '''2010年—2019年（1）'''：[[:Regular Game]]<!-- 0905 -->\n"
+            "** '''2020年—2025年（0）'''：（無）\n"
+            "** '''2026年（1）'''：[[:Game]]<!-- 0903 -->\n"
+            "** '''其他（1）'''：[[:Game Other]]<!-- 0904 -->\n"
+            "* '''角色與元素（4）'''：\n"
+            "** '''米哈遊（1）'''：[[:Traveler]]<!-- 0911 -->\n"
+            "** '''武士道（1）'''：[[:Fighter]]<!-- 0910 -->\n"
+            "** '''其他（1）'''：[[:World]]<!-- 0912 -->\n"
+            "** '''待分類（1）'''：[[:New Character]]<!-- 0913 -->\n"
+            "* '''公司與人物（0）'''：（無）\n"
+            "* '''音樂（1）'''：[[:New Music]]<!-- 0908 -->\n"
+            "* '''開發與業界（1）'''：[[:Topic]]<!-- 0906 -->\n"
+            "* '''其他（1）'''：[[:Other Topic]]<!-- 0907 -->\n"
+            "* '''待分類（2）'''：[[:Unknown]]<!-- 0902 -->、"
+            "[[:Conflict]]<!-- 0909 -->\n"
+        ) in render_editorial(issue, facts)["專題"]
+
+        with TemporaryDirectory() as directory:
+            archive = NewsletterDraftArchive(Path(directory))
+            archive.save_feature(issue, review, generated_at=now)
+            reader.existing[feature_page] = (
+                "==== 新章推薦 ====\n* '''角色與元素（1）'''：[[:Unknown]]\n"
+            )
+            reader.sources[feature_page] = {
+                **source,
+                "url": "https://zh.wikipedia.org/w/index.php?oldid=102",
+            }
+            later = now + dt.timedelta(days=1)
+            latest = collect_source_facts(reader, now=later)["issues"][
+                issue.value
+            ]["year_review"]
+            assert (
+                latest["dyk_category_source"] == reader.sources[feature_page]
+            )
+            assert (
+                "* '''角色與元素（1）'''：[[:Unknown]]<!-- 0902 -->"
+            ) in render_editorial(
+                issue,
+                {"year_review": latest},
+            )["專題"]
+            archive.save_feature(issue, latest, generated_at=later)
+            saved = archive.read_feature(issue, dt.date(2026, 12, 31))
+            assert saved is not None
+            assert saved["year_review"] == review
 
     @staticmethod
     def test_dyk_project_memberships_keep_overlaps_and_unknowns() -> None:

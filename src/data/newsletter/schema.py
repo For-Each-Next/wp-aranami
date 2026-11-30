@@ -17,9 +17,19 @@ from data.newsletter.layout import valid_main_layout
 from data.newsletter.observations import OBSERVATIONS_PATH, load_observation
 from data.newsletter.publication import MAX_ISSUES, valid_lifecycle
 from data.newsletter.subpages import valid_subpage_layouts
-from data.newsletter.validation import valid_new_pages, year_quarters
+from data.newsletter.validation import (
+    valid_dyk_subcategory,
+    valid_new_pages,
+    year_quarters,
+)
 from shared.config import HOMEPAGE_FORECAST_DAYS
-from shared.newsletter import DYK_PROJECTS, SUFFIXES, Issue
+from shared.newsletter import (
+    DYK_CHARACTER_CATEGORY,
+    DYK_PROJECTS,
+    SUFFIXES,
+    Issue,
+    annual_dyk_category_labels,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -728,6 +738,14 @@ def _valid_year_review(
     if not isinstance(value, dict) or issue.month != 1:
         return False
     start = dt.date(issue.year - 1, 1, 1)
+    categories = annual_dyk_category_labels(start.year)
+    subgroups = value.get("dyk_character_subgroups", [])
+    if (
+        not isinstance(subgroups, list)
+        or not all(valid_dyk_subcategory(label) for label in subgroups)
+        or len(set(subgroups)) != len(subgroups)
+    ):
+        return False
     quarters = value.get("new_pages_quarters")
     try:
         dyk_valid = _rows(
@@ -737,6 +755,17 @@ def _valid_year_review(
                 and _title(row.get("title"))
                 and _identities(row.get("contributors"))
                 and _identities(row.get("projects"))
+                and (
+                    row.get("category") is None
+                    or row["category"] in categories
+                )
+                and (
+                    row.get("subcategory") is None
+                    or (
+                        row.get("category") == DYK_CHARACTER_CATEGORY
+                        and row["subcategory"] in subgroups
+                    )
+                )
                 and (
                     row.get("projects") is None
                     or (
@@ -791,6 +820,10 @@ def _valid_year_review(
             start,
         )
         and dyk_valid
+        and (
+            value.get("dyk_category_source") is None
+            or _source(value["dyk_category_source"])
+        )
         and _valid_observation_stamp(
             value.get("dyk_assessments_observed_at"),
             stamp,

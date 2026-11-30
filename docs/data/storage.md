@@ -694,6 +694,12 @@ They are consumed by both the wiki newsletter and the newsletter webpage:
 | Companies | Newsletter topic “公司與人物” |
 | Biography | Newsletter topic “公司與人物” |
 
+An annual DYK row can also carry an editorial `category` and an optional
+`subcategory` from its issue's wiki feature. The annual review retains the
+character subgroup order in `dyk_character_subgroups` and the revision in
+`dyk_category_source`. The daily archive preserves these observations with
+the rest of the review.
+
 Primary project collection retains membership, revision IDs and categories.
 Consumers read exact required bodies on demand. Article-statistics workers
 fill measurements and attribution during idle time and reuse saved revision

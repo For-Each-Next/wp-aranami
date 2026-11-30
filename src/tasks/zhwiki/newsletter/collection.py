@@ -8,12 +8,13 @@ from __future__ import annotations
 
 import datetime as dt
 import re
+from contextlib import suppress
 from functools import partial
 from typing import TYPE_CHECKING
 
 import mwparserfromhell
 import polars as pl
-from pywikibot.exceptions import NoPageError
+from pywikibot.exceptions import IsRedirectPageError, NoPageError
 
 from data.newsletter.publication import archive_window, issue_retired
 from data.newsletter.schema import STAT_KEYS, valid_newsletter
@@ -26,6 +27,7 @@ from tasks.zhwiki.legacy.newsletter_figures import (
     source_for_issue,
 )
 from tasks.zhwiki.newsletter.annual import (
+    apply_dyk_categories,
     collect_year_new_pages,
     enrich_year_dyk,
     prepare_history,
@@ -805,7 +807,7 @@ def _issue_facts(  # ruff: ignore[complex-structure, too-many-arguments, too-man
             url=partial(page_url, read.site),
         )
     if issue.month == 1:
-        facts["year_review"] = _year_review(
+        review = _year_review(
             historical,
             issue,
             now,
@@ -824,6 +826,17 @@ def _issue_facts(  # ruff: ignore[complex-structure, too-many-arguments, too-man
             source_for=source_for,
             revision_history=historical_revisions,
         )
+        if review["dyk"]:
+            feature_page = f"{ROOT}/{issue.value}/專題"
+            with suppress(IsRedirectPageError, NoPageError):
+                if apply_dyk_categories(
+                    review,
+                    current(feature_page),
+                    issue.year - 1,
+                    read.site,
+                ):
+                    review["dyk_category_source"] = source_for(feature_page)
+        facts["year_review"] = review
     facts["sources"] = list(provenance.values())
     return facts
 

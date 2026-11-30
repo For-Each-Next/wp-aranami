@@ -173,6 +173,21 @@ acquisition. Annual preparation maps the listed spellings to canonical report
 labels and removes duplicate memberships. Existing saved traditional labels
 render under their corresponding topic.
 
+January collection also reads the current issue's `專題` revision. Within
+`新章推薦`, a subject listed in one recognized category uses that placement
+before the game-year and subject-project rules. Match the links to observed
+DYK titles. Preserve manual `角色與元素` subgroups in wiki order and collect
+character and setting titles without a subgroup under its own `待分類`
+when subgroups are present. An entry under the top-level `待分類` remains
+eligible for automatic classification. Subjects with no usable placement or
+automatic category go there. Counts, dates, and quality icons come from the
+collected DYK observations.
+
+Collection reads editorial placements at capture time, including for
+unpublished drafts refreshed after the reporting period closes. Save each
+accepted placement and the source revision with the annual review so archived
+captures can render from their own observations.
+
 Daily regeneration computes counts from refreshed metadata and prepared tables.
 Reuse parsed layout metadata and bootstrap a missing layout once from the
 established issue format. The Pageviews pass prepares

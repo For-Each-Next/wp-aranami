@@ -9,6 +9,9 @@ from urllib.parse import quote
 
 ROOT = "WikiProject:電子遊戲/簡訊"
 SUFFIXES = ("", "特優內容", "宣告")
+DYK_GAME_HEADING = "遊戲作品"
+DYK_CHARACTER_CATEGORY = "characters_and_elements"
+DYK_UNCLASSIFIED_HEADING = "待分類"
 DYK_PROJECTS = ("虚构角色", "传记", "公司", "音乐")
 # PageAssessments uses exact, script-sensitive database project titles.
 # Explicit spellings share report labels; never convert arbitrary names.
@@ -23,6 +26,26 @@ DYK_PROJECT_DATABASE_TITLES = {
 }
 _QUARTER_MONTHS = 3
 _LAST_QUARTER_MONTH = 10
+
+
+def annual_dyk_category_labels(year: int) -> dict[str, tuple[str, str]]:
+    """Describe the assignable DYK categories for a reporting year.
+
+    Returns:
+        Category keys with list markers and headings in draft order.
+    """
+    return {
+        "game_before_2010": ("**", "2009年及以前"),
+        "game_2010s": ("**", "2010年—2019年"),
+        "game_recent": ("**", f"2020年—{year - 1}年"),
+        "game_current": ("**", f"{year}年"),
+        "game_other": ("**", "其他"),
+        DYK_CHARACTER_CATEGORY: ("*", "角色與元素"),
+        "companies_and_people": ("*", "公司與人物"),
+        "music": ("*", "音樂"),
+        "development_and_industry": ("*", "開發與業界"),
+        "other": ("*", "其他"),
+    }
 
 
 @dataclass(frozen=True, slots=True)
