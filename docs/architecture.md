@@ -100,8 +100,23 @@ independent encodings before joining tables.
 ## Toolforge services
 
 The hub runs the midnight snapshot, hourly reports and Pageviews on its UTC
-clock. It commits project membership before dependent collection. Available
-workers run jobs whose inputs are ready. The web service reads saved results.
+clock. It commits project membership before dependent collection. The hub
+runs at most two child workloads at a time. While its hourly pass still has
+wiki work due, at most one slot can be occupied by other work. If only one
+slot is free, the next ready wiki workload takes it. Full dashboard and
+newsletter collection can use spare capacity and can use either slot once
+the wiki work finishes or exhausts its attempts. The web service reads
+saved results.
+
+The assessment log can read its destination and publish from committed daily
+snapshots as soon as the capture completes. It gets first choice among ready
+wiki workloads on the first attempt. Other reports run when their required
+sources are ready. Within each group, first attempts precede retries. A
+queued workload takes a slot only when a child can start. Pageviews download
+can hold its slot across hourly boundaries and retains its selected cycle
+through publication. During shutdown the hub stops admitting work and gives
+active children a bounded grace period. Unfinished children leave their
+work due for a later pass.
 
 The updater checks a destination against the saved baseline before publishing.
 Unconfirmed work stays due. Each daily success checkpoints its UTC day, and

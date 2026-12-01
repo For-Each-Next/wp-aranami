@@ -129,8 +129,10 @@ toolforge jobs list
 
 The four continuous jobs use 7.5 GiB of the 8 GiB quota. The remaining
 512 MiB accommodates the staging job. At midnight the hub captures
-the daily project snapshot. Each hour it checks for a missing snapshot, fetches
-the current source inputs, and immediately publishes each ready report.
+the daily project snapshot, then starts the assessment log from the saved
+capture. Each hour it checks for a missing snapshot and publishes ready wiki
+reports with a worker slot reserved while they are due. Dashboard work and
+the overnight Pageviews download share spare capacity during that time.
 One retry within the hour reuses completed inputs and outputs. Unavailable
 inputs leave their dependent reports due for a later pass.
 
@@ -159,8 +161,11 @@ shared writer before the next article refresh, audit, or :58 cutoff. The live
 refresh idles through the midnight collection window.
 
 The Pageviews check starts at 19:00 UTC and retries incomplete work on the hour.
-A slow batch can continue alongside the hourly updates. After confirmed
-publication the hub skips Pageviews requests until the next daily boundary.
+A slow batch can continue alongside the hourly updates and across midnight.
+After confirmed publication the hub skips Pageviews requests until the next
+daily boundary. When a source promotion or service stop begins, the hub gives
+active children up to 15 seconds to finish after observing the stop signal.
+The next hub resumes eligible work from committed data and completion receipts.
 
 The web backend joins selected article IDs with current replica data when a
 reader runs an advanced query. It admits one directory or preview request

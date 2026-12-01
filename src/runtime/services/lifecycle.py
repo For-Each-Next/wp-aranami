@@ -8,9 +8,10 @@ import os
 import signal
 import subprocess  # ruff: ignore[suspicious-subprocess-import] - Fixed local worker.
 import sys
-from contextlib import ExitStack
+from contextlib import ExitStack, suppress
 from pathlib import Path
 from threading import Event
+from time import monotonic
 from typing import TYPE_CHECKING
 
 from apscheduler.schedulers.background import BackgroundScheduler
@@ -25,6 +26,7 @@ if TYPE_CHECKING:
 
 _LOGGER = logging.getLogger(__name__)
 _SOURCE_CHECK_SECONDS = 5
+_DRAIN_SECONDS = 15
 
 
 def enabled(runtime: Path) -> bool:
@@ -43,6 +45,8 @@ def run_worker(
     name: str,
     cycle: dt.datetime,
     seconds: float | None,
+    *,
+    stopped: Event | None = None,
 ) -> None:
     """Run an isolated workload and reap its descendants.
 
@@ -62,12 +66,50 @@ def run_worker(
     ]
     with subprocess.Popen(command, start_new_session=True) as worker:  # ruff: ignore[subprocess-without-shell-equals-true]
         try:
-            result = worker.wait(timeout=seconds)
+            result = _wait_worker(worker, seconds, stopped)
         except subprocess.TimeoutExpired:
-            os.killpg(worker.pid, signal.SIGKILL)
+            with suppress(ProcessLookupError):
+                os.killpg(worker.pid, signal.SIGKILL)
             raise
         if result:
             raise subprocess.CalledProcessError(result, command)
+
+
+def _wait_worker(
+    worker: subprocess.Popen,
+    seconds: float | None,
+    stopped: Event | None,
+) -> int:
+    """Wait within the workload deadline and shutdown grace period.
+
+    Returns:
+        The child process exit status.
+
+    Raises:
+        subprocess.TimeoutExpired: The child exceeded either deadline.
+    """
+    if stopped is None:
+        return worker.wait(timeout=seconds)
+    deadline = None if seconds is None else monotonic() + seconds
+    while not stopped.is_set():
+        remaining = deadline - monotonic() if deadline is not None else None
+        timeout = (
+            _SOURCE_CHECK_SECONDS
+            if remaining is None
+            else min(
+                _SOURCE_CHECK_SECONDS,
+                max(0, remaining),
+            )
+        )
+        try:
+            return worker.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            if deadline is not None and monotonic() >= deadline:
+                raise
+    remaining = (
+        deadline - monotonic() if deadline is not None else _DRAIN_SECONDS
+    )
+    return worker.wait(timeout=min(_DRAIN_SECONDS, max(0, remaining)))
 
 
 def _wait_for_stop(runtime: Path, stopped: Event) -> None:

@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026.1201.0
+
+- Reserve worker capacity for due wiki reports while Pageviews and the
+  dashboard refresh run. Start the assessment log from the midnight
+  snapshot as soon as it is ready.
+- Bound the wait for active hub workers during source promotion or shutdown.
+
 ## 2026.1130.3
 
 - Keep confirmed project activity results visible for seven UTC days, with

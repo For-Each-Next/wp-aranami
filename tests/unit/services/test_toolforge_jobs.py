@@ -3,7 +3,9 @@
 # ruff: file-ignore[pytest-unittest-raises-assertion]
 
 import datetime as dt
+import signal
 import subprocess  # ruff: ignore[suspicious-subprocess-import] - Simulate source timeout.
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import chdir
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -190,7 +192,7 @@ class TestHandoff(_ServiceRuntime):
             mock.patch.object(
                 hub,
                 "run_service",
-                side_effect=lambda _name: pageviews_started.set(),
+                side_effect=lambda _name, _stopped: pageviews_started.set(),
             ) as pageviews,
             mock.patch.object(
                 lifecycle,
@@ -199,7 +201,7 @@ class TestHandoff(_ServiceRuntime):
             ),
         ):
             hub.run()
-        pageviews.assert_called_once_with(PAGEVIEWS)
+        pageviews.assert_called_once_with(PAGEVIEWS, mock.ANY)
 
     def test_live_owner_is_exclusive(self) -> None:
         """Skip a launch while another worker owns the service."""
@@ -246,7 +248,10 @@ class TestHandoff(_ServiceRuntime):
         hourly.run_service(PAGEVIEWS)
         phases = [call.args[:2] for call in self.worker.call_args_list]
         assert phases[0] == ("fetch", PROJECT_SNAPSHOT)
-        assert phases[1] == ("fetch", PROJECT_HOURLY)
+        assert phases.index(("fetch", PROJECT_HOURLY)) < phases.index((
+            "fetch",
+            "dyks",
+        ))
         assert all(("fetch", task) in phases for task in TASK_DEFINITIONS)
         assert phases.index(("fetch", "dyks")) < phases.index((
             "analyze",
@@ -327,8 +332,10 @@ class TestHandoff(_ServiceRuntime):
         hourly.run_article_data(stop)
         poll = self.cycle.replace(minute=10)
         expected = [
-            mock.call("fetch", ARTICLE_DATA, poll, 145),
-            mock.call("analyze", workloads.ARTICLE_OUTPUT, poll, 175),
+            mock.call("fetch", ARTICLE_DATA, poll, 145, stopped=stop),
+            mock.call(
+                "analyze", workloads.ARTICLE_OUTPUT, poll, 175, stopped=stop
+            ),
         ]
         assert self.worker.call_args_list == expected
         stop.set()
@@ -342,7 +349,7 @@ class TestHandoff(_ServiceRuntime):
         deadline = article_source_deadline(poll)
         self.clock.datetime.now.return_value = poll
 
-        def work(phase: str, *_args: object) -> None:
+        def work(phase: str, *_args: object, **_options: object) -> None:
             """Consume the entire fetch budget before yielding.
 
             Raises:
@@ -353,11 +360,14 @@ class TestHandoff(_ServiceRuntime):
                 raise subprocess.TimeoutExpired(ARTICLE_DATA, 265)
 
         self.worker.side_effect = work
+        stop = Event()
         with self.assertLogs(hourly.__name__, level="ERROR"):
-            hourly.run_article_data(Event())
+            hourly.run_article_data(stop)
         assert self.worker.call_args_list == [
-            mock.call("fetch", ARTICLE_DATA, poll, 265),
-            mock.call("analyze", workloads.ARTICLE_OUTPUT, poll, 30),
+            mock.call("fetch", ARTICLE_DATA, poll, 265, stopped=stop),
+            mock.call(
+                "analyze", workloads.ARTICLE_OUTPUT, poll, 30, stopped=stop
+            ),
         ]
 
     def test_article_refresh_resumes_history_after_current_failures(
@@ -581,10 +591,8 @@ class TestHandoff(_ServiceRuntime):
         assert completed(self.runtime, PROJECT_SNAPSHOT, midnight(cycle))
         assert completed(self.runtime, f"fetch-{PROJECT_HOURLY}", cycle)
         phases = [call.args[:2] for call in self.worker.call_args_list]
-        assert phases[:2] == [
-            ("fetch", PROJECT_SNAPSHOT),
-            ("fetch", PROJECT_HOURLY),
-        ]
+        assert phases[0] == ("fetch", PROJECT_SNAPSHOT)
+        assert ("fetch", PROJECT_HOURLY) in phases
 
     def test_daily_failure_retries_and_preserves_success(self) -> None:
         """Retry failed daily output while preserving successes."""
@@ -720,6 +728,123 @@ class TestHandoff(_ServiceRuntime):
         assert plan["routines"][PAGEVIEWS]["next_run_at"] == (
             self.cycle.replace(hour=PAGEVIEWS_START_HOUR).isoformat()
         )
+
+
+class TestWorkerAdmission(_ServiceRuntime):
+    """Exercise real worker sharing between scheduled callbacks."""
+
+    def test_midnight_report_publishes_during_prior_cycle_pageviews(
+        self,
+    ) -> None:
+        """Keep a slot free for the midnight reports."""
+        self.enable()
+        traffic_started, finish_traffic = Event(), Event()
+        midnight_report, dashboard_started = Event(), Event()
+        prior = pageviews_cycle(self.cycle)
+        self.clock.datetime.now.return_value = prior
+
+        def work(
+            phase: str, name: str, *_args: object, **_options: object
+        ) -> None:
+            if (phase, name) == ("fetch", PAGEVIEWS):
+                traffic_started.set()
+                assert finish_traffic.wait(5)
+            elif (phase, name) == ("analyze", "assessment_log"):
+                assert completed(self.runtime, PROJECT_SNAPSHOT, self.cycle)
+                assert not finish_traffic.is_set()
+                midnight_report.set()
+            elif (phase, name) == ("fetch", WEBSITE_FETCH):
+                assert midnight_report.is_set()
+                dashboard_started.set()
+
+        self.worker.side_effect = work
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            traffic = pool.submit(hourly.run_service, PAGEVIEWS)
+            try:
+                assert traffic_started.wait(5)
+                self.clock.datetime.now.return_value = self.now
+                hourly.run_hourly()
+                assert dashboard_started.is_set()
+                assert completed(self.runtime, "assessment_log", self.cycle)
+                assert not completed(self.runtime, PAGEVIEWS, prior)
+            finally:
+                finish_traffic.set()
+            traffic.result(timeout=5)
+        assert completed(self.runtime, PAGEVIEWS, prior)
+
+    def test_assessment_log_can_publish_while_hourly_inputs_are_busy(
+        self,
+    ) -> None:
+        """Run the assessment phases from the daily snapshot."""
+        self.enable()
+        assessment_published = Event()
+
+        def work(phase: str, name: str, *_args: object) -> None:
+            if (phase, name) == ("fetch", PROJECT_HOURLY):
+                assert assessment_published.wait(5)
+            elif (phase, name) == ("analyze", "assessment_log"):
+                assert completed(self.runtime, PROJECT_SNAPSHOT, self.cycle)
+                assert not completed(
+                    self.runtime, f"fetch-{PROJECT_HOURLY}", self.cycle
+                )
+                assessment_published.set()
+
+        self.worker.side_effect = work
+        hourly.run_hourly()
+        assert assessment_published.is_set()
+
+    def test_pageviews_drain_keeps_fetch_receipt_and_does_not_publish(
+        self,
+    ) -> None:
+        """Give an exiting hub's traffic input time to commit safely."""
+        self.enable()
+        stopped = Event()
+        cycle = pageviews_cycle(self.now)
+        self.clock.datetime.now.return_value = cycle
+        self.worker.side_effect = lambda *_args, **_options: stopped.set()
+
+        hourly.run_service(PAGEVIEWS, stopped)
+
+        self.worker.assert_called_once_with(
+            "fetch", PAGEVIEWS, cycle, None, stopped=stopped
+        )
+        assert completed(self.runtime, "fetch-pageviews", cycle)
+        assert not completed(self.runtime, PAGEVIEWS, cycle)
+        self.worker.reset_mock(side_effect=True)
+        hourly.run_service(PAGEVIEWS, Event())
+        assert self.worker.call_count == 1
+        assert self.worker.call_args.args[:3] == ("analyze", PAGEVIEWS, cycle)
+        assert completed(self.runtime, PAGEVIEWS, cycle)
+
+    def test_long_worker_is_reaped_after_shutdown_grace(self) -> None:
+        """Bound the drain of a running Pageviews download."""
+        stopped = Event()
+
+        def time_out(*, timeout: float) -> None:
+            """Keep the child busy after shutdown starts.
+
+            Raises:
+                TimeoutExpired: The child is still running.
+            """
+            stopped.set()
+            raise subprocess.TimeoutExpired(PAGEVIEWS, timeout)
+
+        worker = mock.MagicMock(pid=101)
+        worker.__enter__.return_value = worker
+        worker.wait.side_effect = time_out
+        with (
+            mock.patch.object(subprocess, "Popen", return_value=worker),
+            mock.patch.object(lifecycle.os, "killpg") as kill_group,
+            self.assertRaises(subprocess.TimeoutExpired),
+        ):
+            lifecycle.run_worker(
+                "fetch", PAGEVIEWS, self.cycle, None, stopped=stopped
+            )
+        assert worker.wait.call_args_list == [
+            mock.call(timeout=5),
+            mock.call(timeout=15),
+        ]
+        kill_group.assert_called_once_with(101, signal.SIGKILL)
 
 
 class TestReportEligibility(_ServiceRuntime):
@@ -1168,6 +1293,7 @@ class TestWebsiteReviews(_ServiceRuntime):
             WEBSITE_REVIEWS,
             hour(poll),
             90,
+            stopped=stop,
         )
 
     def test_web_review_check_skips_midnight(self) -> None:

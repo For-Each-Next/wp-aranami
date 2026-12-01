@@ -47,7 +47,7 @@ def _schedule(
         run_service,
         trigger,
         id=PAGEVIEWS,
-        args=(PAGEVIEWS,),
+        args=(PAGEVIEWS, stopped),
         next_run_time=started,
         **options,
     )
