@@ -249,8 +249,9 @@ revision. Their coverage timestamp records the latest successful parse that
 provides a date. Historical reconciliation becomes due at 11:00 and 23:00 UTC.
 A changed history version invalidates the affected talk's saved proof.
 
-The web backend caches Project articles by saved generation,
-locale and class preset.
+The request renderer resolves the heading from the current interface catalog
+when adapting a saved model. The web backend caches Project articles by saved
+generation, locale and class preset.
 
 ## Advanced filter
 

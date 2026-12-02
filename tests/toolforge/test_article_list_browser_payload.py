@@ -14,7 +14,7 @@ from webservice.browser import (
     render_document,
     restore_markup,
 )
-from webservice.pages import prepare_quality_view
+from webservice.pages import prepare_quality_view, render_prepared_quality
 from webservice.presentation import Interface
 
 
@@ -37,6 +37,19 @@ def _prepared_model(locale: str) -> dict:
 
 class ArticleListBrowserPayloadTests(unittest.TestCase):
     """Check the Article List browser and native rendering inputs."""
+
+    @staticmethod
+    def test_saved_heading_uses_current_messages() -> None:
+        """Refresh the heading of an older prepared model."""
+        model = _prepared_model("zh-hant")
+        model["context"]["heading"] = "條目列表"
+        saved = encode_data(model)
+
+        native = render_prepared_quality(saved, None)
+        assert "<h1>專題條目</h1>" in native
+
+        vue = read_quality_data(render_prepared_quality(saved, "?render=html"))
+        assert vue["context"]["heading"] == "專題條目"
 
     def test_localized_page_labels_and_shared_pagers(self) -> None:
         """Retain regional language tags and localized shared labels."""

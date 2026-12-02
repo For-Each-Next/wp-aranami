@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026.1202.2
+
+- Use the current Project articles heading when rendering older saved pages.
+
 ## 2026.1202.1
 
 - Group Project articles, quality history, maintenance checks and newsletter

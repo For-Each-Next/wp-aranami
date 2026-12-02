@@ -2420,6 +2420,7 @@ def render_prepared_quality(
     analysis = context["quality_analysis"]
     analysis.pop("listing_authors", None)
     interface = Interface(analysis["locale"])
+    context["heading"] = interface.text("quality_analysis.heading")
     context["t"] = _messages(interface.locale)
     if matrix := analysis.get("matrix"):
         labels = context["t"]["quality_analysis"]
