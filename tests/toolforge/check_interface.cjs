@@ -1026,6 +1026,7 @@ async function checkInterface(assetRoot) {
                 ], 'the Article List charts must nest under the overview');
                 const intro = await evaluate(`(() => {
                     const paragraph = document.querySelector('main .page-content > p.page-description:first-child');
+                    const badges = paragraph?.querySelector('a[href="/article-list/badges/"]');
                     const heading = document.querySelector('main h1');
                     const filters = document.querySelector('[data-quality-matrix]');
                     const guide = document.querySelector('.article-list-guide');
@@ -1037,9 +1038,13 @@ async function checkInterface(assetRoot) {
                     const yearIntro = overview?.querySelector('#analysis-years .context')?.textContent.trim();
                     const yearTitle = overview?.querySelector('#analysis-years-heading');
                     const yearHeading = yearTitle?.getAttribute('aria-label') ?? yearTitle?.textContent.trim();
-                    return {text: paragraph?.textContent.trim(), ordered: ordered && !cards.contains(guide), yearIntro, yearHeading};
+                    return {text: paragraph?.textContent.trim(), badges: badges?.textContent.trim(),
+                        ordered: ordered && !cards.contains(guide), yearIntro, yearHeading};
                 })()`);
-                assert.equal(intro.text, interfaceMessages['quality_analysis.intro'][locale]);
+                const introText = interfaceMessages['quality_analysis.intro'][locale];
+                const badgeLabel = interfaceMessages['quality_analysis.badges'][locale];
+                assert.equal(intro.text, `${introText} ${badgeLabel}`);
+                assert.equal(intro.badges, badgeLabel, 'the Article List introduction must link to cross-language badges');
                 assert.ok(intro.ordered, 'Article List must place the guide after the overview cards and before the distribution');
                 assert.equal(intro.yearHeading, interfaceMessages['quality_analysis.creation_year'][locale]);
                 assert.ok(intro.yearIntro.startsWith(interfaceMessages['quality_analysis.creation_years_intro'][locale]));
