@@ -1089,9 +1089,31 @@ async function checkInterface(assetRoot) {
                 assert.equal(closed, true, "native mobile contents did not close");
             }
         };
-        const checkTools = async () => {
-            const selector = '.global-navigation > .navigation-tools';
+        const toolsMenu = '.global-navigation > .navigation-tools';
+        const historyLink = `${toolsMenu} a[href="/quality-history/"]`;
+        const checkTools = async locale => {
+            const selector = toolsMenu;
             const isOpen = () => evaluate(`document.querySelector('${selector}').open`);
+            const controls = await evaluate(`(() => {
+                const menu = document.querySelector('${selector}');
+                return {
+                    primary: [...menu.parentElement.children].map(control => control.pathname ?? control.tagName),
+                    summary: menu.querySelector('summary').textContent.trim(),
+                    closed: !menu.open,
+                    links: [...menu.querySelectorAll('a')].map(link => [link.pathname, link.textContent.trim()])
+                };
+            })()`);
+            assert.deepEqual(controls, {
+                primary: ['/', '/discussions/', 'DETAILS'],
+                summary: interfaceMessages['nav.tools'][locale],
+                closed: true,
+                links: [
+                    ['/article-list/', interfaceMessages['quality_analysis.heading'][locale]],
+                    ['/quality-history/', interfaceMessages['quality_analysis.guide_quality'][locale]],
+                    ['/checks/', interfaceMessages['nav.checks'][locale]],
+                    ['/newsletter/', interfaceMessages['nav.newsletter'][locale]],
+                ],
+            }, 'the masthead must group the four tools under one localized disclosure');
             const move = async (selector, edge = 'center') => {
                 const point = await evaluate(`(() => {
                     const box = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect();
@@ -1122,6 +1144,13 @@ async function checkInterface(assetRoot) {
             await leaveTools();
             await move(`${selector} summary`);
             assert.equal(await isOpen(), true, 'mouse hover did not open Tools');
+            const onScreen = await evaluate(`(() => {
+                const summary = document.querySelector('${selector} summary').getBoundingClientRect();
+                const menu = document.querySelector('${selector} ul').getBoundingClientRect();
+                return menu.left >= 0 && menu.right <= innerWidth
+                    && menu.top >= summary.bottom && menu.top <= summary.bottom + 8;
+            })()`);
+            assert.ok(onScreen, 'the Tools dropdown must open below its trigger and stay on screen');
             await move(`${selector} ul`, 'gap');
             assert.equal(await isOpen(), true, 'Tools closed while crossing its popup gap');
             await move(`${selector} a`);
@@ -1174,43 +1203,6 @@ async function checkInterface(assetRoot) {
             await move('.language-menu summary');
             assert.equal(await evaluate("document.querySelector('.language-menu').open"), false, 'hover behavior leaked into language menu');
             await leaveTools();
-        };
-        const articleList = '.global-navigation .article-list-navigation';
-        const articleListArrow = `${articleList} summary`;
-        const historyLink = `${articleList} a[href="/quality-history/"]`;
-        const checkArticleListNavigation = async locale => {
-            const controls = await evaluate(`(() => {
-                const group = document.querySelector('${articleList}');
-                const link = group.querySelector(':scope > a');
-                const arrow = group.querySelector('summary');
-                link.focus();
-                return {link: link.pathname, text: link.textContent.trim(),
-                    arrow: arrow.getAttribute('aria-label'), closed: !arrow.parentElement.open};
-            })()`);
-            assert.deepEqual(controls, {link: '/article-list/', text: interfaceMessages['quality_analysis.heading'][locale],
-                arrow: interfaceMessages['quality_analysis.guide_quality'][locale], closed: true});
-            await press('Tab', 9);
-            assert.ok(await evaluate(`document.activeElement.matches('${articleListArrow}:focus-visible')`), 'Tab from Article List must reach the separate arrow');
-            await press('Enter', 13);
-            assert.ok(await evaluate(`document.querySelector('${articleListArrow}').parentElement.open`), 'Enter must disclose Article history without leaving the page');
-            const popup = await evaluate(`(() => {
-                const arrow = document.querySelector('${articleListArrow}').getBoundingClientRect();
-                const menu = document.querySelector('${articleList} .navigation-tools-list').getBoundingClientRect();
-                const bounds = document.querySelector(innerWidth < 640 ? '.global-navigation' : '.masthead').getBoundingClientRect();
-                return {inside: menu.left >= bounds.left && menu.right <= bounds.right + 1,
-                    below: menu.top >= arrow.bottom && menu.top <= arrow.bottom + 8,
-                    aligned: Math.abs(menu.left - arrow.left) < 1,
-                    fits: arrow.left + menu.width <= bounds.right};
-            })()`);
-            assert.ok(popup.inside && popup.below, 'Article history must open below the arrow and stay on screen');
-            if (popup.fits) assert.ok(popup.aligned, 'Article history must align to the left edge of the arrow');
-            await press('Tab', 9);
-            assert.ok(await evaluate(`document.activeElement === document.querySelector(${JSON.stringify(historyLink)})`), 'the disclosed Article history link must be the next tab stop');
-            await press('Escape', 27);
-            assert.ok(await evaluate(`(() => {
-                const arrow = document.querySelector('${articleListArrow}');
-                return document.activeElement === arrow && !arrow.parentElement.open;
-            })()`), 'Escape must close Article history and restore focus to the arrow');
         };
         const checkQualityHistory = async (locale, width, scripting = true) => {
             const gaTooltip = {
@@ -2534,8 +2526,7 @@ async function checkInterface(assetRoot) {
                     assert.deepEqual(taggedSplit.discussionLinks, ['/wiki/Talk:我的世界']);
                     assert.equal(await evaluate("document.querySelectorAll('#tool-status, #backlog').length"), 0, 'dashboard keeps operational status in its own view');
                     if ([320, 390, 1440].includes(width)) {
-                        await checkArticleListNavigation(locale);
-                        await checkTools();
+                        await checkTools(locale);
                         await checkLanguageMenu();
                     }
                 }
@@ -3299,9 +3290,11 @@ async function checkInterface(assetRoot) {
                     await checkDeletionTooltips('hover');
                 }
                 if (surface === 'home' && locale === 'en' && width === 1440) {
-                    await evaluate(`document.querySelector('${articleListArrow}').focus()`);
+                    await evaluate(`document.querySelector('${toolsMenu} summary').focus()`);
                     await press('ArrowDown', 40);
-                    assert.ok(await evaluate(`document.activeElement === document.querySelector(${JSON.stringify(historyLink)})`), 'the ArrowDown key must focus the Article history link');
+                    assert.ok(await evaluate(`document.activeElement.matches('${toolsMenu} a[href="/article-list/"]')`), 'ArrowDown from Tools must focus Project articles');
+                    await press('ArrowDown', 40);
+                    assert.ok(await evaluate(`document.activeElement === document.querySelector(${JSON.stringify(historyLink)})`), 'the next ArrowDown must focus the quality history link');
                     const historyLoaded = wait('Page.loadEventFired', sessionId);
                     await press('Enter', 13);
                     await historyLoaded;
@@ -4050,7 +4043,7 @@ async function checkInterface(assetRoot) {
                 await checkSemantics();
                 await checkContents(surface, locale);
                 const available = await evaluate(`(() => ({
-                    links: [...document.querySelectorAll('.global-navigation a')].every(link => link.getBoundingClientRect().height > 0),
+                    links: [...document.querySelectorAll('.global-navigation > a')].every(link => link.getBoundingClientRect().height > 0),
                     controls: [...document.querySelectorAll('form input:not([type=hidden]), form select, form button')].filter(control => !control.closest('[hidden]')).every(control => (!control.disabled || control.closest('.ui-table-pager__end')) && control.getBoundingClientRect().height > 0),
                     content: Boolean(document.querySelector('main')?.textContent.trim())
                 }))()`);
@@ -4058,10 +4051,12 @@ async function checkInterface(assetRoot) {
                 assert.equal(available.controls, true, "native controls unavailable without JavaScript");
                 assert.equal(available.content, true, "page content depends on JavaScript");
                 const toolsAvailable = await evaluate(`(() => {
-                    const menu = document.querySelector('.global-navigation > .navigation-tools');
-                    menu.querySelector('summary').click();
-                    const opened = menu.open && menu.querySelector('a').getBoundingClientRect().height > 0;
-                    menu.querySelector('summary').click();
+                    const menu = document.querySelector('${toolsMenu}');
+                    const summary = menu.querySelector('summary');
+                    const links = [...menu.querySelectorAll('a')];
+                    summary.click();
+                    const opened = menu.open && links.length === 4 && links.every(link => link.getBoundingClientRect().height > 0);
+                    summary.click();
                     return opened && !menu.open;
                 })()`);
                 assert.equal(toolsAvailable, true, "Tools disclosure unavailable without JavaScript");
@@ -4070,15 +4065,6 @@ async function checkInterface(assetRoot) {
                     await checkHomeIntroduction();
                     assert.equal(await evaluate("document.querySelectorAll('#discussions .article-card').length"), 12);
                     if (locale === 'en' && width === 390) await checkDeletionTooltips('native');
-                    const articleListAvailable = await evaluate(`(() => {
-                        const arrow = document.querySelector('${articleListArrow}');
-                        arrow.click();
-                        const history = document.querySelector(${JSON.stringify(historyLink)});
-                        const opened = arrow.parentElement.open && history.getBoundingClientRect().height > 0;
-                        arrow.click();
-                        return opened && !arrow.parentElement.open;
-                    })()`);
-                    assert.ok(articleListAvailable, 'the Article List arrow discloses the native Article history link without JavaScript');
                 }
                 if (surface === "about") {
                     await checkAboutCredits(locale);

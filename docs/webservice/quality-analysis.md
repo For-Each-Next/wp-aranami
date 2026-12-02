@@ -1,6 +1,6 @@
-# Article List
+# Project articles
 
-The `/article-list/` page combines the current Chinese Wikipedia Video
+Open `/article-list/` from Tools to browse the current Chinese Wikipedia Video
 games quality cohort and its contributor statistics. Links to
 `/quality-authorship/` redirect here and preserve the selected language.
 Author credits use the currently selected article and list contributions.
@@ -57,7 +57,7 @@ control can also show an independently recorded milestone.
 
 ## High-quality history
 
-`/quality-history/` opens from the Article List menu and the high-quality
+`/quality-history/` opens from the Tools menu and the high-quality
 count on the dashboard. The dashboard's totals use the current complete
 catalog and its FA, FL, A, AL, GA and Bplus cohort. The history page uses
 events explicitly recorded in the latest saved Article history for each
@@ -69,10 +69,10 @@ upgrade or reinstatement can count in a later year. Years without new
 recognitions have zero counts.
 
 The annual standings line chart shows grades still held at year end. Both
-charts use the class colors from Article List and the most recent saved
+charts use the class colors from Project articles and the most recent saved
 observation for the latest year. Featured List and A-Class List use dotted
 lines. Hover over a dot or bar segment for a native tooltip beside the pointer,
-as on Article List. Keyboard focus and taps show a hint beside the mark. The
+as on Project articles. Keyboard focus and taps show a hint beside the mark. The
 tooltip, focus hint and accessible mark name share the localized
 `year · grade · count` label. The arrow keys move between marks and Escape
 dismisses the focus hint.
@@ -91,7 +91,7 @@ newest dates first, and unknown dates sort last in either date order. Notes
 name the lower grade held before a dated promotion when the saved records
 establish it, even when filters hide that earlier event. Where multiple
 events share one date, that date's recognition uses the prior day's standing.
-The shared Article List pager offers 10, 20, 50 or 100 records per page and
+The shared Project articles pager offers 10, 20, 50 or 100 records per page and
 keeps the selected filters and order. Article titles link to Wikipedia and event
 names link to the exact saved talk revision. Article-specific URLs accept the
 Wikipedia page ID. Dates outside the charts' observation window, including
@@ -241,7 +241,7 @@ freshness window and ETags for revalidation.
 
 The hub checks for article updates every five minutes when a worker is free.
 It saves changed revision text, prose counts, assessment history, and
-authorship before preparing the Article List. Outstanding batches resume on
+authorship before preparing Project articles. Outstanding batches resume on
 later passes.
 
 Reviewed assessment dates use parsed history for the exact current talk
@@ -249,7 +249,7 @@ revision. Their coverage timestamp records the latest successful parse that
 provides a date. Historical reconciliation becomes due at 11:00 and 23:00 UTC.
 A changed history version invalidates the affected talk's saved proof.
 
-The web backend caches the standard Article List by saved generation,
+The web backend caches Project articles by saved generation,
 locale and class preset.
 
 ## Advanced filter

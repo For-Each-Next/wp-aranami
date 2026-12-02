@@ -1,9 +1,9 @@
 # Website development
 
 Aranami serves multilingual HTML pages from saved data. Use this guide when
-changing the dashboard, Article List, consistency checks, newsletter, monitoring,
-logs or About pages. Requests read retained observations. Background acquisition
-remains in tasks coordinated by runtime.
+changing the dashboard, Project articles, consistency checks, newsletter,
+monitoring, logs or About pages. Requests read retained observations.
+Background acquisition remains in tasks coordinated by runtime.
 
 [Quality analysis](quality-analysis.md) documents the saved quality charts,
 article directory, hourly background work and memory bounds.
@@ -16,14 +16,14 @@ WebSocket subscriptions. The `aranami-web` frontend serves built files and
 proxies dynamic requests to `aranami-webservice` inside Toolforge.
 
 Browser navigations receive Jinja HTML with versioned CSS and small
-page-specific JavaScript modules. Article List displays its page frame and
-filter controls first. It reveals the saved figures, guide and first page of
+page-specific JavaScript modules. The Project articles page displays its frame
+and filter controls first. It reveals the saved figures, guide and first page of
 results from the same document after the initial paint. The viewport reserves
 space for a classic scrollbar from the first paint so the header and filters
 keep their horizontal positions when results appear. Apply filters, change a
 page or open details to request more saved data.
 
-The `render=html` link opens Article List with results visible
+The `render=html` link opens Project articles with results visible
 immediately. The compatibility Vue view uses `render=vue` and requests
 localized page data with `Accept: application/vnd.aranami.page+json`.
 
@@ -67,8 +67,10 @@ Desktop and mobile contents start with a link to the page top. Level-three
 section links are indented beneath their level-two sections. At widths below
 1120 CSS pixels, a labeled icon to the left of the wordmark opens the contents
 in the header. The primary navigation has consistent gaps between controls.
-The Article List submenu opens from the leading edge of its arrow when there
-is room and stays within the viewport at narrow widths.
+The Tools disclosure opens links to Project articles, quality history,
+maintenance checks and newsletter drafts. The dropdown stays within the
+viewport at narrow widths. The current-page marker belongs to the destination
+link inside the disclosure.
 
 JavaScript enhances sorting, pagination, copying and fragment navigation through
 browser APIs. Module entry points use `type="module"`. Standalone live-status
@@ -189,8 +191,8 @@ failed refresh retains the last healthy result.
 
 A two-line welcome introduces Aranami and links to the Chinese Wikipedia
 WikiProject Video games shortcut. The saved article and high-quality counts
-link to Article List and the quality history respectively, using the current
-interface locale. The dashboard puts content reviews and active discussions
+link to Project articles and the quality history using the current interface
+locale. The dashboard puts content reviews and active discussions
 in one pale green panel, with popular articles and main-page highlights in a pale blue panel.
 Each column has one outer border and uses heading strips in its own color to
 group sections. Horizontal rules separate entries. The panels sit side by side
@@ -361,9 +363,9 @@ access fails. Preserve date bounds, issue identities, labeled controls and
 source-linked edit URLs. [Newsletter drafts](newsletter.md) defines editorial
 behavior.
 
-## Article List
+## Project articles
 
-The main navigation links to `/article-list/`. The earlier author-directory
+The Tools menu links to `/article-list/`. The earlier author-directory
 URL redirects here. The page displays current article and list assessments,
 saved measurements, and main contributors in one cohort. Use the grade,
 importance and creation-year controls, then select **Apply filters** to update

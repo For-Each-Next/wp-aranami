@@ -15,7 +15,7 @@ Data and task references are [data storage](data/storage.md),
 [assessments](data/assessments.md), [newsletters](tasks/newsletter.md)
 and [caches](data/caching.md). Website references cover
 [newsletter use](webservice/newsletter.md), [consistency checks](webservice/maintenance.md),
-[the Article List](webservice/quality-analysis.md), [frontend development](webservice/frontend.md)
+[Project articles](webservice/quality-analysis.md), [frontend development](webservice/frontend.md)
 and [branding](webservice/branding.md).
 
 Read [repository instructions](../AGENTS.md) and applicable scoped instructions

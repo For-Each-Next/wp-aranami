@@ -79,7 +79,12 @@ test("forwards native navigations and serves compatibility assets and live socke
     assert.equal(frame.statusCode, 200);
     assert.equal(frame.headers["cache-control"], "private, max-age=300");
     assert.match(frame.headers["content-security-policy"], /img-src 'self';/);
-    assert.match(frame.text, /<header class="masthead">[\s\S]*<h1>条目列表<\/h1>/);
+    assert.match(frame.text, /<header class="masthead">[\s\S]*<h1>专题条目<\/h1>/);
+    assert.match(frame.text, /<details class="navigation-tools"><summary>工具<\/summary>/);
+    assert.ok(frame.text.includes(
+        '<ul class="navigation-tools-list"><li><a href="/article-list/" aria-current="page">专题条目</a></li>'
+        + '<li><a href="/quality-history/">',
+    ));
     assert.match(frame.text, /\/assets\/images\/aranami-wordmark\.svg\?v=[0-9a-f]{64}/);
     assert.match(frame.text, /role="progressbar" aria-labelledby="page-load-message"/);
     assert.match(frame.text, /class="cdx-progress-bar__bar"/);

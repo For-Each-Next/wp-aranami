@@ -58,6 +58,8 @@ const navigation = [
     ["/discussions/", "discussions.heading"],
 ];
 const tools = [
+    ["/article-list/", "quality_analysis.heading"],
+    ["/quality-history/", "quality_analysis.guide_quality"],
     ["/checks/", "nav.checks"],
     ["/newsletter/", "nav.newsletter"],
 ];
@@ -242,7 +244,6 @@ function pageFrame(files, path, query, locale) {
     )).join("");
     const heading = label(pageTitles[path]);
     const loading = label("page.loading");
-    const qualityHistory = label("quality_analysis.guide_quality");
     const content = Buffer.from(`<!doctype html>
 <html lang="${languages[locale]}"><head>
 <meta charset="utf-8">
@@ -261,11 +262,6 @@ function pageFrame(files, path, query, locale) {
 <a href="/" class="brand"><img src="${url("/assets/images/aranami-wordmark.svg")}" width="205" height="47" alt="Aranami"></a>
 <nav class="global-navigation" aria-label="${label("nav.global")}">
 ${navigation.map(link).join("")}
-<div class="article-list-navigation">${link(["/article-list/", "quality_analysis.heading"])}
-<details class="navigation-tools article-list-menu">
-<summary aria-label="${qualityHistory}" title="${qualityHistory}"></summary>
-<ul class="navigation-tools-list"><li>${link(["/quality-history/", "quality_analysis.guide_quality"])}</li></ul>
-</details></div>
 <details class="navigation-tools"><summary>${label("nav.tools")}</summary>
 <ul class="navigation-tools-list">${tools.map(item => `<li>${link(item)}</li>`).join("")}</ul></details>
 </nav>

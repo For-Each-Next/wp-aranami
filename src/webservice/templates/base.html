@@ -34,18 +34,11 @@
       <nav class="global-navigation" aria-label="{{ t.nav.global }}">
         <a href="/"{% if navigation and navigation.path == '/' %} aria-current="page"{% endif %}>{{ t.nav.dashboard }}</a>
         <a href="/discussions/"{% if navigation and navigation.path == '/discussions/' %} aria-current="page"{% endif %}>{{ t.discussions.heading }}</a>
-        <div class="article-list-navigation">
-          <a href="/article-list/"{% if navigation and navigation.path == '/article-list/' %} aria-current="page"{% endif %}>{{ t.quality_analysis.heading }}</a>
-          <details class="navigation-tools article-list-menu">
-            <summary aria-label="{{ t.quality_analysis.guide_quality }}" title="{{ t.quality_analysis.guide_quality }}"></summary>
-            <ul class="navigation-tools-list">
-              <li><a href="/quality-history/"{% if navigation and navigation.path == '/quality-history/' %} aria-current="page"{% endif %}>{{ t.quality_analysis.guide_quality }}</a></li>
-            </ul>
-          </details>
-        </div>
         <details class="navigation-tools">
           <summary>{{ t.nav.tools }}</summary>
           <ul class="navigation-tools-list">
+            <li><a href="/article-list/"{% if navigation and navigation.path == '/article-list/' %} aria-current="page"{% endif %}>{{ t.quality_analysis.heading }}</a></li>
+            <li><a href="/quality-history/"{% if navigation and navigation.path == '/quality-history/' %} aria-current="page"{% endif %}>{{ t.quality_analysis.guide_quality }}</a></li>
             <li><a href="/checks/"{% if navigation and navigation.path == '/checks/' %} aria-current="page"{% endif %}>{{ t.nav.checks }}</a></li>
             <li><a href="/newsletter/"{% if navigation and navigation.path == '/newsletter/' %} aria-current="page"{% endif %}>{{ t.nav.newsletter }}</a></li>
           </ul>

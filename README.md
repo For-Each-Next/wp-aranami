@@ -11,7 +11,7 @@ consistency checks, and newsletter drafts for
 | [Dashboard][dashboard]          | Current content reviews, active discussions, popular articles, and recent or upcoming main-page appearances.                                                         |
 | [Discussions][discussions]      | Active project-talk topics from the past 28 days, grouped by project, article, and other pages.                                                                       |
 | [Maintenance checks][checks]    | Metadata inconsistencies and quarterly update hints, grouped by issue type. The linked Tampermonkey script fills prepared talk-header repairs for manual diff review. |
-| [Article List][article-list]    | A current-cohort overview, article directory, and author statistics, with shared class filters, listing revisions, and saved contribution details.                    |
+| [Project articles][article-list] | A current-cohort overview, article directory, and author statistics, with shared class filters, listing revisions, and saved contribution details.                    |
 | [Newsletter drafts][newsletter] | Copyable quarterly wikitext and a separate January annual review for manual publication.                                                                              |
 | [Operational status][monitor]   | A service and job status table, with Wikipedia report results, next scheduled checks, and run history.                                                                |
 | [Saved data][data]              | Source-linked project captures with original metadata, field schemas, and a bounded preview.                                                                          |

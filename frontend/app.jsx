@@ -38,6 +38,8 @@ function Navigation({ context, contents }) {
         ["/discussions/", t.discussions.heading],
     ];
     const tools = [
+        ["/article-list/", t.quality_analysis.heading],
+        ["/quality-history/", t.quality_analysis.guide_quality],
         ["/checks/", t.nav.checks],
         ["/newsletter/", t.nav.newsletter],
     ];
@@ -76,15 +78,6 @@ function Navigation({ context, contents }) {
                             {label}
                         </a>
                     ))}
-                    <div class="article-list-navigation">
-                        <a href="/article-list/" aria-current={current("/article-list/")}>{t.quality_analysis.heading}</a>
-                        <details class="navigation-tools article-list-menu">
-                            <summary aria-label={t.quality_analysis.guide_quality} title={t.quality_analysis.guide_quality} />
-                            <ul class="navigation-tools-list">
-                                <li><a href="/quality-history/" aria-current={current("/quality-history/")}>{t.quality_analysis.guide_quality}</a></li>
-                            </ul>
-                        </details>
-                    </div>
                     <details class="navigation-tools">
                         <summary>{t.nav.tools}</summary>
                         <ul class="navigation-tools-list">

@@ -29,10 +29,11 @@ with comments in the past seven days appear in newest-comment order.
 weeks of article discussions alongside discussions from other namespaces.
 
 Open [High-quality articles](https://aranami.toolforge.org/quality-history/)
-from the dashboard count or the arrow beside Article List. The page charts
+from the dashboard count or the Tools menu. The page charts
 the recorded Article history and links withdrawals to their source revisions.
 
-The header's Tools menu links to
+The header's Tools menu also links to
+[Project articles](https://aranami.toolforge.org/article-list/) and
 [maintenance checks](https://aranami.toolforge.org/checks/), grouped
 by issue type; [their guide](webservice/maintenance.md) explains the evidence.
 The footer's [Operational status](https://aranami.toolforge.org/monitor/) page

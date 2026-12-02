@@ -209,7 +209,7 @@ class ReaderObservationTests(TestCase):
         assert result.headers["ETag"] != dashboard["If-None-Match"]
         assert (
             '专题维护条目<a href="/article-list/?lang=zh-hans" '
-            'title="条目列表">13\N{THIN SPACE}106</a>篇'
+            'title="专题条目">13\N{THIN SPACE}106</a>篇'
             "\N{FULLWIDTH COMMA}其中高品质条目"
             '<a href="/quality-history/?lang=zh-hans" '
             'title="高品质条目">259</a>篇。'

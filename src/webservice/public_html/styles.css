@@ -639,11 +639,6 @@ img, svg {
     position: relative;
 }
 
-.article-list-navigation {
-    display: inline-flex;
-    align-items: center;
-}
-
 .navigation-tools > summary {
     display: flex;
     align-items: center;
@@ -660,11 +655,6 @@ img, svg {
     padding-inline: 0;
     border-width: 0;
     border-block-end-width: 2px;
-}
-
-.article-list-menu > summary {
-    justify-content: end;
-    inline-size: 1.5rem;
 }
 
 .navigation-tools > summary::-webkit-details-marker {
@@ -1997,33 +1987,6 @@ footer nav {
     .page-updates .ui-dialog__header,
     .page-updates .ui-dialog__body {
         padding-inline: 1rem;
-    }
-}
-
-@media (min-width: 768px) {
-    .article-list-menu > .navigation-tools-list {
-        inset-inline: 0 auto;
-    }
-}
-
-@supports (inset-inline-start: anchor(start)) {
-    .masthead {
-        position: relative;
-    }
-
-    .global-navigation .article-list-menu {
-        position: static;
-    }
-
-    .article-list-menu > summary {
-        anchor-name: --article-list-toggle;
-    }
-
-    .article-list-menu > .navigation-tools-list {
-        inset-block-start: calc(anchor(--article-list-toggle end) + var(--spacing-25));
-        inset-inline: min(anchor(--article-list-toggle start), calc(100% - 7rem)) 0;
-        inline-size: auto;
-        max-inline-size: var(--navigation-menu-width);
     }
 }
 

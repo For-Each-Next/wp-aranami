@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026.1202.1
+
+- Group Project articles, quality history, maintenance checks and newsletter
+  drafts under one Tools dropdown.
+
 ## 2026.1202.0
 
 - Keep Pageviews fetch progress in article batches to avoid rewriting shared

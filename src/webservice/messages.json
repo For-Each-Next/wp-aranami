@@ -4519,9 +4519,9 @@
   "quality_analysis.chart_pan": {"en": "Pan / scroll zoom", "zh-hans": "平移／滚动缩放", "zh-hant": "平移／捲動縮放"},
   "quality_analysis.chart_reset": {"en": "Reset view", "zh-hans": "重置视图", "zh-hant": "重設檢視"},
   "quality_analysis.heading": {
-    "en": "Article list",
-    "zh-hans": "条目列表",
-    "zh-hant": "條目列表"
+    "en": "Project articles",
+    "zh-hans": "专题条目",
+    "zh-hant": "專題條目"
   },
   "quality_history.intro": {
     "en": "Recognitions and withdrawals recorded in Article history on article talk pages.",

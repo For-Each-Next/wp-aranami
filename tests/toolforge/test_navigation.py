@@ -34,11 +34,17 @@ class NavigationTests(unittest.TestCase):
     def test_tools_links_live_in_localized_native_disclosure(
         self,
     ) -> None:
-        """Keep newsletter and checks in Tools."""
-        for locale, tools, newsletter, logs in (
-            ("en", "Tools", "Newsletter drafts", "Run logs"),
-            ("zh-hans", "工具", "简讯草稿", "运行日志"),
-            ("zh-hant", "工具", "簡訊草稿", "執行日誌"),
+        """Place all four destinations in the Tools disclosure."""
+        for locale, tools, articles, newsletter, logs in (
+            (
+                "en",
+                "Tools",
+                "Project articles",
+                "Newsletter drafts",
+                "Run logs",
+            ),
+            ("zh-hans", "工具", "专题条目", "简讯草稿", "运行日志"),
+            ("zh-hant", "工具", "專題條目", "簡訊草稿", "執行日誌"),
         ):
             with self.subTest(locale=locale):
                 navigation = _navigation(locale, "/")
@@ -49,33 +55,23 @@ class NavigationTests(unittest.TestCase):
                 )
                 assert details is not None
                 assert f"<summary>{tools}</summary>" in details[1]
+                assert f'<a href="/article-list/">{articles}</a>' in details[1]
                 assert f'<a href="/newsletter/">{newsletter}</a>' in details[1]
-                assert 'href="/logs/"' not in navigation
-                assert 'href="/schedule/"' not in navigation
+                assert re.findall(r'<a href="([^"]+)"', details[1]) == [
+                    "/article-list/",
+                    "/quality-history/",
+                    "/checks/",
+                    "/newsletter/",
+                ]
+                assert navigation.count("<details") == 1
                 about = render_about(None, locale)
                 assert 'href="/logs/"' not in about
                 assert logs not in about
-                direct = navigation[: details.start()]
-                article_menu = re.search(
-                    r'<details class="navigation-tools article-list-menu">'
-                    r".*?</details>",
-                    direct,
-                    flags=re.DOTALL,
-                )
-                assert article_menu is not None
-                assert 'href="/quality-history/"' in article_menu[0]
-                direct = direct.replace(article_menu[0], "")
+                direct = navigation.replace(details[0], "")
                 assert re.findall(r'<a href="([^"]+)"', direct) == [
                     "/",
                     "/discussions/",
-                    "/article-list/",
                 ]
-                assert 'href="/checks/"' in details[1]
-                assert 'href="/reports/"' not in details[1]
-                assert 'href="/monitor/"' not in details[1]
-                assert 'href="/discussions/"' not in details[1]
-                assert 'href="/article-list/"' not in details[1]
-                assert navigation.count('href="/newsletter/"') == 1
                 assert 'role="menu' not in navigation
                 assert "aria-expanded" not in navigation
 
@@ -88,6 +84,7 @@ class NavigationTests(unittest.TestCase):
                 "/discussions/",
                 "/article-list/",
                 "/quality-history/",
+                "/checks/",
                 "/about/",
                 "/newsletter/",
             ):
