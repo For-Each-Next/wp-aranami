@@ -51,11 +51,12 @@ Use the CSS-only Codex Accordion for inline disclosures in Jinja and
 `CdxAccordion` in the Vue compatibility view. Reserve the newsletter
 heading outline for draft sections and use CSS-only Accordion labels in
 both renderers for the source and figure controls. Use `none` for repair
-code, evidence, newsletter drafts and the log run filter. These disclosures
+comparisons, evidence, newsletter drafts and the log run filter. These disclosures
 use native `details` and `summary`.
 Stack checks accordions in single rows with aligned titles and let each
-open independently. Repair comparisons fill the card width and put before
-and after code side by side where both columns fit. Open a populated run
+open independently. Repair cards show the suggested manual wikitext directly.
+The comparison starts collapsed, fills the card width when opened and puts
+before and after code side by side where both columns fit. Open a populated run
 filter on navigation. Replacement check results and newsletter drafts render
 their own initially closed disclosures. Keep the Accordion's local chevron
 and visible keyboard focus.
@@ -381,6 +382,14 @@ space for the adjacent featured or good article milestone indicator. Keep
 numeric values aligned at the end of their columns. Complete article titles
 and contributor names can wrap, including uninterrupted text, inside the
 focusable horizontal scroll region. The pager stays outside this region.
+
+**Cross-language badges** opens the editions directory, including English.
+Every edition with matching entries has its own link. Its table pairs each
+local title and badge with the English title and English badges, where
+present. Pick a badge to filter the locally recognized articles and lists.
+Links, filtering and pagination work with JavaScript disabled. The interface
+distinguishes the first missing observation from a complete empty directory.
+Keep source titles in their original wording and show the saved UTC date.
 
 The directory links to contributor details and each account's latest observed
 public edit. Hourly idle work refreshes due accounts across both authorship

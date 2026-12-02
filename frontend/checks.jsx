@@ -63,11 +63,12 @@ function codeList(items, language) {
     ));
 }
 
-/** Keep the manual snippet selectable and separate from the exact preview. */
+/** Render the visible, selectable wikitext for manual editing. */
 function ConsistencyManualCode({ finding, language_tag, t }) {
     const preview = finding.repair_preview;
     return (
         <div class="consistency-code">
+            <h5>{t.consistency.repair.manual_code}</h5>
             {preview.manual_shortened ? (
                 <p class="consistency-repair-note">{t.consistency.repair.manual_shortened}</p>
             ) : null}
@@ -108,14 +109,13 @@ function ConsistencyManualCode({ finding, language_tag, t }) {
     );
 }
 
-/** Show exact changes and let the reviewer open either source editor path. */
+/** Show suggested wikitext, editor links and a collapsed comparison. */
 function ConsistencyEdit(context) {
     const { finding, t } = context;
     const preview = finding?.repair_preview;
     if (!preview) return null;
     const labels = t.consistency.repair;
     const heading = `${finding.heading_id}-repair`;
-    const manual = finding.code ? ConsistencyManualCode(context) : null;
     return (
         <section class="consistency-repair" aria-labelledby={heading}>
             <h4 id={heading}>{display(preview.heading)}</h4>
@@ -131,38 +131,40 @@ function ConsistencyEdit(context) {
                         >{display(preview.action.label)}</a>
                     ) : null}
                     {preview.manual_url ? (
-                        <a href={attribute(preview.manual_url)} target="_blank" rel="noopener">
-                            {labels.edit_manually}
-                        </a>
+                        <a
+                            href={attribute(preview.manual_url)}
+                            target="_blank"
+                            rel="noopener"
+                            class="ui-button ui-button--fake-button ui-button--fake-button--enabled ui-button--action-default ui-button--weight-normal"
+                        >{labels.edit_manually}</a>
                     ) : null}
-                    {preview.action ? <a href="#consistency-userscript">{labels.script_setup}</a> : null}
                 </div>
             ) : null}
-            {preview.changes.map((change, index) => (
-                <div class="consistency-repair-change" key={index}>
-                    <h5>{display(change.label)}</h5>
-                    <div class="consistency-repair-pair">
-                        {[change.before, change.after].map(side => (
-                            <figure class="consistency-repair-value" key={side.label}>
-                                <figcaption>{display(side.label)}</figcaption>
-                                {side.code ? <pre dir="ltr"><code>{display(side.code)}</code></pre> : (
-                                    <p>{display(side.empty)}</p>
-                                )}
-                            </figure>
-                        ))}
-                    </div>
-                </div>
-            ))}
-            {preview.detail_url ? (
-                <p class="consistency-repair-note">
-                    {labels.shortened}{" "}<a href={attribute(preview.detail_url)}>{labels.complete}</a>
-                </p>
-            ) : null}
-            {preview.action && manual ? (
-                <Accordion class="consistency-manual-code" label={labels.manual_code} headingLevel="h5">
-                    {manual}
+            {finding.code ? ConsistencyManualCode(context) : null}
+            {preview.changes.length || preview.detail_url ? (
+                <Accordion class="consistency-repair-diff" label={labels.diff} headingLevel="h5">
+                    {preview.changes.map((change, index) => (
+                        <div class="consistency-repair-change" key={index}>
+                            <h6>{display(change.label)}</h6>
+                            <div class="consistency-repair-pair">
+                                {[change.before, change.after].map(side => (
+                                    <figure class="consistency-repair-value" key={side.label}>
+                                        <figcaption>{display(side.label)}</figcaption>
+                                        {side.code ? <pre dir="ltr"><code>{display(side.code)}</code></pre> : (
+                                            <p>{display(side.empty)}</p>
+                                        )}
+                                    </figure>
+                                ))}
+                            </div>
+                        </div>
+                    ))}
+                    {preview.detail_url ? (
+                        <p class="consistency-repair-note">
+                            {labels.shortened}{" "}<a href={attribute(preview.detail_url)}>{labels.complete}</a>
+                        </p>
+                    ) : null}
                 </Accordion>
-            ) : manual}
+            ) : null}
         </section>
     );
 }

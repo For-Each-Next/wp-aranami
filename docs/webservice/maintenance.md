@@ -147,8 +147,10 @@ this check** to review its sources alongside the current talk page.
 [Wiki repair review skill](../../.agents/skills/aranami-review-wiki-repairs/SKILL.md)
 
 Each repair card describes which template to edit in the opening section
-of the talk page. The card compares the checked and proposed `Article history`
-source. It shows individual changed parameter values when the fields are
+of the talk page and displays suggested wikitext when available. **Edit manually**
+opens the source editor as a secondary action. Expand **Source changes** to
+compare the checked and proposed `Article history` source. The comparison
+shows individual changed parameter values when the fields are
 unambiguous, or changed source lines within that template. Both comparisons
 use the card width. The card labels missing parameters and empty values
 separately. Long excerpts are bounded. **View complete Article history

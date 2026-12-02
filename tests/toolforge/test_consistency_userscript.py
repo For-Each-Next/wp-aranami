@@ -80,12 +80,19 @@ class TestConsistencyUserscript(TestCase):
             assert "consistency-review-action" in controls[1]
             assert "ui-button--weight-primary" in controls[1]
             assert 'target="_blank" rel="noopener"' in controls[1]
-            assert (
-                f"{interface.text('consistency.repair.edit_manually')}</a>"
-                in controls[1]
+            assert re.search(
+                r'ui-button--weight-normal"[^>]*>'
+                f"{interface.text('consistency.repair.edit_manually')}</a>",
+                controls[1],
+            )
+            assert 'href="#consistency-userscript"' not in controls[1]
+            assert re.search(
+                r'<div class="consistency-code">\s*'
+                f"<h5>{interface.text('consistency.repair.manual_code')}</h5>",
+                output,
             )
             assert (
-                '<details class="consistency-manual-code cdx-accordion '
+                '<details class="consistency-repair-diff cdx-accordion '
                 'cdx-accordion--separation-none">' in output
             )
             assert 'data-copy-target="history-code-1"' in output
@@ -103,6 +110,7 @@ class TestConsistencyUserscript(TestCase):
         snapshot["consistency"]["section0_repairs"] = {}
         pending = render_consistency_checks(snapshot, None, None, "en")
         assert "consistency-review-action" not in pending
+        assert "consistency-repair-diff" not in pending
         assert 'href="/consistency-repair.user.js?v=' in pending
 
     @staticmethod

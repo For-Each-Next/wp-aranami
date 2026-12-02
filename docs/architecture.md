@@ -575,6 +575,34 @@ retires. Source-specific import receipts preserve provenance and validated
 coverage. The [storage guide](data/storage.md#retained-historical-evidence) defines
 how to validate a replacement before retiring its source.
 
+### Cross-language article badges
+
+The `website-badges` acquisition uses the current UTC day's completed English
+WikiProject Video games membership. Eligible rows are nonredirect mainspace
+pages. The English assessment profile excludes known nonarticle classes and
+keeps unassessed and unknown classes eligible. The WikiProject tracks this
+membership through its talk-page banner. [English assessment scope][enwpvg]
+
+The Wikidata adapter reads sitelinks in batches of up to 50 English titles.
+The matching English Wikipedia sitelink ties each result to the saved scope.
+Wikipedia sitelinks with active article or list badges supply the comparison.
+Use the five recognition IDs supported by the production Wikibase config
+for featured article, featured list, good article, good list and recommended
+article. Filter out sitelinks marked as redirects. Keep each badge on its
+own sitelink, even when the English counterpart has no badge.
+[Badge semantics][wikidata-badges] · [Wikibase badge configuration][badge-config]
+
+The adapter validates complete source batches and normalizes each badge with
+its item ID, edition, canonical link, and local and English titles. The saved
+Parquet generation retains the membership date separately from the actual
+collection time. Its key is item ID, edition and badge. Retain explicit zero
+matches after a complete read and keep the previous generation selected after
+an acquisition failure. HTTP reads use only saved observations.
+
+[enwpvg]: https://en.wikipedia.org/wiki/Wikipedia:WikiProject_Video_games/Assessment
+[wikidata-badges]: https://www.wikidata.org/wiki/Help:Badges
+[badge-config]: https://noc.wikimedia.org/conf/highlight.php?file=InitialiseSettings.php#l10452
+
 ### Saved dataset updates and article comparisons
 
 Collection retains bounded file-level outcomes separately from service health.

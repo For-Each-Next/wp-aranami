@@ -1902,36 +1902,56 @@ async function checkInterface(assetRoot) {
                         const adjacent = await evaluate(`(() => {
                             const action = document.querySelector('.consistency-review-action');
                             const group = action.parentElement;
-                            const manual = new URL(action.nextElementSibling.href);
+                            const manualLink = action.nextElementSibling;
+                            const manual = new URL(manualLink.href);
                             const bounds = group.getBoundingClientRect();
                             const target = action.getBoundingClientRect();
                             const repair = action.closest('.consistency-repair');
                             const card = repair.closest('.consistency-card');
-                            const disclosure = repair.querySelector('.consistency-manual-code');
+                            const disclosure = repair.querySelector('.consistency-repair-diff');
+                            const code = repair.querySelector(':scope > .consistency-code');
                             const findingGap = card.nextElementSibling.getBoundingClientRect().top - card.getBoundingClientRect().bottom;
                             const spaced = findingGap >= (innerWidth < 640 ? 32 : 40);
                             const borderless = [card, repair, disclosure].every(element => {
                                 const style = getComputedStyle(element);
                                 return style.borderBlockStartWidth === '0px' && style.borderBlockEndWidth === '0px';
                             });
-                            const [before, after] = repair.querySelectorAll('.consistency-repair-value');
-                            const first = before.getBoundingClientRect(), second = after.getBoundingClientRect();
-                            const pair = before.parentElement.getBoundingClientRect();
                             return {manual: manual.searchParams.get('action') === 'submit' && manual.searchParams.get('section') === '0' && !manual.searchParams.has('aranami-action-id'),
                                 contained: target.left >= bounds.left - 1 && target.right <= bounds.right + 1 && target.bottom <= bounds.bottom + 1,
-                                layout: pair.width >= 554 ? Math.abs(second.top - first.top) < 1 : second.top >= first.bottom,
-                                fullWidth: Math.abs(pair.width - repair.getBoundingClientRect().width) < 1,
-                                before: before.querySelector('p').textContent,
-                                after: after.querySelector('code').textContent,
+                                secondary: manualLink.classList.contains('ui-button--weight-normal'),
+                                visibleCode: code.nextElementSibling === disclosure && code.querySelector('pre').getBoundingClientRect().height > 0,
+                                codeLabel: code.querySelector('h5').textContent,
+                                diffLabel: disclosure.querySelector('summary').textContent.trim(),
                                 setup: Boolean(repair.querySelector('a[href="#consistency-userscript"]')),
                                 closed: !disclosure.open, spaced, borderless,
                                 primary: action.classList.contains('ui-button--weight-primary'),
                                 label: action.textContent};
                         })()`);
-                        assert.deepEqual(adjacent, {manual: true, contained: true, layout: true, fullWidth: true,
-                            before: interfaceMessages['consistency.repair.absent'][locale], after: '2026-10-30',
-                            setup: true, closed: true, spaced: true, borderless: true, primary: true, label: interfaceMessages['consistency.review_diff'][locale]},
-                            'the prefilled action and visible source preview wrap and retain their manual alternatives');
+                        assert.deepEqual(adjacent, {manual: true, contained: true, secondary: true, visibleCode: true,
+                            codeLabel: interfaceMessages['consistency.repair.manual_code'][locale], diffLabel: interfaceMessages['consistency.repair.diff'][locale],
+                            setup: false, closed: true, spaced: true, borderless: true, primary: true, label: interfaceMessages['consistency.review_diff'][locale]},
+                            'manual wikitext is visible alongside the editor actions and the collapsed comparison');
+                        await evaluate("document.querySelector('.consistency-repair-diff > summary').focus({preventScroll: true})");
+                        await press('Enter', 13);
+                        const comparison = await evaluate(`(() => {
+                            const disclosure = document.querySelector('.consistency-repair-diff');
+                            const [before, after] = disclosure.querySelectorAll('.consistency-repair-value');
+                            const first = before.getBoundingClientRect(), second = after.getBoundingClientRect();
+                            const pair = before.parentElement.getBoundingClientRect();
+                            return {open: disclosure.open, visible: first.height > 0 && second.height > 0,
+                                layout: pair.width >= 554 ? Math.abs(second.top - first.top) < 1 : second.top >= first.bottom,
+                                fullWidth: Math.abs(pair.width - disclosure.closest('.consistency-repair').getBoundingClientRect().width) < 1,
+                                before: before.querySelector('p').textContent, after: after.querySelector('code').textContent};
+                        })()`);
+                        assert.deepEqual(comparison, {open: true, visible: true, layout: true, fullWidth: true,
+                            before: interfaceMessages['consistency.repair.absent'][locale], after: '2026-10-30'},
+                            'the comparison opens from the keyboard and uses the full card width');
+                        await press('Enter', 13);
+                        assert.equal(await evaluate(`(() => {
+                            const disclosure = document.querySelector('.consistency-repair-diff');
+                            disclosure.querySelector('summary').blur();
+                            return disclosure.open;
+                        })()`), false, 'the comparison also closes from the keyboard');
                         const userscriptSource = fs.readFileSync(path.join(assetRoot, 'consistency-repair.user.js'), 'utf8');
                         const nativeDiff = await evaluate(`(async () => {
                             const form = document.createElement('form');
@@ -1996,9 +2016,6 @@ async function checkInterface(assetRoot) {
                             Object.defineProperty(navigator, 'clipboard', {configurable: true, value: {writeText: async text => {value = text;}}});
                             const button = document.querySelector('[data-copy-target]');
                             const source = document.getElementById(button.dataset.copyTarget);
-                            const details = source.closest('details');
-                            details.open = true;
-                            await new Promise(resolve => details.addEventListener('toggle', resolve, {once: true}));
                             button.click();
                             await Promise.resolve();
                             const card = source.closest('.consistency-card');
@@ -2015,7 +2032,6 @@ async function checkInterface(assetRoot) {
                             getSelection().removeAllRanges();
                             source.blur();
                             button.nextElementSibling.textContent = '';
-                            details.open = false;
                             return result;
                         })()`);
                         assert.deepEqual(copied, {literal: true, expected: true, ready: true, highlighted: true, single: true, fullWidth: true, selected: true},
@@ -4060,6 +4076,16 @@ async function checkInterface(assetRoot) {
                     return opened && !menu.open;
                 })()`);
                 assert.equal(toolsAvailable, true, "Tools disclosure unavailable without JavaScript");
+                if (surface === "consistency") {
+                    const repairAvailable = await evaluate(`(() => {
+                        const disclosure = document.querySelector('.consistency-repair-diff');
+                        const code = document.querySelector('.consistency-repair > .consistency-code pre');
+                        const visible = !disclosure.open && code.getBoundingClientRect().height > 0;
+                        disclosure.querySelector('summary').click();
+                        return visible && disclosure.open && disclosure.querySelector('.consistency-repair-value').getBoundingClientRect().height > 0;
+                    })()`);
+                    assert.equal(repairAvailable, true, "manual wikitext and comparison work without JavaScript");
+                }
                 if (surface === "home") {
                     await checkLanguageMenu(false);
                     await checkHomeIntroduction();

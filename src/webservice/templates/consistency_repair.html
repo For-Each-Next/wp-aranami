@@ -6,7 +6,7 @@
 <p>{{ t.consistency.repair.complete_description }}</p>
 <div class="consistency-repair-actions">
   <a href="{{ proposal.action.url }}" target="_blank" rel="noopener" class="ui-button ui-button--fake-button ui-button--fake-button--enabled ui-button--action-progressive ui-button--weight-primary consistency-review-action">{{ proposal.action.label }}</a>
-  {% if proposal.manual_url %}<a href="{{ proposal.manual_url }}" target="_blank" rel="noopener">{{ t.consistency.repair.edit_manually }}</a>{% endif %}
+  {% if proposal.manual_url %}<a href="{{ proposal.manual_url }}" target="_blank" rel="noopener" class="ui-button ui-button--fake-button ui-button--fake-button--enabled ui-button--action-default ui-button--weight-normal">{{ t.consistency.repair.edit_manually }}</a>{% endif %}
 </div>
 {% include "includes/consistency_userscript.html" %}
 {% if proposal.versions %}

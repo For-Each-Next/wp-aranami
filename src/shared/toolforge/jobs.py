@@ -50,9 +50,15 @@ MAINTENANCE = "data-maintenance"
 WEBSITE_FETCH = "website-fetch"
 WEBSITE_PAGEVIEWS = "website-pageviews"
 WEBSITE_REVIEWS = "website-reviews"
+WEBSITE_BADGES = "website-badges"
 TALK_REVISIONS = "talk-revisions"
 WEB_QUERY = "web-query"
-FETCH_WORKLOADS = ("newsletter-history", WEBSITE_FETCH, WEBSITE_PAGEVIEWS)
+FETCH_WORKLOADS = (
+    "newsletter-history",
+    WEBSITE_FETCH,
+    WEBSITE_PAGEVIEWS,
+    WEBSITE_BADGES,
+)
 REPORT_WORKLOADS = (
     "dyks",
     "newsletter-daily",
@@ -400,7 +406,13 @@ def _hub_queue(
         return {}
     checkpoints = {PROJECT_SNAPSHOT: (PROJECT_SNAPSHOT, midnight(cycle))}
     checkpoints.update(
-        (task, (f"fetch-{task}", cycle))
+        (
+            task,
+            (
+                f"fetch-{task}",
+                midnight(cycle) if task == WEBSITE_BADGES else cycle,
+            ),
+        )
         for task in (PROJECT_HOURLY, *FETCH_WORKLOADS)
     )
     for task in REPORT_WORKLOADS:
@@ -508,7 +520,8 @@ def installed_schedules(
                 and workloads
                 and getattr(definition, "hour", None) == "0"
             )
-            if daily and launch and completed(runtime, name, midnight(now)):
+            receipt = f"fetch-{name}" if name in FETCH_WORKLOADS else name
+            if daily and launch and completed(runtime, receipt, midnight(now)):
                 launch = midnight(now).replace(
                     minute=launch.minute,
                 ) + dt.timedelta(days=1)

@@ -20,6 +20,12 @@ grades. Contributor links open the matching articles and the last-active date li
 to the account's contributions. Activity comes from the latest saved public
 Wiki Replica observation, refreshed during the hourly idle authorship pass.
 
+Open **Cross-language badges** from Article List and choose a Wikipedia
+edition. Its page lists featured and good articles and lists, and recommended
+articles, within the English WikiProject Video games scope. Compare the badge
+and title with the English counterpart, or filter by badge. A link on each
+row opens the underlying Wikidata item.
+
 ## Inspect results and logs
 
 The [dashboard](https://aranami.toolforge.org/) shows active reviews and
@@ -80,6 +86,7 @@ due reports. Data maintenance runs its own UTC schedule.
 | Article data | Every five minutes when a worker is available | Current article and talk revision text, assessment dates, prose counts, authorship, and saved Article Statistics |
 | Talk history reconciliation | Due at 11:00 and 23:00 | Rechecks prior revision inventory and visibility, then resumes incomplete batches on subsequent polls |
 | Website collection | Every hour :00 | Saved reviews, showcases and maintenance data |
+| Cross-language badges | Daily after project inputs, with hourly retries | Saved Wikidata badges for English Video games project articles and lists |
 | Data maintenance | Completeness audit at :38 hourly | Saved data coverage and repair requests, with article backfill between checks |
 
 Use the report names with `run_once(tasks=...)`. Scheduled reports run as

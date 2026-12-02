@@ -50,6 +50,7 @@ from shared.toolforge.jobs import (
     WEB_QUERY,
     WEBSERVICE,
     WEBSERVICE_MEMORY,
+    WEBSITE_BADGES,
     WEBSITE_FETCH,
     WEBSITE_PAGEVIEWS,
     WEBSITE_REVIEWS,
@@ -723,8 +724,22 @@ class TestHandoff(_ServiceRuntime):
             self.cycle.isoformat()
         )
         assert "queued_since" not in queued["collections"][PROJECT_HOURLY]
+        assert queued["collections"][WEBSITE_BADGES]["queued_since"] == (
+            self.cycle.isoformat()
+        )
+        record_completion(
+            self.runtime,
+            f"fetch-{WEBSITE_BADGES}",
+            midnight(self.now),
+        )
         record_completion(self.runtime, PAGEVIEWS, pageviews_cycle(self.now))
         plan = read_status(self.runtime, as_of=self.now)["toolforge_schedules"]
+        badge_schedule = plan["collections"][WEBSITE_BADGES]
+        assert "queued_since" not in badge_schedule
+        assert (
+            badge_schedule["next_run_at"]
+            == (midnight(self.now) + dt.timedelta(days=1)).isoformat()
+        )
         assert plan["routines"][PAGEVIEWS]["next_run_at"] == (
             self.cycle.replace(hour=PAGEVIEWS_START_HOUR).isoformat()
         )

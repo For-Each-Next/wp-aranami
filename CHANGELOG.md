@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026.1202.3
+
+- Compare recognized articles and lists across Wikipedia editions from the
+  Project articles page using saved Wikidata badges.
+- Show the suggested wikitext on maintenance check cards and let reviewers
+  expand the source comparison or open the editor for manual changes.
+
 ## 2026.1202.2
 
 - Use the current Project articles heading when rendering older saved pages.

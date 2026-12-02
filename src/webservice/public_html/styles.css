@@ -1534,7 +1534,8 @@ ul.consistency-cards {
 }
 
 .consistency-repair > h4,
-.consistency-repair-change > h5 {
+.consistency-repair > .consistency-code > h5,
+.consistency-repair-change > h6 {
     margin: 0;
     color: var(--color-base);
     font: inherit;
@@ -1552,13 +1553,6 @@ ul.consistency-cards {
 .consistency-repair-actions .ui-button {
     white-space: normal;
     text-align: start;
-}
-
-.consistency-repair-actions > a:not(.ui-button) {
-    display: inline-flex;
-    align-items: center;
-    min-block-size: 2rem;
-    font-size: var(--font-size-small);
 }
 
 .consistency-repair-note {
@@ -1616,8 +1610,13 @@ ul.consistency-cards {
     font: inherit;
 }
 
-.consistency-manual-code {
+.consistency-repair-diff {
     margin-block-start: var(--spacing-50);
+    margin-inline: 0;
+}
+
+.consistency-repair-diff > .cdx-accordion__content {
+    padding: 0;
 }
 
 main:has([data-consistency-no-script]) .consistency-copy-controls button {
@@ -1656,7 +1655,7 @@ main:has([data-consistency-no-script]) .consistency-copy-controls button {
 }
 
 .consistency-evidence,
-.consistency-manual-code > summary {
+.consistency-repair-diff > summary {
     max-inline-size: 54rem;
     box-sizing: border-box;
 }

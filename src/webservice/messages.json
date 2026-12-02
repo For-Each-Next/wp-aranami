@@ -4523,6 +4523,106 @@
     "zh-hans": "专题条目",
     "zh-hant": "專題條目"
   },
+  "quality_analysis.badges": {
+    "en": "Cross-language badges",
+    "zh-hans": "各语言版本徽章",
+    "zh-hant": "各語言版本徽章"
+  },
+  "article_badges.edition_heading": {
+    "en": "Wikipedia badges ({edition})",
+    "zh-hans": "维基百科徽章（{edition}）",
+    "zh-hant": "維基百科徽章（{edition}）"
+  },
+  "article_badges.intro": {
+    "en": "Compare badges for articles and lists in the scope of the English Wikipedia’s WikiProject Video games.",
+    "zh-hans": "比较英语维基百科电子游戏专题范围内的条目和列表在各语言版本中的徽章。",
+    "zh-hant": "比較英語維基百科電子遊戲專題範圍內的條目和列表在各語言版本中的徽章。"
+  },
+  "article_badges.editions": {
+    "en": "Wikipedia editions",
+    "zh-hans": "维基百科语言版本",
+    "zh-hant": "維基百科語言版本"
+  },
+  "article_badges.edition": {
+    "en": "Wikipedia edition",
+    "zh-hans": "语言版本",
+    "zh-hant": "語言版本"
+  },
+  "article_badges.recognized": {
+    "en": "Badged articles and lists",
+    "zh-hans": "有徽章的条目和列表",
+    "zh-hant": "有徽章的條目和列表"
+  },
+  "article_badges.english": {
+    "en": "English Wikipedia",
+    "zh-hans": "英语维基百科",
+    "zh-hant": "英語維基百科"
+  },
+  "article_badges.wikidata": {
+    "en": "Wikidata",
+    "zh-hans": "维基数据",
+    "zh-hant": "維基數據"
+  },
+  "article_badges.wikidata_badges": {
+    "en": "Wikidata badges",
+    "zh-hans": "维基数据徽章",
+    "zh-hant": "維基數據徽章"
+  },
+  "article_badges.observed": {
+    "en": "Data as of {date} UTC",
+    "zh-hans": "数据截至 {date}（UTC）",
+    "zh-hant": "資料截至 {date}（UTC）"
+  },
+  "article_badges.badge": {
+    "en": "Badge",
+    "zh-hans": "徽章",
+    "zh-hant": "徽章"
+  },
+  "article_badges.all_badges": {
+    "en": "All badges",
+    "zh-hans": "所有徽章",
+    "zh-hant": "所有徽章"
+  },
+  "article_badges.featured_article": {
+    "en": "Featured article",
+    "zh-hans": "典范条目",
+    "zh-hant": "典範條目"
+  },
+  "article_badges.featured_list": {
+    "en": "Featured list",
+    "zh-hans": "特色列表",
+    "zh-hant": "特色列表"
+  },
+  "article_badges.good_article": {
+    "en": "Good article",
+    "zh-hans": "优良条目",
+    "zh-hant": "優良條目"
+  },
+  "article_badges.good_list": {
+    "en": "Good list",
+    "zh-hans": "优良列表",
+    "zh-hant": "優良列表"
+  },
+  "article_badges.recommended_article": {
+    "en": "Recommended article",
+    "zh-hans": "推荐条目",
+    "zh-hant": "推薦條目"
+  },
+  "article_badges.no_badge": {
+    "en": "No quality badge",
+    "zh-hans": "无质量徽章",
+    "zh-hant": "無品質徽章"
+  },
+  "article_badges.empty": {
+    "en": "No articles or lists match this selection.",
+    "zh-hans": "没有符合条件的条目或列表。",
+    "zh-hant": "沒有符合條件的條目或列表。"
+  },
+  "article_badges.unavailable": {
+    "en": "Badge data is currently unavailable.",
+    "zh-hans": "暂时无法显示徽章数据。",
+    "zh-hant": "暫時無法顯示徽章資料。"
+  },
   "quality_history.intro": {
     "en": "Recognitions and withdrawals recorded in Article history on article talk pages.",
     "zh-hans": "收录条目讨论页 Article history 已记载的入选和撤销。",
@@ -5128,6 +5228,11 @@
     "zh-hans": "首页热门条目",
     "zh-hant": "首頁熱門條目"
   },
+  "routine.website-badges": {
+    "en": "Cross-language badges",
+    "zh-hans": "各语言版本徽章",
+    "zh-hant": "各語言版本徽章"
+  },
   "routine.project-hourly": {
     "en": "Hourly project data",
     "zh-hans": "每小时专题数据",
@@ -5238,6 +5343,11 @@
     "zh-hans": "Article history 和 WikiProject Video games",
     "zh-hant": "Article history 和 WikiProject Video games"
   },
+  "consistency.repair.diff": {
+    "en": "Source changes",
+    "zh-hans": "代码差异",
+    "zh-hant": "代碼差異"
+  },
   "consistency.repair.before": {
     "en": "Checked source",
     "zh-hans": "修改前",
@@ -5347,11 +5457,6 @@
     "en": "Edit manually",
     "zh-hans": "手动编辑",
     "zh-hant": "手動編輯"
-  },
-  "consistency.repair.script_setup": {
-    "en": "First-time setup",
-    "zh-hans": "首次使用",
-    "zh-hant": "首次使用"
   },
   "consistency.userscript_note": {
     "en": "Install or update the Aranami Tampermonkey script. “Edit with this proposal” fills the source and summary in Wikipedia and opens the diff. Publish after reviewing it.",

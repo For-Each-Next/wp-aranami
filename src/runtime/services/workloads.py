@@ -35,6 +35,7 @@ from shared.toolforge.jobs import (
     REPORT_WORKLOADS,
     TALK_REVISIONS,
     WEB_QUERY,
+    WEBSITE_BADGES,
     WEBSITE_FETCH,
     WEBSITE_PAGEVIEWS,
     WEBSITE_REVIEWS,
@@ -55,6 +56,7 @@ lazy from data.revisions import RevisionStore
 lazy from data.runtime.report_inputs import load_inputs, save_inputs
 lazy from runtime.backfills import article_statistics, quality_analysis
 lazy from runtime.fetch import (
+    article_badges,
     article_query,
     newsletter_history,
     project_data,
@@ -303,6 +305,8 @@ def _fetch_website(name: str, cycle: dt.datetime) -> None:
         with collection_lease(Path.cwd(), job_name("website")) as acquired:
             if acquired and sources.refresh_reviews(cycle):
                 output.publish_reviews(cycle)
+    elif name == WEBSITE_BADGES:
+        article_badges.fetch(cycle)
     else:
         sources.fetch(cycle, newsletter=name == NEWSLETTER)
 
@@ -326,6 +330,7 @@ def _fetch(name: str, cycle: dt.datetime) -> None:
     elif name in {
         WEBSITE_FETCH,
         NEWSLETTER,
+        WEBSITE_BADGES,
         WEBSITE_PAGEVIEWS,
         WEBSITE_REVIEWS,
     }:

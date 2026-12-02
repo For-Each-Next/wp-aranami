@@ -2282,6 +2282,25 @@ def render_reader_observations(  # ruff: ignore[too-many-arguments] - Native fra
     )
 
 
+def render_article_badges(
+    badges: Record, locale: str, navigation: Record
+) -> str:
+    """Render the edition directory or an article badge comparison.
+
+    Returns:
+        A localized native HTML document.
+    """
+    page = _Page(locale)
+    heading = (
+        page.text("article_badges.edition_heading", edition=badges["edition"])
+        if badges["edition"]
+        else page.text("quality_analysis.badges")
+    )
+    context = page.context(heading)
+    context.update(navigation=navigation, badges=badges)
+    return _render("article_badges.html", context)
+
+
 def render_quality_history(
     data: Record | None,
     filters: dict[str, str],

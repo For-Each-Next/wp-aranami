@@ -6,38 +6,35 @@
   {% if preview.action or preview.manual_url %}
   <div class="consistency-repair-actions">
     {% if preview.action %}<a href="{{ preview.action.url }}" target="_blank" rel="noopener" class="ui-button ui-button--fake-button ui-button--fake-button--enabled ui-button--action-progressive ui-button--weight-primary consistency-review-action">{{ preview.action.label }}</a>{% endif %}
-    {% if preview.manual_url %}<a href="{{ preview.manual_url }}" target="_blank" rel="noopener">{{ t.consistency.repair.edit_manually }}</a>{% endif %}
-    {% if preview.action %}<a href="#consistency-userscript">{{ t.consistency.repair.script_setup }}</a>{% endif %}
+    {% if preview.manual_url %}<a href="{{ preview.manual_url }}" target="_blank" rel="noopener" class="ui-button ui-button--fake-button ui-button--fake-button--enabled ui-button--action-default ui-button--weight-normal">{{ t.consistency.repair.edit_manually }}</a>{% endif %}
   </div>
   {% endif %}
-  {% for change in preview.changes %}
-  <div class="consistency-repair-change">
-    <h5>{{ change.label }}</h5>
-    <div class="consistency-repair-pair">
-      {% for side in [change.before, change.after] %}
-      <figure class="consistency-repair-value">
-        <figcaption>{{ side.label }}</figcaption>
-        {% if side.code %}<pre dir="ltr"><code>{{ side.code }}</code></pre>{% else %}<p>{{ side.empty }}</p>{% endif %}
-      </figure>
-      {% endfor %}
-    </div>
-  </div>
-  {% endfor %}
-  {% if preview.detail_url %}<p class="consistency-repair-note">{{ t.consistency.repair.shortened }} <a href="{{ preview.detail_url }}">{{ t.consistency.repair.complete }}</a></p>{% endif %}
   {% if finding.code %}
-  {% set manual_code %}
   <div class="consistency-code">
+    <h5>{{ t.consistency.repair.manual_code }}</h5>
     {% if preview.manual_shortened %}<p class="consistency-repair-note">{{ t.consistency.repair.manual_shortened }}</p>{% endif %}
     <pre id="{{ finding.code_id }}" class="wikitext-preview" aria-label="{{ t.consistency.repair.manual_code }}" dir="ltr" tabindex="0" data-wikitext><code>{{ finding.code }}</code></pre>
     {% if not preview.manual_shortened %}<div class="consistency-copy-controls"><button type="button" class="ui-button ui-button--action-default ui-button--weight-normal" data-copy-target="{{ finding.code_id }}" data-copy-success="{{ t.consistency.code_copied }}" data-copy-failure="{{ t.newsletter.copy_fallback }}">{{ t.consistency.copy_code }}</button><span data-copy-status role="status" aria-live="polite"></span></div>{% endif %}
     {% if finding.obsolete_parameters and not preview.manual_shortened %}<p class="consistency-migration">{{ t.consistency.remove_parameters }}{% for name in finding.obsolete_parameters %}<code>{{ name }}</code>{% if not loop.last %}{{ ', ' if language_tag == 'en' else '、' }}{% endif %}{% endfor %}</p>{% endif %}
     {% if finding.legacy_dyk_count and not preview.manual_shortened %}<p class="consistency-migration">{{ t.consistency.remove_dyk | replace('{count}', finding.legacy_dyk_count | string) }}</p>{% endif %}
   </div>
-  {% endset %}
-  {% if preview.action %}
-    {% call accordion(t.consistency.repair.manual_code, "consistency-manual-code", "h5") %}{{ manual_code }}{% endcall %}
-  {% else %}
-    {{ manual_code }}
   {% endif %}
+  {% if preview.changes or preview.detail_url %}
+  {% call accordion(t.consistency.repair.diff, "consistency-repair-diff", "h5") %}
+    {% for change in preview.changes %}
+    <div class="consistency-repair-change">
+      <h6>{{ change.label }}</h6>
+      <div class="consistency-repair-pair">
+        {% for side in [change.before, change.after] %}
+        <figure class="consistency-repair-value">
+          <figcaption>{{ side.label }}</figcaption>
+          {% if side.code %}<pre dir="ltr"><code>{{ side.code }}</code></pre>{% else %}<p>{{ side.empty }}</p>{% endif %}
+        </figure>
+        {% endfor %}
+      </div>
+    </div>
+    {% endfor %}
+    {% if preview.detail_url %}<p class="consistency-repair-note">{{ t.consistency.repair.shortened }} <a href="{{ preview.detail_url }}">{{ t.consistency.repair.complete }}</a></p>{% endif %}
+  {% endcall %}
   {% endif %}
 </section>

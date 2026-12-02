@@ -177,6 +177,11 @@ COLLECTION_DEFINITIONS: dict[str, CollectionDefinition] = {
         blocks_reports=False,
         cutoff="Retry the latest eligible homepage top list each UTC hour.",
     ),
+    "website-badges": CollectionDefinition(
+        hour="0",
+        blocks_reports=False,
+        cutoff="Refresh Wikidata article badges from the daily English scope.",
+    ),
     "web-query": CollectionDefinition(
         minute=40,
         blocks_reports=False,

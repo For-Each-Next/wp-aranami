@@ -34,6 +34,7 @@ from shared.toolforge.jobs import (
     REPORT_UPDATE,
     REPORT_WORKLOADS,
     WEB_QUERY,
+    WEBSITE_BADGES,
     WEBSITE_FETCH,
     WEBSITE_PAGEVIEWS,
     WEBSITE_REVIEWS,
@@ -327,6 +328,13 @@ def _work_plan(runtime: Path, cycle: dt.datetime) -> dict[str, _Work]:
             WEBSITE_FETCH,
             cycle,
             requires=(_PROJECT_INPUT,),
+        ),
+        f"fetch-{WEBSITE_BADGES}": _Work(
+            "fetch",
+            WEBSITE_BADGES,
+            midnight(cycle),
+            requires=(_PROJECT_INPUT,),
+            after=(website_sources,),
         ),
     }
     new_pages_complete = new_pages_completed_until(

@@ -30,6 +30,7 @@ lazy import uvicorn
 
 from data.articles import (
     assessment_history,
+    badges,
     quality_history,
     quality_pages,
     query_index,
@@ -94,7 +95,7 @@ from shared.toolforge.state import (
     hour,
     workload_receipt_path,
 )
-from webservice import browser, reader_observations
+from webservice import article_badges, browser, reader_observations
 from webservice.asgi import LiveSocket, SocketDisconnectError, Website
 from webservice.assessment_history import chart_data
 from webservice.asset_cache import AssetCache
@@ -758,7 +759,7 @@ def _browser_request(request: Request) -> tuple[Request, str | None]:
             },
             receive=request.receive,
         )
-    if path == QUALITY_HISTORY_ROUTE:
+    if path == QUALITY_HISTORY_ROUTE or path.startswith(article_badges.ROUTE):
         return request, None
     if mode != ["html"] and (
         mode == ["vue"]
@@ -811,6 +812,7 @@ def _navigation(request: Request, locale: str) -> dict[str, object]:
             "issue",
             "file",
             "all_grades",
+            "badge",
         }
     }
     path = request.scope["path"]
@@ -1534,6 +1536,39 @@ class _PublicViews:
             locale,
         )
 
+    def _article_badges_page(
+        self,
+        path: str,
+        parameters: dict[str, list[str]],
+        locale: str,
+        navigation: dict[str, object],
+    ) -> Response:
+        """Serve a badge comparison or the saved edition directory.
+
+        Returns:
+            A localized page or an error for an invalid selection.
+        """
+        edition = path.removeprefix(article_badges.ROUTE).removesuffix("/")
+        if edition and not article_badges.valid_edition(edition):
+            return _page_error("page.not_found", locale, HTTPStatus.NOT_FOUND)
+        try:
+            filters = article_badges.selection(parameters, edition)
+        except ValueError:
+            return _page_error(
+                "page.not_found", locale, HTTPStatus.BAD_REQUEST
+            )
+        observation = None
+        with suppress(OSError, ValueError, PolarsError):
+            observation = badges.read(self.runtime)
+        context = article_badges.badge_context(
+            observation, edition, filters, Interface(locale)
+        )
+        if edition and context["available"] and not context["has_edition"]:
+            return _page_error("page.not_found", locale, HTTPStatus.NOT_FOUND)
+        return _html(
+            pages.render_article_badges(context, locale, navigation), locale
+        )
+
     @staticmethod
     def _saved_quality_html(preset: Path) -> str | None:
         """Skip saved HTML with controls retired from the Article List.
@@ -1727,6 +1762,10 @@ class _PublicViews:
         """
         if path == QUALITY_HISTORY_ROUTE:
             return self._quality_history_page(parameters, locale, navigation)
+        if path.startswith(article_badges.ROUTE):
+            return self._article_badges_page(
+                path, parameters, locale, navigation
+            )
         status = None
         if browser.fallback_url() is not None:
             status = self._status()
@@ -2309,6 +2348,9 @@ class _PublicViews:
             )
         paths = []
         directories = []
+        if path.startswith(article_badges.ROUTE):
+            with suppress(OSError, ValueError):
+                return badges.identity(self.runtime)
         if path == QUALITY_HISTORY_ROUTE:
             paths.append(self.runtime / quality_history.DIRECTORY_PATH)
         if path == "/":
@@ -3505,6 +3547,8 @@ def create_app(runtime: Path, assets: Path = _ASSETS) -> Website:
     views = _PublicViews(runtime, assets)
     page_routes = (
         "/quality-authorship/",
+        article_badges.ROUTE,
+        article_badges.ROUTE + "{edition}/",
         *_PAGE_ROUTES["pages"],
         *_ATTRIBUTION_PATHS,
     )
