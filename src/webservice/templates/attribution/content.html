@@ -25,6 +25,13 @@
 {% elif slot == 'license' %}<a href="https://commons.wikimedia.org/wiki/File:Symbol_support_vote.svg#Licensing">Public domain</a>
 {% endif %}{% endcall %}
 {% call(slot) attribution_card() %}
+{% if slot == 'media' %}<img src="/assets/icons/b-class.svg" width="28" height="28" alt=""><img src="/assets/icons/c-class.svg" width="28" height="28" alt="">
+{% elif slot == 'title' %}<a href="/assets/icons/b-class.svg">B-class</a> · <a href="/assets/icons/c-class.svg">C-class</a>
+{% elif slot == 'author' %}Weston.pace, with edits by HereToHelp, Mysid, Jc86035, and Sir Iain.
+{% elif slot == 'source' %}<a href="https://commons.wikimedia.org/wiki/File:Symbol_b_class.svg">Symbol b class.svg</a> and <a href="https://commons.wikimedia.org/wiki/File:Symbol_c_class.svg">Symbol c class.svg</a>.
+{% elif slot == 'license' %}<a href="https://creativecommons.org/licenses/by-sa/3.0/">CC BY-SA 3.0</a>
+{% endif %}{% endcall %}
+{% call(slot) attribution_card() %}
 {% if slot == 'media' %}<img src="/assets/icons/dyk.svg" width="28" height="28" alt="">
 {% elif slot == 'title' %}<a href="/assets/icons/dyk.svg">Did-you-know appearances</a>
 {% elif slot == 'author' %}author not identified on its Commons file page; based on <a href="https://commons.wikimedia.org/wiki/File:Symbol_keep_vote.svg">Symbol keep vote.svg</a>.

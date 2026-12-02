@@ -22,109 +22,182 @@ _GOOD = "Q17437798"
 _RECOMMENDED = "Q17559452"
 
 
-def _observation() -> badges.BadgeObservation:
-    """Provide enough Japanese matches to exercise filtering and paging.
+def badge_observation() -> badges.BadgeObservation:
+    """Include graded, unbadged and foreign-only topics.
 
     Returns:
-        A saved observation shared by directory and comparison fixtures.
+        A complete saved Wikidata observation.
     """
     rows = [
         (
-            f"Q{number}",
+            f"Q{100 + number}",
             "ja",
             f"ゲーム {number:02d}",
             f"https://ja.wikipedia.org/wiki/Japanese_game_{number:02d}",
-            f"English game {number:02d}",
-            _GOOD,
+            [_GOOD, _RECOMMENDED] if number == 1 else [_GOOD],
+            None,
         )
         for number in range(1, 12)
     ]
     rows.extend([
-        (*rows[0][:-1], _RECOMMENDED),
         (
-            "Q1",
+            "Q101",
+            "zh",
+            "第一款遊戲",
+            "https://zh.wikipedia.org/wiki/第一款遊戲",
+            [_GOOD],
+            "乙",
+        ),
+        (
+            "Q102",
+            "zh",
+            "第二款遊戲",
+            "https://zh.wikipedia.org/wiki/第二款遊戲",
+            [],
+            "丙",
+        ),
+        (
+            "Q103",
+            "zh",
+            "第三款遊戲",
+            "https://zh.wikipedia.org/wiki/第三款遊戲",
+            [],
+            "典范",
+        ),
+        (
+            "Q101",
             "en",
             "English game 01",
             "https://en.wikipedia.org/wiki/English_game_01",
-            "English game 01",
-            _FEATURED,
+            [_FEATURED],
+            None,
+        ),
+        (
+            "Q101",
+            "fa",
+            "بازی",
+            "https://fa.wikipedia.org/wiki/بازی",
+            [],
+            None,
+        ),
+        (
+            "Q101",
+            "de",
+            "Spiel",
+            "https://de.wikipedia.org/wiki/Spiel",
+            [],
+            None,
+        ),
+        (
+            "Q200",
+            "zh",
+            "零徽章遊戲",
+            "https://zh.wikipedia.org/wiki/零徽章遊戲",
+            [],
+            None,
         ),
     ])
     return badges.BadgeObservation(
         _OBSERVED.date(),
         _OBSERVED,
-        pl.DataFrame(rows, schema=badges.SCHEMA, orient="row"),
+        pl.DataFrame(rows, schema=badges.SITELINK_SCHEMA, orient="row"),
+        pl.DataFrame(
+            [("en", 1_132_366_680), ("ja", 120_000_000), ("fa", 70_000_000)],
+            schema=badges.LANGUAGE_SCHEMA,
+            orient="row",
+        ),
     )
 
 
 class ArticleBadgesPageTests(TestCase):
-    """Visit each directory and compare saved recognition badges."""
+    """Browse the standalone table of global video game topics."""
 
     @staticmethod
-    def test_pages_link_editions_and_paginate_by_badge() -> None:
-        """Link editions and show both titles with their own badges."""
+    def test_topic_rows_link_ordered_editions_and_paginate_by_badge() -> None:
+        """Show Chinese classes and ordered sitelinks."""
         with TemporaryDirectory() as temporary:
             runtime = Path(temporary)
-            badges.save(runtime, _observation())
+            badges.save(runtime, badge_observation())
             client = TestClient(create_app(runtime))
 
-            index = client.get(_ROUTE + "?lang=zh-hans")
+            index = client.get(_ROUTE + "?lang=zh-hant")
             assert index.status_code == HTTPStatus.OK
-            assert "/article-list/badges/ja/?lang=zh-hans" in index.text
-            assert "/article-list/badges/en/?lang=zh-hans" in index.text
-            assert ">11</td>" in index.text
+            assert "各語言版本徽章" in index.text
+            assert (
+                'href="/article-list/badges/" aria-current="page"'
+                in index.text
+            )
+            assert '<th scope="col">主題</th>' in index.text
+            assert (
+                'href="/article-list/badges/?page=2&amp;size=10' in index.text
+            )
 
-            ja = _ROUTE + "ja/"
-            first = client.get(ja + f"?lang=en&badge={_GOOD}")
+            query = f"?lang=en&edition=ja&badge={_GOOD}"
+            first = client.get(_ROUTE + query)
             assert first.status_code == HTTPStatus.OK
-            assert "ゲーム 01" in first.text
-            assert "Good article · Recommended article" in first.text
-            assert "Featured article</small>" in first.text
-            assert "No quality badge" in first.text
-            assert "English_game_01" in first.text
-            assert "https://www.wikidata.org/wiki/Q1" in first.text
+            row = first.text.split("<tbody>", 1)[1].split("</tr>", 1)[0]
+            assert "https://zh.wikipedia.org/wiki/第一款遊戲" in row
+            assert "assets/icons/b-class.svg" in row
+            assert "assets/icons/c-class.svg" in first.text
+            assert "assets/icons/featured.svg" in first.text
+            assert "https://www.wikidata.org/wiki/Q101" in row
+            assert ">4</td>" in row
+            assert "Good article · Recommended article" in row
+            links = [
+                row.index(f"<bdi>{code}</bdi>")
+                for code in ("en", "ja", "fa", "de")
+            ]
+            assert links == sorted(links)
+            assert "<bdi>zh</bdi>" not in row
+            assert "ゲーム 04" in first.text
+            assert "No Chinese assessment" in first.text
             assert "ゲーム 11" not in first.text
 
-            second = client.get(ja + f"?lang=en&badge={_GOOD}&page=2")
+            second = client.get(_ROUTE + query + "&page=2")
             assert second.status_code == HTTPStatus.OK
             assert "ゲーム 11" in second.text
             assert "ゲーム 01" not in second.text
-            assert f"badge={_GOOD}&amp;page=2&amp;lang=zh-hant" in second.text
+            assert (
+                f"badge={_GOOD}&amp;page=2&amp;edition=ja&amp;lang=zh-hant"
+                in second.text
+            )
 
-            filtered = client.get(ja + f"?lang=en&badge={_RECOMMENDED}")
+            filtered = client.get(_ROUTE + f"?lang=en&badge={_RECOMMENDED}")
             assert "ゲーム 01" in filtered.text
             assert "ゲーム 02" not in filtered.text
-            empty = client.get(ja + f"?lang=en&badge={_FEATURED}")
+            empty = client.get(
+                _ROUTE + f"?lang=en&edition=ja&badge={_FEATURED}"
+            )
             assert "No articles or lists match this selection." in empty.text
 
-            en = client.get(
+            legacy = client.get(
                 _ROUTE + "en/?lang=en&render=vue",
-                headers={
-                    "Accept": browser.PAGE_DATA_TYPE,
-                },
+                follow_redirects=False,
             )
-            assert en.status_code == HTTPStatus.OK
-            assert en.headers["Content-Type"].startswith("text/html")
-            assert "English game 01" in en.text
-            assert ">English Wikipedia</th>" not in en.text
+            assert legacy.status_code == HTTPStatus.MOVED_PERMANENTLY
+            assert legacy.headers["Location"] == _ROUTE + "?edition=en&lang=en"
+            result = client.get(
+                legacy.headers["Location"],
+                headers={"Accept": browser.PAGE_DATA_TYPE},
+            )
+            assert result.headers["Content-Type"].startswith("text/html")
+            assert "English game 01" in result.text
 
             assert (
-                client.get(_ROUTE + "missing/").status_code
+                client.get(_ROUTE + "-invalid/").status_code
                 == HTTPStatus.NOT_FOUND
             )
             assert (
-                client.get(ja + "?badge=any").status_code
+                client.get(_ROUTE + "?badge=any").status_code
                 == HTTPStatus.BAD_REQUEST
             )
             assert (
-                client.get(ja + "?page=2&page=3").status_code
+                client.get(_ROUTE + "?page=2&page=3").status_code
                 == HTTPStatus.BAD_REQUEST
             )
 
     @staticmethod
-    def test_new_generation_replaces_missing_then_populated_directory() -> (
-        None
-    ):
+    def test_new_generation_replaces_missing_then_populated_report() -> None:
         """Refresh cached pages and show an observed empty result."""
         with TemporaryDirectory() as temporary:
             runtime = Path(temporary)
@@ -136,14 +209,20 @@ class ArticleBadgesPageTests(TestCase):
                 in client.get(_ROUTE).text
             )
 
-            badges.save(runtime, _observation())
+            badges.save(runtime, badge_observation())
             assert "ja.wikipedia.org" in client.get(_ROUTE).text
+            second = client.get(_ROUTE + "?page=2")
+            assert "零徽章遊戲" in second.text
+            assert ">0</td>" in second.text
 
             later = _OBSERVED + dt.timedelta(days=1)
             badges.save(
                 runtime,
                 badges.BadgeObservation(
-                    later.date(), later, pl.DataFrame(schema=badges.SCHEMA)
+                    later.date(),
+                    later,
+                    pl.DataFrame(schema=badges.SITELINK_SCHEMA),
+                    pl.DataFrame(schema=badges.LANGUAGE_SCHEMA),
                 ),
             )
             empty = client.get(_ROUTE)

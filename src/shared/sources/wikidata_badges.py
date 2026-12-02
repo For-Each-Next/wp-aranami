@@ -1,4 +1,4 @@
-"""Read Wikipedia article and list badges from Wikidata sitelinks."""
+"""Read Wikidata IDs, Wikipedia sitelinks and language estimates."""
 
 # Malformed source responses consistently raise ValueError.
 # ruff: file-ignore[type-check-without-type-error]
@@ -10,10 +10,13 @@ from itertools import batched
 from typing import TYPE_CHECKING
 
 import pywikibot
+from pywikibot.data.sparql import SparqlQuery
 
 from shared.wiki_badges import (
     ARTICLE_BADGES,
+    EDITION_PATTERN,
     LINK_PATTERN,
+    MAX_EDITION_LENGTH,
     QID_PATTERN,
     REDIRECT_BADGES,
 )
@@ -22,135 +25,154 @@ if TYPE_CHECKING:
     from collections.abc import Iterable, Iterator
 
 _BATCH_SIZE = 50
-_INVALID = "Invalid Wikidata sitelink badge response."
+_ITEM_URI = rf"http://www\.wikidata\.org/entity/({QID_PATTERN})"
+_INVALID = "Invalid Wikidata article badge response."
+_LANGUAGE_QUERY = f"""
+SELECT ?edition (MAX(xsd:integer(?users)) AS ?speakers) WHERE {{
+  ?language wdt:P424 ?edition; wdt:P1098 ?users.
+  FILTER(REGEX(?edition, "^{EDITION_PATTERN}$") &&
+         STRLEN(?edition) <= {MAX_EDITION_LENGTH} &&
+         isNumeric(?users) && ?users >= 0)
+}}
+GROUP BY ?edition
+"""
 
-type BadgeRow = tuple[str, str, str, str, str, str]
+type SitelinkRow = tuple[str, str, str, str, list[str]]
 
 
-def _sitelink(link: object) -> tuple[str, str, set[str]]:
-    """Read the title, canonical URL and badge IDs of one sitelink.
+def fetch_item_ids(queries: Iterable[str]) -> set[str]:
+    """Resolve the union of item IDs from the supplied scope queries.
 
     Returns:
-        Validated fields in the source title's original wording.
+        Unique Wikidata item IDs.
 
     Raises:
-        ValueError: The source sitelink has invalid fields.
+        ValueError: Wikidata did not return valid item bindings.
     """
-    if not isinstance(link, dict):
-        raise ValueError(_INVALID)
-    title = link.get("title")
-    url = link.get("url")
-    badges = link.get("badges")
-    if (
-        not isinstance(title, str)
-        or not title
-        or not isinstance(url, str)
-        or not isinstance(badges, list)
-        or any(
-            not isinstance(badge, str)
-            or re.fullmatch(QID_PATTERN, badge) is None
-            for badge in badges
-        )
-    ):
-        raise ValueError(_INVALID)
-    return title, url, set(badges)
+    client = SparqlQuery()
+    items = set()
+    for query in queries:
+        rows = client.select(query)
+        if rows is None:
+            raise ValueError(_INVALID)
+        for row in rows:
+            uri = row.get("item")
+            item = (
+                re.fullmatch(_ITEM_URI, uri) if isinstance(uri, str) else None
+            )
+            if item is None:
+                raise ValueError(_INVALID)
+            items.add(item[1])
+    return items
 
 
-def _article_rows(
-    qid: str,
-    links: dict,
-    english_title: str,
-) -> Iterator[BadgeRow]:
-    """Keep recognized badges on their Wikipedia sitelink.
+def fetch_language_usage() -> list[tuple[str, int]]:
+    """Read the largest estimate for each Wikimedia language code.
+
+    Returns:
+        Edition codes with their estimated number of language users.
+
+    Raises:
+        ValueError: Wikidata did not return valid language estimates.
+    """
+    rows = SparqlQuery().select(_LANGUAGE_QUERY)
+    if rows is None:
+        raise ValueError(_INVALID)
+    result = []
+    for row in rows:
+        edition, count = row.get("edition"), row.get("speakers")
+        if (
+            not isinstance(edition, str)
+            or len(edition) > MAX_EDITION_LENGTH
+            or re.fullmatch(EDITION_PATTERN, edition) is None
+            or not isinstance(count, str)
+            or re.fullmatch(r"[0-9]{1,18}", count) is None
+        ):
+            raise ValueError(_INVALID)
+        result.append((edition, int(count)))
+    return result
+
+
+def _article_rows(qid: str, links: dict) -> Iterator[SitelinkRow]:
+    """Normalize Wikipedia sitelinks with their recognition badges.
 
     Yields:
-        One row per recognized badge, with its English counterpart.
+        One row per nonredirect Wikipedia sitelink.
 
     Raises:
         ValueError: A sitelink has invalid fields.
     """
     for link in links.values():
-        if not isinstance(link, dict):
+        if not isinstance(link, dict) or not isinstance(link.get("url"), str):
             raise ValueError(_INVALID)
-        url = link.get("url")
-        edition = (
-            re.fullmatch(LINK_PATTERN, url) if isinstance(url, str) else None
-        )
+        url = link["url"]
+        edition = re.fullmatch(LINK_PATTERN, url)
         if edition is None:
             continue
-        title, url, badges = _sitelink(link)
+        title, badge_ids = link.get("title"), link.get("badges")
+        if (
+            not isinstance(title, str)
+            or not title
+            or not isinstance(badge_ids, list)
+            or any(
+                not isinstance(badge, str)
+                or re.fullmatch(QID_PATTERN, badge) is None
+                for badge in badge_ids
+            )
+        ):
+            raise ValueError(_INVALID)
+        badges = set(badge_ids)
         if badges.isdisjoint(REDIRECT_BADGES):
-            for badge in sorted(badges & ARTICLE_BADGES.keys()):
-                yield qid, edition[1], title, url, english_title, badge
+            yield (
+                qid,
+                edition[1],
+                title,
+                url,
+                sorted(badges & ARTICLE_BADGES.keys()),
+            )
 
 
 def _batch_rows(
-    titles: tuple[str, ...],
-    entities: object,
-) -> Iterator[BadgeRow]:
-    """Match every requested title to an item or an explicit absence.
+    items: tuple[str, ...], entities: object
+) -> Iterator[SitelinkRow]:
+    """Require one result or explicit absence for each requested item.
 
     Yields:
-        One association per recognized badge on a Wikipedia sitelink.
+        The Wikipedia sitelinks of the returned items.
 
     Raises:
-        ValueError: The API omitted a title or returned invalid fields.
+        ValueError: The API omitted an item or returned invalid fields.
     """
-    if not isinstance(entities, dict):
+    if not isinstance(entities, dict) or entities.keys() != set(items):
         raise ValueError(_INVALID)
-    remaining = set(titles)
     for qid, entity in entities.items():
-        if not isinstance(entity, dict):
+        if not isinstance(entity, dict) or entity.get("id") != qid:
             raise ValueError(_INVALID)
         if "missing" in entity:
-            title = entity.get("title")
-            if (
-                entity.get("site") != "enwiki"
-                or not isinstance(title, str)
-                or title not in remaining
-            ):
-                raise ValueError(_INVALID)
-            remaining.remove(title)
             continue
         links = entity.get("sitelinks")
-        if (
-            not isinstance(links, dict)
-            or re.fullmatch(QID_PATTERN, qid) is None
-            or entity.get("id") != qid
-        ):
+        if links == []:
+            continue
+        if not isinstance(links, dict):
             raise ValueError(_INVALID)
-        english_title, url, english_badges = _sitelink(links.get("enwiki"))
-        if english_title not in remaining or not url.startswith(
-            "https://en.wikipedia.org/wiki/"
-        ):
-            raise ValueError(_INVALID)
-        remaining.remove(english_title)
-        if english_badges.isdisjoint(REDIRECT_BADGES):
-            yield from _article_rows(qid, links, english_title)
-    if remaining:
-        raise ValueError(_INVALID)
+        yield from _article_rows(qid, links)
 
 
-def fetch_badges(english_titles: Iterable[str]) -> list[BadgeRow]:
-    """Fetch recognition badges for exact English Wikipedia titles.
-
-    Args:
-        english_titles: Canonical English article titles with spaces.
+def fetch_sitelinks(item_ids: Iterable[str]) -> list[SitelinkRow]:
+    """Fetch current sitelinks and badges by Wikidata item ID.
 
     Returns:
-        A row per item, edition and recognized badge, possibly empty.
+        A row per item and Wikipedia edition, including unbadged links.
 
     Raises:
         ValueError: A Wikidata response is malformed or incomplete.
     """  # ruff: ignore[docstring-extraneous-exception]
     site = pywikibot.Site("wikidata", "wikidata")
     rows = []
-    for titles in batched(
-        sorted(set(english_titles)), _BATCH_SIZE, strict=False
-    ):
+    for items in batched(sorted(set(item_ids)), _BATCH_SIZE, strict=False):
         entities = site.loadcontent(
-            {"sites": "enwiki", "titles": titles, "redirects": "no"},
+            {"ids": items, "redirects": "no"},
             "sitelinks/urls",
         )
-        rows.extend(_batch_rows(titles, entities))
+        rows.extend(_batch_rows(items, entities))
     return rows

@@ -21,8 +21,8 @@ const widths = [320, 390, 600, 601, 639, 640, 641, 768, 943, 944, 1120, 1440, 16
 const locales = ["en", "zh-hans", "zh-hant"];
 const selectedSurfaces = process.env.ARANAMI_CHECK_SURFACES?.split(",");
 const renderVue = process.env.ARANAMI_CHECK_RENDER === "vue";
-const surfaces = ["home", "discussions", "quality-analysis", "quality-history", "checks", "consistency", "quarterly", "monitor", "monitor2", "logs", "dataset", "about", "contentcredits", "maintenancecredits", "codex", "gpl", "lgpl", "error", "newsletter"].filter(surface => !selectedSurfaces || selectedSurfaces.includes(surface));
-const usesVue = surface => renderVue && surface !== 'quality-history';
+const surfaces = ["home", "discussions", "quality-analysis", "quality-history", "article-badges", "checks", "consistency", "quarterly", "monitor", "monitor2", "logs", "dataset", "about", "contentcredits", "maintenancecredits", "codex", "gpl", "lgpl", "error", "newsletter"].filter(surface => !selectedSurfaces || selectedSurfaces.includes(surface));
+const usesVue = surface => renderVue && !['quality-history', 'article-badges'].includes(surface);
 const pagerAssets = ["/number_format.js", "/table_pager.js"];
 const enhancementAssets = {
     home: [], discussions: [], about: [], contentcredits: [], checks: [],
@@ -257,6 +257,7 @@ async function checkInterface(assetRoot) {
             '/checks/': checksFixture,
             '/discussions/': 'discussions',
             '/article-list/': 'quality-analysis',
+            '/article-list/badges/': 'article-badges',
             '/quality-history/': 'quality-history',
             '/about/': 'about',
             '/monitor/': requestURL.searchParams.has('report') ? 'monitor-report' :
@@ -1115,10 +1116,11 @@ async function checkInterface(assetRoot) {
                 links: [
                     ['/article-list/', interfaceMessages['quality_analysis.heading'][locale]],
                     ['/quality-history/', interfaceMessages['quality_analysis.guide_quality'][locale]],
+                    ['/article-list/badges/', interfaceMessages['quality_analysis.badges'][locale]],
                     ['/checks/', interfaceMessages['nav.checks'][locale]],
                     ['/newsletter/', interfaceMessages['nav.newsletter'][locale]],
                 ],
-            }, 'the masthead must group the four tools under one localized disclosure');
+            }, 'the masthead must group the tools under one localized disclosure');
             const move = async (selector, edge = 'center') => {
                 const point = await evaluate(`(() => {
                     const box = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect();
@@ -2066,7 +2068,7 @@ async function checkInterface(assetRoot) {
                         loaded: [...document.querySelectorAll('.attribution-thumbnail img')].every(img => img.complete && img.naturalWidth > 0),
                         authors: document.querySelectorAll('.attribution-details dt').length,
                     }))()`);
-                    const expected = surface === "maintenancecredits" ? 23 : 15;
+                    const expected = surface === "maintenancecredits" ? 23 : 16;
                     assert.equal(attribution.cards, expected);
                     assert.equal(attribution.thumbnails, expected);
                     assert.equal(attribution.authors, expected * 3);
@@ -2169,6 +2171,19 @@ async function checkInterface(assetRoot) {
                     if ([320, 1440].includes(width)) await checkTrailingHeading('discussion-week-1-heading');
                 }
                 if (surface === "quality-history") await checkQualityHistory(locale, width);
+                if (surface === "article-badges" && [320, 1440].includes(width)) {
+                    const topic = await evaluate(`(() => {
+                        const row = document.querySelector('.article-badges-table tbody tr');
+                        const icon = row.querySelector('.badge-assessment img');
+                        return {
+                            count: row.cells[2].textContent.trim(),
+                            codes: [...row.cells[3].querySelectorAll('a')].map(link => link.textContent),
+                            title: row.querySelector('th a').textContent,
+                            icon: icon.complete && icon.naturalWidth > 0,
+                        };
+                    })()`);
+                    assert.deepEqual(topic, {count: '4', codes: ['en', 'ja', 'fa', 'de'], title: '第一款遊戲', icon: true});
+                }
                 if (surface === "home") {
                     await checkHomeIntroduction();
                     const metadata = await evaluate(`(() => ({
@@ -4076,7 +4091,7 @@ async function checkInterface(assetRoot) {
                     const summary = menu.querySelector('summary');
                     const links = [...menu.querySelectorAll('a')];
                     summary.click();
-                    const opened = menu.open && links.length === 4 && links.every(link => link.getBoundingClientRect().height > 0);
+                    const opened = menu.open && links.length === 5 && links.every(link => link.getBoundingClientRect().height > 0);
                     summary.click();
                     return opened && !menu.open;
                 })()`);
@@ -4113,7 +4128,7 @@ async function checkInterface(assetRoot) {
                         loaded: [...document.querySelectorAll('.attribution-thumbnail img')].every(img => img.complete && img.naturalWidth > 0),
                         authors: document.querySelectorAll('.attribution-details dt').length,
                     }))()`);
-                    const expected = surface === "maintenancecredits" ? 23 : 15;
+                    const expected = surface === "maintenancecredits" ? 23 : 16;
                     assert.equal(attribution.cards, expected);
                     assert.equal(attribution.thumbnails, expected);
                     assert.equal(attribution.authors, expected * 3);

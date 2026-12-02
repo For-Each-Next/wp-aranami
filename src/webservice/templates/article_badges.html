@@ -1,25 +1,30 @@
 {% extends "base.html" %}
 {% from "includes/table_pager.html" import pager, pager_fields with context %}
-{% block scripts %}
-{% if badges.edition %}<script type="module" src="{{ asset_url('components.js') }}"></script>{% endif %}
-{% endblock %}
+{% from "includes/quality_authorship_tables.html" import assessment_label with context %}
+{% block assets %}<link rel="stylesheet" href="{{ asset_url('quality_analysis.css') }}">{% endblock %}
+{% block scripts %}<script type="module" src="{{ asset_url('components.js') }}"></script>{% endblock %}
 {% block contents_links %}
-{% if badges.available %}<li><a href="#badge-results">{{ t.article_badges.recognized if badges.edition else t.article_badges.editions }}</a></li>{% endif %}
+{% if badges.available %}<li><a href="#badge-results">{{ t.article_badges.topics }}</a></li>{% endif %}
 {% endblock %}
 {% block content %}
-<p><a href="{{ badges.index_url if badges.edition else badges.article_list_url }}">{{ t.article_badges.editions if badges.edition else t.quality_analysis.heading }}</a></p>
 <p class="page-description">{{ t.article_badges.intro }}</p>
-<p class="context"><a href="https://en.wikipedia.org/wiki/Wikipedia:WikiProject_Video_games/Assessment" lang="en">WikiProject Video games</a> · <a href="https://www.wikidata.org/wiki/Help:Badges">{{ t.article_badges.wikidata_badges }}</a></p>
 {% if not badges.available %}
 <p class="notice">{{ t.article_badges.unavailable }}</p>
 {% else %}
-<p class="context"><time datetime="{{ badges.observed_at }}">{{ badges.observed_label }}</time></p>
+<p class="context"><time datetime="{{ badges.observed_at }}">{{ badges.observed_label }}</time> · <a href="https://www.wikidata.org/wiki/Help:Badges">{{ t.article_badges.wikidata_badges }}</a></p>
 <section class="section-flat" aria-labelledby="badge-results">
-  <h2 id="badge-results">{{ t.article_badges.recognized if badges.edition else t.article_badges.editions }}</h2>
-  {% if badges.edition %}
-  <form class="form-module" action="{{ badges.url }}" method="get">
+  <h2 id="badge-results">{{ t.article_badges.topics }}</h2>
+  <form class="form-layout form-module" action="{{ badges.url }}" method="get">
     {{ pager_fields({'lang': badges.fields.lang, 'size': badges.paging.size}) }}
-    <div class="form-fields">
+    <div class="form-fields form-columns">
+      <label class="form-field"><span class="form-label">{{ t.article_badges.edition }}</span>
+        <select class="ui-select" name="edition">
+          <option value="">{{ t.article_badges.all_editions }}</option>
+          {% for code in badges.editions %}
+          <option value="{{ code }}"{% if code == badges.edition %} selected{% endif %}>{{ code }}</option>
+          {% endfor %}
+        </select>
+      </label>
       <label class="form-field"><span class="form-label">{{ t.article_badges.badge }}</span>
         <select class="ui-select" name="badge">
           <option value="">{{ t.article_badges.all_badges }}</option>
@@ -28,41 +33,40 @@
           {% endfor %}
         </select>
       </label>
-      <div class="form-actions"><button class="cdx-button cdx-button--action-progressive cdx-button--weight-primary" type="submit">{{ t.quality_analysis.apply_filters }}</button></div>
     </div>
+    <div class="form-actions"><button class="cdx-button cdx-button--action-progressive cdx-button--weight-primary" type="submit">{{ t.quality_analysis.apply_filters }}</button></div>
   </form>
   {% if badges.paging.total %}
-  {{ pager(badges.paging, badges.url, badges.fields, t.article_badges.recognized) }}
+  {{ pager(badges.paging, badges.url, badges.fields, t.article_badges.topics) }}
   <div class="ui-table__table-wrapper" tabindex="0" role="region" aria-labelledby="badge-results">
-    <table class="ui-table__table" data-no-pagination data-no-sort>
+    <table class="ui-table__table article-badges-table" data-no-pagination data-no-sort>
+      <caption class="visually-hidden">{{ t.article_badges.ordering }}</caption>
       <thead><tr>
-        <th scope="col"><bdi>{{ badges.host }}</bdi></th>
-        {% if badges.edition != 'en' %}<th scope="col">{{ t.article_badges.english }}</th>{% endif %}
-        <th scope="col">{{ t.article_badges.wikidata }}</th>
+        <th scope="col">{{ t.article_badges.subject }}</th>
+        <th scope="col">QID</th>
+        <th scope="col" class="ui-table__table__cell--align-number">{{ t.article_badges.badge_count }}</th>
+        <th scope="col" title="{{ t.article_badges.ordering }}">{{ t.article_badges.foreign_articles }}</th>
       </tr></thead>
       <tbody>
+      {% set grade_icons = {'FA': 'featured.svg', 'FL': 'featured.svg', 'GA': 'good.svg', 'GL': 'good.svg', 'B': 'b-class.svg', 'C': 'c-class.svg'} %}
       {% for row in badges.paging['items'] %}
       <tr>
-        <td><a href="{{ row.url }}" lang="{{ badges.lang }}" dir="auto">{{ row.title }}</a><br><small>{{ row.labels | join(' · ') }}</small></td>
-        {% if badges.edition != 'en' %}
-        <td><a href="{{ row.english_url }}" lang="en" dir="auto">{{ row.english_title }}</a><br><small>{{ row.english_labels | join(' · ') if row.english_labels else t.article_badges.no_badge }}</small></td>
-        {% endif %}
+        <th scope="row">
+          <a href="{{ row.subject.url }}" lang="{{ row.subject.lang }}" dir="auto" title="{{ row.subject.label }}">{{ row.subject.title }}</a>
+          <small class="badge-assessment">
+          {% if row.grade and row.grade.code in grade_icons %}
+            <img src="{{ asset_url('assets/icons/' ~ grade_icons[row.grade.code]) }}" width="16" height="16" alt="">{{ row.grade.code }}
+          {% elif row.grade %}
+            {{ assessment_label(row.grade.code, row.grade.color) }}
+          {% else %}
+            <img src="{{ asset_url('assets/icons/codex-status-notice.svg') }}" width="16" height="16" alt="">{{ t.article_badges.unassessed }}
+          {% endif %}
+          </small>
+        </th>
         <td><a href="https://www.wikidata.org/wiki/{{ row.qid }}">{{ row.qid }}</a></td>
+        <td class="ui-table__table__cell--align-number">{{ row.badge_count | grouped_number }}</td>
+        <td>{% for link in row.foreign %}<a href="{{ link.url }}" hreflang="{{ link.lang }}" title="{{ link.label }}"><bdi>{{ link.edition }}</bdi></a>{% if not loop.last %}, {% endif %}{% else %}—{% endfor %}</td>
       </tr>
-      {% endfor %}
-      </tbody>
-    </table>
-  </div>
-  {% else %}
-  <p class="notice">{{ t.article_badges.empty }}</p>
-  {% endif %}
-  {% elif badges.editions %}
-  <div class="ui-table__table-wrapper" tabindex="0" role="region" aria-labelledby="badge-results">
-    <table class="ui-table__table" data-no-pagination data-no-sort>
-      <thead><tr><th scope="col">{{ t.article_badges.edition }}</th><th scope="col" class="ui-table__table__cell--align-number">{{ t.article_badges.recognized }}</th></tr></thead>
-      <tbody>
-      {% for edition in badges.editions %}
-      <tr><td><a href="{{ edition.url }}"><bdi>{{ edition.host }}</bdi></a></td><td class="ui-table__table__cell--align-number">{{ edition.count }}</td></tr>
       {% endfor %}
       </tbody>
     </table>

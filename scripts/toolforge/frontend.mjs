@@ -60,6 +60,7 @@ const navigation = [
 const tools = [
     ["/article-list/", "quality_analysis.heading"],
     ["/quality-history/", "quality_analysis.guide_quality"],
+    ["/article-list/badges/", "quality_analysis.badges"],
     ["/checks/", "nav.checks"],
     ["/newsletter/", "nav.newsletter"],
 ];

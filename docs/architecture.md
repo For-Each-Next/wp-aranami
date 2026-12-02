@@ -577,29 +577,37 @@ how to validate a replacement before retiring its source.
 
 ### Cross-language article badges
 
-The `website-badges` acquisition uses the current UTC day's completed English
-WikiProject Video games membership. Eligible rows are nonredirect mainspace
-pages. The English assessment profile excludes known nonarticle classes and
-keeps unassessed and unknown classes eligible. The WikiProject tracks this
-membership through its talk-page banner. [English assessment scope][enwpvg]
+The `website-badges` acquisition discovers subjects through the [Wikidata
+video game data model][wikidata-games]. It includes games, series, add-ons,
+mods, platforms, controllers, genres, themes, features, mechanics, engines,
+characters, developers, and publishers. The scope follows instance and
+subclass statements and includes items whose main subject or list subject
+matches the same scope. Each result needs a nonredirect Wikipedia sitelink.
 
-The Wikidata adapter reads sitelinks in batches of up to 50 English titles.
-The matching English Wikipedia sitelink ties each result to the saved scope.
-Wikipedia sitelinks with active article or list badges supply the comparison.
-Use the five recognition IDs supported by the production Wikibase config
-for featured article, featured list, good article, good list and recommended
-article. Filter out sitelinks marked as redirects. Keep each badge on its
-own sitelink, even when the English counterpart has no badge.
+The source adapter reads item IDs from the Wikidata Query Service and
+validates sitelink responses in batches of up to 50 IDs. Every nonredirect
+Wikipedia sitelink contributes its title, URL, and distinct recognition
+badges. The badge count adds the five supported featured article, featured
+list, good article, good list, and recommended article badge associations
+across editions. A topic can have a count of zero. The current day's saved
+Chinese 电子游戏 project membership supplies the assessment for its Chinese
+sitelink. Preserve a missing assessment as unknown.
 [Badge semantics][wikidata-badges] · [Wikibase badge configuration][badge-config]
 
-The adapter validates complete source batches and normalizes each badge with
-its item ID, edition, canonical link, and local and English titles. The saved
-Parquet generation retains the membership date separately from the actual
-collection time. Its key is item ID, edition and badge. Retain explicit zero
-matches after a complete read and keep the previous generation selected after
-an acquisition failure. HTTP reads use only saved observations.
+The Wikidata speaker estimate takes the largest best-ranked P1098 quantity
+for each P424 Wikimedia language code. Foreign sitelinks sort by that
+estimate descending, then by edition code. Editions without an estimate
+follow the known values. [Wikidata language use][wikidata-speakers]
 
-[enwpvg]: https://en.wikipedia.org/wiki/Wikipedia:WikiProject_Video_games/Assessment
+The saved Parquet generation retains the assessment date separately from the
+actual collection time. Sitelinks use item ID and edition as their key.
+Language estimates use edition codes. Retain explicit empty observations
+after a complete read and keep the previous generation selected after an
+acquisition failure. The Wikidata scope has its own storage key. HTTP reads
+use only saved observations.
+
+[wikidata-games]: https://www.wikidata.org/wiki/Wikidata:WikiProject_Video_games#Data_model
+[wikidata-speakers]: https://www.wikidata.org/wiki/Property:P1098
 [wikidata-badges]: https://www.wikidata.org/wiki/Help:Badges
 [badge-config]: https://noc.wikimedia.org/conf/highlight.php?file=InitialiseSettings.php#l10452
 

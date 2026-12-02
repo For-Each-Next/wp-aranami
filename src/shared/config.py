@@ -180,7 +180,7 @@ COLLECTION_DEFINITIONS: dict[str, CollectionDefinition] = {
     "website-badges": CollectionDefinition(
         hour="0",
         blocks_reports=False,
-        cutoff="Refresh Wikidata article badges from the daily English scope.",
+        cutoff="Refresh Wikidata video game article badges daily.",
     ),
     "web-query": CollectionDefinition(
         minute=40,

@@ -40,6 +40,7 @@ function Navigation({ context, contents }) {
     const tools = [
         ["/article-list/", t.quality_analysis.heading],
         ["/quality-history/", t.quality_analysis.guide_quality],
+        ["/article-list/badges/", t.quality_analysis.badges],
         ["/checks/", t.nav.checks],
         ["/newsletter/", t.nav.newsletter],
     ];

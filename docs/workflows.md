@@ -36,11 +36,11 @@ writer lease while other website reports continue collecting. A delayed
 projection retries from the saved observation. The top-list fetch keeps its
 own disposable extract cache so concurrent writes preserve both refreshes.
 
-The hub refreshes the Article List's cross-language badges once per UTC day
-after project inputs commit. A separate website workload retries on the hourly
-pass until it saves a complete observation. Follow the [badge source and
-storage contract](architecture.md#cross-language-article-badges) for scope,
-badge status, and failure handling.
+The hub refreshes cross-language badges once per UTC day after project inputs
+commit. A separate website workload retries on the hourly pass until it saves
+a complete Wikidata observation with Chinese assessments. Follow the [badge
+source and storage contract](architecture.md#cross-language-article-badges)
+for scope, badge status, and failure handling.
 
 Use the [wiki reports skill](../.agents/skills/aranami-wiki-reports/SKILL.md)
 to change, preview or diagnose an individual scheduled report.
@@ -94,10 +94,11 @@ history for each article into a bounded event directory and annual counts.
 The history page reads that projection and applies its local selection. It
 carries former project members and source revision IDs.
 
-Article List links to `/article-list/badges/`, which opens a directory of
-Wikipedia editions with matching articles or lists. Each edition has a linked
-page at `/article-list/badges/<edition>/` with a badge filter and native
-pagination. These read-only pages use the last accepted badge observation.
+**Cross-language badges** in Tools and Article List opens the standalone
+read-only report at `/article-list/badges/`. The HTTP handler validates the
+optional edition, badge, and paging inputs. Legacy edition paths redirect to
+the same table with the edition selected. The report uses the last accepted
+Wikidata observation.
 
 The Node frontend owns versioned asset selection. Plain asset URLs and
 URLs with current digests use the selected generation. For `app.js` and

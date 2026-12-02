@@ -1,4 +1,4 @@
-"""Verify English scope, Wikidata batches and saved badge results."""
+"""Verify Wikidata scope, sitelink batches and saved badge results."""
 
 # ruff: file-ignore[pytest-unittest-raises-assertion]
 
@@ -42,18 +42,22 @@ class ArticleBadgeTests(TestCase):
     """Cover the read-only collector and its complete observations."""
 
     @staticmethod
-    def test_badges_from_english_titles_are_batched_per_sitelink() -> None:
-        """Keep each badge attached to its original sitelink."""
+    def test_wikidata_items_are_batched_by_qid() -> None:
+        """Keep unbadged links and skip other projects and redirects."""
         first_batch = {
-            "Q1": {
-                "id": "Q1",
+            "Q100": {
+                "id": "Q100",
                 "sitelinks": {
-                    "enwiki": _link("en.wikipedia.org", "First game"),
+                    "jawiki": _link("ja.wikipedia.org", "ゲーム"),
                     "bewiki": _link(
                         "be.wikipedia.org", "Гульня", _RECOMMENDED
                     ),
                     "be_x_oldwiki": _link(
-                        "be-tarask.wikipedia.org", "Назва", _FEATURED, _GOOD
+                        "be-tarask.wikipedia.org",
+                        "Назва",
+                        _FEATURED,
+                        _GOOD,
+                        _GOOD,
                     ),
                     "frwiki": _link(
                         "fr.wikipedia.org", "Renvoi", _GOOD, "Q70894304"
@@ -64,17 +68,16 @@ class ArticleBadgeTests(TestCase):
                 },
             },
             **{
-                f"-{number}": {
+                f"Q{number}": {
+                    "id": f"Q{number}",
                     "missing": "",
-                    "site": "enwiki",
-                    "title": f"Missing {number:02d}",
                 }
-                for number in range(1, 50)
+                for number in range(101, 150)
             },
         }
         second_batch = {
-            "Q2": {
-                "id": "Q2",
+            "Q150": {
+                "id": "Q150",
                 "sitelinks": {
                     "enwiki": _link(
                         "en.wikipedia.org", "Series list", _GOOD_LIST
@@ -85,54 +88,40 @@ class ArticleBadgeTests(TestCase):
         with patch.object(wikidata_badges.pywikibot, "Site") as site:
             load = site.return_value.loadcontent
             load.side_effect = [first_batch, second_batch]
-            rows = wikidata_badges.fetch_badges([
-                "Series list",
-                "First game",
-                *(f"Missing {number:02d}" for number in range(1, 50)),
-            ])
+            rows = wikidata_badges.fetch_sitelinks(
+                f"Q{number}" for number in range(100, 151)
+            )
         assert {
-            (qid, edition, badge) for qid, edition, _, _, _, badge in rows
+            (qid, edition): badges for qid, edition, _, _, badges in rows
         } == {
-            ("Q1", "be", _RECOMMENDED),
-            ("Q1", "be-tarask", _FEATURED),
-            ("Q1", "be-tarask", _GOOD),
-            ("Q2", "en", _GOOD_LIST),
+            ("Q100", "ja"): [],
+            ("Q100", "be"): [_RECOMMENDED],
+            ("Q100", "be-tarask"): [_FEATURED, _GOOD],
+            ("Q150", "en"): [_GOOD_LIST],
         }
-        assert [
-            len(call.args[0]["titles"]) for call in load.call_args_list
-        ] == [
+        assert [len(call.args[0]["ids"]) for call in load.call_args_list] == [
             50,
             1,
         ]
         assert load.call_args.args[1] == "sitelinks/urls"
 
     def test_failed_refresh_retains_previous_complete_result(self) -> None:
-        """Collect English scope and retain the last complete result."""
+        """Keep foreign-only topics through source failures."""
         members = pl.DataFrame({
-            "page_title": [
-                "List_of_games",
-                "Unassessed_game",
-                "Redirect",
-                "WikiProject",
-                "Disambiguation",
-            ],
-            "page_namespace": [0, 0, 0, 4, 0],
-            "page_is_redirect": [0, 0, 1, 0, 0],
-            "pa_class": ["List", None, "GA", "Project", "Disambig"],
+            "page_title": ["遊戲_列表", "Redirect", "WikiProject"],
+            "page_namespace": [0, 0, 4],
+            "page_is_redirect": [0, 1, 0],
+            "pa_class": ["乙", "优良", "专题"],
         })
         entities = {
             "Q3": {
                 "id": "Q3",
                 "sitelinks": {
-                    "enwiki": _link("en.wikipedia.org", "List of games"),
+                    "zhwiki": _link("zh.wikipedia.org", "遊戲 列表"),
                     "dewiki": _link("de.wikipedia.org", "Liste", _GOOD_LIST),
                 },
             },
-            "-1": {
-                "missing": "",
-                "site": "enwiki",
-                "title": "Unassessed game",
-            },
+            "Q4": {"id": "Q4", "missing": ""},
         }
         clock = Mock(UTC=dt.UTC)
         clock.datetime.now.side_effect = [
@@ -151,22 +140,39 @@ class ArticleBadgeTests(TestCase):
                 "read_snapshot",
                 return_value=SimpleNamespace(tables={"members": members}),
             ) as scope,
+            patch.object(wikidata_badges, "SparqlQuery") as sparql,
             patch.object(wikidata_badges.pywikibot, "Site") as site,
         ):
             runtime = Path.cwd()
             load = site.return_value.loadcontent
             load.return_value = entities
+            select = sparql.return_value.select
+            select.side_effect = lambda query: (
+                [{"edition": "de", "speakers": "100000000"}]
+                if "wdt:P1098" in query
+                else [
+                    {"item": "http://www.wikidata.org/entity/Q3"},
+                    {"item": "http://www.wikidata.org/entity/Q4"},
+                ]
+            )
             article_badges.fetch(_OBSERVED)
             scope.assert_called_once_with(
-                "enwiki", "Video games", _OBSERVED.date(), runtime=runtime
+                "zhwiki", "电子游戏", _OBSERVED.date(), runtime=runtime
             )
-            assert load.call_args.args[0]["titles"] == (
-                "List of games",
-                "Unassessed game",
+            assert any(
+                "wd:Q7889" in call.args[0] for call in select.call_args_list
             )
+            assert load.call_args.args[0]["ids"] == ("Q3", "Q4")
+
             saved = badges.read(runtime)
             assert saved is not None
-            assert saved.badges["badge"].to_list() == [_GOOD_LIST]
+            assert saved.sitelinks.select(
+                "edition", "pa_class", "badges"
+            ).sort("edition").rows() == [
+                ("de", None, [_GOOD_LIST]),
+                ("zh", "乙", []),
+            ]
+            assert saved.languages.rows() == [("de", 100_000_000)]
 
             load.return_value = {}
             with self.assertRaisesRegex(ValueError, "Invalid Wikidata"):
@@ -176,12 +182,10 @@ class ArticleBadgeTests(TestCase):
             assert previous.observed_at == _OBSERVED
 
             load.return_value = {
-                f"-{index}": {"missing": "", "site": "enwiki", "title": title}
-                for index, title in enumerate(
-                    load.call_args.args[0]["titles"], 1
-                )
+                qid: {"id": qid, "missing": ""}
+                for qid in load.call_args.args[0]["ids"]
             }
             article_badges.fetch(_OBSERVED + dt.timedelta(days=2))
             empty = badges.read(runtime)
             assert empty is not None
-            assert empty.badges.is_empty()
+            assert empty.sitelinks.is_empty()

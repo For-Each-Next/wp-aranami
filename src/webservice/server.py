@@ -818,6 +818,8 @@ def _navigation(request: Request, locale: str) -> dict[str, object]:
     path = request.scope["path"]
     if path == "/monitor/" and "report" in request.query_params:
         parameters["report"] = request.query_params["report"]
+    if path == article_badges.ROUTE and "edition" in request.query_params:
+        parameters["edition"] = request.query_params["edition"]
     if path == "/checks/" and "repair" in request.query_params:
         parameters["repair"] = request.query_params["repair"]
     if path == QUALITY_HISTORY_ROUTE:
@@ -1308,6 +1310,12 @@ class _PublicViews:
         navigation = _navigation(request, locale)
         if path == "/checks/":
             return self._checks(request, parameters, locale, navigation)
+        if path != article_badges.ROUTE and path.startswith(
+            article_badges.ROUTE
+        ):
+            return self._article_badges_page(
+                path, parameters, locale, navigation
+            )
         saved_tool = {
             "/quality-authorship/": self._article_list_redirect,
             "/article-list/": self._quality_analysis_page,
@@ -1543,7 +1551,7 @@ class _PublicViews:
         locale: str,
         navigation: dict[str, object],
     ) -> Response:
-        """Serve a badge comparison or the saved edition directory.
+        """Serve the topic table or redirect former edition links.
 
         Returns:
             A localized page or an error for an invalid selection.
@@ -1552,19 +1560,28 @@ class _PublicViews:
         if edition and not article_badges.valid_edition(edition):
             return _page_error("page.not_found", locale, HTTPStatus.NOT_FOUND)
         try:
-            filters = article_badges.selection(parameters, edition)
+            filters = article_badges.selection(parameters)
         except ValueError:
             return _page_error(
                 "page.not_found", locale, HTTPStatus.BAD_REQUEST
+            )
+        if edition:
+            return Response(
+                status_code=HTTPStatus.MOVED_PERMANENTLY,
+                headers={
+                    "Location": local_url(
+                        article_badges.ROUTE,
+                        **(filters | {"edition": edition}),
+                        lang=Interface(locale).message_locale,
+                    ),
+                },
             )
         observation = None
         with suppress(OSError, ValueError, PolarsError):
             observation = badges.read(self.runtime)
         context = article_badges.badge_context(
-            observation, edition, filters, Interface(locale)
+            observation, filters, Interface(locale)
         )
-        if edition and context["available"] and not context["has_edition"]:
-            return _page_error("page.not_found", locale, HTTPStatus.NOT_FOUND)
         return _html(
             pages.render_article_badges(context, locale, navigation), locale
         )
@@ -1762,7 +1779,7 @@ class _PublicViews:
         """
         if path == QUALITY_HISTORY_ROUTE:
             return self._quality_history_page(parameters, locale, navigation)
-        if path.startswith(article_badges.ROUTE):
+        if path == article_badges.ROUTE:
             return self._article_badges_page(
                 path, parameters, locale, navigation
             )
@@ -2348,7 +2365,7 @@ class _PublicViews:
             )
         paths = []
         directories = []
-        if path.startswith(article_badges.ROUTE):
+        if path == article_badges.ROUTE:
             with suppress(OSError, ValueError):
                 return badges.identity(self.runtime)
         if path == QUALITY_HISTORY_ROUTE:

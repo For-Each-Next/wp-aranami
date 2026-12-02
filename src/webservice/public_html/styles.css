@@ -305,6 +305,30 @@ a.ui-card:hover {
     font-variant-numeric: tabular-nums;
 }
 
+.article-badges-table {
+    overflow-wrap: anywhere;
+}
+
+.article-badges-table :is(th, td):nth-child(2),
+.article-badges-table .ui-table__table__cell--align-number {
+    white-space: nowrap;
+}
+
+@media (width < 640px) {
+    .article-badges-table :is(th, td) {
+        padding: var(--spacing-50);
+    }
+}
+
+.article-badges-table .badge-assessment {
+    display: inline-flex;
+    align-items: center;
+    gap: .25rem;
+    color: var(--color-subtle);
+    font-weight: normal;
+    margin-inline-start: .25rem;
+}
+
 .ui-table__table__sort-button {
     display: inline-flex;
     padding: 0;

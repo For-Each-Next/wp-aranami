@@ -30,6 +30,7 @@ from status_fixtures import (
     report_card_snapshot,
     status_snapshot,
 )
+from test_article_badges import badge_observation
 from test_consistency_presentation import consistency_snapshot
 from test_dataset_viewer import dataset_fixture
 from test_quality_resources import (
@@ -40,11 +41,13 @@ from data.articles import quality_pages
 from data.articles.quality_analysis import QUALITY_GRADES
 from shared.config import routine_configuration
 from shared.deployment import resource_root
+from webservice.article_badges import ROUTE as BADGE_ROUTE, badge_context
 from webservice.browser import browser_document, read_quality_data
 from webservice.consistency import ChecksView, history_selection
 from webservice.pages import (
     prepare_quality_view,
     render_about,
+    render_article_badges,
     render_attribution,
     render_consistency_checks,
     render_consistency_history_fragment,
@@ -1011,6 +1014,11 @@ def write_interface_fixtures(
         }
         if suffix == ".html":
             documents["quality-history"] = _quality_history_document(locale)
+            documents["article-badges"] = render_article_badges(
+                badge_context(badge_observation(), {}, Interface(locale)),
+                locale,
+                {"path": BADGE_ROUTE},
+            )
         for surface, path in {
             "contentcredits": "/assets/icons/credits.html",
             "maintenancecredits": "/assets/icons/maintenance/credits.html",

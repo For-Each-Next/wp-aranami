@@ -383,13 +383,14 @@ numeric values aligned at the end of their columns. Complete article titles
 and contributor names can wrap, including uninterrupted text, inside the
 focusable horizontal scroll region. The pager stays outside this region.
 
-**Cross-language badges** opens the editions directory, including English.
-Every edition with matching entries has its own link. Its table pairs each
-local title and badge with the English title and English badges, where
-present. Pick a badge to filter the locally recognized articles and lists.
-Links, filtering and pagination work with JavaScript disabled. The interface
-distinguishes the first missing observation from a complete empty directory.
-Keep source titles in their original wording and show the saved UTC date.
+**Cross-language badges** opens the topic table from Tools or Article List.
+Show the Chinese article title and assessment where available. Fall back to
+the English title or the first foreign sitelink in the displayed order.
+Show the QID, total recognition badges, and linked foreign edition codes.
+Order topics by badge count and QID. The edition and badge filters apply to
+the same sitelink. Links, filtering and pagination work with JavaScript
+disabled. Distinguish a missing observation from an empty selection, keep
+source titles unchanged, and show the saved UTC date.
 
 The directory links to contributor details and each account's latest observed
 public edit. Hourly idle work refreshes due accounts across both authorship

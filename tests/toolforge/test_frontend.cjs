@@ -131,6 +131,8 @@ test("forwards native navigations and serves compatibility assets and live socke
 
     assert.equal((await navigate(page)).text, "saved data");
     assert.equal((await navigate(page + "&render=html")).text, "saved data");
+    const badges = "/article-list/badges/?render=vue";
+    assert.equal((await navigate(base + badges)).text, "saved data");
     const dynamic = await fetch(base + "/monitor/?lang=zh%2Dhant", { headers: { Cookie: "a=1" } });
     assert.equal(await dynamic.text(), "saved data");
     assert.deepEqual(dynamic.headers.getSetCookie(), ["a=1", "b=2"]);
@@ -141,6 +143,7 @@ test("forwards native navigations and serves compatibility assets and live socke
     assert.deepEqual(requests, [
         { target: "/article-list/?lang=zh-hans", cookie: undefined },
         { target: "/article-list/?lang=zh-hans&render=html", cookie: undefined },
+        { target: badges, cookie: undefined },
         { target: "/monitor/?lang=zh%2Dhant", cookie: "a=1" },
         { target: "/app.js?v=other-generation", cookie: undefined },
         { target: "/article-list/?lang=zh-hans", cookie: undefined },

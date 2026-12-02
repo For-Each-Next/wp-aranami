@@ -2285,18 +2285,13 @@ def render_reader_observations(  # ruff: ignore[too-many-arguments] - Native fra
 def render_article_badges(
     badges: Record, locale: str, navigation: Record
 ) -> str:
-    """Render the edition directory or an article badge comparison.
+    """Render the standalone cross-language badge report.
 
     Returns:
         A localized native HTML document.
     """
     page = _Page(locale)
-    heading = (
-        page.text("article_badges.edition_heading", edition=badges["edition"])
-        if badges["edition"]
-        else page.text("quality_analysis.badges")
-    )
-    context = page.context(heading)
+    context = page.context(page.text("quality_analysis.badges"))
     context.update(navigation=navigation, badges=badges)
     return _render("article_badges.html", context)
 

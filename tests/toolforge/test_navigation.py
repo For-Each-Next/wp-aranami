@@ -34,7 +34,7 @@ class NavigationTests(unittest.TestCase):
     def test_tools_links_live_in_localized_native_disclosure(
         self,
     ) -> None:
-        """Place all four destinations in the Tools disclosure."""
+        """Place all tool destinations in the Tools disclosure."""
         for locale, tools, articles, newsletter, logs in (
             (
                 "en",
@@ -60,6 +60,7 @@ class NavigationTests(unittest.TestCase):
                 assert re.findall(r'<a href="([^"]+)"', details[1]) == [
                     "/article-list/",
                     "/quality-history/",
+                    "/article-list/badges/",
                     "/checks/",
                     "/newsletter/",
                 ]
@@ -84,6 +85,7 @@ class NavigationTests(unittest.TestCase):
                 "/discussions/",
                 "/article-list/",
                 "/quality-history/",
+                "/article-list/badges/",
                 "/checks/",
                 "/about/",
                 "/newsletter/",
