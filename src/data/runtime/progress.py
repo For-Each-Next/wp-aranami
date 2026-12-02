@@ -37,6 +37,29 @@ _WORK: ContextVar[str | None] = ContextVar("progress_work", default=None)
 _WORK_IDENTIFIER = re.compile(r"[a-z][a-z0-9-]{0,79}")
 
 
+def is_batched_pageviews_read(
+    phase: str | None,
+    kind: str,
+    source: Mapping[str, object],
+) -> bool:
+    """Identify article reads covered by Pageviews batch counts.
+
+    Args:
+        phase: Current validated execution phase.
+        kind: Activity boundary reported by the source adapter.
+        source: Validated public source identity.
+
+    Returns:
+        Whether the execution can use its batch counts for this read.
+    """
+    return (
+        phase in {"pageviews_download", "pageviews_aggregate"}
+        and kind == "source_read"
+        and source["provider"] == "pageviews"
+        and source["dataset"] == "article_traffic"
+    )
+
+
 def validate_progress(value: object) -> dict[str, object] | None:
     """Validate bounded routine activity independently of its display.
 

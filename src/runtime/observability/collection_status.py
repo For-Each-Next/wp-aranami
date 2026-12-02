@@ -14,7 +14,7 @@ from uuid import uuid4
 
 from data.runtime.events import event_extra, logging_context
 from data.runtime.failure_status import exception_failure_details
-from data.runtime.progress import progress_updates
+from data.runtime.progress import is_batched_pageviews_read, progress_updates
 from data.runtime.status import (
     MAX_STAGES,
     get_boot_id,
@@ -161,12 +161,17 @@ class CollectionExecution:
         Source activity updates at most once a second after each named
         work transition. The complete source calls remain unchanged;
         the bounded execution history retains observed phase changes.
+        Bulk Pageviews reads use the collector's article counts.
 
         Args:
             kind: Source read or completed-load boundary.
             source: Validated bounded public source facts.
         """
         with self._lock:
+            if is_batched_pageviews_read(
+                (self.progress or {}).get("phase"), kind, source
+            ):
+                return
             identity = (
                 kind,
                 source["provider"],

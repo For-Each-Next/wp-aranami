@@ -3,6 +3,7 @@
 # Separate nested scopes expose their exact lifecycle boundaries.
 # ruff: file-ignore[magic-value-comparison, multiple-with-statements, pytest-unittest-raises-assertion]
 
+import datetime as dt
 from contextvars import copy_context
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -91,6 +92,44 @@ class TestCollectionProgress(TestCase):
             assert latest["progress"]["current"] is None
             assert latest["progress"]["total"] is None
             assert latest["sequence"] == first["sequence"] + 1
+
+    def test_pageviews_persists_batch_counts_without_article_source_writes(
+        self,
+    ) -> None:
+        """Keep batch progress even when article reads take seconds."""
+        day = dt.date(2026, 11, 30)
+        with collection_run("fetch-pageviews", runtime=self.root) as run:
+            with patch(
+                "runtime.observability.collection_status.perf_counter",
+                side_effect=(10.0, 20.0, 22.0, 30.0, 32.0),
+            ):
+                report_progress("pageviews_readiness", report_date=day)
+                report_activity(
+                    "pageviews", "article_traffic", target="Readiness probe"
+                )
+                probe = self.saved(run.run_id)["progress"]
+                assert probe["source"]["target"] == "Readiness probe"
+
+                for phase in ("pageviews_download", "pageviews_aggregate"):
+                    with self.subTest(phase=phase):
+                        report_progress(
+                            phase, report_date=day, current=0, total=1_500
+                        )
+                        before = self.saved(run.run_id)
+                        for title in ("First article", "Second article"):
+                            report_activity(
+                                "pageviews", "article_traffic", target=title
+                            )
+                        assert self.saved(run.run_id) == before
+                        report_progress(
+                            phase, report_date=day, current=1_000, total=1_500
+                        )
+                        after = self.saved(run.run_id)
+                        assert after["sequence"] == before["sequence"] + 1
+                        assert after["progress"]["current"] == 1_000
+                        assert (
+                            after["progress"]["report_date"] == day.isoformat()
+                        )
 
     def test_partial_failure_keeps_later_sources_running(self) -> None:
         """Retain failure facts while other sources continue."""

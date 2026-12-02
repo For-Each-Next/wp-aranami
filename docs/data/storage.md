@@ -529,6 +529,10 @@ its current dataset or maintenance step. It is optional for older records.
 Collection owners bind actual source activity, retain at most 64 stages and
 rate-limit source updates to one per second within each named work step.
 Nested work clears obsolete counters/source facts when returning to its parent.
+For Pageviews downloads and aggregation, both collection and report runs
+record cumulative counts at thousand-article boundaries and on phase exit.
+Individual article reads during those phases do not write shared status.
+Readiness probes and other source observations retain their ordinary sampling.
 
 Execution progress and stages may retain a bounded `source` description with
 provider, dataset kind, public wiki/target and observed date. Older records

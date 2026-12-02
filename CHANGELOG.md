@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026.1202.0
+
+- Keep Pageviews fetch progress in article batches to avoid rewriting shared
+  status during individual article requests.
+
 ## 2026.1201.0
 
 - Reserve worker capacity for due wiki reports while Pageviews and the

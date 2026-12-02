@@ -31,6 +31,7 @@ from data.runtime.events import (
 from data.runtime.failure_status import exception_failure_details
 from data.runtime.logs import open_run_log
 from data.runtime.progress import (
+    is_batched_pageviews_read,
     progress_updates,
     report_progress,
     validate_progress,
@@ -453,14 +454,7 @@ def _observe_activity(
     """
     phase = (task.progress or {}).get("phase", "")
     pageviews_phase = phase.startswith("pageviews_")
-    if (
-        pageviews_phase
-        and phase in {"pageviews_download", "pageviews_aggregate"}
-        and kind == "source_read"
-        and source["provider"] == "pageviews"
-        and source["dataset"] == "article_traffic"
-    ):
-        # The task reports cumulative batches instead of per-page reads.
+    if is_batched_pageviews_read(phase, kind, source):
         return
     identity = (
         source["provider"],
