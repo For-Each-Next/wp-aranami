@@ -162,6 +162,14 @@ class ArticleBadgeTests(TestCase):
             assert any(
                 "wd:Q7889" in call.args[0] for call in select.call_args_list
             )
+            assert any(
+                "wd:Q27666158" in call.args[0]
+                for call in select.call_args_list
+            )
+            sparql.assert_called_with(
+                endpoint="https://query.wikidata.org/sparql",
+                entity_url="http://www.wikidata.org/entity/",
+            )
             assert load.call_args.args[0]["ids"] == ("Q3", "Q4")
 
             saved = badges.read(runtime)

@@ -18,7 +18,7 @@ _SUBJECT_CLASSES = (
     "Q7058673",  # Video game series
     "Q209163",  # Expansion add-on, including downloadable content
     "Q865493",  # Video game mod
-    "Q105492305",  # Video game platform, including consoles
+    "Q27666158",  # Video game platform, including consoles
     "Q865422",  # Video game controller
     "Q659563",  # Video game genre
     "Q42907216",  # Video game theme

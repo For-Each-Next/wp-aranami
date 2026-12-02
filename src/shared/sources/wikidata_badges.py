@@ -25,7 +25,9 @@ if TYPE_CHECKING:
     from collections.abc import Iterable, Iterator
 
 _BATCH_SIZE = 50
-_ITEM_URI = rf"http://www\.wikidata\.org/entity/({QID_PATTERN})"
+_QUERY_ENDPOINT = "https://query.wikidata.org/sparql"
+_ITEM_BASE_URI = "http://www.wikidata.org/entity/"
+_ITEM_URI = rf"{re.escape(_ITEM_BASE_URI)}({QID_PATTERN})"
 _INVALID = "Invalid Wikidata article badge response."
 _LANGUAGE_QUERY = f"""
 SELECT ?edition (MAX(xsd:integer(?users)) AS ?speakers) WHERE {{
@@ -40,6 +42,15 @@ GROUP BY ?edition
 type SitelinkRow = tuple[str, str, str, str, list[str]]
 
 
+def _query_service() -> SparqlQuery:
+    """Open the main Wikidata graph through its public endpoint.
+
+    Returns:
+        A SPARQL client with Wikidata item identity support.
+    """
+    return SparqlQuery(endpoint=_QUERY_ENDPOINT, entity_url=_ITEM_BASE_URI)
+
+
 def fetch_item_ids(queries: Iterable[str]) -> set[str]:
     """Resolve the union of item IDs from the supplied scope queries.
 
@@ -49,7 +60,7 @@ def fetch_item_ids(queries: Iterable[str]) -> set[str]:
     Raises:
         ValueError: Wikidata did not return valid item bindings.
     """
-    client = SparqlQuery()
+    client = _query_service()
     items = set()
     for query in queries:
         rows = client.select(query)
@@ -75,7 +86,7 @@ def fetch_language_usage() -> list[tuple[str, int]]:
     Raises:
         ValueError: Wikidata did not return valid language estimates.
     """
-    rows = SparqlQuery().select(_LANGUAGE_QUERY)
+    rows = _query_service().select(_LANGUAGE_QUERY)
     if rows is None:
         raise ValueError(_INVALID)
     result = []

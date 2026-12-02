@@ -579,13 +579,14 @@ how to validate a replacement before retiring its source.
 
 The `website-badges` acquisition discovers subjects through the [Wikidata
 video game data model][wikidata-games]. It includes games, series, add-ons,
-mods, platforms, controllers, genres, themes, features, mechanics, engines,
-characters, developers, and publishers. The scope follows instance and
-subclass statements and includes items whose main subject or list subject
-matches the same scope. Each result needs a nonredirect Wikipedia sitelink.
+mods, [platforms][wikidata-game-platform], controllers, genres, themes,
+features, mechanics, engines, characters, developers, and publishers. The
+scope follows instance and subclass statements and includes items whose main
+subject or list subject matches the same scope. Each result needs a
+nonredirect Wikipedia sitelink.
 
-The source adapter reads item IDs from the Wikidata Query Service and
-validates sitelink responses in batches of up to 50 IDs. Every nonredirect
+The source adapter reads item IDs from the main Wikidata Query Service graph
+and validates sitelink responses in batches of up to 50 IDs. Every nonredirect
 Wikipedia sitelink contributes its title, URL, and distinct recognition
 badges. The badge count adds the five supported featured article, featured
 list, good article, good list, and recommended article badge associations
@@ -607,6 +608,7 @@ acquisition failure. The Wikidata scope has its own storage key. HTTP reads
 use only saved observations.
 
 [wikidata-games]: https://www.wikidata.org/wiki/Wikidata:WikiProject_Video_games#Data_model
+[wikidata-game-platform]: https://www.wikidata.org/wiki/Q27666158
 [wikidata-speakers]: https://www.wikidata.org/wiki/Property:P1098
 [wikidata-badges]: https://www.wikidata.org/wiki/Help:Badges
 [badge-config]: https://noc.wikimedia.org/conf/highlight.php?file=InitialiseSettings.php#l10452
