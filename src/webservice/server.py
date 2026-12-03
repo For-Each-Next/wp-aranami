@@ -195,6 +195,10 @@ _DIRECTORY_RESOURCE = re.compile(
     r"(0|all)/current/(directory-[0-9a-f]{64}\.json)",
 )
 _MAX_QUERY_FIELDS = 12
+# Each selected language adds a separate native checkbox field.
+_MAX_BADGE_QUERY_FIELDS = _MAX_QUERY_FIELDS + _MAX_QUERY_BYTES // len(
+    "edition=x&"
+)
 _MAX_HEADER_BYTES = 64 * 1024
 _MAX_PORT = 65535
 _CHUNK_BYTES = 64 * 1024
@@ -572,7 +576,12 @@ def _validate_request(request: Request) -> Response | None:
             or _DIRECTORY_RESOURCE.fullmatch(target.path)
             else _MAX_QUERY_BYTES
         )
-        or query.count(b"&") >= _MAX_QUERY_FIELDS
+        or query.count(b"&")
+        >= (
+            _MAX_BADGE_QUERY_FIELDS
+            if target.path == article_badges.ROUTE
+            else _MAX_QUERY_FIELDS
+        )
     ):
         return _error(HTTPStatus.BAD_REQUEST)
     if any(token in target.path for token in ("\\", "%", "//")) or any(
@@ -822,14 +831,11 @@ def _navigation(request: Request, locale: str) -> dict[str, object]:
             "issue",
             "file",
             "all_grades",
-            "badge",
         }
     }
     path = request.scope["path"]
     if path == "/monitor/" and "report" in request.query_params:
         parameters["report"] = request.query_params["report"]
-    if path == article_badges.ROUTE and "edition" in request.query_params:
-        parameters["edition"] = request.query_params["edition"]
     if path == "/checks/" and "repair" in request.query_params:
         parameters["repair"] = request.query_params["repair"]
     assessment_fields = {
@@ -850,6 +856,12 @@ def _navigation(request: Request, locale: str) -> dict[str, object]:
             if key == "all_grades"
         }
     mode_parameters = list(parameters.items())
+    if path == article_badges.ROUTE:
+        mode_parameters.extend(
+            (key, value)
+            for key, value in request.query_params.multi_items()
+            if key in {"edition", "badge"}
+        )
     fragment = ""
     if path == "/checks/" and "task" not in parameters:
         mode_parameters = [
@@ -1309,10 +1321,12 @@ class _PublicViews:
                 query,
                 keep_blank_values=True,
                 errors="strict",
-                max_num_fields=_MAX_QUERY_FIELDS
-                if path
-                in {"/checks/", QUALITY_HISTORY_ROUTE, enwiki_articles.ROUTE}
-                else 5,
+                max_num_fields={
+                    "/checks/": _MAX_QUERY_FIELDS,
+                    QUALITY_HISTORY_ROUTE: _MAX_QUERY_FIELDS,
+                    enwiki_articles.ROUTE: _MAX_QUERY_FIELDS,
+                    article_badges.ROUTE: _MAX_BADGE_QUERY_FIELDS,
+                }.get(path, 5),
             )
         except ValueError, UnicodeError:
             return _page_error(

@@ -305,12 +305,43 @@ a.ui-card:hover {
     font-variant-numeric: tabular-nums;
 }
 
+.badge-edition-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--spacing-25);
+    margin-block-end: var(--spacing-50);
+}
+
+.badge-edition-chips:empty,
+.badge-editions:not(:has(:checked)) .badge-edition-choose,
+.badge-editions:has(:checked) .badge-edition-all {
+    display: none;
+}
+
+.badge-edition-chips .cdx-button {
+    border-radius: var(--border-radius-pill, 9999px);
+}
+
+.badge-edition-options {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(min(7rem, 100%), 1fr));
+    gap: var(--spacing-25) var(--spacing-50);
+    max-block-size: 12rem;
+    overflow: auto;
+    padding: var(--spacing-25);
+    overflow-wrap: anywhere;
+}
+
+.badge-edition-picker .form-field {
+    margin-block-end: var(--spacing-50);
+}
+
 .article-badges-table {
     overflow-wrap: anywhere;
 }
 
 .article-badges-table :is(th, td):nth-child(2),
-.article-badges-table .ui-table__table__cell--align-number {
+.article-badges-table td.ui-table__table__cell--align-number {
     white-space: nowrap;
 }
 
@@ -321,12 +352,11 @@ a.ui-card:hover {
 }
 
 .article-badges-table .badge-assessment {
-    display: inline-flex;
-    align-items: center;
-    gap: .25rem;
-    color: var(--color-subtle);
-    font-weight: normal;
-    margin-inline-start: .25rem;
+    display: inline-grid;
+    place-items: center;
+    inline-size: 1rem;
+    block-size: 1rem;
+    vertical-align: -.125em;
 }
 
 .ui-table__table__sort-button {
@@ -1797,6 +1827,10 @@ main:has([data-consistency-no-script]) .consistency-copy-controls button {
 }
 
 @media (scripting: none) {
+    [data-requires-script] {
+        display: none;
+    }
+
     .page-updates.ui-dialog:is(:target, :has(.analysis-article-dialog:target)) {
         display: flex;
         position: relative;

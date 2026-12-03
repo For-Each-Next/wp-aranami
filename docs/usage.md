@@ -25,10 +25,13 @@ to the account's contributions. Activity comes from the latest saved public
 Wiki Replica observation, refreshed during the hourly idle authorship pass.
 
 Open **Cross-language badges** from the **Article lists** menu. Each row shows a
-Wikidata video game topic, its Chinese Wikipedia title and assessment when
-available, the total number of quality badges, and links to other Wikipedia
-editions ordered by estimated language users. Use the edition and badge
-filters to find recognized topics. The QID opens the Wikidata item.
+Wikidata video game topic with its Chinese assessment icon and article link
+when available. Check one or more badge types to see how many other Wikipedia
+editions have any of those badges. The language codes link to those editions
+in order of estimated language users. To find topics recognized in English
+or Japanese, check `en` and `ja` in the language picker. Remove a selected
+language using its chip or by clearing its checkbox.
+The QID opens the Wikidata item.
 
 ## Inspect results and logs
 

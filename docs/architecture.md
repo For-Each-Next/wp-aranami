@@ -590,9 +590,10 @@ nonredirect Wikipedia sitelink.
 The source adapter reads item IDs from the main Wikidata Query Service graph
 and validates sitelink responses in batches of up to 50 IDs. Every nonredirect
 Wikipedia sitelink contributes its title, URL, and distinct recognition
-badges. The badge count adds the five supported featured article, featured
-list, good article, good list, and recommended article badge associations
-across editions. A topic can have a count of zero. The current day's saved
+badges. The report supports featured articles, featured lists, good articles,
+good lists, and recommended articles. Its count is the number of distinct
+non-Chinese Wikipedia editions carrying at least one selected badge.
+A topic can have a count of zero. The current day's saved
 Chinese 电子游戏 project membership supplies the assessment for its Chinese
 sitelink. Preserve a missing assessment as unknown.
 [Badge semantics][wikidata-badges] · [Wikibase badge configuration][badge-config]

@@ -1,13 +1,16 @@
-"""Verify the standalone cross-language badge report."""
+"""Verify the standalone badge report and its filters."""
 
 from __future__ import annotations
 
 import datetime as dt
+import re
+from html.parser import HTMLParser
 from http import HTTPStatus
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase
 from unittest.mock import patch
+from urllib.parse import parse_qs, urlsplit
 
 import polars as pl
 from starlette.testclient import TestClient
@@ -21,6 +24,7 @@ _OBSERVED = dt.datetime(2026, 12, 2, 0, 15, tzinfo=dt.UTC)
 _FEATURED = "Q17437796"
 _GOOD = "Q17437798"
 _RECOMMENDED = "Q17559452"
+_ALL_BADGES = (_FEATURED, "Q17506997", _GOOD, "Q51759403", _RECOMMENDED)
 
 
 def badge_observation() -> badges.BadgeObservation:
@@ -90,11 +94,35 @@ def badge_observation() -> badges.BadgeObservation:
             None,
         ),
         (
+            "Q104",
+            "en",
+            "English fallback title",
+            "https://en.wikipedia.org/wiki/English_fallback_title",
+            [],
+            None,
+        ),
+        (
+            "Q112",
+            "de",
+            "Anderes Spiel",
+            "https://de.wikipedia.org/wiki/Anderes_Spiel",
+            [_FEATURED],
+            None,
+        ),
+        (
+            "Q112",
+            "fa",
+            "بازی دوم",
+            "https://fa.wikipedia.org/wiki/بازی_دوم",
+            [_RECOMMENDED],
+            None,
+        ),
+        (
             "Q200",
             "zh",
             "零徽章遊戲",
             "https://zh.wikipedia.org/wiki/零徽章遊戲",
-            [],
+            [_FEATURED],
             None,
         ),
     ])
@@ -110,125 +138,257 @@ def badge_observation() -> badges.BadgeObservation:
     )
 
 
+def _query_values(url: str) -> dict[str, set[str]]:
+    """Compare report URLs independently of query field order.
+
+    Returns:
+        The choices represented by the URL.
+    """
+    fields = {
+        name: set(values)
+        for name, values in parse_qs(urlsplit(url).query).items()
+    }
+    if (selected := fields.get("badge")) and selected != {"none"}:
+        selected.discard("none")
+    if "edition" in fields:
+        fields["edition"] = {
+            code.strip()
+            for value in fields["edition"]
+            for code in value.split(",")
+        }
+    return fields
+
+
+class _BadgeControls(HTMLParser):
+    """Read the checked native inputs and local report destinations."""
+
+    def __init__(self, document: str) -> None:
+        """Collect controls from the rendered document."""
+        super().__init__()
+        self.checked: set[str] = set()
+        self.links: list[dict[str, set[str]]] = []
+        self.feed(document)
+
+    def handle_starttag(
+        self, tag: str, attrs: list[tuple[str, str | None]]
+    ) -> None:
+        """Retain checked badges and links to filtered reports."""
+        attributes = dict(attrs)
+        if (
+            tag == "input"
+            and attributes.get("name") == "badge"
+            and attributes.get("type") == "checkbox"
+            and "checked" in attributes
+        ):
+            self.checked.add(attributes["value"] or "")
+        if (
+            tag == "a"
+            and (href := attributes.get("href"))
+            and href.startswith(_ROUTE + "?")
+        ):
+            self.links.append(_query_values(href))
+
+
+def _assert_editions(document: str, qid: str, expected: list[str]) -> None:
+    """Check the row's displayed count and ordered foreign links."""
+    row = next(
+        row
+        for row in document.split("</tr>")
+        if f'href="https://www.wikidata.org/wiki/{qid}"' in row
+    )
+    assert f">{len(expected)}</td>" in row
+    assert (
+        re.findall(r"<bdi>([^<]+)</bdi>", row.rsplit("<td", 1)[1]) == expected
+    )
+
+
 class ArticleBadgesPageTests(TestCase):
     """Browse the standalone table of global video game topics."""
 
-    @staticmethod
-    def test_topic_rows_link_ordered_editions_and_paginate_by_badge() -> None:
-        """Show Chinese classes and ordered sitelinks."""
-        with TemporaryDirectory() as temporary:
-            runtime = Path(temporary)
-            badges.save(runtime, badge_observation())
-            client = TestClient(create_app(runtime))
+    def setUp(self) -> None:
+        """Serve the report from an isolated runtime."""
+        temporary = TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.runtime = Path(temporary.name)
+        self.client = TestClient(create_app(self.runtime))
+        self.addCleanup(self.client.close)
 
-            index = client.get(_ROUTE + "?lang=zh-hant")
-            assert index.status_code == HTTPStatus.OK
-            assert "各語言版本徽章" in index.text
-            assert f'href="{_ROUTE}" aria-current="page"' in index.text
-            assert '<th scope="col">主題</th>' in index.text
-            assert f'action="{_ROUTE}"' in index.text
-            assert f'href="{_ROUTE}?page=2&amp;size=10' in index.text
+    def test_topic_rows_link_ordered_editions_and_keep_source_titles(
+        self,
+    ) -> None:
+        """Count distinct foreign editions and keep source titles."""
+        badges.save(self.runtime, badge_observation())
+        index = self.client.get(_ROUTE + "?lang=zh-hant")
+        assert index.status_code == HTTPStatus.OK
+        assert "各語言版本徽章" in index.text
+        assert f'href="{_ROUTE}" aria-current="page"' in index.text
+        assert '<th scope="col">主題</th>' in index.text
+        assert f'action="{_ROUTE}"' in index.text
+        assert _BadgeControls(index.text).checked == set(_ALL_BADGES)
 
-            query = f"?lang=en&edition=ja&badge={_GOOD}"
-            first = client.get(_ROUTE + query)
-            assert first.status_code == HTTPStatus.OK
-            row = first.text.split("<tbody>", 1)[1].split("</tr>", 1)[0]
-            assert "https://zh.wikipedia.org/wiki/第一款遊戲" in row
-            assert "assets/icons/b-class.svg" in row
-            assert "assets/icons/c-class.svg" in first.text
-            assert "assets/icons/featured.svg" in first.text
-            assert "https://www.wikidata.org/wiki/Q101" in row
-            assert ">4</td>" in row
-            assert "Good article · Recommended article" in row
-            links = [
-                row.index(f"<bdi>{code}</bdi>")
-                for code in ("en", "ja", "fa", "de")
-            ]
-            assert links == sorted(links)
-            assert "<bdi>zh</bdi>" not in row
-            assert "ゲーム 04" in first.text
-            assert "No Chinese assessment" in first.text
-            assert "ゲーム 11" not in first.text
+        full = self.client.get(_ROUTE + "?lang=en&size=20")
+        row = full.text.split("<tbody>", 1)[1].split("</tr>", 1)[0]
+        assert "https://zh.wikipedia.org/wiki/第一款遊戲" in row
+        assert "assets/icons/b-class.svg" in row
+        assert "assets/icons/c-class.svg" in full.text
+        assert "assets/icons/featured.svg" in full.text
+        assert "No Chinese assessment" in full.text
+        assert "https://www.wikidata.org/wiki/Q101" in row
+        assert "Good article · Recommended article" in row
+        _assert_editions(full.text, "Q101", ["en", "ja"])
+        _assert_editions(full.text, "Q112", ["fa", "de"])
+        _assert_editions(full.text, "Q200", [])
 
-            second = client.get(_ROUTE + query + "&page=2")
-            assert second.status_code == HTTPStatus.OK
-            assert "ゲーム 11" in second.text
-            assert "ゲーム 01" not in second.text
-            assert (
-                f'href="{_ROUTE}?badge={_GOOD}&amp;page=2'
-                '&amp;edition=ja&amp;lang=zh-hant"' in second.text
+        chinese = self.client.get(_ROUTE + f"?edition=zh&badge={_FEATURED}")
+        _assert_editions(chinese.text, "Q200", [])
+        german = self.client.get(_ROUTE + f"?edition=de&badge={_FEATURED}")
+        assert ">بازی دوم</a>" in german.text
+        _assert_editions(german.text, "Q112", ["de"])
+        native = self.client.get(
+            _ROUTE + "?lang=en&edition=en&render=vue",
+            headers={"Accept": browser.PAGE_DATA_TYPE},
+        )
+        assert native.status_code == HTTPStatus.OK
+        assert native.headers["Content-Type"].startswith("text/html")
+        assert "English game 01" in native.text
+
+    def test_matching_editions_and_badges_survive_paging_and_locale(
+        self,
+    ) -> None:
+        """Match any selected badge in any selected edition."""
+        badges.save(self.runtime, badge_observation())
+        filters = {
+            "badge": [_GOOD, _RECOMMENDED],
+            "edition": ["ja", "fa"],
+            "size": "10",
+            "lang": "en",
+        }
+        first = self.client.get(_ROUTE, params=filters)
+        assert first.status_code == HTTPStatus.OK
+        controls = _BadgeControls(first.text)
+        assert controls.checked == {_GOOD, _RECOMMENDED}
+        _assert_editions(first.text, "Q101", ["ja"])
+        assert ">English fallback title</a>" in first.text
+        assert ">ゲーム 05</a>" in first.text
+        assert "ゲーム 11" not in first.text
+        next_page = {
+            "badge": {_GOOD, _RECOMMENDED},
+            "edition": {"ja", "fa"},
+            "size": {"10"},
+            "lang": {"en"},
+            "page": {"2"},
+        }
+        assert next_page in controls.links
+
+        second = self.client.get(_ROUTE, params={**filters, "page": "2"})
+        assert second.status_code == HTTPStatus.OK
+        _assert_editions(second.text, "Q111", ["ja"])
+        _assert_editions(second.text, "Q112", ["fa"])
+        assert "ゲーム 01" not in second.text
+        assert "零徽章遊戲" not in second.text
+        assert {**next_page, "lang": {"zh-hant"}} in _BadgeControls(
+            second.text
+        ).links
+
+        japanese = self.client.get(
+            _ROUTE,
+            params={"edition": "ja", "badge": ["none", _FEATURED, _GOOD]},
+        )
+        _assert_editions(japanese.text, "Q101", ["en", "ja"])
+        assert "بازی دوم" not in japanese.text
+        recommended = self.client.get(_ROUTE, params={"badge": _RECOMMENDED})
+        _assert_editions(recommended.text, "Q101", ["ja"])
+        assert "ゲーム 02" not in recommended.text
+        empty = self.client.get(
+            _ROUTE + f"?lang=en&edition=ja&badge={_FEATURED}"
+        )
+        assert "No articles or lists match this selection." in empty.text
+
+    def test_full_legacy_and_cleared_checkbox_selections(self) -> None:
+        """Keep zero-count topics when every badge is selected."""
+        badges.save(self.runtime, badge_observation())
+        for selection in ("", ["none", *_ALL_BADGES]):
+            full = self.client.get(
+                _ROUTE, params={"badge": selection, "size": "20"}
             )
+            assert full.status_code == HTTPStatus.OK
+            assert _BadgeControls(full.text).checked == set(_ALL_BADGES)
+            _assert_editions(full.text, "Q200", [])
+        cleared = self.client.get(_ROUTE + "?badge=none&lang=en")
+        assert cleared.status_code == HTTPStatus.OK
+        assert not _BadgeControls(cleared.text).checked
+        assert "No articles or lists match this selection." in cleared.text
+        assert "零徽章遊戲" not in cleared.text
 
-            filtered = client.get(_ROUTE + f"?lang=en&badge={_RECOMMENDED}")
-            assert "ゲーム 01" in filtered.text
-            assert "ゲーム 02" not in filtered.text
-            empty = client.get(
-                _ROUTE + f"?lang=en&edition=ja&badge={_FEATURED}"
-            )
-            assert "No articles or lists match this selection." in empty.text
+        all_choices = self.client.get(
+            _ROUTE,
+            params={
+                "badge": ["none", *_ALL_BADGES],
+                "edition": ["de, en", "fa", "ja", "it"],
+                "page": "1",
+                "size": "20",
+                "lang": "en",
+                "render": "vue",
+            },
+        )
+        assert all_choices.status_code == HTTPStatus.OK
+        _assert_editions(all_choices.text, "Q101", ["en", "ja"])
+        _assert_editions(all_choices.text, "Q112", ["fa", "de"])
+        assert "零徽章遊戲" not in all_choices.text
 
-            result = client.get(
-                _ROUTE + "?lang=en&edition=en&render=vue",
-                headers={"Accept": browser.PAGE_DATA_TYPE},
-            )
-            assert result.status_code == HTTPStatus.OK
-            assert result.headers["Content-Type"].startswith("text/html")
-            assert "English game 01" in result.text
-
-    @staticmethod
-    def test_invalid_paths_and_filters_are_rejected() -> None:
+    def test_invalid_paths_and_filters_are_rejected(self) -> None:
         """Reject invalid path or query values before reading badges."""
-        with (
-            TemporaryDirectory() as temporary,
-            patch.object(badges, "read") as read,
-        ):
-            client = TestClient(create_app(Path(temporary)))
+        with patch.object(badges, "read") as read:
             for query in (
                 "badge=any",
+                f"badge={_GOOD}&badge=any",
+                f"badge={_GOOD}&badge={_GOOD}",
                 "edition=-invalid",
+                "edition=en&edition=-invalid",
+                "edition=en,-invalid",
+                "edition=en,,ja",
                 "edition=" + "x" * 64,
                 "size=3",
+                "size=10&size=20",
                 "page=2&page=3",
             ):
-                response = client.get(_ROUTE + "?" + query)
-                assert response.status_code == HTTPStatus.BAD_REQUEST
+                response = self.client.get(_ROUTE + "?" + query)
+                assert response.status_code == HTTPStatus.BAD_REQUEST, query
             for path in ("/article-list/badges/", "/article-list/badges/en/"):
-                response = client.get(path, follow_redirects=False)
+                response = self.client.get(path, follow_redirects=False)
                 assert response.status_code == HTTPStatus.NOT_FOUND
                 assert "Location" not in response.headers
             read.assert_not_called()
 
-    @staticmethod
-    def test_new_generation_replaces_missing_then_populated_report() -> None:
+    def test_new_generation_replaces_missing_then_populated_report(
+        self,
+    ) -> None:
         """Refresh cached pages and show an observed empty result."""
-        with TemporaryDirectory() as temporary:
-            runtime = Path(temporary)
-            client = TestClient(create_app(runtime))
-            listing = client.get("/article-list/?lang=en&render=html")
-            assert listing.status_code == HTTPStatus.OK
-            assert f'href="{_ROUTE}"' in listing.text.split("</header>", 1)[0]
-            main = listing.text.split("<main ", 1)[1].split("</main>", 1)[0]
-            assert _ROUTE not in main
-            assert (
-                "Badge data is currently unavailable."
-                in client.get(_ROUTE).text
-            )
+        listing = self.client.get("/article-list/?lang=en&render=html")
+        assert listing.status_code == HTTPStatus.OK
+        assert f'href="{_ROUTE}"' in listing.text.split("</header>", 1)[0]
+        main = listing.text.split("<main ", 1)[1].split("</main>", 1)[0]
+        assert _ROUTE not in main
+        assert (
+            "Badge data is currently unavailable."
+            in self.client.get(_ROUTE).text
+        )
 
-            badges.save(runtime, badge_observation())
-            assert "ja.wikipedia.org" in client.get(_ROUTE).text
-            second = client.get(_ROUTE + "?page=2")
-            assert "零徽章遊戲" in second.text
-            assert ">0</td>" in second.text
+        badges.save(self.runtime, badge_observation())
+        assert "ja.wikipedia.org" in self.client.get(_ROUTE).text
+        second = self.client.get(_ROUTE + "?page=2")
+        assert "零徽章遊戲" in second.text
+        _assert_editions(second.text, "Q200", [])
 
-            later = _OBSERVED + dt.timedelta(days=1)
-            badges.save(
-                runtime,
-                badges.BadgeObservation(
-                    later.date(),
-                    later,
-                    pl.DataFrame(schema=badges.SITELINK_SCHEMA),
-                    pl.DataFrame(schema=badges.LANGUAGE_SCHEMA),
-                ),
-            )
-            empty = client.get(_ROUTE)
-            assert "No articles or lists match this selection." in empty.text
+        later = _OBSERVED + dt.timedelta(days=1)
+        badges.save(
+            self.runtime,
+            badges.BadgeObservation(
+                later.date(),
+                later,
+                pl.DataFrame(schema=badges.SITELINK_SCHEMA),
+                pl.DataFrame(schema=badges.LANGUAGE_SCHEMA),
+            ),
+        )
+        empty = self.client.get(_ROUTE)
+        assert "No articles or lists match this selection." in empty.text

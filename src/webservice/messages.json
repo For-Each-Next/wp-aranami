@@ -4584,9 +4584,9 @@
     "zh-hant": "各語言版本徽章"
   },
   "article_badges.intro": {
-    "en": "Compare Wikipedia quality badges for video game topics identified by Wikidata.",
-    "zh-hans": "比较维基数据所识别的电子游戏主题在各语言维基百科的质量徽章。",
-    "zh-hant": "比較維基數據所識別的電子遊戲主題在各語言維基百科的品質徽章。"
+    "en": "Video game topics are ranked by how many non-Chinese Wikipedia editions have a selected badge. Each edition counts once per topic.",
+    "zh-hans": "电子游戏主题按获得所选徽章的外语维基百科版本数从多到少排列。同一版本拥有多种徽章也只计一次。",
+    "zh-hant": "電子遊戲主題按獲得所選徽章的外語維基百科版本數從多到少排列。同一版本擁有多種徽章也只計一次。"
   },
   "article_badges.topics": {
     "en": "Video game topics",
@@ -4598,10 +4598,10 @@
     "zh-hans": "主题",
     "zh-hant": "主題"
   },
-  "article_badges.badge_count": {
-    "en": "Badge count",
-    "zh-hans": "徽章数",
-    "zh-hant": "徽章數"
+  "article_badges.edition_count": {
+    "en": "Editions with badges",
+    "zh-hans": "徽章版本",
+    "zh-hant": "徽章版本"
   },
   "article_badges.foreign_articles": {
     "en": "Foreign articles",
@@ -4614,14 +4614,39 @@
     "zh-hant": "外語條目按各語言的估計使用人數排列。"
   },
   "article_badges.edition": {
-    "en": "Edition with a badge",
-    "zh-hans": "有徽章的语言版本",
-    "zh-hant": "有徽章的語言版本"
+    "en": "Language editions",
+    "zh-hans": "语言版本",
+    "zh-hant": "語言版本"
   },
   "article_badges.all_editions": {
     "en": "All editions",
     "zh-hans": "所有语言版本",
     "zh-hant": "所有語言版本"
+  },
+  "article_badges.choose_editions": {
+    "en": "Choose editions",
+    "zh-hans": "选择语言版本",
+    "zh-hant": "選擇語言版本"
+  },
+  "article_badges.selected_editions": {
+    "en": "Selected editions",
+    "zh-hans": "已选语言版本",
+    "zh-hant": "已選語言版本"
+  },
+  "article_badges.search_editions": {
+    "en": "Search language codes",
+    "zh-hans": "搜索语言代码",
+    "zh-hant": "搜尋語言代碼"
+  },
+  "article_badges.remove_edition": {
+    "en": "Remove {code}",
+    "zh-hans": "移除 {code}",
+    "zh-hant": "移除 {code}"
+  },
+  "article_badges.no_editions": {
+    "en": "No matching editions.",
+    "zh-hans": "没有符合条件的语言版本。",
+    "zh-hant": "沒有符合條件的語言版本。"
   },
   "article_badges.wikidata_badges": {
     "en": "Wikidata badges",
@@ -4634,14 +4659,9 @@
     "zh-hant": "資料截至 {date}（UTC）"
   },
   "article_badges.badge": {
-    "en": "Badge",
-    "zh-hans": "徽章",
-    "zh-hant": "徽章"
-  },
-  "article_badges.all_badges": {
-    "en": "All badges",
-    "zh-hans": "所有徽章",
-    "zh-hant": "所有徽章"
+    "en": "Badge types",
+    "zh-hans": "徽章类型",
+    "zh-hant": "徽章類型"
   },
   "article_badges.featured_article": {
     "en": "Featured article",
@@ -4667,6 +4687,11 @@
     "en": "Recommended article",
     "zh-hans": "推荐条目",
     "zh-hant": "推薦條目"
+  },
+  "article_badges.assessment": {
+    "en": "Chinese Wikipedia assessment ({grade})",
+    "zh-hans": "中文维基百科评级（{grade}）",
+    "zh-hant": "中文維基百科評級（{grade}）"
   },
   "article_badges.unassessed": {
     "en": "No Chinese assessment",

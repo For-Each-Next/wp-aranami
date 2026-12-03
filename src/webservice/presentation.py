@@ -366,7 +366,7 @@ def local_url(path: str, **parameters: object) -> str:
         A local or fixed external URL with encoded parameters.
     """
     base, separator, fragment_id = path.partition("#")
-    query = "?" + urlencode(parameters) if parameters else ""
+    query = "?" + urlencode(parameters, doseq=True) if parameters else ""
     return base + query + (separator + fragment_id if separator else "")
 
 

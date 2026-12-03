@@ -783,8 +783,9 @@ async function checkInterface(assetRoot) {
         assert.deepEqual(inputCapabilities, {hover: true, finePointer: true}, "interface checks require emulated desktop mouse input");
         const press = async (key, virtual, modifiers = 0) => {
             // Enter needs its character event for Chromium's native summary activation.
-            await call("Input.dispatchKeyEvent", { type: "keyDown", key, code: key, windowsVirtualKeyCode: virtual, modifiers, ...(key === "Enter" ? { text: "\r" } : {}) }, sessionId);
-            await call("Input.dispatchKeyEvent", { type: "keyUp", key, code: key, windowsVirtualKeyCode: virtual, modifiers }, sessionId);
+            const code = key === " " ? "Space" : key;
+            await call("Input.dispatchKeyEvent", { type: "keyDown", key, code, windowsVirtualKeyCode: virtual, modifiers, ...(key === "Enter" ? { text: "\r" } : {}) }, sessionId);
+            await call("Input.dispatchKeyEvent", { type: "keyUp", key, code, windowsVirtualKeyCode: virtual, modifiers }, sessionId);
         };
         const checkDeletionTooltips = async mode => {
             const scroll = await evaluate('window.scrollY');
@@ -1312,6 +1313,64 @@ async function checkInterface(assetRoot) {
                 await press('Enter', 13);
                 assert.equal(await evaluate(`document.querySelector('${selector}').open`), false, 'native keyboard input must close the disclosure');
             }
+        };
+        const checkBadgeEditions = async (locale, width, scripting = true) => {
+            const field = 'document.querySelector(".badge-editions")';
+            const summary = `${field}.querySelector("summary")`;
+            const search = `${field}.querySelector('input[type="search"]')`;
+            const selected = `new FormData(${field}.form).getAll("edition")`;
+            const visible = `[...${field}.querySelectorAll(".badge-edition-options label:not([hidden]) input")].map(box => box.value)`;
+            const togglePicker = async () => {
+                await evaluate(`${summary}.focus()`);
+                await press('Enter', 13);
+            };
+            const typeQuery = async value => {
+                await evaluate(`${search}.focus(); ${search}.select()`);
+                await call('Input.insertText', {text: value}, sessionId);
+            };
+            await togglePicker();
+            assert.ok(await evaluate(`${field}.querySelector("details").open`));
+            assert.equal(await evaluate(`${search}.checkVisibility()`), scripting);
+            for (const code of ['en', 'ja']) {
+                if (scripting) {
+                    await typeQuery(code.toUpperCase());
+                    assert.deepEqual(await evaluate(visible), [code]);
+                    await press('ArrowDown', 40);
+                } else {
+                    await evaluate(`${field}.querySelector('input[value="${code}"]').focus()`);
+                }
+                assert.equal(await evaluate('document.activeElement.value'), code);
+                await press(' ', 32);
+            }
+            assert.deepEqual(await evaluate(selected), ['en', 'ja'], 'the native form submits both checked editions');
+            if (!scripting) return;
+            await typeQuery('zzz');
+            assert.deepEqual(await evaluate(visible), []);
+            assert.ok(await evaluate(`${field}.querySelector('[role="status"]').checkVisibility()`));
+            await togglePicker();
+            assert.equal(await evaluate(`${field}.querySelector("details").open`), false);
+            const chips = `${field}.querySelectorAll(".badge-edition-chips button")`;
+            assert.deepEqual(await evaluate(`[...${chips}].filter(chip => chip.checkVisibility()).map(chip => chip.value)`),
+                ['en', 'ja'], 'selected languages remain visible with the picker closed');
+            if (locale === 'zh-hant' && width === 1440) {
+                await evaluate('document.activeElement.blur(); scrollTo(0, 0)');
+                const shot = await call('Page.captureScreenshot', {format: 'png', captureBeyondViewport: false}, sessionId);
+                fs.writeFileSync(path.join(outputRoot, `${locale}-badge-editions-${width}.png`), Buffer.from(shot.data, 'base64'));
+            }
+            assert.equal(await evaluate(`${chips}[0].getAttribute("aria-label")`),
+                interfaceMessages['article_badges.remove_edition'][locale].replace('{code}', 'en'));
+            await evaluate(`${chips}[0].focus()`);
+            await press('Enter', 13);
+            assert.deepEqual(await evaluate(selected), ['ja']);
+            assert.equal(await evaluate('document.activeElement.value'), 'ja', 'removing a chip focuses the next selected language');
+            await togglePicker();
+            assert.equal(await evaluate(`${search}.value`), '');
+            assert.ok((await evaluate(visible)).includes('en'), 'reopening offers the removed language again');
+            await togglePicker();
+            await evaluate(`${chips}[0].focus()`);
+            await press('Enter', 13);
+            assert.deepEqual(await evaluate(selected), []);
+            assert.ok(await evaluate(`document.activeElement === ${summary}`), 'removing the last chip returns focus to the picker');
         };
         const checkQualityHistory = async (locale, width, scripting = true) => {
             const gaTooltip = {
@@ -1902,6 +1961,7 @@ async function checkInterface(assetRoot) {
                 if (surface === 'maintenancecredits') await waitForMaintenancePage(1);
                 assert.deepEqual(await evaluate("window.aranamiStartupErrors"), [], "page initialization raised an error");
                 await checkSemantics();
+                if (surface === 'article-badges' && [320, 1440].includes(width)) await checkBadgeEditions(locale, width);
                 await assertHeadingAlignment();
                 const dialogShells = await evaluate(`(() => [...document.querySelectorAll('dialog.page-updates')].map(dialog => ({
                     id: dialog.id,
@@ -2277,15 +2337,28 @@ async function checkInterface(assetRoot) {
                 if (surface === "article-badges" && [320, 1440].includes(width)) {
                     const topic = await evaluate(`(() => {
                         const row = document.querySelector('.article-badges-table tbody tr');
-                        const icon = row.querySelector('.badge-assessment img');
+                        const subject = row.cells[0];
+                        const icon = subject.querySelector('img');
+                        const title = subject.querySelector('a');
+                        const selector = 'input[type="checkbox"][name="badge"]';
+                        const choices = [...document.querySelectorAll(selector)];
+                        const cleared = choices[0].form.cloneNode(true);
+                        for (const box of cleared.querySelectorAll(selector)) box.checked = false;
                         return {
                             count: row.cells[2].textContent.trim(),
                             codes: [...row.cells[3].querySelectorAll('a')].map(link => link.textContent),
-                            title: row.querySelector('th a').textContent,
-                            icon: icon.complete && icon.naturalWidth > 0,
+                            title: subject.innerText.trim(),
+                            leadingIcon: icon.complete && icon.naturalWidth > 0 &&
+                                Boolean(icon.compareDocumentPosition(title.lastChild) & Node.DOCUMENT_POSITION_FOLLOWING),
+                            checked: choices.filter(box => box.checked).map(box => box.value).sort(),
+                            cleared: new FormData(cleared).getAll('badge'),
                         };
                     })()`);
-                    assert.deepEqual(topic, {count: '4', codes: ['en', 'ja', 'fa', 'de'], title: '第一款遊戲', icon: true});
+                    assert.deepEqual(topic, {
+                        count: '2', codes: ['en', 'ja'], title: '第一款遊戲', leadingIcon: true,
+                        checked: ['Q17437796', 'Q17437798', 'Q17506997', 'Q17559452', 'Q51759403'],
+                        cleared: ['none'],
+                    });
                 }
                 if (surface === "home") {
                     await checkHomeIntroduction();
@@ -4191,9 +4264,10 @@ async function checkInterface(assetRoot) {
                 await checkSemantics();
                 await checkContents(surface, locale);
                 await checkNavigation(surface, locale);
+                if (surface === 'article-badges') await checkBadgeEditions(locale, width, false);
                 const available = await evaluate(`(() => ({
                     links: [...document.querySelectorAll('.global-navigation > a')].every(link => link.getBoundingClientRect().height > 0),
-                    controls: [...document.querySelectorAll('form input:not([type=hidden]), form select, form button')].filter(control => !control.closest('[hidden]')).every(control => (!control.disabled || control.closest('.ui-table-pager__end')) && control.getBoundingClientRect().height > 0),
+                    controls: [...document.querySelectorAll('form input:not([type=hidden]), form select, form button')].filter(control => !control.closest('[hidden], [data-requires-script]')).every(control => (!control.disabled || control.closest('.ui-table-pager__end')) && control.getBoundingClientRect().height > 0),
                     content: Boolean(document.querySelector('main')?.textContent.trim())
                 }))()`);
                 assert.equal(available.links, true, "navigation hidden without JavaScript");

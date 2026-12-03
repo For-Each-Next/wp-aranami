@@ -100,8 +100,9 @@ daily project collection owns that input. The web handler validates the
 requested filters, sorting and pagination before opening the saved data.
 
 **Cross-language badges** in the Article lists menu opens the read-only report
-at `/badges/`. The HTTP handler validates the optional edition, badge, and
-paging inputs. The report uses the last accepted Wikidata observation.
+at `/badges/`. The HTTP handler accepts repeated badge choices and either
+repeated or comma-separated edition codes. It validates the filters and
+pagination before reading the last accepted Wikidata observation.
 
 The Node frontend owns versioned asset selection. Plain asset URLs and
 URLs with current digests use the selected generation. For `app.js` and

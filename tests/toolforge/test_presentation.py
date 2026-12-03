@@ -42,7 +42,11 @@ from data.articles import quality_pages
 from data.articles.quality_analysis import QUALITY_GRADES
 from shared.config import routine_configuration
 from shared.deployment import resource_root
-from webservice.article_badges import ROUTE as BADGE_ROUTE, badge_context
+from webservice.article_badges import (
+    ROUTE as BADGE_ROUTE,
+    BadgeSelection,
+    badge_context,
+)
 from webservice.browser import browser_document, read_quality_data
 from webservice.consistency import ChecksView, history_selection
 from webservice.enwiki_articles import ROUTE as ENWIKI_ROUTE, article_context
@@ -1025,7 +1029,11 @@ def write_interface_fixtures(
                     {"path": ENWIKI_ROUTE},
                 ),
                 "article-badges": render_article_badges(
-                    badge_context(badge_observation(), {}, Interface(locale)),
+                    badge_context(
+                        badge_observation(),
+                        BadgeSelection(),
+                        Interface(locale),
+                    ),
                     locale,
                     {"path": BADGE_ROUTE},
                 ),
@@ -2601,6 +2609,7 @@ class PresentationTests(unittest.TestCase):
             *(
                 root / "public_html" / f"{name}.js"
                 for name in (
+                    "article_badges",
                     "article_query",
                     "consistency_history",
                     "copy",

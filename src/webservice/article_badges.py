@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 from collections import defaultdict
+from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 import polars as pl
@@ -22,43 +23,102 @@ if TYPE_CHECKING:
     from webservice.presentation import Interface, Record
 
 ROUTE = "/badges/"
+_ALL_BADGES = tuple(ARTICLE_BADGES)
 
 
-def selection(parameters: dict[str, list[str]]) -> dict[str, str]:
-    """Validate one badge, edition and pagination value per field.
+@dataclass(frozen=True, slots=True)
+class BadgeSelection:
+    """Hold the badge types, qualifying editions and topic page."""
+
+    badges: tuple[str, ...] = _ALL_BADGES
+    editions: tuple[str, ...] = ()
+    page: int = 1
+    size: int = ARTICLE_PAGE_SIZE
+
+
+def selection(parameters: dict[str, list[str]]) -> BadgeSelection:
+    """Validate the badge checkboxes, edition codes and pagination.
 
     Returns:
-        The selected nonempty values.
+        The selected codes and page. A missing or blank badge field
+        selects all types. A lone none marker clears the selection.
 
     Raises:
         ValueError: The route has an unknown or invalid query field.
     """
-    patterns = {
-        "badge": "|".join((*ARTICLE_BADGES, "")),
-        "edition": f"{EDITION_PATTERN}|",
-        "page": r"[1-9][0-9]{0,8}",
-        "size": "|".join(map(str, ARTICLE_PAGE_SIZES)),
+    badges = parameters.get("badge", [""])
+    editions = {
+        code.strip()
+        for value in parameters.get("edition", [])
+        if value
+        for code in value.split(",")
     }
+    page = parameters.get("page", ["1"])
+    size = parameters.get("size", [str(ARTICLE_PAGE_SIZE)])
+    valid_badges = badges == [""] or (
+        bool(badges)
+        and len(badges) == len(set(badges))
+        and set(badges) <= {*_ALL_BADGES, "none"}
+    )
+    valid_editions = all(
+        len(code) <= MAX_EDITION_LENGTH and re.fullmatch(EDITION_PATTERN, code)
+        for code in editions
+    )
+    valid_page = (
+        len(page) == 1
+        and re.fullmatch(r"[1-9][0-9]{0,8}", page[0]) is not None
+    )
+    valid_size = len(size) == 1 and size[0] in map(str, ARTICLE_PAGE_SIZES)
     if (
-        any(
-            name not in patterns
-            or len(values) != 1
-            or re.fullmatch(patterns[name], values[0]) is None
-            for name, values in parameters.items()
-        )
-        or len(parameters.get("edition", [""])[0]) > MAX_EDITION_LENGTH
+        parameters.keys() - {"badge", "edition", "page", "size"}
+        or not valid_badges
+        or not valid_editions
+        or not valid_page
+        or not valid_size
     ):
         message = "Invalid article badge selection."
         raise ValueError(message)
-    return {
-        name: values[0] for name, values in parameters.items() if values[0]
-    }
+    return BadgeSelection(
+        badges=_ALL_BADGES
+        if badges == [""]
+        else tuple(badge for badge in _ALL_BADGES if badge in badges),
+        editions=tuple(sorted(editions)),
+        page=int(page[0]),
+        size=int(size[0]),
+    )
+
+
+def _topic_sitelinks(
+    sitelinks: pl.DataFrame, filters: BadgeSelection
+) -> pl.DataFrame:
+    """Select topics by edition and mark their matching foreign links.
+
+    Returns:
+        All sitelinks for qualifying topics, including their titles.
+        The matching foreign rows supply both the count and the links.
+    """
+    badges = pl.col("badges")
+    has_badge = badges.list.len() > 0
+    if filters.badges != _ALL_BADGES:
+        has_badge = badges.list.eval(
+            pl.element().is_in(filters.badges)
+        ).list.any()
+    if filters.editions:
+        qualifying = sitelinks.filter(
+            pl.col("edition").is_in(filters.editions) & has_badge
+        )
+        sitelinks = sitelinks.join(
+            qualifying.select("qid"), on="qid", how="semi"
+        )
+    return sitelinks.with_columns(
+        ((pl.col("edition") != "zh") & has_badge).alias("matching_foreign")
+    )
 
 
 def _paging(
     topics: pl.DataFrame,
-    filters: dict[str, str],
-    fields: dict[str, str],
+    filters: BadgeSelection,
+    fields: dict[str, str | tuple[str, ...]],
     interface: Interface,
 ) -> Record:
     """Select a topic page and format the shared native pager.
@@ -66,10 +126,10 @@ def _paging(
     Returns:
         The visible topics, page size options and navigation targets.
     """
-    size = int(filters.get("size", ARTICLE_PAGE_SIZE))
+    size = filters.size
     total = topics.height
     pages = max(1, (total + size - 1) // size)
-    page = min(int(filters.get("page", "1")), pages)
+    page = min(filters.page, pages)
     offset = (page - 1) * size
     items = topics.slice(offset, size).to_dicts()
     return {
@@ -101,15 +161,16 @@ def _paging(
 
 def _add_sitelinks(
     topics: list[Record],
-    observation: BadgeObservation,
+    sitelinks: pl.DataFrame,
+    languages: pl.DataFrame,
     labels: dict[str, str],
 ) -> None:
     """Attach ordered foreign links and the Chinese assessment."""
     qids = [row["qid"] for row in topics]
     links = (
-        observation.sitelinks
+        sitelinks
         .filter(pl.col("qid").is_in(qids))
-        .join(observation.languages, on="edition", how="left")
+        .join(languages, on="edition", how="left")
         .sort("speakers", "edition", descending=[True, False], nulls_last=True)
     )
     by_item = defaultdict(dict)
@@ -125,19 +186,21 @@ def _add_sitelinks(
     profile = assessment_profile("zhwiki", "电子游戏")
     for row in topics:
         versions = by_item[row["qid"]]
-        chinese = versions.pop("zh", None)
+        chinese = versions.get("zh")
         row["subject"] = (
             chinese or versions.get("en") or next(iter(versions.values()))
         )
         row["grade"] = profile.class_label(
             chinese["pa_class"] if chinese else None
         )
-        row["foreign"] = list(versions.values())
+        row["foreign"] = [
+            link for link in versions.values() if link["matching_foreign"]
+        ]
 
 
 def badge_context(
     observation: BadgeObservation | None,
-    filters: dict[str, str],
+    filters: BadgeSelection,
     interface: Interface,
 ) -> Record:
     """Build the topic table from the most recent complete read.
@@ -150,44 +213,36 @@ def badge_context(
         return context
 
     frame = observation.sitelinks
-    badge = filters.get("badge", "")
-    edition = filters.get("edition", "")
-    recognized = frame.filter(pl.col("badges").list.len() > 0)
-    if edition or badge:
-        matching = recognized
-        if edition:
-            matching = matching.filter(pl.col("edition") == edition)
-        if badge:
-            matching = matching.filter(pl.col("badges").list.contains(badge))
-        frame = frame.join(matching.select("qid"), on="qid", how="semi")
-
-    topics = (
-        frame
-        .group_by("qid")
-        .agg(pl.col("badges").list.len().sum().alias("badge_count"))
-        .sort("badge_count", "qid", descending=[True, False])
+    links = _topic_sitelinks(frame, filters)
+    topics = links.group_by("qid").agg(
+        pl.col("matching_foreign").sum().alias("edition_count")
     )
+    if not filters.editions and filters.badges != _ALL_BADGES:
+        topics = topics.filter(pl.col("edition_count") > 0)
+    topics = topics.sort("edition_count", "qid", descending=[True, False])
     labels = {
         key: interface.text(f"article_badges.{label}")
         for key, label in ARTICLE_BADGES.items()
     }
-    fields = {
-        "lang": interface.message_locale,
-        **{
-            key: filters[key] for key in ("badge", "edition") if key in filters
-        },
+    fields: dict[str, str | tuple[str, ...]] = {
+        "lang": interface.message_locale
     }
+    if filters.editions:
+        fields["edition"] = ",".join(filters.editions)
+    if filters.badges != _ALL_BADGES:
+        fields["badge"] = filters.badges or ("none",)
     paging = _paging(topics, filters, fields, interface)
-    _add_sitelinks(paging["items"], observation, labels)
+    _add_sitelinks(paging["items"], links, observation.languages, labels)
+    recognized = frame.filter(pl.col("badges").list.len() > 0)[
+        "edition"
+    ].unique()
     return {
         **context,
         "fields": fields,
         "paging": paging,
-        "badge": badge,
-        "edition": edition,
-        "editions": sorted(
-            set(recognized["edition"]) | ({edition} if edition else set())
-        ),
+        "selected_badges": filters.badges,
+        "selected_editions": filters.editions,
+        "editions": sorted(set(recognized) | set(filters.editions)),
         "labels": labels,
         "observed_at": observation.observed_at.isoformat(),
         "observed_label": interface.text(

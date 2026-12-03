@@ -426,13 +426,24 @@ pages, while their successful old revision observations remain durable.
 ## Cross-language badges
 
 The Article lists menu links directly to the topic table at `/badges/`.
-Show the Chinese article title and assessment where available. Fall back to
-the English title or the first foreign sitelink in the displayed order.
-Show the QID, total recognition badges, and linked foreign edition codes.
-Order topics by badge count and QID. The edition and badge filters apply to
-the same sitelink. Links, filtering and pagination work with JavaScript
-disabled. Distinguish a missing observation from an empty selection, keep
-source titles unchanged, and show the saved UTC date.
+Show the Chinese assessment icon before the linked Chinese article title.
+When a Chinese sitelink is missing, use the English title or the first
+available sitelink in language order. The QID links to Wikidata.
+
+Each badge type has a checkbox. Count and link each foreign Wikipedia edition
+that carries any checked badge once per topic. Order topics by this count
+descending, then by QID. All five types are checked initially and the full
+listing includes topics with zero qualifying editions. With no edition
+filter, selecting fewer types shows topics with a matching foreign edition.
+Clearing every badge checkbox gives an empty result. Use the searchable
+language picker to check one or more editions. Selected codes appear as
+removable chips above the choices. A topic qualifies when any chosen edition
+carries a checked badge. Choosing `zh` can therefore show a topic with zero
+matching foreign editions. Each row links to every foreign edition with a
+checked badge.
+Links, filtering and pagination work with JavaScript disabled.
+Distinguish a missing observation from an empty selection, keep source titles
+unchanged, and show the saved UTC date.
 
 ## Localization and live status
 

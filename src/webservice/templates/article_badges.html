@@ -1,8 +1,11 @@
 {% extends "base.html" %}
+{% from "includes/reader_components.html" import accordion %}
 {% from "includes/table_pager.html" import pager, pager_fields with context %}
-{% from "includes/quality_authorship_tables.html" import assessment_label with context %}
 {% block assets %}<link rel="stylesheet" href="{{ asset_url('quality_analysis.css') }}">{% endblock %}
-{% block scripts %}<script type="module" src="{{ asset_url('components.js') }}"></script>{% endblock %}
+{% block scripts %}
+<script type="module" src="{{ asset_url('components.js') }}"></script>
+{% if badges.available %}<script type="module" src="{{ asset_url('article_badges.js') }}"></script>{% endif %}
+{% endblock %}
 {% block contents_links %}
 {% if badges.available %}<li><a href="#badge-results">{{ t.article_badges.topics }}</a></li>{% endif %}
 {% endblock %}
@@ -16,23 +19,45 @@
   <h2 id="badge-results">{{ t.article_badges.topics }}</h2>
   <form class="form-layout form-module" action="{{ badges.url }}" method="get">
     {{ pager_fields({'lang': badges.fields.lang, 'size': badges.paging.size}) }}
+    <input type="hidden" name="badge" value="none">
     <div class="form-fields form-columns">
-      <label class="form-field"><span class="form-label">{{ t.article_badges.edition }}</span>
-        <select class="ui-select" name="edition">
-          <option value="">{{ t.article_badges.all_editions }}</option>
-          {% for code in badges.editions %}
-          <option value="{{ code }}"{% if code == badges.edition %} selected{% endif %}>{{ code }}</option>
-          {% endfor %}
-        </select>
-      </label>
-      <label class="form-field"><span class="form-label">{{ t.article_badges.badge }}</span>
-        <select class="ui-select" name="badge">
-          <option value="">{{ t.article_badges.all_badges }}</option>
+      <fieldset class="form-fieldset badge-editions" data-remove-label="{{ t.article_badges.remove_edition }}">
+        <legend>{{ t.article_badges.edition }}</legend>
+        <div class="badge-edition-chips" role="group" aria-label="{{ t.article_badges.selected_editions }}" data-requires-script>
+          {%- for code in badges.selected_editions -%}
+          <button class="cdx-button cdx-button--size-small" type="button" value="{{ code }}" aria-label="{{ t.article_badges.remove_edition.format(code=code) }}">{{ code }} ×</button>
+          {%- endfor -%}
+        </div>
+        {% set edition_summary -%}
+        <span class="badge-edition-all">{{ t.article_badges.all_editions }}</span><span class="badge-edition-choose">{{ t.article_badges.choose_editions }}</span>
+        {%- endset %}
+        {% call accordion(edition_summary, "badge-edition-picker", "span") %}
+          <label class="form-field" data-requires-script{% if not badges.editions %} hidden{% endif %}>
+            <span class="form-label">{{ t.article_badges.search_editions }}</span>
+            <span class="cdx-text-input"><input class="cdx-text-input__input" type="search" aria-controls="badge-edition-options" autocomplete="off" autocapitalize="none" spellcheck="false" dir="ltr"></span>
+          </label>
+          <div id="badge-edition-options" class="badge-edition-options">
+            {% for code in badges.editions %}
+            <label class="cdx-checkbox"><span class="cdx-checkbox__wrapper">
+              <input class="cdx-checkbox__input" type="checkbox" name="edition" value="{{ code }}"{% if code in badges.selected_editions %} checked{% endif %}>
+              <span class="cdx-checkbox__icon" aria-hidden="true"></span><bdi class="cdx-checkbox__label">{{ code }}</bdi>
+            </span></label>
+            {% endfor %}
+          </div>
+          <p class="context" role="status"{% if badges.editions %} hidden{% endif %}>{{ t.article_badges.no_editions }}</p>
+        {% endcall %}
+      </fieldset>
+      <fieldset class="form-fieldset">
+        <legend>{{ t.article_badges.badge }}</legend>
+        <div class="form-options">
           {% for key, label in badges.labels.items() %}
-          <option value="{{ key }}"{% if key == badges.badge %} selected{% endif %}>{{ label }}</option>
+          <label class="cdx-checkbox cdx-checkbox--inline"><span class="cdx-checkbox__wrapper">
+            <input class="cdx-checkbox__input" type="checkbox" name="badge" value="{{ key }}"{% if key in badges.selected_badges %} checked{% endif %}>
+            <span class="cdx-checkbox__icon" aria-hidden="true"></span><span class="cdx-checkbox__label">{{ label }}</span>
+          </span></label>
           {% endfor %}
-        </select>
-      </label>
+        </div>
+      </fieldset>
     </div>
     <div class="form-actions"><button class="cdx-button cdx-button--action-progressive cdx-button--weight-primary" type="submit">{{ t.quality_analysis.apply_filters }}</button></div>
   </form>
@@ -44,27 +69,27 @@
       <thead><tr>
         <th scope="col">{{ t.article_badges.subject }}</th>
         <th scope="col">QID</th>
-        <th scope="col" class="ui-table__table__cell--align-number">{{ t.article_badges.badge_count }}</th>
+        <th scope="col" class="ui-table__table__cell--align-number">{{ t.article_badges.edition_count }}</th>
         <th scope="col" title="{{ t.article_badges.ordering }}">{{ t.article_badges.foreign_articles }}</th>
       </tr></thead>
       <tbody>
-      {% set grade_icons = {'FA': 'featured.svg', 'FL': 'featured.svg', 'GA': 'good.svg', 'GL': 'good.svg', 'B': 'b-class.svg', 'C': 'c-class.svg'} %}
+      {% set grade_icons = {'FA': 'featured.svg', 'FL': 'featured.svg', 'GA': 'good.svg', 'GL': 'good.svg', 'B': 'b-class.svg', 'C': 'c-class.svg', 'Unassessed': 'codex-status-notice.svg'} %}
       {% for row in badges.paging['items'] %}
+      {% set icon = grade_icons.get(row.grade.code) if row.grade else 'codex-status-notice.svg' %}
+      {% set assessment = t.article_badges.assessment.format(grade=t.assessment.description.class.get(row.grade.code, row.grade.code)) if row.grade else t.article_badges.unassessed %}
       <tr>
         <th scope="row">
-          <a href="{{ row.subject.url }}" lang="{{ row.subject.lang }}" dir="auto" title="{{ row.subject.label }}">{{ row.subject.title }}</a>
-          <small class="badge-assessment">
-          {% if row.grade and row.grade.code in grade_icons %}
-            <img src="{{ asset_url('assets/icons/' ~ grade_icons[row.grade.code]) }}" width="16" height="16" alt="">{{ row.grade.code }}
-          {% elif row.grade %}
-            {{ assessment_label(row.grade.code, row.grade.color) }}
+          <span class="badge-assessment" title="{{ assessment }}">
+          {% if icon %}
+            <img src="{{ asset_url('assets/icons/' ~ icon) }}" width="16" height="16" alt="{{ assessment }}">
           {% else %}
-            <img src="{{ asset_url('assets/icons/codex-status-notice.svg') }}" width="16" height="16" alt="">{{ t.article_badges.unassessed }}
+            <svg class="analysis-swatch" viewBox="0 0 12 12" width="12" height="12" role="img" aria-label="{{ assessment }}"><rect width="12" height="12" fill="{{ row.grade.color }}"/></svg>
           {% endif %}
-          </small>
+          </span>
+          <a href="{{ row.subject.url }}" lang="{{ row.subject.lang }}" dir="auto" title="{{ row.subject.label }}">{{ row.subject.title }}</a>
         </th>
         <td><a href="https://www.wikidata.org/wiki/{{ row.qid }}">{{ row.qid }}</a></td>
-        <td class="ui-table__table__cell--align-number">{{ row.badge_count | grouped_number }}</td>
+        <td class="ui-table__table__cell--align-number">{{ row.edition_count | grouped_number }}</td>
         <td>{% for link in row.foreign %}<a href="{{ link.url }}" hreflang="{{ link.lang }}" title="{{ link.label }}"><bdi>{{ link.edition }}</bdi></a>{% if not loop.last %}, {% endif %}{% else %}—{% endfor %}</td>
       </tr>
       {% endfor %}

@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026.1203.5
+
+- Filter Cross-language badges by several Wikipedia editions and badge types.
+  Each topic counts and links each non-Chinese edition with a selected badge
+  once, even when that edition carries several badges.
+
 ## 2026.1203.4
 
 - Filter Project articles by creation time, last edit time, and main or
