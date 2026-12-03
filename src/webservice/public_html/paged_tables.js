@@ -6,10 +6,39 @@ import {
 import {groupedNumber} from "./number_format.js";
 import {formatPageRange, pageWindow} from "./table_pager.js";
 
+const sortFields = ["sort", "order"];
+const sortLink = "thead a.ui-table__table__sort-button";
+
 function formURL(form) {
     const url = new URL(form.action);
     url.search = new URLSearchParams(new FormData(form));
     return url;
+}
+
+function copyParameters(from, to, names) {
+    for (const name of names) {
+        if (from.searchParams.has(name)) to.searchParams.set(name, from.searchParams.get(name));
+        else to.searchParams.delete(name);
+    }
+}
+
+/** Keep draft filters intact and carry the current selection to related links. */
+function updateSelection(url, path, fields) {
+    for (const form of document.querySelectorAll("main form[method=get]")) {
+        if (form.closest(".ui-table-pager") || !fragmentURL(form.action, path)) continue;
+        for (const name of ["size", ...sortFields]) hiddenField(form, name, url.searchParams.get(name));
+    }
+    for (const link of document.querySelectorAll(".language-switcher a[lang], main a[href]")) {
+        const href = link.getAttribute("href");
+        if (!href || href.startsWith("#") || link.closest(".ui-table-pager")) continue;
+        const dest = fragmentURL(href, path);
+        if (!dest?.search) continue;
+        const names = ["size"];
+        if (!link.matches(sortLink) && !link.closest("form")) names.push(...sortFields);
+        if (link.closest(".language-switcher")) names.push(...fields);
+        copyParameters(url, dest, names);
+        link.setAttribute("href", dest.pathname + dest.search + dest.hash);
+    }
 }
 
 /** Synchronize one native form field without disturbing unfinished filter edits. */
@@ -79,6 +108,7 @@ function pagedTable(root, fields) {
     const input = nav.querySelector("input[type=number]");
     const select = nav.querySelector("select");
     const body = root.querySelector("tbody");
+    const headings = [...root.querySelectorAll(sortLink)];
     const field = root.dataset.pagedTable;
     const canonical = formURL(input.form);
     const batchSize = Math.max(...Array.from(select.options, option => Number(option.value)));
@@ -92,9 +122,7 @@ function pagedTable(root, fields) {
         url.searchParams.set("size", count);
         return url;
     }
-    const cache = createAdjacentPageCache(async (target, signal, speculative) => {
-        const url = urlFor(target.page, target.size);
-        const doc = await loadFragmentPage(url, signal, speculative);
+    function readPage(doc, target, speculative = false) {
         const region = doc.querySelector(`[data-paged-table="${field}"]`);
         const pager = region?.querySelector(".ui-table-pager");
         const rows = region?.querySelector("tbody")?.rows;
@@ -103,10 +131,14 @@ function pagedTable(root, fields) {
         if (doc.documentElement.lang !== document.documentElement.lang || !Number.isSafeInteger(count) ||
                 count < 0 || !rows || rows.length !== range.end - range.start ||
                 Number(pager?.querySelector("input[type=number]")?.value) !== range.page ||
-                Number(pager.querySelector("select").value) !== target.size ||
+                Number(pager?.querySelector("select")?.value) !== target.size ||
                 region.querySelector("script, iframe, object, embed")) throw new Error("Invalid table page");
         if (!speculative || range.page === target.page)
             return {rows: captureRows(rows, doc), total: count, generation: region.dataset.generation};
+    }
+    const cache = createAdjacentPageCache(async (target, signal, speculative) => {
+        const doc = await loadFragmentPage(urlFor(target.page, target.size), signal, speculative);
+        return readPage(doc, target, speculative);
     }, {
         key: target => `${target.size}/${target.page}`,
         identity: result => `${result.generation || ""}/${result.total}`,
@@ -122,11 +154,21 @@ function pagedTable(root, fields) {
     remember({rows: visible, total, generation: root.dataset.generation});
 
     return {
-        field, nav, clear: cache.clear,
+        root, field, nav, clear: cache.clear,
         get dialogs() { return visible.flatMap(entry => entry.dialogs); },
-        async read(url, signal) {
+        async read(url, signal, sortedDocument) {
             const count = Number(url.searchParams.get("size") || 10);
             const number = Number(url.searchParams.get(field) || 1);
+            if (sortedDocument) {
+                const next = [...sortedDocument.querySelectorAll(`[data-paged-table="${field}"] ${sortLink}`)];
+                if (next.length !== headings.length) throw new Error("Invalid sort columns");
+                const columns = next.map(link => {
+                    const destination = fragmentURL(link.getAttribute("href"), canonical.pathname);
+                    if (!destination) throw new Error("Invalid sort link");
+                    return {href: destination.href, order: link.closest("th").getAttribute("aria-sort")};
+                });
+                return {...readPage(sortedDocument, {page: number, size: count}), columns};
+            }
             if (count === size && number === page) return;
             if (![...select.options].some(option => Number(option.value) === count) ||
                     !Number.isSafeInteger(number) || number < 1) throw new Error("Invalid table destination");
@@ -139,7 +181,18 @@ function pagedTable(root, fields) {
                 },
             });
         },
-        show(url, result) {
+        show(url, result, reordered) {
+            if (reordered) {
+                cache.clear();
+                copyParameters(url, canonical, sortFields);
+                headings.forEach((link, index) => {
+                    const {href, order} = result.columns[index];
+                    link.href = href;
+                    const cell = link.closest("th");
+                    if (order) cell.setAttribute("aria-sort", order);
+                    else cell.removeAttribute("aria-sort");
+                });
+            }
             size = Number(url.searchParams.get("size") || 10);
             if (result) total = result.total;
             const range = pageWindow(Number(url.searchParams.get(field) || 1), size, total);
@@ -152,7 +205,7 @@ function pagedTable(root, fields) {
             }
             nav.dataset.size = select.value = String(size);
             hiddenField(input.form, "size", String(size));
-            for (const peer of fields.filter(name => name !== field)) {
+            for (const peer of [...sortFields, ...fields.filter(name => name !== field)]) {
                 for (const form of nav.querySelectorAll("form")) hiddenField(form, peer, url.searchParams.get(peer));
             }
             input.defaultValue = input.value = String(page);
@@ -185,41 +238,34 @@ export function initializePagedTables() {
     const path = new URL(tables[0].nav.querySelector("form").action).pathname;
     let displayed = new URL(location.href);
     let pending;
-    async function navigate(url, push, nav) {
+    let loading;
+    async function navigate(url, push, nav, control) {
         pending?.abort();
         const request = new AbortController();
         pending = request;
         const focused = document.activeElement;
         nav.setAttribute("aria-busy", "true");
+        loading?.removeAttribute("data-quality-page-loading");
+        loading = control || nav.querySelector(".ui-table-pager__center");
+        loading.setAttribute("data-quality-page-loading", "");
         try {
-            const results = await Promise.all(tables.map(table => table.read(url, request.signal)));
+            const reordered = sortFields.some(name => url.searchParams.get(name) !== displayed.searchParams.get(name));
+            const sortedDocument = reordered ? await loadFragmentPage(url, request.signal) : null;
+            request.signal.throwIfAborted();
+            const results = await Promise.all(tables.map(table => table.read(url, request.signal, sortedDocument)));
             if (request.signal.aborted) return;
             applyPageAtCurrentScroll(nav, () => {
-                tables.forEach((table, i) => table.show(url, results[i]));
+                tables.forEach((table, i) => table.show(url, results[i], reordered));
                 if (dialogs && results.some(Boolean)) {
                     const needed = new Map(tables.flatMap(table => table.dialogs).map(dialog => [dialog.id, dialog]));
                     for (const current of [...dialogs.children]) {
-                        if (!needed.delete(current.id)) current.remove();
+                        if (reordered && !current.open) current.remove();
+                        else if (!needed.delete(current.id)) current.remove();
                     }
                     for (const dialog of needed.values()) dialogs.append(document.importNode(dialog, true));
                 }
             });
-            for (const form of document.querySelectorAll("main form[method=get]")) {
-                if (!form.closest(".ui-table-pager") && fragmentURL(form.action, path))
-                    hiddenField(form, "size", url.searchParams.get("size"));
-            }
-            for (const link of document.querySelectorAll(".language-switcher a[lang], main a[href]")) {
-                const href = link.getAttribute("href");
-                if (!href || href.startsWith("#") || link.closest(".ui-table-pager")) continue;
-                const dest = fragmentURL(href, path);
-                if (!dest || !dest.search) continue;
-                const pagingFields = link.lang && link.closest(".language-switcher") ? ["size", ...fields] : ["size"];
-                for (const key of pagingFields) {
-                    if (url.searchParams.has(key)) dest.searchParams.set(key, url.searchParams.get(key));
-                    else dest.searchParams.delete(key);
-                }
-                link.setAttribute("href", dest.pathname + dest.search + dest.hash);
-            }
+            updateSelection(url, path, fields);
             if (push && url.href !== location.href) history.pushState(null, "", url);
             displayed = url;
             if (!focused.isConnected && document.activeElement === document.body)
@@ -232,19 +278,20 @@ export function initializePagedTables() {
         } finally {
             if (pending === request) {
                 pending = undefined;
+                loading.removeAttribute("data-quality-page-loading");
                 for (const table of tables) table.nav.removeAttribute("aria-busy");
             }
         }
     }
-    for (const {nav} of tables) {
-        nav.addEventListener("click", event => {
-            const link = event.target.closest("a[href]");
+    for (const {root, nav} of tables) {
+        root.addEventListener("click", event => {
+            const link = event.target.closest(`.ui-table-pager a[href], ${sortLink}`);
             if (!link || event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey ||
-                    event.altKey || event.shiftKey || link.target || link.hasAttribute("download")) return;
+                    event.altKey || event.shiftKey || (link.target && link.target !== "_self") || link.hasAttribute("download")) return;
             const url = fragmentURL(link.href, path);
             if (!url) return;
             event.preventDefault();
-            void navigate(url, true, nav);
+            void navigate(url, true, nav, link);
         });
         nav.addEventListener("submit", event => {
             event.preventDefault();
@@ -253,7 +300,10 @@ export function initializePagedTables() {
     }
     window.addEventListener("popstate", () => {
         const url = fragmentURL(location.href, path);
-        if (url) void navigate(url, false, tables.find(table => table.nav.querySelector("form").action.endsWith(url.hash))?.nav || tables[0].nav);
+        if (url && url.search !== displayed.search) {
+            const table = tables.find(table => new URL(table.nav.querySelector("form").action).hash === url.hash);
+            void navigate(url, false, table?.nav || tables[0].nav);
+        } else pending?.abort();
     });
     window.addEventListener("pagehide", () => {
         pending?.abort();

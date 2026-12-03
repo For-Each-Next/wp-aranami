@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026.1203.14
+
+- Match table headers throughout Aranami to the Project articles directory.
+  Sort the English article directory and high-quality event history in place.
+  Nearby pages preload in the selected order, and Back and Forward restore
+  the table selection.
+
 ## 2026.1203.13
 
 - Keep the first page jump in place as soon as a native table loads, and

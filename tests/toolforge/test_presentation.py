@@ -440,6 +440,15 @@ def _enwiki_documents(destination: Path) -> dict[str, dict[str, str]]:
                 ("enwiki-articles", {}),
                 ("enwiki-articles2", {"page": "2"}),
                 ("enwiki-articles100", {"size": "100"}),
+                ("enwiki-desc", {"sort": "title", "order": "desc"}),
+                (
+                    "enwiki-desc2",
+                    {"sort": "title", "order": "desc", "page": "2"},
+                ),
+                (
+                    "enwiki-desc100",
+                    {"sort": "title", "order": "desc", "size": "100"},
+                ),
             )
         }
         for locale in ("en", "zh-hans", "zh-hant")
@@ -468,7 +477,9 @@ def _badge_documents(locale: str) -> dict[str, str]:
     }
 
 
-def _quality_history_document(locale: str) -> str:
+def _quality_history_document(
+    locale: str, filters: dict[str, str] | None = None
+) -> str:
     """Render annual quality counts with a synthetic promotion.
 
     Returns:
@@ -526,7 +537,7 @@ def _quality_history_document(locale: str) -> str:
     }
     return render_quality_history(
         quality_history,
-        {},
+        filters or {},
         locale,
         {
             "path": "/quality-history/",
@@ -1073,6 +1084,9 @@ def write_interface_fixtures(
         if suffix == ".html":
             documents.update({
                 "quality-history": _quality_history_document(locale),
+                "quality-history-article": _quality_history_document(
+                    locale, {"sort": "article", "order": "asc"}
+                ),
                 **enwiki[locale],
                 **_badge_documents(locale),
             })

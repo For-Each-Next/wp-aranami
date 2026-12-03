@@ -198,17 +198,6 @@ table.quality-data-table {
     white-space: nowrap;
 }
 .quality-data-table td.analysis-number:not(:first-child) { text-align: end; }
-.quality-data-table thead :is(th, th:first-child, th.ui-table__table__cell--align-number) { text-align: center; }
-.quality-data-table thead .ui-table__table__sort-button {
-    justify-content: center;
-    gap: .3em;
-    text-align: center;
-    white-space: inherit;
-}
-.quality-data-table th[aria-sort="none"] .ui-table__table__sort-button::after {
-    content: " ↑";
-    visibility: hidden;
-}
 .ui-dialog .analysis-editor-table { font-size: var(--font-size-small); }
 .analysis-authorship-info { display: inline-flex; align-items: center; justify-content: center; min-width: 1.5rem; min-height: 1.5rem; vertical-align: middle; border-radius: 50%; }
 .analysis-date-source {
@@ -271,9 +260,8 @@ table.quality-data-table {
 .analysis-authorship-evidence dd { margin: .4rem 0 0; overflow-wrap: anywhere; }
 .analysis-editor-table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
 .page-updates .analysis-editor-table { min-inline-size: 0; table-layout: auto; }
-.analysis-editor-table th, .analysis-editor-table td { padding: .5rem .4rem; border-bottom: 1px solid var(--border-color-subtle); text-align: left; }
-.analysis-editor-table :is(th, td) { text-align: center; }
-.analysis-editor-table :is(th, td):nth-child(2) { text-align: start; }
+.analysis-editor-table :is(th, td) { padding: .5rem .4rem; border-bottom: 1px solid var(--border-color-subtle); text-align: center; }
+.analysis-editor-table tbody :is(th, td):nth-child(2) { text-align: start; }
 .analysis-editor-table td.analysis-number { white-space: nowrap; text-align: end; }
 .analysis-editor-table td:first-child { text-align: center; font-weight: 700; }
 .analysis-editor-table th:first-child { inline-size: 6ch; }
@@ -438,7 +426,6 @@ table.analysis-matrix {
     .analysis-pie-key th { overflow-wrap: anywhere; }
     .analysis-mini-cell { min-width: 0; }
     .analysis-count { grid-template-columns: 1fr; gap: 0; }
-    .quality-data-table.ui-table__table :is(th, td) { padding-block: .5rem; }
 }
 
 .quality-page-status:empty { margin-block: 0; }

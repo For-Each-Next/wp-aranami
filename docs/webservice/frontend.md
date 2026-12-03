@@ -47,6 +47,11 @@ Use whitespace before section headings and between entries to group related
 content. Keep a heading close to its description. Tables, fields, change
 previews and focus states keep their visual boundaries.
 
+Tables use the Project articles directory's small text, neutral header
+background and centered column labels. Sortable headings inherit the header
+text color, indicate the active direction and keep a visible keyboard focus
+outline. Links in result rows keep the site's link styling.
+
 Use the CSS-only Codex Accordion for inline disclosures in Jinja and
 `CdxAccordion` in the Vue compatibility view. Reserve the newsletter
 heading outline for draft sections and use CSS-only Accordion labels in
@@ -117,6 +122,11 @@ visible rows, stopping at each end of the result. Use the active filter and
 sort order. Give background reads up to 15 seconds to finish, reuse
 overlapping reads and give an explicit jump priority. Tables that already
 hold their rows page locally.
+
+Sorting the English article directory or high-quality event history loads
+the newly ordered rows in place. A sort starts a new preload window. The
+active heading keeps keyboard focus, and the URL, pager, filters and row
+details follow the selected order, including on Back and Forward.
 English directory page changes keep the article and contributor dialogs for
 the visible rows in both tables. Bind the native table pagers during the
 initial module load so a jump made as soon as the page loads stays in place.

@@ -278,18 +278,28 @@ a.ui-card:hover {
 .ui-table__table {
     inline-size: 100%;
     border-collapse: collapse;
+    font-size: var(--font-size-small);
     line-height: 1.5;
 }
 
 .ui-table__table th, .ui-table__table td {
-    padding: .75rem;
+    padding: .75rem .4rem;
     border-block-end: 1px solid var(--border-color-subtle);
     text-align: start;
     vertical-align: top;
 }
 
-.ui-table__table thead {
+thead {
     background: var(--background-color-neutral-subtle);
+    color: var(--color-base);
+}
+
+table thead th, .ui-table__table thead th {
+    text-align: center;
+}
+
+thead th a:any-link {
+    color: inherit;
 }
 
 .ui-table__table tbody:last-child tr:last-child > :is(th, td) {
@@ -300,7 +310,7 @@ a.ui-card:hover {
     background: var(--background-color-neutral-subtle);
 }
 
-.ui-table__table .ui-table__table__cell--align-number {
+.ui-table__table td.ui-table__table__cell--align-number {
     text-align: end;
     font-variant-numeric: tabular-nums;
 }
@@ -353,12 +363,26 @@ a.ui-card:hover {
 
 .ui-table__table__sort-button {
     display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: .3em;
+    inline-size: 100%;
+    min-block-size: 2rem;
     padding: 0;
     border: 0;
     background: transparent;
-    text-align: start;
-    inline-size: 100%;
-    justify-content: space-between;
+    color: inherit;
+    font: inherit;
+    text-align: center;
+}
+
+.ui-table__table__sort-button:is(:hover, :focus-visible) {
+    text-decoration: underline;
+}
+
+thead th:not([aria-sort=ascending], [aria-sort=descending]) .ui-table__table__sort-button::after {
+    content: " ↑";
+    visibility: hidden;
 }
 
 th[aria-sort=ascending] .ui-table__table__sort-button::after {
@@ -1141,11 +1165,6 @@ main {
     max-inline-size: 12rem;
 }
 
-.quality-history-table .ui-table__table__sort-button {
-    gap: var(--spacing-50);
-    white-space: nowrap;
-}
-
 .quality-history-table td {
     white-space: nowrap;
 }
@@ -1459,17 +1478,15 @@ table:not(.ui-table__table) {
 }
 
 :where(th, td) {
-    padding: .75rem;
+    padding: .75rem .4rem;
     border-block-end: 1px solid var(--border-color-subtle);
     text-align: start;
     vertical-align: top;
     overflow-wrap: anywhere;
 }
 
-table:not(.ui-table__table) thead th {
-    background: var(--background-color-neutral-subtle);
-    border-block: 1px solid var(--border-color-base);
-    font-weight: 700;
+@media (max-width: 30rem) {
+    table :is(th, td), .ui-table__table :is(th, td) { padding-block: .5rem; }
 }
 
 table:not(.ui-table__table) tbody tr:hover {

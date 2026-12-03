@@ -301,9 +301,9 @@ async function checkInterface(assetRoot) {
             '/checks/': checksFixture,
             '/discussions/': 'discussions',
             '/article-list/': 'quality-analysis',
-            '/article-list-enwiki/': requestURL.searchParams.get('size') === '100' ? 'enwiki-articles100' :
-                requestURL.searchParams.get('page') === '2' ? 'enwiki-articles2' : 'enwiki-articles',
-            '/quality-history/': 'quality-history',
+            '/article-list-enwiki/': (requestURL.searchParams.get('order') === 'desc' ? 'enwiki-desc' : 'enwiki-articles') +
+                (requestURL.searchParams.get('size') === '100' ? '100' : requestURL.searchParams.get('page') === '2' ? '2' : ''),
+            '/quality-history/': requestURL.searchParams.get('sort') === 'article' ? 'quality-history-article' : 'quality-history',
             '/badges/': ({'100': 'article-badges100', '20': 'article-badges20'})[requestURL.searchParams.get('size')] ||
                 (requestURL.searchParams.get('page') === '2' ? 'article-badges2' : 'article-badges'),
             '/about/': 'about',
@@ -1324,7 +1324,24 @@ async function checkInterface(assetRoot) {
                 assert.equal(await evaluate(`document.querySelector('${selector}').open`), false, 'native keyboard input must close the disclosure');
             }
         };
+        const checkColumnHeaders = async () => {
+            assert.ok(await evaluate(`[...document.querySelectorAll('thead th')].every(cell => {
+                const style = getComputedStyle(cell);
+                const link = cell.querySelector('a.ui-table__table__sort-button');
+                return style.textAlign === 'center' && (!link ||
+                    (getComputedStyle(link).color === style.color && getComputedStyle(link).justifyContent === 'center'));
+            })`), 'column headings remain centered and sort links inherit their color');
+        };
         const checkEnglishDirectory = async (locale, width, scripting = true) => {
+            await checkColumnHeaders();
+            const closeDetail = async (dialog, opener) => {
+                await evaluate(`window.englishDetailClosed = new Promise(resolve =>
+                    ${dialog}.addEventListener('close', () => resolve(true), {once: true})); void 0`);
+                await press('Escape', 27);
+                await evaluate('window.englishDetailClosed');
+                assert.ok(await evaluate(`!${dialog}.open && document.activeElement === ${opener}`),
+                    'closing the detail returns focus to its icon');
+            };
             const rows = await evaluate(`(() => Array.from(document.querySelectorAll('table.enwiki-articles tbody tr'), row => ({
                 english: row.querySelector('th a').hostname,
                 chinese: row.querySelector('.enwiki-counterpart a')?.hostname,
@@ -1346,9 +1363,7 @@ async function checkInterface(assetRoot) {
                 await press('Enter', 13);
                 if (scripting) {
                     assert.ok(await evaluate(`${dialog}.matches(':modal')`), 'the detail icon opens its modal');
-                    const closed = evaluate(`new Promise(resolve => ${dialog}.addEventListener('close', () => resolve(true), {once: true}))`);
-                    await Promise.all([closed, press('Escape', 27)]);
-                    assert.ok(await evaluate(`!${dialog}.open && document.activeElement === ${opener}`), 'closing the modal returns focus to its icon');
+                    await closeDetail(dialog, opener);
                 } else {
                     assert.ok(await evaluate(`${dialog}.matches(':target') && ${dialog}.getClientRects().length > 0`), 'the detail link reveals its section without JavaScript');
                     await evaluate(`${dialog}.querySelector('noscript a').focus()`);
@@ -1382,9 +1397,7 @@ async function checkInterface(assetRoot) {
                     await press('Enter', 13);
                     const dialog = `document.getElementById(${opener}.getAttribute('aria-controls'))`;
                     assert.ok(await evaluate(`${dialog}.matches(':modal')`));
-                    const closed = evaluate(`new Promise(resolve => ${dialog}.addEventListener('close', () => resolve(true), {once: true}))`);
-                    await Promise.all([closed, press('Escape', 27)]);
-                    assert.ok(await evaluate(`document.activeElement === ${opener}`));
+                    await closeDetail(dialog, opener);
                 }
                 assert.ok(await evaluate(`(() => {
                     const ids = [...document.querySelectorAll('[data-paged-dialogs] dialog')].map(node => node.id);
@@ -1459,6 +1472,7 @@ async function checkInterface(assetRoot) {
             }
         };
         const checkQualityHistory = async (locale, width, scripting = true) => {
+            await checkColumnHeaders();
             const gaTooltip = {
                 en: '2026 · GA · 5',
                 'zh-hans': '2026 · 优良 · 5',
@@ -3722,6 +3736,56 @@ async function checkInterface(assetRoot) {
         let qualityLazyDetails = 0;
         let qualityDetailFallbacks = 0;
         let qualityPagingCaches = 0;
+        for (const [surface, path, column, direction] of [
+            ['enwiki-articles', '/article-list-enwiki/', 'title', 'descending'],
+            ['quality-history', '/quality-history/', 'article', 'ascending'],
+        ]) {
+            if (!surfaces.includes(surface)) continue;
+            const label = 'zh-hant/' + surface + '/in-place-sort';
+            const table = 'document.querySelector("[data-paged-table=page] table")';
+            const heading = `${table}.querySelector('thead a[href*="sort=${column}"]')`;
+            const firstRow = `${table}.tBodies[0].rows[0]`;
+            const until = expression => bounded(evaluate(`new Promise(resolve => {
+                const check = () => (${expression}) ? resolve() : setTimeout(check, 10);
+                check();
+            })`), label);
+            try {
+                const loaded = wait('Page.loadEventFired', sessionId);
+                await Promise.all([loaded, call('Page.navigate', {url: base + path + '?lang=zh-hant'}, sessionId)]);
+                await evaluate(`window.originalTable = ${table}; window.originalFilters = document.querySelector('.quality-history-controls')`);
+                if (surface === 'enwiki-articles') {
+                    await until(`performance.getEntriesByType('resource').some(entry => new URL(entry.name).searchParams.get('size') === '100')`);
+                    await evaluate(`originalFilters.elements.q.value = 'draft'; ${table}.closest('section').querySelector('a[rel=next]').click()`);
+                    await until(`${firstRow}.cells[0].textContent.trim() === '11'`);
+                    assert.ok(await evaluate(`!performance.getEntriesByType('resource').some(entry => new URL(entry.name).searchParams.get('page') === '2')`));
+                }
+                const original = await evaluate(`${firstRow}.textContent`);
+                await evaluate(`${heading}.focus()`);
+                await press('Enter', 13);
+                await until(`${heading}.closest('th').getAttribute('aria-sort') === '${direction}' && location.search.includes('sort=${column}')`);
+                assert.ok(await evaluate(`originalFilters.isConnected && originalTable === ${table} && document.activeElement === ${heading}`));
+                assert.notEqual(await evaluate(`${firstRow}.textContent`), original);
+                if (surface === 'enwiki-articles') {
+                    assert.equal(await evaluate('originalFilters.elements.q.value'), 'draft');
+                    assert.equal(await evaluate('originalFilters.elements.order.value'), 'desc');
+                    await until(`performance.getEntriesByType('resource').some(entry => {
+                        const params = new URL(entry.name).searchParams;
+                        return params.get('size') === '100' && params.get('order') === 'desc';
+                    })`);
+                    const info = `${firstRow}.querySelector('th a[aria-haspopup=dialog]')`;
+                    await evaluate(`${info}.click()`);
+                    assert.ok(await evaluate(`document.getElementById(${info}.getAttribute('aria-controls')).matches(':modal')`));
+                    await press('Escape', 27);
+                }
+                await evaluate('history.back()');
+                await until(`${firstRow}.textContent === ${JSON.stringify(original)} && !location.search.includes('sort=')`);
+                await evaluate('history.forward()');
+                await until(`originalTable === ${table} && ${heading}.closest('th').getAttribute('aria-sort') === '${direction}'`);
+            } catch (error) {
+                failures.push({label, error: error.message});
+                console.error(label + ': ' + error.message);
+            }
+        }
         if (surfaces.includes('quality-analysis')) for (const locale of locales) {
             const label = `${locale}/article-list/pagination-progress`;
             try {
