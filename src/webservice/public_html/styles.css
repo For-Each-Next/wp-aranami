@@ -645,6 +645,12 @@ img, svg {
     font-size: var(--font-size-small);
 }
 
+.navigation-menus {
+    display: flex;
+    align-items: center;
+    gap: inherit;
+}
+
 .global-navigation a, .language-switcher a {
     display: inline-flex;
     align-items: center;
@@ -1913,10 +1919,6 @@ footer nav {
         padding-inline-start: .75rem;
         border-inline-start: 1px solid var(--border-color-subtle);
     }
-
-    .language-switcher {
-        margin-inline-start: 0;
-    }
 }
 
 @media (max-width: 639px) {
@@ -1949,7 +1951,8 @@ footer nav {
     }
 
     .global-navigation .navigation-tools-list {
-        max-inline-size: 100%;
+        inset-inline: 0;
+        inline-size: auto;
     }
 
     .language-switcher {

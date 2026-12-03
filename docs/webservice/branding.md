@@ -19,9 +19,9 @@ use an image-only policy for their embedded thumbnails.
 
 The interface uses native HTML and local CSS: neutral surfaces, accessible contrast,
 visible focus and native fallback controls. Header links use near-black text,
-current-page markers and visible focus. Tools supports hover, click-toggle and
-native keyboard/touch disclosure. Keep responsive navigation usable without
-scripts. [Frontend](frontend.md) defines rendering and interaction ownership.
+current-page markers and visible focus. Article lists and Tools support hover,
+click-toggle and native keyboard/touch disclosure. Keep responsive navigation
+usable without scripts. [Frontend](frontend.md) defines rendering and interaction ownership.
 
 Review icons follow the verified `Module:PJ:VG/RVW` contract at revision
 92100885. Preserve Commons file-page links and

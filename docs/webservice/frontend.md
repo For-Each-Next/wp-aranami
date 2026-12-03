@@ -68,10 +68,11 @@ Desktop and mobile contents start with a link to the page top. Level-three
 section links are indented beneath their level-two sections. At widths below
 1120 CSS pixels, a labeled icon to the left of the wordmark opens the contents
 in the header. The primary navigation has consistent gaps between controls.
-The Tools disclosure opens links to Project articles, quality history,
-maintenance checks and newsletter drafts. The dropdown stays within the
+The Article lists disclosure opens links to Project articles, High-quality
+articles and Cross-language badges, in that order. Tools follows it and opens
+maintenance checks and newsletter drafts. Both dropdowns stay within the
 viewport at narrow widths. The current-page marker belongs to the destination
-link inside the disclosure.
+link inside its disclosure.
 
 JavaScript enhances sorting, pagination, copying and fragment navigation through
 browser APIs. Module entry points use `type="module"`. Standalone live-status
@@ -120,7 +121,7 @@ can round or omit detail. Missing values stay last in either direction. Opening
 a dialog resets its sorting and pagination.
 
 Native dialogs keep focus trapping, Escape/close behavior, background inertness,
-focus restoration and closed-state hiding. Tools, language and contents
+focus restoration and closed-state hiding. The navigation, language and contents
 disclosures support mouse, keyboard and touch. Page and section headings reserve
 room for a trailing `#` copy control. It appears on hover or keyboard focus and
 stays visible on touch devices. Keep title text in place when the control loads.
@@ -366,7 +367,7 @@ behavior.
 
 ## Project articles
 
-The Tools menu links to `/article-list/`. The earlier author-directory
+The Article lists menu links to `/article-list/`. The earlier author-directory
 URL redirects here. The page displays current article and list assessments,
 saved measurements, and main contributors in one cohort. Use the grade,
 importance and creation-year controls, then select **Apply filters** to update
@@ -382,15 +383,6 @@ space for the adjacent featured or good article milestone indicator. Keep
 numeric values aligned at the end of their columns. Complete article titles
 and contributor names can wrap, including uninterrupted text, inside the
 focusable horizontal scroll region. The pager stays outside this region.
-
-**Cross-language badges** opens the topic table from Tools or Article List.
-Show the Chinese article title and assessment where available. Fall back to
-the English title or the first foreign sitelink in the displayed order.
-Show the QID, total recognition badges, and linked foreign edition codes.
-Order topics by badge count and QID. The edition and badge filters apply to
-the same sitelink. Links, filtering and pagination work with JavaScript
-disabled. Distinguish a missing observation from an empty selection, keep
-source titles unchanged, and show the saved UTC date.
 
 The directory links to contributor details and each account's latest observed
 public edit. Hourly idle work refreshes due accounts across both authorship
@@ -427,6 +419,17 @@ A collected/total count distinguishes pending history and revisions from
 observed authorship. Missing revision evidence leaves authorship unknown.
 Current project membership removes departed, redirected or reclassified
 pages, while their successful old revision observations remain durable.
+
+## Cross-language badges
+
+The Article lists menu links directly to the topic table at `/badges/`.
+Show the Chinese article title and assessment where available. Fall back to
+the English title or the first foreign sitelink in the displayed order.
+Show the QID, total recognition badges, and linked foreign edition codes.
+Order topics by badge count and QID. The edition and badge filters apply to
+the same sitelink. Links, filtering and pagination work with JavaScript
+disabled. Distinguish a missing observation from an empty selection, keep
+source titles unchanged, and show the saved UTC date.
 
 ## Localization and live status
 

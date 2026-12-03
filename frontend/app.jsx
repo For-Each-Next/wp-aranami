@@ -37,12 +37,16 @@ function Navigation({ context, contents }) {
         ["/", t.nav.dashboard],
         ["/discussions/", t.discussions.heading],
     ];
-    const tools = [
-        ["/article-list/", t.quality_analysis.heading],
-        ["/quality-history/", t.quality_analysis.guide_quality],
-        ["/article-list/badges/", t.quality_analysis.badges],
-        ["/checks/", t.nav.checks],
-        ["/newsletter/", t.nav.newsletter],
+    const menus = [
+        [t.nav.article_lists, [
+            ["/article-list/", t.quality_analysis.heading],
+            ["/quality-history/", t.quality_analysis.guide_quality],
+            ["/badges/", t.quality_analysis.badges],
+        ]],
+        [t.nav.tools, [
+            ["/checks/", t.nav.checks],
+            ["/newsletter/", t.nav.newsletter],
+        ]],
     ];
     const languages = navigation?.languages ?? [
         { url: "?lang=en", tag: "en", label: "English" },
@@ -79,18 +83,22 @@ function Navigation({ context, contents }) {
                             {label}
                         </a>
                     ))}
-                    <details class="navigation-tools">
-                        <summary>{t.nav.tools}</summary>
-                        <ul class="navigation-tools-list">
-                            {tools.map(([href, label]) => (
-                                <li key={href}>
-                                    <a href={href} aria-current={current(href)}>
-                                        {label}
-                                    </a>
-                                </li>
-                            ))}
-                        </ul>
-                    </details>
+                    <div class="navigation-menus">
+                        {menus.map(([title, links]) => (
+                            <details key={title} class="navigation-tools">
+                                <summary>{title}</summary>
+                                <ul class="navigation-tools-list">
+                                    {links.map(([href, label]) => (
+                                        <li key={href}>
+                                            <a href={href} aria-current={current(href)}>
+                                                {label}
+                                            </a>
+                                        </li>
+                                    ))}
+                                </ul>
+                            </details>
+                        ))}
+                    </div>
                 </nav>
                 <nav class="language-switcher" aria-label={t.nav.language}>
                     <details class="navigation-tools language-menu">

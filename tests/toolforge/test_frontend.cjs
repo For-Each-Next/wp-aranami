@@ -80,11 +80,15 @@ test("forwards native navigations and serves compatibility assets and live socke
     assert.equal(frame.headers["cache-control"], "private, max-age=300");
     assert.match(frame.headers["content-security-policy"], /img-src 'self';/);
     assert.match(frame.text, /<header class="masthead">[\s\S]*<h1>专题条目<\/h1>/);
-    assert.match(frame.text, /<details class="navigation-tools"><summary>工具<\/summary>/);
-    assert.ok(frame.text.includes(
-        '<ul class="navigation-tools-list"><li><a href="/article-list/" aria-current="page">专题条目</a></li>'
-        + '<li><a href="/quality-history/">',
-    ));
+    const disclosure = /<details class="navigation-tools"><summary>([^<]+)<\/summary>([\s\S]*?)<\/details>/g;
+    const menus = [...frame.text.matchAll(disclosure)];
+    assert.deepEqual(menus.map(([, title]) => title), ["条目列表", "工具"]);
+    const destinations = menus.map(([, , links]) => Array.from(links.matchAll(/href="([^"]+)"/g), match => match[1]));
+    assert.deepEqual(destinations, [
+        ["/article-list/", "/quality-history/", "/badges/"],
+        ["/checks/", "/newsletter/"],
+    ]);
+    assert.match(menus[0][2], /<a href="\/article-list\/" aria-current="page">专题条目<\/a>/);
     assert.match(frame.text, /\/assets\/images\/aranami-wordmark\.svg\?v=[0-9a-f]{64}/);
     assert.match(frame.text, /role="progressbar" aria-labelledby="page-load-message"/);
     assert.match(frame.text, /class="cdx-progress-bar__bar"/);
@@ -131,7 +135,7 @@ test("forwards native navigations and serves compatibility assets and live socke
 
     assert.equal((await navigate(page)).text, "saved data");
     assert.equal((await navigate(page + "&render=html")).text, "saved data");
-    const badges = "/article-list/badges/?render=vue";
+    const badges = "/badges/?render=vue";
     assert.equal((await navigate(base + badges)).text, "saved data");
     const dynamic = await fetch(base + "/monitor/?lang=zh%2Dhant", { headers: { Cookie: "a=1" } });
     assert.equal(await dynamic.text(), "saved data");

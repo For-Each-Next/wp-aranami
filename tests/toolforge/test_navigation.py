@@ -29,46 +29,66 @@ def _navigation(locale: str, path: str) -> str:
 
 
 class NavigationTests(unittest.TestCase):
-    """Keep the tools disclosure usable as ordinary HTML."""
+    """Keep the primary navigation usable as ordinary HTML."""
 
-    def test_tools_links_live_in_localized_native_disclosure(
-        self,
-    ) -> None:
-        """Place all tool destinations in the Tools disclosure."""
-        for locale, tools, articles, newsletter, logs in (
+    def test_localized_navigation_groups(self) -> None:
+        """List article pages immediately before the remaining tools."""
+        for locale, lists, tools, articles, newsletter, logs in (
             (
                 "en",
+                "Article lists",
                 "Tools",
                 "Project articles",
                 "Newsletter drafts",
                 "Run logs",
             ),
-            ("zh-hans", "工具", "专题条目", "简讯草稿", "运行日志"),
-            ("zh-hant", "工具", "專題條目", "簡訊草稿", "執行日誌"),
+            (
+                "zh-hans",
+                "条目列表",
+                "工具",
+                "专题条目",
+                "简讯草稿",
+                "运行日志",
+            ),
+            (
+                "zh-hant",
+                "條目列表",
+                "工具",
+                "專題條目",
+                "簡訊草稿",
+                "執行日誌",
+            ),
         ):
             with self.subTest(locale=locale):
                 navigation = _navigation(locale, "/")
-                details = re.search(
-                    r'<details class="navigation-tools">(.*?)</details>',
+                disclosure = (
+                    r'<details class="navigation-tools">\s*'
+                    r"<summary>(.*?)</summary>(.*?)</details>"
+                )
+                groups = re.findall(
+                    disclosure,
                     navigation,
                     flags=re.DOTALL,
                 )
-                assert details is not None
-                assert f"<summary>{tools}</summary>" in details[1]
-                assert f'<a href="/article-list/">{articles}</a>' in details[1]
-                assert f'<a href="/newsletter/">{newsletter}</a>' in details[1]
-                assert re.findall(r'<a href="([^"]+)"', details[1]) == [
+                assert [title for title, _ in groups] == [lists, tools]
+                article_menu, tools_menu = (links for _, links in groups)
+                assert (
+                    f'<a href="/article-list/">{articles}</a>' in article_menu
+                )
+                assert f'<a href="/newsletter/">{newsletter}</a>' in tools_menu
+                assert re.findall(r'<a href="([^"]+)"', article_menu) == [
                     "/article-list/",
                     "/quality-history/",
-                    "/article-list/badges/",
+                    "/badges/",
+                ]
+                assert re.findall(r'<a href="([^"]+)"', tools_menu) == [
                     "/checks/",
                     "/newsletter/",
                 ]
-                assert navigation.count("<details") == 1
                 about = render_about(None, locale)
                 assert 'href="/logs/"' not in about
                 assert logs not in about
-                direct = navigation.replace(details[0], "")
+                direct = re.sub(disclosure, "", navigation, flags=re.DOTALL)
                 assert re.findall(r'<a href="([^"]+)"', direct) == [
                     "/",
                     "/discussions/",
@@ -85,7 +105,7 @@ class NavigationTests(unittest.TestCase):
                 "/discussions/",
                 "/article-list/",
                 "/quality-history/",
-                "/article-list/badges/",
+                "/badges/",
                 "/checks/",
                 "/about/",
                 "/newsletter/",

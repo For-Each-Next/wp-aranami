@@ -759,7 +759,10 @@ def _browser_request(request: Request) -> tuple[Request, str | None]:
             },
             receive=request.receive,
         )
-    if path == QUALITY_HISTORY_ROUTE or path.startswith(article_badges.ROUTE):
+    if path == QUALITY_HISTORY_ROUTE or path.startswith((
+        article_badges.ROUTE,
+        article_badges.LEGACY_ROUTE,
+    )):
         return request, None
     if mode != ["html"] and (
         mode == ["vue"]
@@ -1310,11 +1313,12 @@ class _PublicViews:
         navigation = _navigation(request, locale)
         if path == "/checks/":
             return self._checks(request, parameters, locale, navigation)
-        if path != article_badges.ROUTE and path.startswith(
-            article_badges.ROUTE
-        ):
+        if path.startswith(article_badges.LEGACY_ROUTE):
             return self._article_badges_page(
-                path, parameters, locale, navigation
+                parameters,
+                locale,
+                navigation,
+                legacy_edition=request.path_params.get("edition", ""),
             )
         saved_tool = {
             "/quality-authorship/": self._article_list_redirect,
@@ -1546,18 +1550,20 @@ class _PublicViews:
 
     def _article_badges_page(
         self,
-        path: str,
         parameters: dict[str, list[str]],
         locale: str,
         navigation: dict[str, object],
+        *,
+        legacy_edition: str | None = None,
     ) -> Response:
-        """Serve the topic table or redirect former edition links.
+        """Render the topic table or redirect its former routes.
+
+        An empty legacy edition identifies the old index.
 
         Returns:
-            A localized page or an error for an invalid selection.
+            A native document, redirect or localized selection error.
         """
-        edition = path.removeprefix(article_badges.ROUTE).removesuffix("/")
-        if edition and not article_badges.valid_edition(edition):
+        if legacy_edition and not article_badges.valid_edition(legacy_edition):
             return _page_error("page.not_found", locale, HTTPStatus.NOT_FOUND)
         try:
             filters = article_badges.selection(parameters)
@@ -1565,13 +1571,15 @@ class _PublicViews:
             return _page_error(
                 "page.not_found", locale, HTTPStatus.BAD_REQUEST
             )
-        if edition:
+        if legacy_edition is not None:
+            if legacy_edition:
+                filters["edition"] = legacy_edition
             return Response(
                 status_code=HTTPStatus.MOVED_PERMANENTLY,
                 headers={
                     "Location": local_url(
                         article_badges.ROUTE,
-                        **(filters | {"edition": edition}),
+                        **filters,
                         lang=Interface(locale).message_locale,
                     ),
                 },
@@ -1780,9 +1788,7 @@ class _PublicViews:
         if path == QUALITY_HISTORY_ROUTE:
             return self._quality_history_page(parameters, locale, navigation)
         if path == article_badges.ROUTE:
-            return self._article_badges_page(
-                path, parameters, locale, navigation
-            )
+            return self._article_badges_page(parameters, locale, navigation)
         status = None
         if browser.fallback_url() is not None:
             status = self._status()
@@ -3565,7 +3571,8 @@ def create_app(runtime: Path, assets: Path = _ASSETS) -> Website:
     page_routes = (
         "/quality-authorship/",
         article_badges.ROUTE,
-        article_badges.ROUTE + "{edition}/",
+        article_badges.LEGACY_ROUTE,
+        article_badges.LEGACY_ROUTE + "{edition}/",
         *_PAGE_ROUTES["pages"],
         *_ATTRIBUTION_PATHS,
     )

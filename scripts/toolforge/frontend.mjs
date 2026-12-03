@@ -57,12 +57,16 @@ const navigation = [
     ["/", "nav.dashboard"],
     ["/discussions/", "discussions.heading"],
 ];
-const tools = [
-    ["/article-list/", "quality_analysis.heading"],
-    ["/quality-history/", "quality_analysis.guide_quality"],
-    ["/article-list/badges/", "quality_analysis.badges"],
-    ["/checks/", "nav.checks"],
-    ["/newsletter/", "nav.newsletter"],
+const menus = [
+    ["nav.article_lists", [
+        ["/article-list/", "quality_analysis.heading"],
+        ["/quality-history/", "quality_analysis.guide_quality"],
+        ["/badges/", "quality_analysis.badges"],
+    ]],
+    ["nav.tools", [
+        ["/checks/", "nav.checks"],
+        ["/newsletter/", "nav.newsletter"],
+    ]],
 ];
 const htmlEntities = {
     "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
@@ -240,6 +244,8 @@ function pageFrame(files, path, query, locale) {
     const label = key => escapeHtml(messages[key][locale]);
     const checked = href => path === href ? ' aria-current="page"' : "";
     const link = ([href, key]) => `<a href="${href}"${checked(href)}>${label(key)}</a>`;
+    const menu = ([title, links]) => `<details class="navigation-tools"><summary>${label(title)}</summary>
+<ul class="navigation-tools-list">${links.map(item => `<li>${link(item)}</li>`).join("")}</ul></details>`;
     const choices = Object.entries(languages).map(([value, tag]) => (
         `<li><a href="${linkQuery("lang", value)}" lang="${tag}" hreflang="${tag}"${locale === value ? ' aria-current="true"' : ""}>${escapeHtml(messages["nav.language"][value])}</a></li>`
     )).join("");
@@ -263,8 +269,7 @@ function pageFrame(files, path, query, locale) {
 <a href="/" class="brand"><img src="${url("/assets/images/aranami-wordmark.svg")}" width="205" height="47" alt="Aranami"></a>
 <nav class="global-navigation" aria-label="${label("nav.global")}">
 ${navigation.map(link).join("")}
-<details class="navigation-tools"><summary>${label("nav.tools")}</summary>
-<ul class="navigation-tools-list">${tools.map(item => `<li>${link(item)}</li>`).join("")}</ul></details>
+<div class="navigation-menus">${menus.map(menu).join("\n")}</div>
 </nav>
 <nav class="language-switcher" aria-label="${label("nav.language")}">
 <details class="navigation-tools language-menu">

@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026.1203.1
+
+- Move Project articles, High-quality articles and Cross-language badges into
+  the Article lists menu immediately before Tools.
+- Give Cross-language badges its own `/badges/` page and remove the link from
+  the Project articles introduction. Existing badge bookmarks redirect to
+  the new page.
+
 ## 2026.1203.0
 
 - Refresh daily newsletter drafts from saved project and homepage data while

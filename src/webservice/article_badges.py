@@ -21,7 +21,8 @@ if TYPE_CHECKING:
     from data.articles.badges import BadgeObservation
     from webservice.presentation import Interface, Record
 
-ROUTE = "/article-list/badges/"
+ROUTE = "/badges/"
+LEGACY_ROUTE = "/article-list/badges/"
 
 
 def valid_edition(edition: str) -> bool:

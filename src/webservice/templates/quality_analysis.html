@@ -50,7 +50,7 @@
 </tbody></table></div></figure>
 {% endmacro %}
 {% block content %}
-<p class="page-description">{{ t.quality_analysis.intro }} <a href="/article-list/badges/">{{ t.quality_analysis.badges }}</a></p>
+<p class="page-description">{{ t.quality_analysis.intro }}</p>
 {% if quality_analysis.matrix %}
 {% set has_importance = quality_analysis.matrix.importance | length > 0 %}
 {% set matrix_grades = quality_analysis.matrix.grades if has_importance else [] %}

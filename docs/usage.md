@@ -20,7 +20,7 @@ grades. Contributor links open the matching articles and the last-active date li
 to the account's contributions. Activity comes from the latest saved public
 Wiki Replica observation, refreshed during the hourly idle authorship pass.
 
-Open **Cross-language badges** from Tools or Article List. Each row shows a
+Open **Cross-language badges** from the **Article lists** menu. Each row shows a
 Wikidata video game topic, its Chinese Wikipedia title and assessment when
 available, the total number of quality badges, and links to other Wikipedia
 editions ordered by estimated language users. Use the edition and badge
@@ -35,13 +35,13 @@ with comments in the past seven days appear in newest-comment order.
 weeks of article discussions alongside discussions from other namespaces.
 
 Open [High-quality articles](https://aranami.toolforge.org/quality-history/)
-from the dashboard count or the Tools menu. The page charts
+from the dashboard count or the Article lists menu. The page charts
 the recorded Article history and links withdrawals to their source revisions.
 
-The header's Tools menu also links to
-[Project articles](https://aranami.toolforge.org/article-list/) and
-[maintenance checks](https://aranami.toolforge.org/checks/), grouped
-by issue type; [their guide](webservice/maintenance.md) explains the evidence.
+The Article lists menu also links to
+[Project articles](https://aranami.toolforge.org/article-list/). Open
+[maintenance checks](https://aranami.toolforge.org/checks/) from Tools to see
+issues grouped by type. [Their guide](webservice/maintenance.md) explains the evidence.
 The footer's [Operational status](https://aranami.toolforge.org/monitor/) page
 shows the deployed version, Web uptime and links to Toolforge status tools.
 Its Site reports section lists report destinations, schedules, latest results

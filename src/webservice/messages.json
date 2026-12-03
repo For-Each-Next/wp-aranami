@@ -2134,6 +2134,11 @@
     "zh-hans": "简讯草稿",
     "zh-hant": "簡訊草稿"
   },
+  "nav.article_lists": {
+    "en": "Article lists",
+    "zh-hans": "条目列表",
+    "zh-hant": "條目列表"
+  },
   "nav.tools": {
     "en": "Tools",
     "zh-hans": "工具",

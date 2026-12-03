@@ -1204,7 +1204,7 @@ export function QualityAnalysis(context) {
     const labels = t.quality_analysis;
     return (
         <>
-            <p class="page-description">{labels.intro} <a href="/article-list/badges/">{labels.badges}</a></p>
+            <p class="page-description">{labels.intro}</p>
             {AssessmentMatrix(context)}
             <div data-quality-results={""}>
                 {QualityOverview(context)}

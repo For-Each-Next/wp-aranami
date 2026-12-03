@@ -94,10 +94,11 @@ history for each article into a bounded event directory and annual counts.
 The history page reads that projection and applies its local selection. It
 carries former project members and source revision IDs.
 
-**Cross-language badges** in Tools and Article List opens the standalone
-read-only report at `/article-list/badges/`. The HTTP handler validates the
-optional edition, badge, and paging inputs. Legacy edition paths redirect to
-the same table with the edition selected. The report uses the last accepted
+**Cross-language badges** in the Article lists menu opens the read-only report
+at `/badges/`. The HTTP handler validates the optional edition, badge, and
+paging inputs. Bookmarks under `/article-list/badges/` redirect to the new
+report and retain their filters, selected language and page. Legacy edition
+paths select that edition in the table. The report uses the last accepted
 Wikidata observation.
 
 The Node frontend owns versioned asset selection. Plain asset URLs and

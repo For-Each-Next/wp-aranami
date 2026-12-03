@@ -257,8 +257,8 @@ async function checkInterface(assetRoot) {
             '/checks/': checksFixture,
             '/discussions/': 'discussions',
             '/article-list/': 'quality-analysis',
-            '/article-list/badges/': 'article-badges',
             '/quality-history/': 'quality-history',
+            '/badges/': 'article-badges',
             '/about/': 'about',
             '/monitor/': requestURL.searchParams.has('report') ? 'monitor-report' :
                 requestURL.searchParams.has('run_id') ? 'monitor-run' :
@@ -1027,7 +1027,6 @@ async function checkInterface(assetRoot) {
                 ], 'the Article List charts must nest under the overview');
                 const intro = await evaluate(`(() => {
                     const paragraph = document.querySelector('main .page-content > p.page-description:first-child');
-                    const badges = paragraph?.querySelector('a[href="/article-list/badges/"]');
                     const heading = document.querySelector('main h1');
                     const filters = document.querySelector('[data-quality-matrix]');
                     const guide = document.querySelector('.article-list-guide');
@@ -1039,13 +1038,12 @@ async function checkInterface(assetRoot) {
                     const yearIntro = overview?.querySelector('#analysis-years .context')?.textContent.trim();
                     const yearTitle = overview?.querySelector('#analysis-years-heading');
                     const yearHeading = yearTitle?.getAttribute('aria-label') ?? yearTitle?.textContent.trim();
-                    return {text: paragraph?.textContent.trim(), badges: badges?.textContent.trim(),
+                    return {text: paragraph?.textContent.trim(),
+                        badgeLink: [...document.querySelectorAll('main a[href]')].some(link => link.pathname === '/badges/'),
                         ordered: ordered && !cards.contains(guide), yearIntro, yearHeading};
                 })()`);
-                const introText = interfaceMessages['quality_analysis.intro'][locale];
-                const badgeLabel = interfaceMessages['quality_analysis.badges'][locale];
-                assert.equal(intro.text, `${introText} ${badgeLabel}`);
-                assert.equal(intro.badges, badgeLabel, 'the Article List introduction must link to cross-language badges');
+                assert.equal(intro.text, interfaceMessages['quality_analysis.intro'][locale]);
+                assert.equal(intro.badgeLink, false, 'the Article List should offer cross-language badges only in global navigation');
                 assert.ok(intro.ordered, 'Article List must place the guide after the overview cards and before the distribution');
                 assert.equal(intro.yearHeading, interfaceMessages['quality_analysis.creation_year'][locale]);
                 assert.ok(intro.yearIntro.startsWith(interfaceMessages['quality_analysis.creation_years_intro'][locale]));
@@ -1095,35 +1093,48 @@ async function checkInterface(assetRoot) {
                 assert.equal(closed, true, "native mobile contents did not close");
             }
         };
-        const toolsMenu = '.global-navigation > .navigation-tools';
-        const historyLink = `${toolsMenu} a[href="/quality-history/"]`;
-        const checkTools = async locale => {
-            const selector = toolsMenu;
-            const isOpen = () => evaluate(`document.querySelector('${selector}').open`);
-            const controls = await evaluate(`(() => {
-                const menu = document.querySelector('${selector}');
+        const navigationMenus = '.global-navigation details.navigation-tools';
+        const articleListsMenu = `${navigationMenus}:has(a[href="/article-list/"])`;
+        const toolsMenu = `${navigationMenus}:has(a[href="/checks/"])`;
+        const historyLink = `${articleListsMenu} a[href="/quality-history/"]`;
+        const checkNavigation = async (surface, locale) => {
+            const navigation = await evaluate(`(() => {
+                const nav = document.querySelector('nav.global-navigation');
+                const [articles, tools] = [...nav.querySelectorAll('summary')].map(control => control.getBoundingClientRect());
                 return {
-                    primary: [...menu.parentElement.children].map(control => control.pathname ?? control.tagName),
-                    summary: menu.querySelector('summary').textContent.trim(),
-                    closed: !menu.open,
-                    links: [...menu.querySelectorAll('a')].map(link => [link.pathname, link.textContent.trim()])
+                    label: nav.getAttribute('aria-label'),
+                    adjacent: articles.right <= tools.left && articles.top === tools.top,
+                    controls: [...nav.querySelectorAll(':scope > a, details')].map(control => control.matches('details') ? {
+                        summary: control.querySelector(':scope > summary')?.textContent.trim(),
+                        links: [...control.querySelectorAll('ul > li > a[href]')].map(link => [link.pathname, link.textContent.trim()]),
+                    } : control.pathname),
+                    current: [...nav.querySelectorAll('[aria-current]')].map(control => [control.pathname, control.getAttribute('aria-current')]),
                 };
             })()`);
-            assert.deepEqual(controls, {
-                primary: ['/', '/discussions/', 'DETAILS'],
-                summary: interfaceMessages['nav.tools'][locale],
-                closed: true,
+            assert.equal(navigation.label, interfaceMessages['nav.global'][locale]);
+            assert.ok(navigation.adjacent, 'Article lists and Tools must stay beside each other when the header wraps');
+            assert.deepEqual(navigation.controls, ['/', '/discussions/', {
+                summary: interfaceMessages['nav.article_lists'][locale],
                 links: [
                     ['/article-list/', interfaceMessages['quality_analysis.heading'][locale]],
                     ['/quality-history/', interfaceMessages['quality_analysis.guide_quality'][locale]],
-                    ['/article-list/badges/', interfaceMessages['quality_analysis.badges'][locale]],
+                    ['/badges/', interfaceMessages['quality_analysis.badges'][locale]],
+                ],
+            }, {
+                summary: interfaceMessages['nav.tools'][locale],
+                links: [
                     ['/checks/', interfaceMessages['nav.checks'][locale]],
                     ['/newsletter/', interfaceMessages['nav.newsletter'][locale]],
                 ],
-            }, 'the masthead must group the tools under one localized disclosure');
-            const move = async (selector, edge = 'center') => {
+            }], 'Article lists must precede Tools with the localized links in each native disclosure');
+            const currentPath = {'quality-history': '/quality-history/', 'article-badges': '/badges/'}[surface];
+            if (currentPath) assert.deepEqual(navigation.current, [[currentPath, 'page']], 'only the current destination link should be marked');
+        };
+        const checkNavigationMenu = async (selector, name) => {
+            const isOpen = () => evaluate(`document.querySelector('${selector}').open`);
+            const move = async (target, edge = 'center') => {
                 const point = await evaluate(`(() => {
-                    const box = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect();
+                    const box = document.querySelector(${JSON.stringify(target)}).getBoundingClientRect();
                     return {x: box.left + box.width / 2, y: ${edge === 'gap' ? 'box.top - 2' : 'box.top + box.height / 2'}};
                 })()`);
                 await call('Input.dispatchMouseEvent', {type: 'mouseMoved', ...point}, sessionId);
@@ -1135,81 +1146,131 @@ async function checkInterface(assetRoot) {
             };
             // An open popup can cover the heading as its number of links grows.
             // Move to a verified outside hit target before testing pointer exit.
-            const leaveTools = async () => {
+            const leaveMenu = async () => {
                 const point = await evaluate(`(() => {
                     const points = [{x: 1, y: innerHeight - 2}, {x: innerWidth - 2, y: innerHeight - 2}];
                     return points.find(point => {
                         const target = document.elementFromPoint(point.x, point.y);
-                        return target && !target.closest('${selector}') && !target.closest('a, button, input, select, summary');
+                        return target && !target.closest('.navigation-tools, a, button, input, select, summary');
                     });
                 })()`);
-                assert.ok(point, 'Tools exit needs an outside noninteractive hit target');
+                assert.ok(point, `${name} exit needs an outside noninteractive hit target`);
                 await call('Input.dispatchMouseEvent', {type: 'mouseMoved', ...point}, sessionId);
                 return point;
             };
-            await evaluate("document.querySelector('h1').focus(); document.activeElement.blur()");
-            await leaveTools();
+            await evaluate("scrollTo(0, 0); document.activeElement.blur()");
+            await leaveMenu();
+            assert.equal(await isOpen(), false, `${name} should start collapsed`);
             await move(`${selector} summary`);
-            assert.equal(await isOpen(), true, 'mouse hover did not open Tools');
+            assert.equal(await isOpen(), true, `mouse hover did not open ${name}`);
             const onScreen = await evaluate(`(() => {
-                const summary = document.querySelector('${selector} summary').getBoundingClientRect();
-                const menu = document.querySelector('${selector} ul').getBoundingClientRect();
-                return menu.left >= 0 && menu.right <= innerWidth
-                    && menu.top >= summary.bottom && menu.top <= summary.bottom + 8;
+                const disclosure = document.querySelector('${selector}');
+                const summary = disclosure.querySelector('summary').getBoundingClientRect();
+                const menu = disclosure.querySelector('ul').getBoundingClientRect();
+                return menu.left >= 0 && menu.right <= innerWidth && menu.bottom <= innerHeight
+                    && menu.top >= summary.bottom && menu.top <= summary.bottom + 8
+                    && [...disclosure.querySelectorAll('a')].every(link => {
+                        const box = link.getBoundingClientRect();
+                        return link.contains(document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2));
+                    });
             })()`);
-            assert.ok(onScreen, 'the Tools dropdown must open below its trigger and stay on screen');
+            assert.ok(onScreen, `${name} must open below its trigger and stay on screen`);
             await move(`${selector} ul`, 'gap');
-            assert.equal(await isOpen(), true, 'Tools closed while crossing its popup gap');
+            assert.equal(await isOpen(), true, `${name} closed while crossing its popup gap`);
             await move(`${selector} a`);
-            assert.equal(await isOpen(), true, 'Tools links cannot be reached by pointer');
+            assert.equal(await isOpen(), true, `${name} links cannot be reached by pointer`);
             const links = await evaluate(`(() => [...document.querySelectorAll('.masthead nav a')].map(link => {
                 const style = getComputedStyle(link);
                 return {color: style.color, decoration: style.textDecorationLine};
             }))()`);
             assert.ok(links.every(link => link.color === 'rgb(32, 33, 34)' && link.decoration === 'none'), 'header links must use the Codex base color without underlines');
-            await leaveTools();
-            assert.equal(await isOpen(), false, 'hover-only Tools stayed open after leaving');
+            await leaveMenu();
+            assert.equal(await isOpen(), false, `hover-only ${name} stayed open after leaving`);
             await evaluate("document.querySelector('.brand').focus()");
             await move(`${selector} summary`);
             await press('Escape', 27);
             assert.equal(await evaluate(`!document.querySelector('${selector}').open && document.activeElement === document.querySelector('.brand')`), true, 'Escape did not dismiss hover preview while preserving outside focus');
-            await leaveTools();
+            await leaveMenu();
             const summary = await move(`${selector} summary`);
             await click(summary);
-            assert.equal(await isOpen(), true, 'clicking a hover-open Tools menu should keep it open');
-            await leaveTools();
-            assert.equal(await isOpen(), true, 'clicked Tools closed on pointer exit');
+            assert.equal(await isOpen(), true, `clicking a hover-open ${name} menu should keep it open`);
+            await leaveMenu();
+            assert.equal(await isOpen(), true, `clicked ${name} closed on pointer exit`);
             await click(await move(`${selector} summary`));
-            assert.equal(await isOpen(), false, 'second summary click did not close Tools');
-            await leaveTools();
+            assert.equal(await isOpen(), false, `second summary click did not close ${name}`);
+            await leaveMenu();
             await move(`${selector} summary`);
             await evaluate(`document.querySelector('${selector} summary').focus()`);
             await press('ArrowDown', 40);
-            await leaveTools();
-            assert.equal(await evaluate(`document.querySelector('${selector}').open && document.activeElement === document.querySelector('${selector} a')`), true, 'pointer exit hid keyboard-focused Tools links');
+            await leaveMenu();
+            assert.equal(await evaluate(`document.querySelector('${selector}').open && document.activeElement === document.querySelector('${selector} a')`), true, `pointer exit hid keyboard-focused ${name} links`);
             await press('Escape', 27);
-            assert.equal(await evaluate(`!document.querySelector('${selector}').open && document.activeElement === document.querySelector('${selector} summary')`), true, 'Escape did not dismiss Tools and restore summary focus');
+            assert.equal(await evaluate(`!document.querySelector('${selector}').open && document.activeElement === document.querySelector('${selector} summary')`), true, `Escape did not dismiss ${name} and restore summary focus`);
             await press('Enter', 13);
-            assert.equal(await isOpen(), true, 'keyboard activation did not open Tools');
+            assert.equal(await isOpen(), true, `keyboard activation did not open ${name}`);
             await press('Tab', 9);
-            assert.equal(await evaluate(`document.activeElement === document.querySelector('${selector} a')`), true, 'Tab did not reach Tools links');
+            assert.equal(await evaluate(`document.activeElement === document.querySelector('${selector} a')`), true, `Tab did not reach ${name} links`);
             assert.equal(await evaluate("getComputedStyle(document.activeElement).outlineStyle !== 'none'"), true, 'keyboard focus outline missing');
             const linkCount = await evaluate(`document.querySelectorAll('${selector} a').length`);
             for (let index = 1; index < linkCount; index++) {
                 await press('Tab', 9);
-                assert.equal(await evaluate(`document.querySelector('${selector}').open && document.activeElement === document.querySelectorAll('${selector} a')[${index}]`), true, 'Tab did not reach every Tools link');
+                assert.equal(await evaluate(`document.querySelector('${selector}').open && document.activeElement === document.querySelectorAll('${selector} a')[${index}]`), true, `Tab did not reach every ${name} link`);
             }
             await press('Tab', 9);
-            assert.equal(await isOpen(), false, 'focus leaving Tools did not close it');
-            await evaluate(`document.querySelector('${selector}').dispatchEvent(new PointerEvent('pointerenter', {pointerType: 'touch'}))`);
-            assert.equal(await isOpen(), false, 'touch pointer unexpectedly opened Tools');
+            assert.equal(await isOpen(), false, `focus leaving ${name} did not close it`);
             await evaluate(`document.querySelector('${selector} summary').click()`);
-            assert.equal(await isOpen(), true, 'native click no longer opens Tools');
-            await click(await leaveTools());
-            assert.equal(await isOpen(), false, 'outside click did not close Tools');
+            assert.equal(await isOpen(), true, `native click no longer opens ${name}`);
+            await click(await leaveMenu());
+            assert.equal(await isOpen(), false, `outside click did not close ${name}`);
             await move('.language-menu summary');
             assert.equal(await evaluate("document.querySelector('.language-menu').open"), false, 'hover behavior leaked into language menu');
-            await leaveTools();
+            await leaveMenu();
+        };
+        const checkTouchNavigation = async locale => {
+            const tap = async selector => {
+                const point = await evaluate(`(() => {
+                    const control = document.querySelector(${JSON.stringify(selector)});
+                    const box = control.getBoundingClientRect();
+                    const x = box.left + box.width / 2, y = box.top + box.height / 2;
+                    return control.contains(document.elementFromPoint(x, y)) && {x, y};
+                })()`);
+                assert.ok(point, `touch must reach ${selector}`);
+                await call('Input.dispatchTouchEvent', {type: 'touchStart', touchPoints: [point]}, sessionId);
+                await call('Input.dispatchTouchEvent', {type: 'touchEnd', touchPoints: []}, sessionId);
+            };
+            await evaluate('scrollTo(0, 0)');
+            await call('Emulation.setTouchEmulationEnabled', {enabled: true, maxTouchPoints: 1}, sessionId);
+            try {
+                for (const [selector, key] of [[toolsMenu, 'nav.tools'], [articleListsMenu, 'nav.article_lists']]) {
+                    await tap(`${selector} > summary`);
+                    const open = await evaluate(`new Promise(resolve => requestAnimationFrame(() =>
+                        resolve([...document.querySelectorAll('${navigationMenus}[open] > summary')].map(summary => summary.textContent.trim()))))`);
+                    assert.deepEqual(open, [interfaceMessages[key][locale]], 'tapping a summary must open its menu and close its peer');
+                }
+                await Promise.all([wait('Page.loadEventFired', sessionId), tap(`${articleListsMenu} a[href="/badges/"]`)]);
+                assert.equal(await evaluate('location.pathname'), '/badges/');
+                assert.equal(await waitForApp(), undefined, 'the badges link must open the native report from either reader renderer');
+                await checkNavigation('article-badges', locale);
+            } finally {
+                await call('Emulation.setTouchEmulationEnabled', {enabled: false}, sessionId);
+            }
+        };
+        const checkNativeNavigation = async () => {
+            for (const selector of [articleListsMenu, toolsMenu]) {
+                const summary = `document.querySelector('${selector} > summary')`;
+                await evaluate(`${summary}.focus()`);
+                await press('Enter', 13);
+                await press('Tab', 9);
+                const reachable = await evaluate(`(() => {
+                    const menu = document.querySelector('${selector}');
+                    const links = [...menu.querySelectorAll('a')];
+                    return menu.open && document.activeElement === links[0] && links.every(link => link.getBoundingClientRect().height > 0);
+                })()`);
+                assert.ok(reachable, `native keyboard input must reach the links in ${selector}`);
+                await evaluate(`${summary}.focus()`);
+                await press('Enter', 13);
+                assert.equal(await evaluate(`document.querySelector('${selector}').open`), false, 'native keyboard input must close the disclosure');
+            }
         };
         const checkQualityHistory = async (locale, width, scripting = true) => {
             const gaTooltip = {
@@ -1813,6 +1874,7 @@ async function checkInterface(assetRoot) {
                 assert.ok(dialogShells.every(dialog => dialog.hidden), `closed popup is visible: ${JSON.stringify(dialogShells)}`);
                 assert.equal(await evaluate("document.querySelectorAll('[data-v-app]').length"), Number(usesVue(surface)), "unexpected Vue roots");
                 await checkContents(surface, locale);
+                await checkNavigation(surface, locale);
                 const pages = await evaluate(`(async () => {
                     // The optional pager module can initialize after the document's load event.
                     const unmeasured = '.ui-table-pager:not([data-pager-rows]):has(> .ui-table-pager__start):has(> .ui-table-pager__center):has(> .ui-table-pager__end)';
@@ -2561,8 +2623,9 @@ async function checkInterface(assetRoot) {
                     assert.ok(taggedSplit.text.endsWith({en: '; no discussion', 'zh-hans': '；无讨论', 'zh-hant': '；無討論'}[locale]));
                     assert.deepEqual(taggedSplit.discussionLinks, ['/wiki/Talk:我的世界']);
                     assert.equal(await evaluate("document.querySelectorAll('#tool-status, #backlog').length"), 0, 'dashboard keeps operational status in its own view');
-                    if ([320, 390, 1440].includes(width)) {
-                        await checkTools(locale);
+                    if ([320, 390, 640, 1440].includes(width)) {
+                        await checkNavigationMenu(articleListsMenu, 'Article lists');
+                        await checkNavigationMenu(toolsMenu, 'Tools');
                         await checkLanguageMenu();
                     }
                 }
@@ -3321,14 +3384,15 @@ async function checkInterface(assetRoot) {
                 // Touch emulation can affect later mouse hover on the same page.
                 if (surface === 'home' && locale === 'en' && [320, 1440].includes(width)) {
                     await checkDeletionTooltips(width === 320 ? 'touch' : 'keyboard');
+                    if (width === 320) await checkTouchNavigation(locale);
                 }
                 if (surface === 'home' && locale === 'zh-hans' && width === 1440) {
                     await checkDeletionTooltips('hover');
                 }
                 if (surface === 'home' && locale === 'en' && width === 1440) {
-                    await evaluate(`document.querySelector('${toolsMenu} summary').focus()`);
+                    await evaluate(`document.querySelector('${articleListsMenu} summary').focus()`);
                     await press('ArrowDown', 40);
-                    assert.ok(await evaluate(`document.activeElement.matches('${toolsMenu} a[href="/article-list/"]')`), 'ArrowDown from Tools must focus Project articles');
+                    assert.ok(await evaluate(`document.activeElement.matches('${articleListsMenu} a[href="/article-list/"]')`), 'ArrowDown from Article lists must focus Project articles');
                     await press('ArrowDown', 40);
                     assert.ok(await evaluate(`document.activeElement === document.querySelector(${JSON.stringify(historyLink)})`), 'the next ArrowDown must focus the quality history link');
                     const historyLoaded = wait('Page.loadEventFired', sessionId);
@@ -4078,6 +4142,7 @@ async function checkInterface(assetRoot) {
                 }
                 await checkSemantics();
                 await checkContents(surface, locale);
+                await checkNavigation(surface, locale);
                 const available = await evaluate(`(() => ({
                     links: [...document.querySelectorAll('.global-navigation > a')].every(link => link.getBoundingClientRect().height > 0),
                     controls: [...document.querySelectorAll('form input:not([type=hidden]), form select, form button')].filter(control => !control.closest('[hidden]')).every(control => (!control.disabled || control.closest('.ui-table-pager__end')) && control.getBoundingClientRect().height > 0),
@@ -4086,16 +4151,7 @@ async function checkInterface(assetRoot) {
                 assert.equal(available.links, true, "navigation hidden without JavaScript");
                 assert.equal(available.controls, true, "native controls unavailable without JavaScript");
                 assert.equal(available.content, true, "page content depends on JavaScript");
-                const toolsAvailable = await evaluate(`(() => {
-                    const menu = document.querySelector('${toolsMenu}');
-                    const summary = menu.querySelector('summary');
-                    const links = [...menu.querySelectorAll('a')];
-                    summary.click();
-                    const opened = menu.open && links.length === 5 && links.every(link => link.getBoundingClientRect().height > 0);
-                    summary.click();
-                    return opened && !menu.open;
-                })()`);
-                assert.equal(toolsAvailable, true, "Tools disclosure unavailable without JavaScript");
+                await checkNativeNavigation();
                 if (surface === "consistency") {
                     const repairAvailable = await evaluate(`(() => {
                         const disclosure = document.querySelector('.consistency-repair-diff');

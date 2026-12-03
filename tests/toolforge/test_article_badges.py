@@ -1,4 +1,4 @@
-"""Verify the native Article List badge directory and edition pages."""
+"""Verify the native badge report and former Article List URLs."""
 
 from __future__ import annotations
 
@@ -7,6 +7,8 @@ from http import HTTPStatus
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase
+from unittest.mock import patch
+from urllib.parse import parse_qs, urlsplit
 
 import polars as pl
 from starlette.testclient import TestClient
@@ -15,7 +17,8 @@ from data.articles import badges
 from webservice import browser
 from webservice.server import create_app
 
-_ROUTE = "/article-list/badges/"
+_ROUTE = "/badges/"
+_LEGACY_ROUTE = "/article-list/badges/"
 _OBSERVED = dt.datetime(2026, 12, 2, 0, 15, tzinfo=dt.UTC)
 _FEATURED = "Q17437796"
 _GOOD = "Q17437798"
@@ -123,14 +126,10 @@ class ArticleBadgesPageTests(TestCase):
             index = client.get(_ROUTE + "?lang=zh-hant")
             assert index.status_code == HTTPStatus.OK
             assert "各語言版本徽章" in index.text
-            assert (
-                'href="/article-list/badges/" aria-current="page"'
-                in index.text
-            )
+            assert f'href="{_ROUTE}" aria-current="page"' in index.text
             assert '<th scope="col">主題</th>' in index.text
-            assert (
-                'href="/article-list/badges/?page=2&amp;size=10' in index.text
-            )
+            assert f'action="{_ROUTE}"' in index.text
+            assert f'href="{_ROUTE}?page=2&amp;size=10' in index.text
 
             query = f"?lang=en&edition=ja&badge={_GOOD}"
             first = client.get(_ROUTE + query)
@@ -158,8 +157,8 @@ class ArticleBadgesPageTests(TestCase):
             assert "ゲーム 11" in second.text
             assert "ゲーム 01" not in second.text
             assert (
-                f"badge={_GOOD}&amp;page=2&amp;edition=ja&amp;lang=zh-hant"
-                in second.text
+                f'href="{_ROUTE}?badge={_GOOD}&amp;page=2'
+                '&amp;edition=ja&amp;lang=zh-hant"' in second.text
             )
 
             filtered = client.get(_ROUTE + f"?lang=en&badge={_RECOMMENDED}")
@@ -170,31 +169,81 @@ class ArticleBadgesPageTests(TestCase):
             )
             assert "No articles or lists match this selection." in empty.text
 
-            legacy = client.get(
-                _ROUTE + "en/?lang=en&render=vue",
-                follow_redirects=False,
-            )
-            assert legacy.status_code == HTTPStatus.MOVED_PERMANENTLY
-            assert legacy.headers["Location"] == _ROUTE + "?edition=en&lang=en"
             result = client.get(
-                legacy.headers["Location"],
+                _ROUTE + "?lang=en&edition=en&render=vue",
                 headers={"Accept": browser.PAGE_DATA_TYPE},
             )
+            assert result.status_code == HTTPStatus.OK
             assert result.headers["Content-Type"].startswith("text/html")
             assert "English game 01" in result.text
 
-            assert (
-                client.get(_ROUTE + "-invalid/").status_code
-                == HTTPStatus.NOT_FOUND
+    @staticmethod
+    def test_bookmarks_redirect_with_filters_paging_and_language() -> None:
+        """Keep filters and paging with the bookmarked edition."""
+        with (
+            TemporaryDirectory() as temporary,
+            patch.object(badges, "read") as read,
+        ):
+            client = TestClient(create_app(Path(temporary)))
+            plain = client.head(
+                _LEGACY_ROUTE,
+                headers={"Accept-Language": "zh-Hant"},
+                follow_redirects=False,
             )
-            assert (
-                client.get(_ROUTE + "?badge=any").status_code
-                == HTTPStatus.BAD_REQUEST
+            assert plain.status_code == HTTPStatus.MOVED_PERMANENTLY
+            assert plain.headers["Location"] == _ROUTE + "?lang=zh-hant"
+            assert not plain.content
+
+            for suffix, edition in (("", "ja"), ("en/", "en")):
+                response = client.get(
+                    _LEGACY_ROUTE + suffix,
+                    params={
+                        "lang": "zh-hans",
+                        "edition": "ja",
+                        "badge": _GOOD,
+                        "page": "2",
+                        "size": "10",
+                        "render": "vue",
+                    },
+                    headers={"Accept": browser.PAGE_DATA_TYPE},
+                    follow_redirects=False,
+                )
+                assert response.status_code == HTTPStatus.MOVED_PERMANENTLY
+                target = urlsplit(response.headers["Location"])
+                assert target.path == _ROUTE
+                assert parse_qs(target.query) == {
+                    "edition": [edition],
+                    "badge": [_GOOD],
+                    "page": ["2"],
+                    "size": ["10"],
+                    "lang": ["zh-hans"],
+                }
+            read.assert_not_called()
+
+    @staticmethod
+    def test_invalid_paths_and_filters_are_rejected() -> None:
+        """Reject invalid path or query values before reading badges."""
+        with (
+            TemporaryDirectory() as temporary,
+            patch.object(badges, "read") as read,
+        ):
+            client = TestClient(create_app(Path(temporary)))
+            for route in (_ROUTE, _LEGACY_ROUTE, _LEGACY_ROUTE + "en/"):
+                for query in (
+                    "badge=any",
+                    "edition=-invalid",
+                    "size=3",
+                    "page=2&page=3",
+                ):
+                    response = client.get(
+                        route + "?" + query, follow_redirects=False
+                    )
+                    assert response.status_code == HTTPStatus.BAD_REQUEST
+            missing = client.get(
+                _LEGACY_ROUTE + "-invalid/", follow_redirects=False
             )
-            assert (
-                client.get(_ROUTE + "?page=2&page=3").status_code
-                == HTTPStatus.BAD_REQUEST
-            )
+            assert missing.status_code == HTTPStatus.NOT_FOUND
+            read.assert_not_called()
 
     @staticmethod
     def test_new_generation_replaces_missing_then_populated_report() -> None:
@@ -203,7 +252,10 @@ class ArticleBadgesPageTests(TestCase):
             runtime = Path(temporary)
             client = TestClient(create_app(runtime))
             listing = client.get("/article-list/?lang=en&render=html")
-            assert 'href="/article-list/badges/"' in listing.text
+            assert listing.status_code == HTTPStatus.OK
+            assert f'href="{_ROUTE}"' in listing.text.split("</header>", 1)[0]
+            main = listing.text.split("<main ", 1)[1].split("</main>", 1)[0]
+            assert _ROUTE not in main
             assert (
                 "Badge data is currently unavailable."
                 in client.get(_ROUTE).text

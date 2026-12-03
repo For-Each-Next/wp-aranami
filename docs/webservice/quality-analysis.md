@@ -1,7 +1,7 @@
 # Project articles
 
-Open `/article-list/` from Tools to browse the current Chinese Wikipedia Video
-games quality cohort and its contributor statistics. Links to
+Open `/article-list/` from the Article lists menu to browse the current Chinese
+Wikipedia Video games quality cohort and its contributor statistics. Links to
 `/quality-authorship/` redirect here and preserve the selected language.
 Author credits use the currently selected article and list contributions.
 
@@ -57,7 +57,7 @@ control can also show an independently recorded milestone.
 
 ## High-quality history
 
-`/quality-history/` opens from the Tools menu and the high-quality
+`/quality-history/` opens from the Article lists menu and the high-quality
 count on the dashboard. The dashboard's totals use the current complete
 catalog and its FA, FL, A, AL, GA and Bplus cohort. The history page uses
 events explicitly recorded in the latest saved Article history for each

@@ -47,6 +47,7 @@ _ARTICLE_LIST_MESSAGES = {
     "discussions": ("heading",),
     "nav": (
         "about",
+        "article_lists",
         "checks",
         "contents",
         "copy_section_link",
