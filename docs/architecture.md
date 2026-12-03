@@ -600,7 +600,8 @@ mods, [platforms][wikidata-game-platform], controllers, genres, themes,
 features, mechanics, engines, characters, developers, and publishers. The
 scope follows instance and subclass statements and includes items whose main
 subject or list subject matches the same scope. Each result needs a
-nonredirect Wikipedia sitelink.
+nonredirect Wikipedia sitelink. The collector and the report's Selection
+rules dialog use the same class IDs from `shared.wiki_badges`.
 
 The source adapter reads item IDs from the main Wikidata Query Service graph
 and validates sitelink responses in batches of up to 50 IDs. Every nonredirect

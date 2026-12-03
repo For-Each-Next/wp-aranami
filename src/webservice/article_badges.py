@@ -14,6 +14,7 @@ from shared.wiki_badges import (
     ARTICLE_BADGES,
     EDITION_PATTERN,
     MAX_EDITION_LENGTH,
+    VIDEO_GAME_SUBJECT_CLASSES,
 )
 from webservice.presentation import grouped_number, local_url
 from webservice.quality_analysis import ARTICLE_PAGE_SIZE, ARTICLE_PAGE_SIZES
@@ -244,6 +245,7 @@ def badge_context(
         "selected_editions": filters.editions,
         "editions": sorted(set(recognized) | set(filters.editions)),
         "labels": labels,
+        "subject_classes": VIDEO_GAME_SUBJECT_CLASSES,
         "observed_at": observation.observed_at.isoformat(),
         "observed_label": interface.text(
             "article_badges.observed",

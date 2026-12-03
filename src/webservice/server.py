@@ -1641,7 +1641,7 @@ class _PublicViews:
         locale: str,
         navigation: dict[str, object],
     ) -> str | None:
-        """Refresh navigation and query controls in saved HTML.
+        """Refresh the directory interface in saved HTML.
 
         Returns:
             A usable HTML view, or None to render the saved model.
@@ -1652,8 +1652,7 @@ class _PublicViews:
             content,
         ):
             return None
-        content = pages.refresh_saved_navigation(content, locale, navigation)
-        return pages.refresh_article_query_labels(content, locale)
+        return pages.refresh_saved_quality_page(content, locale, navigation)
 
     def _quality_analysis_page(
         self,

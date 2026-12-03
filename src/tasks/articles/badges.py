@@ -8,27 +8,11 @@ import polars as pl
 
 from data.articles.badges import LANGUAGE_SCHEMA, SITELINK_SCHEMA
 from shared.sources import wikidata_badges
+from shared.wiki_badges import VIDEO_GAME_SUBJECT_CLASSES
 
 if TYPE_CHECKING:
     from polars import DataFrame
 
-# The Wikidata video game data model and directly related subjects.
-_SUBJECT_CLASSES = (
-    "Q7889",  # Video game, including compilations
-    "Q7058673",  # Video game series
-    "Q209163",  # Expansion add-on, including downloadable content
-    "Q865493",  # Video game mod
-    "Q27666158",  # Video game platform, including consoles
-    "Q865422",  # Video game controller
-    "Q659563",  # Video game genre
-    "Q42907216",  # Video game theme
-    "Q55070019",  # Video game feature
-    "Q107647829",  # Video game mechanic
-    "Q193564",  # Game engine
-    "Q1569167",  # Video game character
-    "Q210167",  # Video game developer
-    "Q1137109",  # Video game publisher
-)
 _SCOPE_QUERY = """
 SELECT DISTINCT ?item WHERE {{
   wd:{subject} ^wdt:P279*/^wdt:P31?/^(wdt:P921|wdt:P360)? ?item.
@@ -48,7 +32,8 @@ def collect(members: DataFrame) -> tuple[DataFrame, DataFrame]:
         Wikipedia sitelinks and the available language usage estimates.
     """
     items = wikidata_badges.fetch_item_ids(
-        _SCOPE_QUERY.format(subject=subject) for subject in _SUBJECT_CLASSES
+        _SCOPE_QUERY.format(subject=subject)
+        for subject in VIDEO_GAME_SUBJECT_CLASSES
     )
     articles = pl.DataFrame(
         wikidata_badges.fetch_sitelinks(items),

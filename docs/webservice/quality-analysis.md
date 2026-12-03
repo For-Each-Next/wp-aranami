@@ -57,6 +57,11 @@ identity. Sort by the data columns. Ordinals follow the displayed order after
 sorting, filtering or pagination. Missing observations sort last.
 Both directories use compact type for their table cells and pagination controls.
 The matrix changes the whole-cohort overview. Table filters narrow the directory.
+The first filter row pairs the article title field with its case, Chinese
+script and regular-expression options. The second pairs the contributor
+field with the option to include other significant contributions. Controls
+wrap within their own row on narrow screens. Saved native pages use the
+current directory stylesheet when served.
 Clicking a chart opens the corresponding article list from saved rows. Its
 non-ordinal columns support ascending and descending sorting, keep missing
 values last, and reset pagination when the sort changes. Reopening a chart

@@ -1,6 +1,10 @@
 {% extends "base.html" %}
+{% from "includes/popup_dialog.html" import popup with context %}
 {% from "includes/reader_components.html" import accordion %}
 {% from "includes/table_pager.html" import pager, pager_fields with context %}
+{% macro property_link(code) -%}
+<a href="https://www.wikidata.org/wiki/Property:{{ code }}"><bdi>{{ code }}</bdi></a>
+{%- endmacro %}
 {% block assets %}<link rel="stylesheet" href="{{ asset_url('quality_analysis.css') }}">{% endblock %}
 {% block scripts %}
 <script type="module" src="{{ asset_url('components.js') }}"></script>
@@ -14,7 +18,7 @@
 {% if not badges.available %}
 <p class="notice">{{ t.article_badges.unavailable }}</p>
 {% else %}
-<p class="context"><time datetime="{{ badges.observed_at }}">{{ badges.observed_label }}</time> · <a href="https://www.wikidata.org/wiki/Help:Badges">{{ t.article_badges.wikidata_badges }}</a></p>
+<p class="context"><time datetime="{{ badges.observed_at }}">{{ badges.observed_label }}</time> · <a id="badge-rules-link" href="#badge-rules" aria-haspopup="dialog" aria-controls="badge-rules">{{ t.article_badges.rules }}</a></p>
 <section class="section-flat" aria-labelledby="badge-results">
   <h2 id="badge-results">{{ t.article_badges.topics }}</h2>
   <form class="form-layout form-module" action="{{ badges.url }}" method="get">
@@ -73,7 +77,13 @@
         <th scope="col" title="{{ t.article_badges.ordering }}">{{ t.article_badges.foreign_articles }}</th>
       </tr></thead>
       <tbody>
-      {% set grade_icons = {'FA': 'featured.svg', 'FL': 'featured.svg', 'GA': 'good.svg', 'GL': 'good.svg', 'B': 'b-class.svg', 'C': 'c-class.svg', 'Unassessed': 'codex-status-notice.svg'} %}
+      {% set grade_icons = {
+        'FA': 'featured.svg', 'FL': 'featured.svg',
+        'GA': 'good.svg', 'GL': 'good.svg',
+        'B': 'b-class.svg', 'C': 'c-class.svg',
+        'Start': 'start-class.svg', 'Stub': 'stub-class.svg',
+        'Unassessed': 'codex-status-notice.svg'
+      } %}
       {% for row in badges.paging['items'] %}
       {% set icon = grade_icons.get(row.grade.code) if row.grade else 'codex-status-notice.svg' %}
       {% set assessment = t.article_badges.assessment.format(grade=t.assessment.description.class.get(row.grade.code, row.grade.code)) if row.grade else t.article_badges.unassessed %}
@@ -100,5 +110,20 @@
   <p class="notice">{{ t.article_badges.empty }}</p>
   {% endif %}
 </section>
+{% call popup("badge-rules", t.article_badges.rules, "#badge-rules-link") %}
+  <h4>{{ t.article_badges.topics }}</h4>
+  <p>{{ (t.article_badges.scope | e).format(subclass=property_link('P279'), instance=property_link('P31'), subject=property_link('P921'), list_of=property_link('P360')) }}</p>
+  {% call accordion(t.article_badges.classes, "badge-scope-classes", "span") %}
+    <ul>{% for qid in badges.subject_classes %}
+      <li><a href="https://www.wikidata.org/wiki/{{ qid }}">{{ t.article_badges.class[qid] }} (<bdi>{{ qid }}</bdi>)</a></li>
+    {% endfor %}</ul>
+  {% endcall %}
+  <h4>{{ t.article_badges.badge }}</h4>
+  <p>{{ t.article_badges.sitelink_rule }}</p>
+  <p>{% for qid, label in badges.labels.items() %}<a href="https://www.wikidata.org/wiki/{{ qid }}">{{ label }}</a>{% if not loop.last %} · {% endif %}{% endfor %}</p>
+  <p>{{ t.article_badges.grade_source }}</p>
+  <h4>{{ t.article_badges.edition_order }}</h4>
+  <p>{{ (t.article_badges.speaker_rule | e).format(code=property_link('P424'), users=property_link('P1098')) }}</p>
+{% endcall %}
 {% endif %}
 {% endblock %}

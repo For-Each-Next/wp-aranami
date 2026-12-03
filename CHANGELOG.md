@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026.1203.9
+
+- Show the Stub-Class and Start-Class icons beside Chinese titles in the
+  cross-language badge report. The Selection rules link beside the timestamp
+  explains how Wikidata topics, badges and language editions are selected.
+- Arrange the Project articles title and contributor filters in two rows,
+  each with its own matching options.
+
 ## 2026.1203.8
 
 - Remove the quality-by-importance table from English Wikipedia articles.

@@ -427,8 +427,17 @@ pages, while their successful old revision observations remain durable.
 
 The Article lists menu links directly to the topic table at `/badges/`.
 Show the Chinese assessment icon before the linked Chinese article title.
+Start-Class (初級) and Stub-Class (小作品) articles use their respective
+Wikimedia symbols. The tooltip and alternative text name the assessment in
+the interface language.
 When a Chinese sitelink is missing, use the English title or the first
 available sitelink in language order. The QID links to Wikidata.
+
+The **Selection rules** link beside the UTC observation time opens a dialog.
+It explains how the collector follows P31, P279, P921 and P360, lists the
+Wikidata classes it selects, and identifies the badges on Wikipedia sitelinks.
+It also explains the Chinese project grade and the P424/P1098 edition order.
+With JavaScript disabled, the link opens the same content inline.
 
 Each badge type has a checkbox. Count and link each foreign Wikipedia edition
 that carries any checked badge once per topic. Order topics by this count

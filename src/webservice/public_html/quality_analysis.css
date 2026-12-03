@@ -372,6 +372,27 @@ table.analysis-matrix {
     .analysis-matrix thead .cdx-checkbox__label { padding-inline: 0; }
 }
 .analysis-selection { row-gap: var(--spacing-150); }
+[data-analysis-controls] .form-fields {
+    max-inline-size: none;
+}
+[data-analysis-controls] .form-columns {
+    grid-template-columns: minmax(0, 1fr);
+}
+[data-analysis-controls] .form-columns > .form-fields {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: var(--spacing-75) var(--spacing-100);
+}
+[data-analysis-controls] .form-field {
+    inline-size: min(100%, 18rem);
+    grid-template-columns: max-content minmax(0, 1fr);
+    align-items: center;
+    gap: var(--spacing-75);
+}
+[data-analysis-controls] .form-options {
+    display: contents;
+}
 .analysis-load-status {
     display: flex;
     flex-wrap: wrap;

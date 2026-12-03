@@ -1537,22 +1537,28 @@ class QualityResourceHTTPTests(unittest.TestCase):
         worker.assert_not_called()
 
     @staticmethod
-    def test_retained_native_html_uses_current_navigation() -> None:
-        """Keep the saved article results while updating their menu."""
+    def test_retained_native_html_uses_current_navigation_and_styles() -> None:
+        """Serve saved results with the current menu and filters."""
         with TemporaryDirectory() as directory:
             runtime = Path(directory)
             preset = quality_pages.path_for(runtime, "zh-hant")
             result = "<main>Retained results</main>"
             saved = (
+                '<link rel="stylesheet" href="/quality_analysis.css?v='
+                f'{"0" * 64}">'
                 '<header><nav class="global-navigation" aria-label="導覽">'
                 '<a href="/article-list/">專題條目</a></nav></header>' + result
             )
             quality_pages.save(preset, saved, ())
             with TestClient(create_app(runtime)) as client:
                 response = client.get("/article-list/?lang=zh-hant")
+                css_digest = sha256(
+                    client.get("/quality_analysis.css").content
+                ).hexdigest()
             assert response.status_code == HTTPStatus.OK
             page = response.text
             assert result in page
+            assert f'href="/quality_analysis.css?v={css_digest}"' in page
             assert "<summary>條目列表</summary>" in page
             assert '<a href="/article-list/" aria-current="page">' in page
             assert (

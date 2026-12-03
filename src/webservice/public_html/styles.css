@@ -336,6 +336,11 @@ a.ui-card:hover {
     margin-block-end: var(--spacing-50);
 }
 
+.badge-scope-classes ul {
+    columns: 16rem;
+    padding-inline-start: var(--spacing-150);
+}
+
 .article-badges-table {
     overflow-wrap: anywhere;
 }

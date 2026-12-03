@@ -146,14 +146,19 @@ function formSpacingProblems() {
         }
     }
     for (const field of visible('.form-field')) {
-        if (!close(box(field.lastElementChild).top - box(field.firstElementChild).bottom, mobile ? 8 : 4)) {
+        const label = box(field.firstElementChild);
+        const control = box(field.lastElementChild);
+        const inline = field.closest('[data-analysis-controls]');
+        const gap = inline ? control.left - label.right : control.top - label.bottom;
+        if (!close(gap, inline ? 12 : mobile ? 8 : 4)) {
             problems.push(`label spacing: ${field.firstElementChild.textContent.trim()}`);
         }
     }
     for (const columns of visible('.form-columns')) {
         const [first, second] = [...columns.children].map(box);
-        const gap = mobile ? second.top - first.bottom : Math.max(second.left - first.right, first.left - second.right);
-        if (!close(first.width, second.width) || !close(gap, mobile ? 16 : 24)) problems.push(`field columns: ${columns.className}`);
+        const stacked = mobile || columns.closest('[data-analysis-controls]');
+        const gap = stacked ? second.top - first.bottom : Math.max(second.left - first.right, first.left - second.right);
+        if (!close(first.width, second.width) || !close(gap, stacked ? 16 : 24)) problems.push(`field columns: ${columns.className}`);
     }
     for (const group of visible('.form-options, .form-actions')) {
         if (getComputedStyle(group).gap !== '12px') problems.push(`option or action spacing: ${group.className}`);
@@ -1343,6 +1348,30 @@ async function checkInterface(assetRoot) {
             assert.equal(url.searchParams.get('lang'), locale);
             assert.equal(url.hash, '#enwiki-directory');
         };
+        const checkBadgeRules = async (locale, width, scripting) => {
+            const link = 'document.getElementById("badge-rules-link")';
+            const dialog = 'document.getElementById("badge-rules")';
+            await evaluate(`${link}.focus()`);
+            await press('Enter', 13);
+            assert.ok(await evaluate(`${dialog}.matches('${scripting ? ':modal' : ':target'}') && ${dialog}.checkVisibility()`));
+            await evaluate(`${dialog}.querySelector('summary').focus()`);
+            await press('Enter', 13);
+            assert.ok(await evaluate(`${dialog}.querySelector('a[href$="/Q7889"]').checkVisibility()`));
+            await press('Enter', 13);
+            if (scripting) {
+                if (locale === 'zh-hant') {
+                    const shot = await call('Page.captureScreenshot', {format: 'png'}, sessionId);
+                    fs.writeFileSync(path.join(outputRoot, `${locale}-badge-rules-${width}.png`), Buffer.from(shot.data, 'base64'));
+                }
+                const closed = evaluate(`new Promise(resolve => ${dialog}.addEventListener('close', () => resolve(true), {once: true}))`);
+                await Promise.all([closed, press('Escape', 27)]);
+            } else {
+                await evaluate(`${dialog}.querySelector('a[href="#badge-rules-link"]').focus()`);
+                await press('Enter', 13);
+            }
+            assert.equal(await evaluate(`${dialog}.checkVisibility()`), false);
+            assert.ok(await evaluate(`document.activeElement === ${link}`));
+        };
         const checkBadgeEditions = async (locale, width, scripting = true) => {
             const field = 'document.querySelector(".badge-editions")';
             const summary = `${field}.querySelector("summary")`;
@@ -1990,7 +2019,10 @@ async function checkInterface(assetRoot) {
                 if (surface === 'maintenancecredits') await waitForMaintenancePage(1);
                 assert.deepEqual(await evaluate("window.aranamiStartupErrors"), [], "page initialization raised an error");
                 await checkSemantics();
-                if (surface === 'article-badges' && [320, 1440].includes(width)) await checkBadgeEditions(locale, width);
+                if (surface === 'article-badges' && [320, 1440].includes(width)) {
+                    await checkBadgeRules(locale, width, true);
+                    await checkBadgeEditions(locale, width);
+                }
                 await assertHeadingAlignment();
                 const dialogShells = await evaluate(`(() => [...document.querySelectorAll('dialog.page-updates')].map(dialog => ({
                     id: dialog.id,
@@ -3007,6 +3039,28 @@ async function checkInterface(assetRoot) {
                     assert.deepEqual(checks, {groups: 2, findings: 2, tables: 0, timestamp: true, navigation: true}, 'the separate check tool groups issue lists and retains its own update time');
                 }
                 if (surface === "quality-analysis") {
+                    if ([320, 1440].includes(width)) {
+                        const groups = await evaluate(`(() => {
+                            const form = document.querySelector('[data-analysis-controls]');
+                            return [...form.querySelectorAll('.form-columns > .form-fields')].map(group =>
+                                [...group.querySelectorAll('.form-label, input[type="search"], .cdx-checkbox')].map(node =>
+                                    node.getBoundingClientRect().toJSON()));
+                        })()`);
+                        assert.deepEqual(groups.map(group => group.length), [5, 3]);
+                        assert.ok(Math.max(...groups[0].map(box => box.bottom)) <= groups[1][0].top, 'contributor controls must follow all title options');
+                        for (const group of groups) {
+                            assert.ok(group.every(box => box.width > 0 && box.left >= 0 && box.right <= width));
+                            if (width === 1440) {
+                                assert.ok(group.every((box, i) => !i || box.left >= group[i - 1].right - 1));
+                                assert.ok(Math.max(...group.map(box => box.top)) < Math.min(...group.map(box => box.bottom)), 'each field and its options must share one row');
+                            }
+                        }
+                        if (locale === 'zh-hant') {
+                            await evaluate("document.querySelector('[data-analysis-controls]').scrollIntoView({block:'center'})");
+                            const shot = await call('Page.captureScreenshot', {format: 'png'}, sessionId);
+                            fs.writeFileSync(path.join(outputRoot, `${locale}-article-filters-${width}.png`), Buffer.from(shot.data, 'base64'));
+                        }
+                    }
                     const metrics = await evaluate(`(() => {
                         const host = document.querySelector('[data-quality-analysis]');
                         const matrix = document.querySelector('[data-quality-matrix]');
@@ -4294,7 +4348,10 @@ async function checkInterface(assetRoot) {
                 await checkSemantics();
                 await checkContents(surface, locale);
                 await checkNavigation(surface, locale);
-                if (surface === 'article-badges') await checkBadgeEditions(locale, width, false);
+                if (surface === 'article-badges') {
+                    await checkBadgeRules(locale, width, false);
+                    await checkBadgeEditions(locale, width, false);
+                }
                 const available = await evaluate(`(() => ({
                     links: [...document.querySelectorAll('.global-navigation > a')].every(link => link.getBoundingClientRect().height > 0),
                     controls: [...document.querySelectorAll('form input:not([type=hidden]), form select, form button')].filter(control => !control.closest('[hidden], [data-requires-script]')).every(control => (!control.disabled || control.closest('.ui-table-pager__end')) && control.getBoundingClientRect().height > 0),

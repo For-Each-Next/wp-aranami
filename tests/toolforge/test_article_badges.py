@@ -16,7 +16,9 @@ import polars as pl
 from starlette.testclient import TestClient
 
 from data.articles import badges
+from shared.wiki_badges import VIDEO_GAME_SUBJECT_CLASSES
 from webservice import browser
+from webservice.presentation import Interface
 from webservice.server import create_app
 
 _ROUTE = "/badges/"
@@ -68,6 +70,22 @@ def badge_observation() -> badges.BadgeObservation:
             "https://zh.wikipedia.org/wiki/第三款遊戲",
             [],
             "典范",
+        ),
+        (
+            "Q106",
+            "zh",
+            "第六款遊戲",
+            "https://zh.wikipedia.org/wiki/第六款遊戲",
+            [],
+            "小作品",
+        ),
+        (
+            "Q107",
+            "zh",
+            "第七款遊戲",
+            "https://zh.wikipedia.org/wiki/第七款遊戲",
+            [],
+            "初",
         ),
         (
             "Q101",
@@ -189,13 +207,22 @@ class _BadgeControls(HTMLParser):
             self.links.append(_query_values(href))
 
 
-def _assert_editions(document: str, qid: str, expected: list[str]) -> None:
-    """Check the row's displayed count and ordered foreign links."""
-    row = next(
+def _topic_row(document: str, qid: str) -> str:
+    """Find a topic by its Wikidata link.
+
+    Returns:
+        The rendered table row for the item.
+    """
+    return next(
         row
-        for row in document.split("</tr>")
+        for row in document.split("<tbody>", 1)[1].split("</tr>")
         if f'href="https://www.wikidata.org/wiki/{qid}"' in row
     )
+
+
+def _assert_editions(document: str, qid: str, expected: list[str]) -> None:
+    """Check the row's displayed count and ordered foreign links."""
+    row = _topic_row(document, qid)
     assert f">{len(expected)}</td>" in row
     assert (
         re.findall(r"<bdi>([^<]+)</bdi>", row.rsplit("<td", 1)[1]) == expected
@@ -225,6 +252,17 @@ class ArticleBadgesPageTests(TestCase):
         assert '<th scope="col">主題</th>' in index.text
         assert f'action="{_ROUTE}"' in index.text
         assert _BadgeControls(index.text).checked == set(_ALL_BADGES)
+        interface = Interface("zh-hant")
+        for qid, icon, grade in (
+            ("Q106", "stub-class.svg", "小作品"),
+            ("Q107", "start-class.svg", "初級"),
+        ):
+            row = _topic_row(index.text, qid)
+            assessment = interface.text(
+                "article_badges.assessment", grade=grade
+            )
+            assert f'src="/assets/icons/{icon}' in row
+            assert f'alt="{assessment}"' in row
 
         full = self.client.get(_ROUTE + "?lang=en&size=20")
         row = full.text.split("<tbody>", 1)[1].split("</tr>", 1)[0]
@@ -251,6 +289,26 @@ class ArticleBadgesPageTests(TestCase):
         assert native.status_code == HTTPStatus.OK
         assert native.headers["Content-Type"].startswith("text/html")
         assert "English game 01" in native.text
+
+    def test_selection_rules_link_to_the_wikidata_scope_and_badges(
+        self,
+    ) -> None:
+        """Explain the collector's classes, properties and badge IDs."""
+        badges.save(self.runtime, badge_observation())
+        for locale in ("en", "zh-hans", "zh-hant"):
+            document = self.client.get(_ROUTE, params={"lang": locale}).text
+            rules = document.split('<dialog id="badge-rules"', 1)[1].split(
+                "</dialog>", 1
+            )[0]
+            assert 'href="#badge-rules" aria-haspopup="dialog"' in document
+            assert Interface(locale).text("article_badges.rules") in rules
+            for prop in ("P31", "P279", "P921", "P360", "P424", "P1098"):
+                assert (
+                    f'href="https://www.wikidata.org/wiki/Property:{prop}"'
+                    in rules
+                )
+            for qid in (*VIDEO_GAME_SUBJECT_CLASSES, *_ALL_BADGES):
+                assert f'href="https://www.wikidata.org/wiki/{qid}"' in rules
 
     def test_matching_editions_and_badges_survive_paging_and_locale(
         self,

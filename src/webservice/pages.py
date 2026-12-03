@@ -2307,7 +2307,7 @@ def render_article_badges(
         A localized native HTML document.
     """
     page = _Page(locale)
-    context = page.context(page.text("quality_analysis.badges"))
+    context = page.context(page.text("quality_analysis.badges"), live=True)
     context.update(navigation=navigation, badges=badges)
     return _render("article_badges.html", context)
 
@@ -2511,24 +2511,32 @@ def render_prepared_quality(
     )
 
 
-def refresh_saved_navigation(
+def refresh_saved_quality_page(
     content: str,
     locale: str,
     navigation: Record,
 ) -> str:
-    """Update the global links in a retained native document.
+    """Refresh the interface around a saved article directory.
 
     Returns:
-        The saved HTML with the current localized navigation.
+        Saved results with current navigation, filter labels and styles.
     """
+    content = re.sub(
+        r'(?<=<link rel="stylesheet" href=")/quality_analysis\.css'
+        r'(?:\?v=[0-9a-f]{64})?(?=")',
+        _asset_url("quality_analysis.css"),
+        content,
+        count=1,
+    )
     template = _templates().get_template("includes/global_navigation.html")
-    return re.sub(
+    content = re.sub(
         r'<nav class="global-navigation"[^>]*>.*?</nav>',
         lambda _: template.render(t=_messages(locale), navigation=navigation),
         content,
         count=1,
         flags=re.DOTALL,
     )
+    return refresh_article_query_labels(content, locale)
 
 
 def refresh_article_query_labels(content: str, locale: str) -> str:

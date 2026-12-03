@@ -4645,10 +4645,42 @@
     "zh-hans": "没有符合条件的语言版本。",
     "zh-hant": "沒有符合條件的語言版本。"
   },
-  "article_badges.wikidata_badges": {
-    "en": "Wikidata badges",
-    "zh-hans": "维基数据徽章",
-    "zh-hant": "維基數據徽章"
+  "article_badges.rules": {"en": "Selection rules", "zh-hans": "收录规则", "zh-hant": "收錄規則"},
+  "article_badges.scope": {
+    "en": "The report includes the classes listed below, their subclasses at any depth ({subclass}), and instances of any of those classes ({instance}). An item also qualifies if its main subject ({subject}) or the subject of its list ({list_of}) is in that scope.",
+    "zh-hans": "收录下列类别、它们的各级子类（{subclass}），以及属于其中任一类别的实例（{instance}）。如果项目的主要主题（{subject}）或列表所列的对象（{list_of}）在此范围内，也会收录。",
+    "zh-hant": "收錄下列類別、它們的各級子類別（{subclass}），以及屬於其中任一類別的實例（{instance}）。如果項目的主要主題（{subject}）或列表所列的對象（{list_of}）在此範圍內，也會收錄。"
+  },
+  "article_badges.classes": {"en": "Wikidata classes in scope", "zh-hans": "收录的维基数据类别", "zh-hant": "收錄的維基數據類別"},
+  "article_badges.class.Q7889": {"en": "Video game", "zh-hans": "电子游戏", "zh-hant": "電子遊戲"},
+  "article_badges.class.Q7058673": {"en": "Video game series", "zh-hans": "电子游戏系列", "zh-hant": "電子遊戲系列"},
+  "article_badges.class.Q209163": {"en": "Expansion pack", "zh-hans": "游戏扩展包", "zh-hant": "遊戲資料片"},
+  "article_badges.class.Q865493": {"en": "Video game mod", "zh-hans": "游戏模组", "zh-hant": "遊戲模組"},
+  "article_badges.class.Q27666158": {"en": "Video game platform", "zh-hans": "电子游戏平台", "zh-hant": "電子遊戲平台"},
+  "article_badges.class.Q865422": {"en": "Game controller", "zh-hans": "游戏控制器", "zh-hant": "遊戲控制器"},
+  "article_badges.class.Q659563": {"en": "Video game genre", "zh-hans": "电子游戏类型", "zh-hant": "電子遊戲類型"},
+  "article_badges.class.Q42907216": {"en": "Video game theme", "zh-hans": "电子游戏题材", "zh-hant": "電子遊戲題材"},
+  "article_badges.class.Q55070019": {"en": "Video game feature", "zh-hans": "电子游戏特性", "zh-hant": "電子遊戲特性"},
+  "article_badges.class.Q107647829": {"en": "Video game mechanic", "zh-hans": "电子游戏机制", "zh-hant": "電子遊戲機制"},
+  "article_badges.class.Q193564": {"en": "Game engine", "zh-hans": "游戏引擎", "zh-hant": "遊戲引擎"},
+  "article_badges.class.Q1569167": {"en": "Video game character", "zh-hans": "电子游戏角色", "zh-hant": "電子遊戲角色"},
+  "article_badges.class.Q210167": {"en": "Video game developer", "zh-hans": "电子游戏开发商", "zh-hant": "電子遊戲開發商"},
+  "article_badges.class.Q1137109": {"en": "Video game publisher", "zh-hans": "电子游戏发行商", "zh-hant": "電子遊戲發行商"},
+  "article_badges.sitelink_rule": {
+    "en": "A topic needs at least one Wikipedia sitelink that is not marked as a redirect. The badges field on each such link records the edition’s badges. Each non-Chinese edition with a selected badge counts once.",
+    "zh-hans": "每个主题至少须有一个未标记为重定向的维基百科站点链接。每个链接的 badges 字段记录该语言版本获得的徽章。有任一所选徽章的外语版本各计一次。",
+    "zh-hant": "每個主題至少須有一個未標記為重新導向的維基百科網站連結。每個連結的 badges 欄位記錄該語言版本獲得的徽章。有任一所選徽章的外語版本各計一次。"
+  },
+  "article_badges.grade_source": {
+    "en": "The icon beside a Chinese title shows the grade recorded by Chinese Wikipedia’s Video games WikiProject.",
+    "zh-hans": "中文标题旁的图标显示中文维基百科电子游戏专题记录的评级。",
+    "zh-hant": "中文標題旁的圖示顯示中文維基百科電子遊戲專題記錄的評級。"
+  },
+  "article_badges.edition_order": {"en": "Edition order", "zh-hans": "语言版本排序", "zh-hant": "語言版本排序"},
+  "article_badges.speaker_rule": {
+    "en": "For each Wikimedia language code ({code}), the collector takes the largest best-ranked estimate of language users ({users}). Editions are listed from most to fewest users, with ties sorted by code. Editions without an estimate come last.",
+    "zh-hans": "对每个维基媒体语言代码（{code}），从使用人数（{users}）的最高等级声明中取最大值。版本按人数从多到少排列，人数相同时按代码排列，缺少估计值的版本排在最后。",
+    "zh-hant": "對每個維基媒體語言代碼（{code}），從使用人數（{users}）的最高等級陳述中取最大值。版本按人數由多到少排列，人數相同時按代碼排列，缺少估計值的版本排在最後。"
   },
   "article_badges.observed": {
     "en": "Data as of {date} UTC",
