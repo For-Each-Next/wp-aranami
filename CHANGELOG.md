@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026.1203.0
+
+- Refresh daily newsletter drafts from saved project and homepage data while
+  the hourly dashboard refresh is still running.
+
 ## 2026.1202.3
 
 - Compare recognized articles and lists across Wikipedia editions from the

@@ -17,7 +17,11 @@ registry revision. Malformed evidence preserves the previous complete result.
 The issue's calendar defines its reporting interval.
 
 Daily acquisition refreshes started unpublished issues, including delayed
-issues after quarter end. The October 2026 draft retires on 23 November 2026.
+issues after quarter end. Once the hourly recognition history is ready and
+the DYK fetch has had its turn, the hub can collect the draft while the
+dashboard refresh is still running. It reads the latest saved homepage
+observations and leaves the dashboard's article introduction cache to its
+writer. The October 2026 draft retires on 23 November 2026.
 Its retained observations and source layouts remain available to other
 consumers. From 1 January 2027, the oldest started unpublished quarterly
 issue remains current until publication. April preparation begins at the

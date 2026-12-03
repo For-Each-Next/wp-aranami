@@ -363,9 +363,7 @@ def _work_plan(runtime: Path, cycle: dt.datetime) -> dict[str, _Work]:
             name,
             cycle,
             requires=() if name == "assessment_log" else required,
-            after=(website_sources, "fetch-dyks")
-            if name == NEWSLETTER
-            else (),
+            after=("fetch-dyks",) if name == NEWSLETTER else (),
         )
         plan[name] = _Work("analyze", name, due, requires=(source,))
     return plan

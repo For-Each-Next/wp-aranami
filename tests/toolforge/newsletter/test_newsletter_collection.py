@@ -165,10 +165,13 @@ class TestNewsletterCollection(test_section_cache.DashboardFixture):
         self.membership.reset_mock()
         self.page_projects.reset_mock()
         self.reader.summary.reset_mock()
-        refreshed = self._collect(
-            dt.timedelta(minutes=2),
-            refresh_intervals=intervals,
-        )
+        with patch("tasks.website.collect.ExtractCache") as extracts:
+            refreshed = self._collect(
+                dt.timedelta(minutes=2),
+                refresh_intervals=intervals,
+                only_reports=frozenset({"newsletter"}),
+            )
+        extracts.assert_not_called()
         self.membership.assert_called_once_with(self.reader.site, "电子游戏")
         self.page_projects.assert_called_once()
         site, scope_project, projects = self.page_projects.call_args.args

@@ -748,6 +748,32 @@ class TestHandoff(_ServiceRuntime):
 class TestWorkerAdmission(_ServiceRuntime):
     """Exercise real worker sharing between scheduled callbacks."""
 
+    def test_daily_newsletter_finishes_during_dashboard_fetch(self) -> None:
+        """Publish the draft while the dashboard is busy."""
+        self.enable()
+        dashboard_started, draft_published = Event(), Event()
+
+        def work(phase: str, name: str, *_args: object) -> None:
+            if (phase, name) == ("fetch", "newsletter-history"):
+                assert dashboard_started.wait(5)
+            elif (phase, name) == ("fetch", WEBSITE_FETCH):
+                dashboard_started.set()
+                assert draft_published.wait(5)
+            elif (phase, name) == ("fetch", "newsletter-daily"):
+                assert completed(
+                    self.runtime, "fetch-newsletter-history", self.cycle
+                )
+                assert completed(self.runtime, "fetch-dyks", self.cycle)
+            elif (phase, name) == ("analyze", "newsletter-daily"):
+                assert completed(
+                    self.runtime, "fetch-newsletter-daily", self.cycle
+                )
+                draft_published.set()
+
+        self.worker.side_effect = work
+        hourly.run_hourly()
+        assert completed(self.runtime, "newsletter-daily", self.cycle)
+
     def test_midnight_report_publishes_during_prior_cycle_pageviews(
         self,
     ) -> None:

@@ -1072,7 +1072,7 @@ def collect_dashboard(  # ruff: ignore[too-many-arguments,too-many-statements,to
             clock,
             read.summary,
         )
-        if read is not None
+        if read is not None and plan["due"] != ["newsletter"]
         else None
     )
     article_history_cache = {}
