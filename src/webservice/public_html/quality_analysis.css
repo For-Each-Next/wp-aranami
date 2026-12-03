@@ -293,7 +293,6 @@ table.quality-data-table {
     gap: var(--spacing-75) var(--spacing-100);
 }
 .enwiki-filters.quality-history-controls .form-field { max-inline-size: none; }
-.enwiki-counterpart small { display: block; color: var(--color-subtle); }
 .enwiki-chart-key {
     display: flex; flex-wrap: wrap; justify-content: center;
     gap: var(--spacing-25) var(--spacing-100); padding: 0; list-style: none;

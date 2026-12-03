@@ -8,27 +8,30 @@ Author credits use the currently selected article and list contributions.
 The **English Wikipedia articles** entry in the same menu opens
 `/article-list-enwiki/`. The page uses the latest complete daily English
 WikiProject Video games snapshot. Its overview shows coverage, quality and
-importance distributions, and creation years. Select a count or chart mark
-to open its English articles. The article directory shows English assessments,
-main contributors, prose in words, source bytes and the latest edit. The
-author directory totals the words attributed to each main contributor and
-links back to their articles. Main contributors have more than 33% of the
-attributed bytes and at least 250 words of surviving English prose.
+importance distributions, and creation years. Select a chart segment to open
+the matching English articles. The article directory follows the overview
+and shows English quality and importance, Chinese counterparts, main
+contributors, word counts and page sizes in bytes. The author directory totals
+the words attributed to each main contributor and links back to their articles.
+Main contributors have more than 33% of the attributed bytes and at least
+250 words of surviving English prose.
 
-The Chinese article column pairs each English title with its linked Chinese
-article and the Chinese Video games project's own quality grade. It shows
-“No article” when the counterpart check confirms absence. Search by
+The Chinese article column links to the counterpart. A swatch before its title
+shows the Chinese project's grade color, and the link's tooltip names the
+recorded grade. A counterpart with no recorded grade appears as a plain link.
+The column shows “No article” when the lookup confirms absence. Search by
 either title and combine an English grade, importance or author with Chinese
 article presence and grade. A counterpart without a project assessment, a
 confirmed missing counterpart and a pending lookup have distinct states.
 Filters apply before pagination and persist when changing interface language.
 Each directory has its own page control.
 
-A leading quality-by-importance checkbox matrix selects any current article
-class, from featured through unassessed. Grade headers group their article
-and list columns, with one column for unassessed pages. The default includes
-FA, FL, A, AL, GA and Bplus. Every chart and both directories use the same
-cohort. Table title, author and contribution filters narrow the directory.
+On `/article-list/`, a leading quality-by-importance checkbox matrix selects
+any current article class, from featured through unassessed. Grade headers
+group their article and list columns, with one column for unassessed pages.
+The default includes FA, FL, A, AL, GA and Bplus. Every chart and both
+directories use the same cohort. Table title, author and contribution
+filters narrow the directory.
 Contributor counts use saved attribution for the exact current revision.
 
 ## Overview and article directory

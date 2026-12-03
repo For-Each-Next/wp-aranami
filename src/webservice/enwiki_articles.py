@@ -60,15 +60,15 @@ _RANKS = {
     "importance": _PROFILE.sort_ranks("importance"),
 }
 _RAW = {"grade": "pa_class", "importance": "pa_importance"}
-_COLUMNS = {
+_SORTS = {
     "title": ("quality_analysis.search", "asc"),
-    "grade": ("enwiki_articles.english_grade", "desc"),
+    "grade": ("assessment.dimension.class", "desc"),
     "importance": ("assessment.dimension.importance", "desc"),
     "zh_title": ("enwiki_articles.zh_article", "asc"),
     "author": ("quality_analysis.contributors", "asc"),
     "prose": ("enwiki_articles.prose_words", "desc"),
-    "bytes": ("enwiki_articles.bytes", "desc"),
-    "edited": ("quality_analysis.last_edited", "desc"),
+    "bytes": ("quality_analysis.source_size", "desc"),
+    "edited": (None, "desc"),  # Retain edit-time sorting for existing URLs.
 }
 _TEXT = r"[^\x00-\x1f\x7f-\x9f]{0,200}"
 _PAGE = r"[1-9][0-9]{0,8}"
@@ -84,7 +84,7 @@ _PATTERNS = {
     "year": r"[0-9]{4}|",
     "grade": "|".join((*_LABELS["grade"], "Other", "Missing", "")),
     "importance": "|".join((*_LABELS["importance"], *_EXTRA_LABELS, "")),
-    "sort": "|".join(_COLUMNS),
+    "sort": "|".join(_SORTS),
     "order": "asc|desc",
     **dict.fromkeys(_PAGES, _PAGE),
     "size": "|".join(map(str, ARTICLE_PAGE_SIZES)),
@@ -121,7 +121,7 @@ def _articles(members: pl.DataFrame) -> pl.DataFrame:
     literal source text "Unassessed", which is a presentation code.
 
     Returns:
-        Matching rows with bounded matrix keys and original raw labels.
+        Matching rows with filter codes and original assessment labels.
     """
     return (
         members
@@ -227,7 +227,7 @@ def _enrich(
 
 
 def _search(articles: pl.DataFrame, filters: dict[str, str]) -> pl.DataFrame:
-    """Narrow the cohort for the matrix and both directories.
+    """Narrow the cohort for the overview and both directories.
 
     Returns:
         Matches across English and Chinese titles and saved facts.
@@ -277,67 +277,27 @@ def _label(
     return _LABELS[axis][code]
 
 
-def _matrix(
-    articles: pl.DataFrame, fields: dict[str, str], interface: Interface
-) -> Record:
-    """Count the searched cohort and link each intersection and margin.
+def _assessment_options(
+    articles: pl.DataFrame, filters: dict[str, str], interface: Interface
+) -> dict[str, list[dict[str, str]]]:
+    """Build the English grade and importance filter choices.
 
     Returns:
-        Profile-ordered headers, linked counts and row/column totals.
+        Profile choices and any observed or selected extra categories.
     """
-    grouped = articles.group_by("grade", "importance").len()
-    counts = {
-        (grade, importance): count
-        for grade, importance, count in grouped.iter_rows()
-    }
-    axes = {}
+    options = {}
     for axis, labels in _LABELS.items():
-        observed = set(grouped[axis])
+        observed = set(articles[axis].unique())
         extra = [
             key
             for key in _EXTRA_LABELS
-            if key in observed or fields.get(axis) == key
+            if key in observed or filters.get(axis) == key
         ]
-        axes[axis] = [
+        options[axis] = [
             {"value": key, "label": _label(axis, key, interface)}
             for key in (*labels, *extra)
         ]
-    selected = {
-        key: value for key, value in fields.items() if key not in _LABELS
-    }
-
-    def link(count: int, **assessments: str) -> Record:
-        return {
-            "count": count,
-            "url": local_url(_RESULTS, **selected, **assessments),
-        }
-
-    rows = []
-    totals = dict.fromkeys(
-        (column["value"] for column in axes["importance"]), 0
-    )
-    for grade in axes["grade"]:
-        value = grade["value"]
-        cells = []
-        subtotal = 0
-        for importance in totals:
-            count = counts.get((value, importance), 0)
-            cells.append(link(count, grade=value, importance=importance))
-            subtotal += count
-            totals[importance] += count
-        rows.append({
-            **grade,
-            "cells": cells,
-            "total": link(subtotal, grade=value),
-        })
-    return {
-        "columns": axes["importance"],
-        "rows": rows,
-        "totals": [
-            link(count, importance=key) for key, count in totals.items()
-        ],
-        "total": link(articles.height),
-    }
+    return options
 
 
 def _sort(articles: pl.DataFrame, column: str, order: str) -> pl.DataFrame:
@@ -439,10 +399,10 @@ def _row(row: dict, interface: Interface) -> Record:
     """Format an English wiki title and its retained observations.
 
     Returns:
-        English wiki links, assessments, size and latest edit time.
+        Wiki links, assessments, main contributors and measurements.
     """
     title = row["title"]
-    instant = row["page_rev_timestamp"]
+    zh_grade = row["zh_grade"] if row["zh_class"] is not None else None
     return {
         "page_id": row["page_id"],
         "title": title,
@@ -452,15 +412,13 @@ def _row(row: dict, interface: Interface) -> Record:
         if row["zh_title"]
         else None,
         "zh_url": title_url(row["zh_title"]) if row["zh_title"] else None,
-        "zh_grade": _zh_label(row["zh_grade"], interface, row["zh_class"])
-        if row["zh_title"]
+        "zh_grade": _zh_label(zh_grade, interface, row["zh_class"])
+        if zh_grade
+        else None,
+        "zh_grade_color": assessment_color(zh_grade, "class")
+        if zh_grade
         else None,
         "talk_url": title_url("Talk:" + title, "enwiki"),
-        "revision_url": local_url(
-            "https://en.wikipedia.org/w/index.php", oldid=row["rev_id"]
-        )
-        if row["rev_id"] is not None
-        else None,
         "grade": _label("grade", row["grade"], interface, row["pa_class"]),
         "importance": _label(
             "importance", row["importance"], interface, row["pa_importance"]
@@ -470,7 +428,6 @@ def _row(row: dict, interface: Interface) -> Record:
         else None,
         "prose_words": row["prose_words"],
         "bytes": row["page_length"],
-        "edited": observed_time(instant.isoformat() if instant else None),
     }
 
 
@@ -625,7 +582,7 @@ def article_context(
     interface: Interface,
     saved: dict[str, pl.DataFrame] | None = None,
 ) -> Record:
-    """Build the matrix and one page from the latest complete snapshot.
+    """Build the overview and directories from the latest snapshot.
 
     Returns:
         Source time, native filter and sort controls, counts and rows.
@@ -647,12 +604,12 @@ def article_context(
             tables[kind] = facts.empty(kind)
     enriched = _enrich(_articles(bundle.tables["members"]), tables)
     articles = _search(enriched, filters)
-    matrix = _matrix(articles, fields, interface)
+    assessment_options = _assessment_options(articles, filters, interface)
     for axis in _LABELS:
         if axis in filters:
             articles = articles.filter(pl.col(axis) == filters[axis])
     sort = filters.get("sort", "title")
-    order = filters.get("order", _COLUMNS[sort][1])
+    order = filters.get("order", _SORTS[sort][1])
     ordered = _sort(articles, sort, order)
     page_fields = {"lang": interface.message_locale, **filters}
     visible, paging = _paging(ordered, page_fields, interface)
@@ -666,6 +623,7 @@ def article_context(
             for key, value in fields.items()
             if key in {"lang", "sort", "order", "size"}
         },
+        "assessment_options": assessment_options,
         "zh_grades": [
             {"value": key, "label": _zh_label(key, interface)}
             for key in (*_ZH_GRADES, "Missing", "Other")
@@ -678,7 +636,6 @@ def article_context(
         **_author_directory(articles, page_fields, interface),
         "columns": [
             {
-                "key": key,
                 "label": interface.text(message),
                 "url": local_url(
                     _RESULTS,
@@ -694,11 +651,11 @@ def article_context(
                 if key == sort
                 else None,
             }
-            for key, (message, default) in _COLUMNS.items()
+            for key, (message, default) in _SORTS.items()
+            if message is not None
         ],
         "paging": paging,
         "rows": [
             _row(row, interface) for row in visible.iter_rows(named=True)
         ],
-        "matrix": matrix,
     }

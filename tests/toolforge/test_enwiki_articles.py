@@ -124,7 +124,7 @@ def _save_facts(runtime: Path) -> None:
     for kind, rows in {
         "details": [
             (1, 1001, "街机系列", "优良", _EDITED, True),
-            (2, 1002, "街機續集", None, _EDITED, True),
+            (2, 1002, ".gg", None, _EDITED, True),
             (3, 1003, None, None, _EDITED, True),
             (4, 1004, None, None, _EDITED, False),
         ],
@@ -184,7 +184,7 @@ def _cells(row: str) -> list[str]:
 
 
 class EnglishProjectArticlesTests(TestCase):
-    """Follow the native directory, assessment counts and wiki links."""
+    """Follow the directory, assessment filters and wiki links."""
 
     def setUp(self) -> None:
         """Use an isolated runtime for each sequence of requests."""
@@ -204,6 +204,8 @@ class EnglishProjectArticlesTests(TestCase):
         )
         assert response.status_code == HTTPStatus.OK
         assert response.headers["content-type"].startswith("text/html")
+        assert "enwiki-assessments" not in response.text
+        assert 'class="analysis-matrix"' not in response.text
         rows = _rows(response.text)
         assert list(rows) == sorted(
             (
@@ -226,18 +228,12 @@ class EnglishProjectArticlesTests(TestCase):
         assert {
             "https://en.wikipedia.org/wiki/Rank_B",
             "https://en.wikipedia.org/wiki/Talk:Rank_B",
-            "https://en.wikipedia.org/w/index.php?oldid=1022",
-        } <= {
+        } == {
             unquote(unescape(href))
             for href in re.findall(r'href="([^"]+)"', row)
         }
-        edited = re.search(r'<time\b[^>]*datetime="([^"]+)"', row)
-        assert edited
-        assert dt.datetime.fromisoformat(edited[1]) == _EDITED
-        assert _cells(row)[-2] == "0"
-        unknown = rows["Rank_C"]
-        assert _cells(unknown)[-2:] == ["Not recorded", "Not recorded"]
-        assert "oldid=" not in unknown
+        assert _cells(row)[-1] == "0"
+        assert _cells(rows["Rank_C"])[-1] == "Not recorded"
         for title, labels in {
             "Blank_assessments": ["Unassessed", "Blank"],
             "Missing_assessments": ["Not recorded", "Not recorded"],
@@ -256,17 +252,34 @@ class EnglishProjectArticlesTests(TestCase):
         result = self.client.get(
             _ROUTE, params={"lang": "zh-hant", "q": "arcade"}
         )
+        directory = result.text.split('id="enwiki-directory"', 1)[1]
+        header = directory.split("<thead>", 1)[1].split("</thead>", 1)[0]
+        assert _cells(header) == [
+            "#",
+            "條目名",
+            "品質",
+            "重要度",
+            "中文版條目",
+            "主要貢獻者",
+            "詞數",
+            "大小",
+        ]
         rows = _rows(result.text)
-        assert "街機系列" in rows[_SERIES[0]]
-        assert "優良" in rows[_SERIES[0]]
+        assert _cells(rows[_SERIES[0]])[4] == "街機系列"
+        assert 'fill="#66FF66"' in rows[_SERIES[0]]
+        assert 'title="優良"' in rows[_SERIES[0]]
         assert "https://zh.wikipedia.org/wiki/" in rows[_SERIES[0]]
         assert (
             "https://en.wikipedia.org/wiki/User%3AArcade_Lead"
             in rows[_SERIES[0]]
         )
         assert _cells(rows[_SERIES[0]])[6] == "521"
-        assert "無專題評級紀錄" in rows[_SERIES[1]]
-        assert _cells(rows[_SERIES[1]])[5:7] == ["無", "0"]
+        assert (
+            'href="https://zh.wikipedia.org/wiki/.gg">.gg</a>'
+            in rows[_SERIES[1]]
+        )
+        assert "analysis-swatch" not in rows[_SERIES[1]]
+        assert _cells(rows[_SERIES[1]])[4:7] == [".gg", "無", "0"]
         assert _cells(rows[_SERIES[2]])[4:6] == ["沒有條目", "未取得資料"]
         assert _cells(rows[_SERIES[3]])[5] == "未取得資料"
         assert "尚未核對中文版" in rows[_SERIES[4]]
@@ -339,8 +352,8 @@ class EnglishProjectArticlesTests(TestCase):
                     f"Rank_{suffix}" for suffix in expected
                 ]
 
-    def test_follow_pager_language_and_matrix_links(self) -> None:
-        """Switch locale on page two and follow an assessment count."""
+    def test_follow_pager_language_and_chart_links(self) -> None:
+        """Switch locale on page two and follow a chart legend link."""
         save_enwiki_fixture(self.runtime)
         filters = {
             "q": "Arcade series",
@@ -375,26 +388,20 @@ class EnglishProjectArticlesTests(TestCase):
             assert localized.headers["content-language"] == tag
             assert f"<h1>{heading}</h1>" in localized.text
             assert "Arcade series 01" in _rows(localized.text)[_SERIES[0]]
-            for count, controls, titles in (
-                ("11", selected, list(reversed(_SERIES[1:]))),
-                (
-                    "1",
-                    {**selected, "grade": "FL", "importance": "High"},
-                    ["Arcade_series_compilation"],
-                ),
-            ):
-                counts = re.findall(
-                    rf'<a\b[^>]*href="([^"]+)"[^>]*>{count}</a>',
-                    localized.text,
-                )
-                matches = [
-                    url
-                    for url in map(unescape, counts)
-                    if dict(parse_qsl(urlsplit(url).query))
-                    in (controls, {**controls, "page": "1"})
-                ]
-                assert len(matches) == 1
-                assert list(_rows(self.client.get(matches[0]).text)) == titles
+            assert '<option value="B" selected>' in localized.text
+            assert '<option value="Low" selected>' in localized.text
+            legend = re.search(
+                r'<ul class="enwiki-chart-key">.*?<a href="([^"]+)">',
+                localized.text,
+                re.DOTALL,
+            )
+            assert legend
+            chart_url = unescape(legend[1])
+            assert urlsplit(chart_url).fragment == "enwiki-directory"
+            assert dict(parse_qsl(urlsplit(chart_url).query)) == selected
+            assert list(_rows(self.client.get(chart_url).text)) == list(
+                reversed(_SERIES[1:])
+            )
         for size in ("20", "50", "100"):
             response = self.client.get(
                 _ROUTE, params={**filters, "size": size}

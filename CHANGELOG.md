@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026.1203.8
+
+- Remove the quality-by-importance table from English Wikipedia articles.
+  The article directory uses shorter column headings and omits the last edit
+  time. Chinese title links show a swatch when their project grade has a color.
+
 ## 2026.1203.7
 
 - Collect the English project directory at the start of each article refresh
