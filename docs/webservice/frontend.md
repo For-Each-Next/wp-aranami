@@ -118,7 +118,9 @@ sort order. Give background reads up to 15 seconds to finish, reuse
 overlapping reads and give an explicit jump priority. Tables that already
 hold their rows page locally.
 English directory page changes keep the article and contributor dialogs for
-the visible rows in both tables.
+the visible rows in both tables. Bind the native table pagers during the
+initial module load so a jump made as soon as the page loads stays in place.
+Keep linked HTML and SVG chart filters in sync with the displayed page size.
 
 Report history, dataset previews and newsletter issue selections use
 `public_html/page_fragments.js` for same-origin HTML requests. Resolve the

@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026.1203.13
+
+- Keep the first page jump in place as soon as a native table loads, and
+  update linked chart filters when paging the English Wikipedia directory.
+
 ## 2026.1203.11
 
 - Page through tables and worklists in place. The browser preloads up to

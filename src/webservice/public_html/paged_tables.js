@@ -218,7 +218,7 @@ export function initializePagedTables() {
                     if (url.searchParams.has(key)) dest.searchParams.set(key, url.searchParams.get(key));
                     else dest.searchParams.delete(key);
                 }
-                link.href = dest.href;
+                link.setAttribute("href", dest.pathname + dest.search + dest.hash);
             }
             if (push && url.href !== location.href) history.pushState(null, "", url);
             displayed = url;
@@ -260,3 +260,5 @@ export function initializePagedTables() {
         for (const table of tables) table.clear();
     });
 }
+
+initializePagedTables();

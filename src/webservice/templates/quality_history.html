@@ -5,6 +5,7 @@
 {% endblock %}
 {% block scripts %}
 <script type="module" src="{{ asset_url('components.js') }}"></script>
+{% if history.available %}<script type="module" src="{{ asset_url('paged_tables.js') }}"></script>{% endif %}
 <script type="module" src="{{ asset_url('quality_history.js') }}"></script>
 {% endblock %}
 {% block contents_links %}

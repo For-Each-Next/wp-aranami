@@ -1357,16 +1357,26 @@ async function checkInterface(assetRoot) {
                 }
             }
             if (scripting && locale === 'en' && width === 1440) {
-                const next = '[data-paged-table="page"] [data-native-action="next"]';
+                const loaded = wait('Page.loadEventFired', sessionId);
+                await Promise.all([loaded, call('Page.navigate', {url: base + '/article-list-enwiki/?lang=en'}, sessionId)]);
                 const info = 'document.querySelector(".enwiki-articles tbody th .analysis-authorship-info")';
                 const peer = '[data-paged-table="author_page"] tbody th .analysis-authorship-info';
-                await evaluate(`window.englishDocument = document; document.querySelector('${next}').click()`);
+                await evaluate(`(() => {
+                    window.englishDocument = document;
+                    const input = document.querySelector('[data-paged-table="page"] input[type=number]');
+                    input.value = '2';
+                    input.form.requestSubmit();
+                })()`);
                 await bounded(evaluate(`new Promise(resolve => {
-                    const check = () => document.querySelector('.enwiki-articles tbody td').textContent.trim() === '11'
+                    const check = () => new URL(location.href).searchParams.get('page') === '2' &&
+                        document.querySelector('.enwiki-articles tbody td').textContent.trim() === '11'
                         ? resolve() : setTimeout(check, 10);
                     check();
                 })`), 'English directory page two');
                 assert.ok(await evaluate('window.englishDocument === document'));
+                const chartUpdated = await evaluate(`[...document.querySelectorAll('main svg a[href]')].some(link =>
+                    new URL(link.getAttribute('href'), location.href).searchParams.get('size') === '10')`);
+                assert.equal(chartUpdated, true, 'the page jump updates the chart filter URLs');
                 for (const opener of [info, `document.querySelector('${peer}')`]) {
                     await evaluate(`${opener}.focus()`);
                     await press('Enter', 13);

@@ -14,7 +14,10 @@
 <a href="https://www.wikidata.org/wiki/Property:{{ code }}"><bdi>{{ code }}</bdi></a>
 {%- endmacro %}
 {% block assets %}<link rel="stylesheet" href="{{ asset_url('quality_analysis.css') }}">{% endblock %}
-{% block scripts %}<script type="module" src="{{ asset_url('components.js') }}"></script>{% endblock %}
+{% block scripts %}
+<script type="module" src="{{ asset_url('components.js') }}"></script>
+{% if badges.available %}<script type="module" src="{{ asset_url('paged_tables.js') }}"></script>{% endif %}
+{% endblock %}
 {% block contents_links %}
 {% if badges.available %}<li><a href="#badge-results">{{ t.article_badges.topics }}</a></li>{% endif %}
 {% endblock %}
