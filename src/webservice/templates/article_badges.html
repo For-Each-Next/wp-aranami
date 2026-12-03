@@ -1,15 +1,20 @@
 {% extends "base.html" %}
 {% from "includes/popup_dialog.html" import popup with context %}
 {% from "includes/reader_components.html" import accordion %}
+{% macro choices(name, options, selected) -%}
+    {% for value in options %}
+      <label class="cdx-checkbox cdx-checkbox--inline"><span class="cdx-checkbox__wrapper">
+        <input class="cdx-checkbox__input" type="checkbox" name="{{ name }}" value="{{ value }}"{% if value in selected %} checked{% endif %}>
+        <span class="cdx-checkbox__icon" aria-hidden="true"></span><bdi class="cdx-checkbox__label">{{ options[value] if options is mapping else value }}</bdi>
+      </span></label>
+    {% endfor %}
+{%- endmacro %}
 {% from "includes/table_pager.html" import pager, pager_fields with context %}
 {% macro property_link(code) -%}
 <a href="https://www.wikidata.org/wiki/Property:{{ code }}"><bdi>{{ code }}</bdi></a>
 {%- endmacro %}
 {% block assets %}<link rel="stylesheet" href="{{ asset_url('quality_analysis.css') }}">{% endblock %}
-{% block scripts %}
-<script type="module" src="{{ asset_url('components.js') }}"></script>
-{% if badges.available %}<script type="module" src="{{ asset_url('article_badges.js') }}"></script>{% endif %}
-{% endblock %}
+{% block scripts %}<script type="module" src="{{ asset_url('components.js') }}"></script>{% endblock %}
 {% block contents_links %}
 {% if badges.available %}<li><a href="#badge-results">{{ t.article_badges.topics }}</a></li>{% endif %}
 {% endblock %}
@@ -24,47 +29,26 @@
   <form class="form-layout form-module" action="{{ badges.url }}" method="get">
     {{ pager_fields({'lang': badges.fields.lang, 'size': badges.paging.size}) }}
     <input type="hidden" name="badge" value="none">
-    <div class="form-fields form-columns">
-      <fieldset class="form-fieldset badge-editions" data-remove-label="{{ t.article_badges.remove_edition }}">
+    <div class="form-fields badge-filters">
+      <fieldset class="form-fieldset">
         <legend>{{ t.article_badges.edition }}</legend>
-        <div class="badge-edition-chips" role="group" aria-label="{{ t.article_badges.selected_editions }}" data-requires-script>
-          {%- for code in badges.selected_editions -%}
-          <button class="cdx-button cdx-button--size-small" type="button" value="{{ code }}" aria-label="{{ t.article_badges.remove_edition.format(code=code) }}">{{ code }} ×</button>
-          {%- endfor -%}
+        <div class="form-options">
+          {{ choices('edition', badges.editions, badges.selected_editions) }}
+          <a href="{{ badges.all_editions_url }}">{{ t.article_badges.all_editions }}</a>
         </div>
-        {% set edition_summary -%}
-        <span class="badge-edition-all">{{ t.article_badges.all_editions }}</span><span class="badge-edition-choose">{{ t.article_badges.choose_editions }}</span>
-        {%- endset %}
-        {% call accordion(edition_summary, "badge-edition-picker", "span") %}
-          <label class="form-field" data-requires-script{% if not badges.editions %} hidden{% endif %}>
-            <span class="form-label">{{ t.article_badges.search_editions }}</span>
-            <span class="cdx-text-input"><input class="cdx-text-input__input" type="search" aria-controls="badge-edition-options" autocomplete="off" autocapitalize="none" spellcheck="false" dir="ltr"></span>
-          </label>
-          <div id="badge-edition-options" class="badge-edition-options">
-            {% for code in badges.editions %}
-            <label class="cdx-checkbox"><span class="cdx-checkbox__wrapper">
-              <input class="cdx-checkbox__input" type="checkbox" name="edition" value="{{ code }}"{% if code in badges.selected_editions %} checked{% endif %}>
-              <span class="cdx-checkbox__icon" aria-hidden="true"></span><bdi class="cdx-checkbox__label">{{ code }}</bdi>
-            </span></label>
-            {% endfor %}
-          </div>
-          <p class="context" role="status"{% if badges.editions %} hidden{% endif %}>{{ t.article_badges.no_editions }}</p>
-        {% endcall %}
       </fieldset>
       <fieldset class="form-fieldset">
         <legend>{{ t.article_badges.badge }}</legend>
-        <div class="form-options">
-          {% for key, label in badges.labels.items() %}
-          <label class="cdx-checkbox cdx-checkbox--inline"><span class="cdx-checkbox__wrapper">
-            <input class="cdx-checkbox__input" type="checkbox" name="badge" value="{{ key }}"{% if key in badges.selected_badges %} checked{% endif %}>
-            <span class="cdx-checkbox__icon" aria-hidden="true"></span><span class="cdx-checkbox__label">{{ label }}</span>
-          </span></label>
-          {% endfor %}
-        </div>
+        <div class="form-options">{{ choices('badge', badges.labels, badges.selected_badges) }}</div>
+      </fieldset>
+      <fieldset class="form-fieldset">
+        <legend>{{ t.article_badges.chinese_status }}</legend>
+        <div class="form-options">{{ choices('zh_status', badges.zh_status_labels, badges.selected_statuses) }}</div>
       </fieldset>
     </div>
     <div class="form-actions"><button class="cdx-button cdx-button--action-progressive cdx-button--weight-primary" type="submit">{{ t.quality_analysis.apply_filters }}</button></div>
   </form>
+  <div data-paged-table="page" data-total="{{ badges.paging.total }}" data-generation="{{ badges.observed_at }}">
   {% if badges.paging.total %}
   {{ pager(badges.paging, badges.url, badges.fields, t.article_badges.topics) }}
   <div class="ui-table__table-wrapper" tabindex="0" role="region" aria-labelledby="badge-results">
@@ -109,6 +93,7 @@
   {% else %}
   <p class="notice">{{ t.article_badges.empty }}</p>
   {% endif %}
+  </div>
 </section>
 {% call popup("badge-rules", t.article_badges.rules, "#badge-rules-link") %}
   <h4>{{ t.article_badges.topics }}</h4>

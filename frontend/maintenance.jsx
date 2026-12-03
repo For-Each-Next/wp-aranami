@@ -80,7 +80,7 @@ export function Maintenance(context) {
                         </button>
                     </div>
                 </form>
-                <div class="consistency-worklist">
+                <div class="consistency-worklist" data-worklist-page="" data-page={context.worklist_page} data-total={context.worklist_total} tabindex="-1">
                     <div class="ui-table__header">
                         <div class="ui-table__header__caption">{display(category_heading)}</div>
                     </div>

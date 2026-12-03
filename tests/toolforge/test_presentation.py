@@ -418,6 +418,56 @@ def _browser_discussions(snapshot: dict, now: dt.datetime) -> dict:
     return discussion_snapshot
 
 
+def _enwiki_documents(destination: Path) -> dict[str, dict[str, str]]:
+    """Render pages for English directory navigation checks.
+
+    Returns:
+        The default, second and preloaded pages in each locale.
+    """
+    bundle = save_enwiki_fixture(destination)
+    facts = {
+        kind: enwiki_directory.read(destination, kind)
+        for kind in ("details", "prose", "credits")
+    }
+    return {
+        locale: {
+            name: render_enwiki_articles(
+                article_context(bundle, query, Interface(locale), facts),
+                locale,
+                {"path": ENWIKI_ROUTE},
+            )
+            for name, query in (
+                ("enwiki-articles", {}),
+                ("enwiki-articles2", {"page": "2"}),
+                ("enwiki-articles100", {"size": "100"}),
+            )
+        }
+        for locale in ("en", "zh-hans", "zh-hant")
+    }
+
+
+def _badge_documents(locale: str) -> dict[str, str]:
+    """Return native badge pages for jumps and background reads."""
+    observation = badge_observation()
+    return {
+        name: render_article_badges(
+            badge_context(
+                observation,
+                BadgeSelection(page=page, size=size),
+                Interface(locale),
+            ),
+            locale,
+            {"path": BADGE_ROUTE},
+        )
+        for name, page, size in [
+            ("article-badges", 1, 10),
+            ("article-badges2", 2, 10),
+            ("article-badges20", 1, 20),
+            ("article-badges100", 1, 100),
+        ]
+    }
+
+
 def _quality_history_document(locale: str) -> str:
     """Render annual quality counts with a synthetic promotion.
 
@@ -889,7 +939,7 @@ def write_interface_fixtures(
         "label": "简体中文",
         "title": "Annual chart preview",
     }
-    enwiki = save_enwiki_fixture(destination) if suffix == ".html" else None
+    enwiki = _enwiki_documents(destination) if suffix == ".html" else {}
     for locale in ("en", "zh-hans", "zh-hant"):
         directory = destination / locale
         directory.mkdir(parents=True, exist_ok=True)
@@ -1023,28 +1073,8 @@ def write_interface_fixtures(
         if suffix == ".html":
             documents.update({
                 "quality-history": _quality_history_document(locale),
-                "enwiki-articles": render_enwiki_articles(
-                    article_context(
-                        enwiki,
-                        {},
-                        Interface(locale),
-                        {
-                            kind: enwiki_directory.read(destination, kind)
-                            for kind in ("details", "prose", "credits")
-                        },
-                    ),
-                    locale,
-                    {"path": ENWIKI_ROUTE},
-                ),
-                "article-badges": render_article_badges(
-                    badge_context(
-                        badge_observation(),
-                        BadgeSelection(),
-                        Interface(locale),
-                    ),
-                    locale,
-                    {"path": BADGE_ROUTE},
-                ),
+                **enwiki[locale],
+                **_badge_documents(locale),
             })
         for surface, path in {
             "contentcredits": "/assets/icons/credits.html",
@@ -2617,7 +2647,7 @@ class PresentationTests(unittest.TestCase):
             *(
                 root / "public_html" / f"{name}.js"
                 for name in (
-                    "article_badges",
+                    "paged_tables",
                     "article_query",
                     "consistency_history",
                     "copy",

@@ -8,6 +8,7 @@ import polars as pl
 
 from data.articles.badges import LANGUAGE_SCHEMA, SITELINK_SCHEMA
 from shared.sources import wikidata_badges
+from shared.sources.quarry.enwp import fetch_zh_page_states
 from shared.wiki_badges import VIDEO_GAME_SUBJECT_CLASSES
 
 if TYPE_CHECKING:
@@ -52,11 +53,21 @@ def collect(members: DataFrame) -> tuple[DataFrame, DataFrame]:
         .col("page_title")
         .str.replace_all("_", " ", literal=True)
         .alias("title"),
-        "pa_class",
+        pl.col("pa_class").cast(pl.String).fill_null("未评"),
     )
-    links = articles.join(
-        chinese, on=["edition", "title"], how="left", validate="m:1"
-    )
+    zh_links = articles.filter(pl.col("edition") == "zh")
+    outside = zh_links.join(chinese, on="title", how="anti")
+    existing = fetch_zh_page_states(outside["title"].unique().to_list())
+    existing = existing.filter(~pl.col("zh_is_redirect").cast(pl.Boolean))
+    links = pl.concat([
+        articles.filter(pl.col("edition") != "zh").with_columns(
+            pl.lit(None, dtype=pl.String).alias("pa_class")
+        ),
+        zh_links.join(chinese, on=["edition", "title"], validate="m:1"),
+        outside.join(
+            existing, left_on="title", right_on="zh_title", how="semi"
+        ).with_columns(pl.lit(None, dtype=pl.String).alias("pa_class")),
+    ])
     languages = pl.DataFrame(
         wikidata_badges.fetch_language_usage(),
         schema=LANGUAGE_SCHEMA,

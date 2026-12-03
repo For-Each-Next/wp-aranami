@@ -611,7 +611,10 @@ good lists, and recommended articles. Its count is the number of distinct
 non-Chinese Wikipedia editions carrying at least one selected badge.
 A topic can have a count of zero. The current day's saved
 Chinese 电子游戏 project membership supplies the assessment for its Chinese
-sitelink. Preserve a missing assessment as unknown.
+sitelink. The collector checks Chinese sitelinks outside that membership
+against the main-namespace page table and excludes redirects and absent
+pages. A member with no class is unassessed. A confirmed article outside
+the project has no banner in this snapshot.
 [Badge semantics][wikidata-badges] · [Wikibase badge configuration][badge-config]
 
 The Wikidata speaker estimate takes the largest best-ranked P1098 quantity

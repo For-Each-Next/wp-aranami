@@ -88,7 +88,7 @@ export function LocalTablePager({ name, title, sizes, allLabel, hidden, t }) {
 /** Present bounded server pages with the same controls as local tables. */
 export function TablePager({ paging, action, fields, title, css, dataset, t }) {
     return (
-        <nav class={`ui-table-pager ${css}`} aria-label={title}>
+        <nav class={`ui-table-pager ${css}`} aria-label={title} data-size={paging.size} data-failed={t.reports.page_failed}>
             <form class="page-size ui-table-pager__start" action={action} method="get">
                 {HiddenFields(fields)}
                 <label>

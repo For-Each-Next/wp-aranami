@@ -409,6 +409,8 @@ class ArticleBadgesPageTests(TestCase):
                 "size=3",
                 "size=10&size=20",
                 "page=2&page=3",
+                "zh_status=invalid",
+                "zh_status=B&zh_status=B",
             ):
                 response = self.client.get(_ROUTE + "?" + query)
                 assert response.status_code == HTTPStatus.BAD_REQUEST, query
@@ -417,6 +419,39 @@ class ArticleBadgesPageTests(TestCase):
                 assert response.status_code == HTTPStatus.NOT_FOUND
                 assert "Location" not in response.headers
             read.assert_not_called()
+
+    def test_chinese_status_groups_and_edition_order(self) -> None:
+        """Group list classes and distinguish banners from sitelinks."""
+        observation = badge_observation()
+        links = observation.sitelinks.with_columns(
+            pl.col("pa_class").replace({"典范": "特色列表", "乙": "乙级列表"})
+        )
+        badges.save(
+            self.runtime,
+            badges.BadgeObservation(
+                _OBSERVED.date(), _OBSERVED, links, observation.languages
+            ),
+        )
+        params = {"lang": "zh-hant", "zh_status": ["FA", "B"], "edition": "ja"}
+        response = self.client.get(_ROUTE, params=params)
+        assert response.status_code == HTTPStatus.OK
+        assert re.findall(r">(Q\d+)</a></td>", response.text) == [
+            "Q101",
+            "Q103",
+        ]
+        assert re.findall(r'name="edition" value="([^"]+)"', response.text)[
+            :5
+        ] == ["en", "ja", "fa", "de", "zh"]
+        assert {
+            "lang": {"en"},
+            "edition": {"ja"},
+            "zh_status": {"FA", "B"},
+        } in _BadgeControls(response.text).links
+        no_banner = self.client.get(_ROUTE, params={"zh_status": "NoBanner"})
+        assert re.findall(r">(Q\d+)</a></td>", no_banner.text) == ["Q200"]
+        absent = self.client.get(_ROUTE, params={"zh_status": "Missing"})
+        assert "wikidata.org/wiki/Q104" in absent.text
+        assert "wikidata.org/wiki/Q200" not in absent.text
 
     def test_new_generation_replaces_missing_then_populated_report(
         self,

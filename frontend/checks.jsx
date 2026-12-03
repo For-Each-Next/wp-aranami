@@ -310,7 +310,7 @@ export function ConsistencyUserscript(context) {
 export function MaintenancePagination(context) {
     const { first, following, last, previous, range_label, selection, t, worklist_path } = context;
     return (
-        <nav class="ui-table-pager" aria-label={t.nav.checks}>
+        <nav class="ui-table-pager" aria-label={t.nav.checks} data-pages={context.worklist_pages} data-size={selection.limit || "10"} data-failed={t.reports.page_failed}>
             <form class="page-size ui-table-pager__start" action={attribute(worklist_path)} method="get">
                 {HiddenFields(selection, ["page", "limit"])}
                 <label class="visually-hidden" for="maintenance-limit">

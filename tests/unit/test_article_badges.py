@@ -17,6 +17,7 @@ import polars as pl
 from data.articles import badges
 from runtime.fetch import article_badges
 from shared.sources import wikidata_badges
+from tasks.articles import badges as badge_source
 
 _OBSERVED = dt.datetime(2026, 12, 2, 0, 15, tzinfo=dt.UTC)
 _FEATURED = "Q17437796"
@@ -40,6 +41,58 @@ def _link(host: str, title: str, *badges: str) -> dict:
 
 class ArticleBadgeTests(TestCase):
     """Cover the read-only collector and its complete observations."""
+
+    @staticmethod
+    def test_chinese_status_uses_nonredirect_articles() -> None:
+        """Keep topics with absent or redirected Chinese pages."""
+        titles = ["Member", "No banner", "Redirect", "Missing"]
+        rows = [
+            (
+                f"Q{i}",
+                code,
+                title,
+                f"https://{code}.wikipedia.org/wiki/{i}",
+                [],
+            )
+            for i, title in enumerate(titles, 1)
+            for code in ("en", "zh")
+        ]
+        members = pl.DataFrame({
+            "page_namespace": [0],
+            "page_is_redirect": [0],
+            "page_title": ["Member"],
+            "pa_class": [None],
+        })
+        observed = pl.DataFrame({
+            "zh_title": ["No banner", "Redirect"],
+            "zh_is_redirect": [0, 1],
+        })
+        with (
+            patch.object(
+                wikidata_badges, "fetch_item_ids", return_value=set()
+            ),
+            patch.object(
+                wikidata_badges, "fetch_sitelinks", return_value=rows
+            ),
+            patch.object(
+                wikidata_badges, "fetch_language_usage", return_value=[]
+            ),
+            patch.object(
+                badge_source, "fetch_zh_page_states", return_value=observed
+            ) as read,
+        ):
+            links, _ = badge_source.collect(members)
+        assert set(read.call_args.args[0]) == set(titles[1:])
+        assert links.filter(pl.col("edition") == "en").height == len(titles)
+        assert dict(
+            links
+            .filter(pl.col("edition") == "zh")
+            .select("title", "pa_class")
+            .iter_rows()
+        ) == {
+            "Member": "未评",
+            "No banner": None,
+        }
 
     @staticmethod
     def test_wikidata_items_are_batched_by_qid() -> None:

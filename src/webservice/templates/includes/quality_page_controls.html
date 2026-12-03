@@ -1,11 +1,11 @@
 {% from "includes/table_pager.html" import pager_range with context %}
 {% macro native_quality_pager(title) -%}
-<nav class="ui-table-pager" data-quality-native-pager aria-label="{{ title }}">
+<nav class="ui-table-pager" data-quality-native-pager aria-label="{{ title }}" data-failed="{{ t.reports.page_failed }}">
   {% set count = total | grouped_number %}
   {{ pager_range(paging_label, t.reports.page_status.format(start=count, end=count, total=count)) }}
   <div class="ui-table-pager__end">
     {% for key, label in [('first', t.reports.first), ('previous', t.backlog.previous), ('next', t.backlog.next), ('last', t.reports.last)] %}
-      {% if key in page_links %}<a class="ui-button ui-button--fake-button ui-button--fake-button--enabled" href="{{ page_links[key] }}">{{ label }}</a>{% else %}<button type="button" class="ui-button" disabled>{{ label }}</button>{% endif %}
+      {% if key in page_links %}<a class="ui-button ui-button--fake-button ui-button--fake-button--enabled" aria-label="{{ label }}" href="{{ page_links[key] }}">{{ label }}</a>{% else %}<button type="button" class="ui-button" disabled>{{ label }}</button>{% endif %}
     {% endfor %}
   </div>
 </nav>

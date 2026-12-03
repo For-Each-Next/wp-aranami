@@ -29,7 +29,7 @@
     <button type="submit" class="ui-button ui-button--action-progressive ui-button--weight-primary">{{ t.backlog.search_action }}</button>
   </div>
 </form>
-<div class="consistency-worklist">
+<div class="consistency-worklist" data-worklist-page data-page="{{ worklist_page }}" data-total="{{ worklist_total }}" tabindex="-1">
   <div class="ui-table__header">
     <div class="ui-table__header__caption">{{ category_heading }}</div>
   </div>

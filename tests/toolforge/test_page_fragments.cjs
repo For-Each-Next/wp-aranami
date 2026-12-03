@@ -2,7 +2,7 @@
 const assert = require("node:assert/strict");
 const test = require("node:test");
 const {setImmediate: flush} = require("node:timers/promises");
-const {createAdjacentPageCache, runQualityDirectoryRequest} = require("../../src/webservice/public_html/page_fragments.js");
+const {createAdjacentPageCache, runQualityDirectoryRequest, siblingPageNumbers} = require("../../src/webservice/public_html/page_fragments.js");
 const {createQualityPager} = require("../../src/webservice/public_html/quality_matrix.js");
 
 function browserClock(t) {
@@ -106,7 +106,13 @@ test("directory requests share the server slot and skip aborted queued work", as
     assert.deepEqual(calls, ["neighbor", "current"]);
 });
 
-test("both directories warm the batches covering 100 results on each side of the visible page", async t => {
+test("the sibling window stops at the first and last available rows", () => {
+    assert.deepEqual(siblingPageNumbers(3, 10, 57324), [4, 2, 5, 1, ...Array.from({length: 18}, (_, i) => i + 6)]);
+    assert.deepEqual(siblingPageNumbers(5, 100, 415), [4, 3]);
+    assert.deepEqual(siblingPageNumbers(1, 10, 0, 100), []);
+});
+
+test("both directories warm the batches covering 200 results on each side of the visible page", async t => {
     const advance = browserClock(t);
     const record = Object.getOwnPropertyDescriptor(global, "location");
     Object.defineProperty(global, "location", {
@@ -140,17 +146,17 @@ test("both directories warm the batches covering 100 results on each side of the
         const options = {...controls, view};
         const firstRequest = requests.length;
         pager.seed(options, {page: 53, total: 1000, rows: []});
-        for (let batch = 0; batch < 4; batch++) await advance();
-        assert.deepEqual(requests.slice(firstRequest), [6, 7, 5].map(page => ({
+        for (let batch = 0; batch < 5; batch++) await advance();
+        assert.deepEqual(requests.slice(firstRequest), [6, 7, 5, 8, 4].map(page => ({
             path: form.dataset.directoryUrl, priority: "low",
             query: {cells: ["GA:High"], ...options, page, size: 100},
         })));
-        for (const page of [43, 63]) {
+        for (const page of [33, 73]) {
             const {response} = await pager.load({...options, page}, signal);
             assert.equal(response.page, page);
             assert.deepEqual(response.rows, Array.from({length: 10}, (_, index) => (page - 1) * 10 + index + 1));
         }
-        assert.equal(requests.length, firstRequest + 3);
+        assert.equal(requests.length, firstRequest + 5);
     }
     form.dataset.directoryUrl = "/article-list/resources/en/0/current/directory-second.json";
     await pager.load({...controls, page: 2, size: 20, column: 4}, signal);

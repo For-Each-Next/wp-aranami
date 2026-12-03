@@ -4611,41 +4611,15 @@
     "zh-hans": "外语条目按各语言的估计使用人数排列。",
     "zh-hant": "外語條目按各語言的估計使用人數排列。"
   },
-  "article_badges.edition": {
-    "en": "Language editions",
-    "zh-hans": "语言版本",
-    "zh-hant": "語言版本"
-  },
-  "article_badges.all_editions": {
-    "en": "All editions",
-    "zh-hans": "所有语言版本",
-    "zh-hant": "所有語言版本"
-  },
-  "article_badges.choose_editions": {
-    "en": "Choose editions",
-    "zh-hans": "选择语言版本",
-    "zh-hant": "選擇語言版本"
-  },
-  "article_badges.selected_editions": {
-    "en": "Selected editions",
-    "zh-hans": "已选语言版本",
-    "zh-hant": "已選語言版本"
-  },
-  "article_badges.search_editions": {
-    "en": "Search language codes",
-    "zh-hans": "搜索语言代码",
-    "zh-hant": "搜尋語言代碼"
-  },
-  "article_badges.remove_edition": {
-    "en": "Remove {code}",
-    "zh-hans": "移除 {code}",
-    "zh-hant": "移除 {code}"
-  },
-  "article_badges.no_editions": {
-    "en": "No matching editions.",
-    "zh-hans": "没有符合条件的语言版本。",
-    "zh-hant": "沒有符合條件的語言版本。"
-  },
+  "article_badges.edition": {"en": "Language codes", "zh-hans": "语言代码", "zh-hant": "語言代碼"},
+  "article_badges.all_editions": {"en": "All editions", "zh-hans": "所有语言版本", "zh-hant": "所有語言版本"},
+  "article_badges.chinese_status": {"en": "Chinese Wikipedia status", "zh-hans": "中文版状态", "zh-hant": "中文版狀態"},
+  "article_badges.status_FA": {"en": "Featured class", "zh-hans": "典范级", "zh-hant": "典範級"},
+  "article_badges.status_GA": {"en": "Good class", "zh-hans": "优良级", "zh-hant": "優良級"},
+  "article_badges.status_Other": {"en": "Other assessment", "zh-hans": "其他评级", "zh-hant": "其他評級"},
+  "article_badges.status_NoBanner": {"en": "No project banner", "zh-hans": "无专题横幅", "zh-hant": "無專題橫幅"},
+  "article_badges.status_Missing": {"en": "No article", "zh-hans": "无条目", "zh-hant": "無條目"},
+  "reports.page_failed": {"en": "Couldn’t load this page. Try again.", "zh-hans": "无法加载此页，请重试。", "zh-hant": "無法載入此頁，請重試。"},
   "article_badges.rules": {"en": "Selection rules", "zh-hans": "收录规则", "zh-hant": "收錄規則"},
   "article_badges.scope": {
     "en": "The report includes the classes listed below, their subclasses at any depth ({subclass}), and instances of any of those classes ({instance}). An item also qualifies if its main subject ({subject}) or the subject of its list ({list_of}) is in that scope.",

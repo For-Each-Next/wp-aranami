@@ -1,13 +1,16 @@
 /** Open and paginate saved-file previews. */
 import {
     applyPageAtCurrentScroll, canLoadPageFragments, copyPageFragment, createAdjacentPageCache, fragmentPageKey,
-    fragmentPageWindow, fragmentURL, loadFragmentPage,
+    fragmentPageWindow, fragmentURL, loadFragmentPage, showPageFailure, updateLanguageLinks,
 } from "./page_fragments.js";
 
 const datasetPath = "/data/";
 
 function datasetFragment(viewer, template) {
-    return {viewer: copyPageFragment(viewer), template: template && copyPageFragment(template)};
+    const languageLinks = document.createDocumentFragment();
+    const switcher = viewer.ownerDocument.querySelector(".language-switcher");
+    if (switcher) languageLinks.append(copyPageFragment(switcher));
+    return {viewer: copyPageFragment(viewer), template: template && copyPageFragment(template), languageLinks};
 }
 
 /** Validate the preview requested by the visible controls before retaining it. */
@@ -68,6 +71,7 @@ function initializeDatasets() {
         ...cacheOptions, available: () => Boolean(dialog?.open),
     });
     const initial = document.getElementById("dataset-viewer");
+    let displayed = location.href;
     const template = document.getElementById("dataset-dialog-template");
     if (initial) {
         const url = fragmentURL(location.href, datasetPath) || new URL(datasetPath, location.href);
@@ -92,6 +96,8 @@ function initializeDatasets() {
             if (standalone) {
                 replaceDatasetViewer(standalone, viewer, document.scrollingElement, control);
                 if (updateHistory && url.href !== location.href) history.pushState(null, "", url);
+                displayed = url.href;
+                updateLanguageLinks(page.languageLinks);
                 rememberDataset(pages, url, page);
                 return;
             }
@@ -149,7 +155,13 @@ function initializeDatasets() {
             }
             rememberDataset(pages, url, page);
         } catch {
-            if (request === requestNumber) location.assign(url.href);
+            if (request === requestNumber && !signal.aborted) {
+                if (opening) location.assign(url.href);
+                else {
+                    showPageFailure((standalone || dialog)?.querySelector(".dataset-pagination"));
+                    if (standalone && !updateHistory) history.replaceState(null, "", displayed);
+                }
+            }
         } finally {
             control.removeAttribute("aria-busy");
             if (request === requestNumber) {

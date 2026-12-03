@@ -305,35 +305,22 @@ a.ui-card:hover {
     font-variant-numeric: tabular-nums;
 }
 
-.badge-edition-chips {
-    display: flex;
-    flex-wrap: wrap;
-    gap: var(--spacing-25);
-    margin-block-end: var(--spacing-50);
+.badge-filters {
+    max-inline-size: none;
 }
 
-.badge-edition-chips:empty,
-.badge-editions:not(:has(:checked)) .badge-edition-choose,
-.badge-editions:has(:checked) .badge-edition-all {
-    display: none;
+@media (min-width: 640px) {
+    .badge-filters legend {
+        float: inline-start;
+        margin-inline-end: var(--spacing-100);
+        line-height: var(--size-200, 2rem);
+    }
 }
 
-.badge-edition-chips .cdx-button {
-    border-radius: var(--border-radius-pill, 9999px);
-}
-
-.badge-edition-options {
-    display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(min(7rem, 100%), 1fr));
-    gap: var(--spacing-25) var(--spacing-50);
-    max-block-size: 12rem;
-    overflow: auto;
-    padding: var(--spacing-25);
-    overflow-wrap: anywhere;
-}
-
-.badge-edition-picker .form-field {
-    margin-block-end: var(--spacing-50);
+.badge-filters .cdx-checkbox--inline {
+    margin-inline-end: 0;
+    max-inline-size: 100%;
+    white-space: normal;
 }
 
 .badge-scope-classes ul {

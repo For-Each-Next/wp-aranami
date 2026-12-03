@@ -2863,6 +2863,7 @@ def render_quality_table_page(
         )
         return _render("quality_detail.html", context)
     if view == "authors":
+        context["controls"] = controls
         context["rows"] = [link_author(row, path, controls) for row in rows]
     elif view == "coverage":
         context["rows"] = _coverage_table_rows(result, interface)
@@ -3367,6 +3368,9 @@ def render_maintenance(  # ruff: ignore[too-many-arguments]
     context.update(
         navigation=navigation,
         worklist_path=worklist_path,
+        worklist_page=portion["page"],
+        worklist_pages=portion["pages"],
+        worklist_total=len(items),
         selection=selection,
         consistency_findings=list(
             view.findings(portion["items"], page.interface)

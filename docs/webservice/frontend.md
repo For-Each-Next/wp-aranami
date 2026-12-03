@@ -107,14 +107,26 @@ four navigation buttons. Its caller handles requests and updates the pager
 after applying a result. Native GET forms keep server-driven pagination
 available when JavaScript fails.
 
+Page links, number fields and size selectors update their results in place.
+Keep the current filters, language, keyboard focus and scroll position. Pages
+with native URLs support Back, Forward, modified clicks and navigation with
+JavaScript disabled. An unsuccessful enhanced page jump keeps the displayed
+results and reports the error beside the pager so the reader can retry.
+Preload the pages covering the 200 items immediately before and after the
+visible rows, stopping at each end of the result. Use the active filter and
+sort order. Give background reads up to 15 seconds to finish, reuse
+overlapping reads and give an explicit jump priority. Tables that already
+hold their rows page locally.
+English directory page changes keep the article and contributor dialogs for
+the visible rows in both tables.
+
 Report history, dataset previews and newsletter issue selections use
 `public_html/page_fragments.js` for same-origin HTML requests. Resolve the
 route and supply its cancellation signal. The helper returns a parsed page
 for successful HTML on that route and rejects redirects, failed requests and
 unexpected representations. Each page confirms its expected result before
 applying the newest response, refreshes its controls and preserves focus where
-applicable. Report history and dataset previews resume native navigation when
-a fragment request fails. Newsletter drafts keep the displayed issue and show
+applicable. Newsletter drafts keep the displayed issue and show
 a message. History updates its rows and detail links independently of live
 status. Editor tables reorder existing escaped cells by
 their full UTC timestamps, ISO dates, and integer measurements. Display labels
@@ -444,12 +456,20 @@ that carries any checked badge once per topic. Order topics by this count
 descending, then by QID. All five types are checked initially and the full
 listing includes topics with zero qualifying editions. With no edition
 filter, selecting fewer types shows topics with a matching foreign edition.
-Clearing every badge checkbox gives an empty result. Use the searchable
-language picker to check one or more editions. Selected codes appear as
-removable chips above the choices. A topic qualifies when any chosen edition
+Clearing every badge checkbox gives an empty result. Show language codes,
+badge types and Chinese Wikipedia status in three labeled rows of native
+checkboxes that wrap at the viewport edge. Keep every edition visible and
+order the codes by saved speaker estimates, largest first, then by code.
+Codes without an estimate follow the known estimates. Leaving language and
+Chinese status unchecked includes all editions and all Chinese statuses.
+A topic qualifies when any chosen edition
 carries a checked badge. Choosing `zh` can therefore show a topic with zero
 matching foreign editions. Each row links to every foreign edition with a
-checked badge.
+checked badge. Chinese status choices match any selected grade group and
+combine with the edition and badge filters before counting or paging topics.
+Article and list grades share their project grade group. Distinguish an
+unassessed banner, an article without the project banner, and a missing or
+redirected Chinese article.
 Links, filtering and pagination work with JavaScript disabled.
 Distinguish a missing observation from an empty selection, keep source titles
 unchanged, and show the saved UTC date.

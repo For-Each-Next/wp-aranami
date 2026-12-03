@@ -269,8 +269,8 @@ Prepared page models use the interface locale and include the fields needed by
 the browser. The server shares validated preset bundles across page and resource
 requests and invalidates cached responses on saved-file replacement. Pagination
 shows progress on the initiating button or the existing range label. The browser
-fetches the batches covering 100 results before and 100 after the visible page
-for both directories. These low-priority reads use the active filters and sort.
+fetches batches covering 200 results before and 200 after the visible page
+in the directories and their paged dialogs. These low-priority reads use the active filters and sort.
 Only the displayed page's rows enter the table. History requests use a short
 freshness window and ETags for revalidation.
 

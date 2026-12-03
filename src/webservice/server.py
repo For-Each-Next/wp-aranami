@@ -863,7 +863,7 @@ def _navigation(request: Request, locale: str) -> dict[str, object]:
         mode_parameters.extend(
             (key, value)
             for key, value in request.query_params.multi_items()
-            if key in {"edition", "badge"}
+            if key in {"edition", "badge", "zh_status"}
         )
     fragment = ""
     if path == "/checks/" and "task" not in parameters:

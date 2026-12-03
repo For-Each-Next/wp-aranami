@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026.1203.11
+
+- Page through tables and worklists in place. The browser preloads up to
+  200 results on each side of the visible page and reuses them on nearby jumps.
+- Filter cross-language badges by Chinese Wikipedia status, including
+  article and list grades, missing project banners and missing articles.
+  Edition codes are always visible and follow the saved language speaker estimates.
+
 ## 2026.1203.10
 
 - Open article and contributor details from ellipsis icons in the English

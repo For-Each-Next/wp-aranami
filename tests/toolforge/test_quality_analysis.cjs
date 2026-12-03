@@ -17,7 +17,8 @@ const querySource = fs.readFileSync(path.join(root, "article_query.js"), "utf8")
     .replaceAll("export function", "function");
 const context = {document: {querySelector: () => null}, initializeQualityChartControls() {}};
 const matrix = fs.readFileSync(path.join(root, "quality_matrix.js"), "utf8")
-    .replace(/^import .*;$/gm, "").replaceAll("export function", "function").replaceAll("export async function", "async function");
+    .replace(/^(?:import |export \{[^}]+\} from ).*;$/gm, "")
+    .replaceAll("export function", "function").replaceAll("export async function", "async function");
 const characters = fs.readFileSync(path.join(root, "quality_search_characters.js"), "utf8").replace("export const", "const");
 const numbers = fs.readFileSync(path.join(root, "number_format.js"), "utf8").replaceAll("export function", "function");
 const activity = fs.readFileSync(path.join(root, "quality_activity.js"), "utf8")

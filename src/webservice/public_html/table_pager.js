@@ -48,7 +48,7 @@ function createPageNumber(template, label) {
 }
 
 /** Format the first and last items and the total for the current selection. */
-function formatPageRange(template, start, end, total) {
+export function formatPageRange(template, start, end, total) {
     return template
         .replace("{start}", groupedNumber(start))
         .replace("{end}", groupedNumber(end))

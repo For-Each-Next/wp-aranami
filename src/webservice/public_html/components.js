@@ -20,6 +20,9 @@ enhance(document);
 initializeCopyControls();
 initializeDatasets();
 initializeHistory();
+if (document.querySelector("[data-paged-table] .ui-table-pager")) {
+    await import("./paged_tables.js").then(({initializePagedTables}) => initializePagedTables());
+}
 if (document.querySelector("[data-quality-authorship-table], [data-quality-edit-activity], [data-quality-detail], .analysis-article-dialog")) {
     await import("./quality_authorship.js").then(({ initializeQualityAuthorship }) => initializeQualityAuthorship()).catch(() => {});
 }

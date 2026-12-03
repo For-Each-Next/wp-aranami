@@ -301,9 +301,11 @@ async function checkInterface(assetRoot) {
             '/checks/': checksFixture,
             '/discussions/': 'discussions',
             '/article-list/': 'quality-analysis',
-            '/article-list-enwiki/': 'enwiki-articles',
+            '/article-list-enwiki/': requestURL.searchParams.get('size') === '100' ? 'enwiki-articles100' :
+                requestURL.searchParams.get('page') === '2' ? 'enwiki-articles2' : 'enwiki-articles',
             '/quality-history/': 'quality-history',
-            '/badges/': 'article-badges',
+            '/badges/': ({'100': 'article-badges100', '20': 'article-badges20'})[requestURL.searchParams.get('size')] ||
+                (requestURL.searchParams.get('page') === '2' ? 'article-badges2' : 'article-badges'),
             '/about/': 'about',
             '/monitor/': requestURL.searchParams.has('report') ? 'monitor-report' :
                 requestURL.searchParams.has('run_id') ? 'monitor-run' :
@@ -913,8 +915,10 @@ async function checkInterface(assetRoot) {
         };
         let accordionForcedColorsChecked = false;
         const checkAccordionChevron = async () => {
+            const visible = "[...document.querySelectorAll('details.cdx-accordion')].find(node => node.querySelector('summary').checkVisibility())";
             const icon = await evaluate(`(() => {
-                const accordion = document.querySelector('details.cdx-accordion');
+                const accordion = ${visible};
+                if (!accordion) return null;
                 const summary = accordion.querySelector('summary');
                 const opened = accordion.open;
                 const initial = getComputedStyle(summary, '::before').transform;
@@ -930,6 +934,7 @@ async function checkInterface(assetRoot) {
                 for (const animation of summary.getAnimations({subtree: true})) animation.finish();
                 return value;
             })()`);
+            if (!icon) return;
             assert.match(icon.asset, /\/codex-select\.svg["')]/, 'Accordion chevron must use the local SVG');
             assert.equal(icon.asset.includes('data:'), false, 'Accordion chevron must obey image CSP');
             assert.ok(icon.visible && icon.rotates, 'Accordion chevron must remain visible and rotate on expansion');
@@ -937,7 +942,7 @@ async function checkInterface(assetRoot) {
                 await call('Emulation.setEmulatedMedia', {features: [{name: 'forced-colors', value: 'active'}]}, sessionId);
                 try {
                     const forced = await evaluate(`(() => {
-                        const style = getComputedStyle(document.querySelector('details.cdx-accordion > summary'), '::before');
+                        const style = getComputedStyle(${visible}.querySelector('summary'), '::before');
                         return {asset: style.maskImage, color: style.backgroundColor, adjustment: style.forcedColorAdjust};
                     })()`);
                     assert.match(forced.asset, /\/codex-select\.svg["')]/);
@@ -1341,7 +1346,8 @@ async function checkInterface(assetRoot) {
                 await press('Enter', 13);
                 if (scripting) {
                     assert.ok(await evaluate(`${dialog}.matches(':modal')`), 'the detail icon opens its modal');
-                    await press('Escape', 27);
+                    const closed = evaluate(`new Promise(resolve => ${dialog}.addEventListener('close', () => resolve(true), {once: true}))`);
+                    await Promise.all([closed, press('Escape', 27)]);
                     assert.ok(await evaluate(`!${dialog}.open && document.activeElement === ${opener}`), 'closing the modal returns focus to its icon');
                 } else {
                     assert.ok(await evaluate(`${dialog}.matches(':target') && ${dialog}.getClientRects().length > 0`), 'the detail link reveals its section without JavaScript');
@@ -1349,6 +1355,32 @@ async function checkInterface(assetRoot) {
                     await press('Enter', 13);
                     assert.ok(await evaluate(`${dialog}.getClientRects().length === 0`));
                 }
+            }
+            if (scripting && locale === 'en' && width === 1440) {
+                const next = '[data-paged-table="page"] [data-native-action="next"]';
+                const info = 'document.querySelector(".enwiki-articles tbody th .analysis-authorship-info")';
+                const peer = '[data-paged-table="author_page"] tbody th .analysis-authorship-info';
+                await evaluate(`window.englishDocument = document; document.querySelector('${next}').click()`);
+                await bounded(evaluate(`new Promise(resolve => {
+                    const check = () => document.querySelector('.enwiki-articles tbody td').textContent.trim() === '11'
+                        ? resolve() : setTimeout(check, 10);
+                    check();
+                })`), 'English directory page two');
+                assert.ok(await evaluate('window.englishDocument === document'));
+                for (const opener of [info, `document.querySelector('${peer}')`]) {
+                    await evaluate(`${opener}.focus()`);
+                    await press('Enter', 13);
+                    const dialog = `document.getElementById(${opener}.getAttribute('aria-controls'))`;
+                    assert.ok(await evaluate(`${dialog}.matches(':modal')`));
+                    const closed = evaluate(`new Promise(resolve => ${dialog}.addEventListener('close', () => resolve(true), {once: true}))`);
+                    await Promise.all([closed, press('Escape', 27)]);
+                    assert.ok(await evaluate(`document.activeElement === ${opener}`));
+                }
+                assert.ok(await evaluate(`(() => {
+                    const ids = [...document.querySelectorAll('[data-paged-dialogs] dialog')].map(node => node.id);
+                    const links = [...document.querySelectorAll('[data-paged-table] a[aria-controls]')].map(node => node.getAttribute('aria-controls'));
+                    return ids.length === new Set(links).size && links.every(id => ids.includes(id));
+                })()`));
             }
             await evaluate(`(() => {
                 const form = document.querySelector('.enwiki-filters');
@@ -1371,6 +1403,7 @@ async function checkInterface(assetRoot) {
             await evaluate(`${link}.focus()`);
             await press('Enter', 13);
             assert.ok(await evaluate(`${dialog}.matches('${scripting ? ':modal' : ':target'}') && ${dialog}.checkVisibility()`));
+            await checkAccordionChevron();
             await evaluate(`${dialog}.querySelector('summary').focus()`);
             await press('Enter', 13);
             assert.ok(await evaluate(`${dialog}.querySelector('a[href$="/Q7889"]').checkVisibility()`));
@@ -1390,62 +1423,30 @@ async function checkInterface(assetRoot) {
             assert.ok(await evaluate(`document.activeElement === ${link}`));
         };
         const checkBadgeEditions = async (locale, width, scripting = true) => {
-            const field = 'document.querySelector(".badge-editions")';
-            const summary = `${field}.querySelector("summary")`;
-            const search = `${field}.querySelector('input[type="search"]')`;
-            const selected = `new FormData(${field}.form).getAll("edition")`;
-            const visible = `[...${field}.querySelectorAll(".badge-edition-options label:not([hidden]) input")].map(box => box.value)`;
-            const togglePicker = async () => {
-                await evaluate(`${summary}.focus()`);
-                await press('Enter', 13);
-            };
-            const typeQuery = async value => {
-                await evaluate(`${search}.focus(); ${search}.select()`);
-                await call('Input.insertText', {text: value}, sessionId);
-            };
-            await togglePicker();
-            assert.ok(await evaluate(`${field}.querySelector("details").open`));
-            assert.equal(await evaluate(`${search}.checkVisibility()`), scripting);
-            for (const code of ['en', 'ja']) {
-                if (scripting) {
-                    await typeQuery(code.toUpperCase());
-                    assert.deepEqual(await evaluate(visible), [code]);
-                    await press('ArrowDown', 40);
-                } else {
-                    await evaluate(`${field}.querySelector('input[value="${code}"]').focus()`);
-                }
-                assert.equal(await evaluate('document.activeElement.value'), code);
+            const form = 'document.querySelector(".badge-filters").closest("form")';
+            const choices = await evaluate(`(() => {
+                const form = ${form};
+                const boxes = [...form.querySelectorAll('input[type=checkbox]')];
+                return {
+                    visible: boxes.every(box => box.closest('label').checkVisibility()),
+                    codes: boxes.filter(box => box.name === 'edition').map(box => box.value),
+                    legends: [...form.querySelectorAll('legend')].map(item => item.textContent),
+                    all: form.querySelector('.form-options a').checkVisibility(),
+                };
+            })()`);
+            assert.deepEqual(choices, {visible: true, codes: ['en', 'ja', 'fa', 'de', 'zh'], all: true,
+                legends: ['edition', 'badge', 'chinese_status'].map(key => interfaceMessages['article_badges.' + key][locale])});
+            for (const [name, value] of [['edition', 'en'], ['edition', 'ja'], ['zh_status', 'FA']]) {
+                await evaluate(`${form}.querySelector('input[name="${name}"][value="${value}"]').focus()`);
                 await press(' ', 32);
             }
-            assert.deepEqual(await evaluate(selected), ['en', 'ja'], 'the native form submits both checked editions');
-            if (!scripting) return;
-            await typeQuery('zzz');
-            assert.deepEqual(await evaluate(visible), []);
-            assert.ok(await evaluate(`${field}.querySelector('[role="status"]').checkVisibility()`));
-            await togglePicker();
-            assert.equal(await evaluate(`${field}.querySelector("details").open`), false);
-            const chips = `${field}.querySelectorAll(".badge-edition-chips button")`;
-            assert.deepEqual(await evaluate(`[...${chips}].filter(chip => chip.checkVisibility()).map(chip => chip.value)`),
-                ['en', 'ja'], 'selected languages remain visible with the picker closed');
-            if (locale === 'zh-hant' && width === 1440) {
+            assert.deepEqual(await evaluate(`new FormData(${form}).getAll("edition")`), ['en', 'ja']);
+            assert.deepEqual(await evaluate(`new FormData(${form}).getAll("zh_status")`), ['FA']);
+            if (scripting && locale === 'zh-hant' && width === 1440) {
                 await evaluate('document.activeElement.blur(); scrollTo(0, 0)');
                 const shot = await call('Page.captureScreenshot', {format: 'png', captureBeyondViewport: false}, sessionId);
                 fs.writeFileSync(path.join(outputRoot, `${locale}-badge-editions-${width}.png`), Buffer.from(shot.data, 'base64'));
             }
-            assert.equal(await evaluate(`${chips}[0].getAttribute("aria-label")`),
-                interfaceMessages['article_badges.remove_edition'][locale].replace('{code}', 'en'));
-            await evaluate(`${chips}[0].focus()`);
-            await press('Enter', 13);
-            assert.deepEqual(await evaluate(selected), ['ja']);
-            assert.equal(await evaluate('document.activeElement.value'), 'ja', 'removing a chip focuses the next selected language');
-            await togglePicker();
-            assert.equal(await evaluate(`${search}.value`), '');
-            assert.ok((await evaluate(visible)).includes('en'), 'reopening offers the removed language again');
-            await togglePicker();
-            await evaluate(`${chips}[0].focus()`);
-            await press('Enter', 13);
-            assert.deepEqual(await evaluate(selected), []);
-            assert.ok(await evaluate(`document.activeElement === ${summary}`), 'removing the last chip returns focus to the picker');
         };
         const checkQualityHistory = async (locale, width, scripting = true) => {
             const gaTooltip = {
@@ -4108,6 +4109,47 @@ async function checkInterface(assetRoot) {
         let reportHistoryRaces = 0;
         let reportHistoryFallbacks = 0;
         let checksHistoryPaging = 0;
+        if (surfaces.includes('article-badges')) {
+            const label = 'zh-hant/badges/page-jumps';
+            const waitForState = expression => bounded(evaluate(`new Promise(resolve => {
+                const check = () => (${expression}) ? resolve() : setTimeout(check, 10);
+                check();
+            })`), label);
+            try {
+                const loaded = wait('Page.loadEventFired', sessionId);
+                await Promise.all([call('Page.navigate', {url: base + '/badges/?lang=zh-hant'}, sessionId), loaded]);
+                await waitForApp();
+                await waitForState(`performance.getEntriesByType('resource').some(entry =>
+                    entry.initiatorType === 'fetch' && new URL(entry.name).searchParams.get('size') === '100')`);
+                await evaluate(`(() => {
+                    window.badgeDocument = document;
+                    window.badgeFilters = document.querySelector('.badge-filters');
+                    badgeFilters.querySelector('[name=edition][value=en]').click();
+                    const field = document.querySelector('.ui-table-pager input[type=number]');
+                    field.value = '2';
+                    field.focus();
+                })()`);
+                await press('Enter', 13);
+                await waitForState(`location.search.includes('page=2') && document.querySelectorAll('.article-badges-table tbody tr').length === 3`);
+                assert.ok(await evaluate(`window.badgeDocument === document && badgeFilters.isConnected &&
+                    badgeFilters.querySelector('[name=edition][value=en]').checked &&
+                    !performance.getEntriesByType('resource').some(entry => new URL(entry.name).searchParams.get('page') === '2')`));
+                await evaluate(`document.querySelector('.ui-table-pager [data-native-action=first]').click()`);
+                await waitForState(`document.querySelectorAll('.article-badges-table tbody tr').length === 10`);
+                await evaluate(`const size = document.querySelector('.ui-table-pager select'); size.value = '20'; size.dispatchEvent(new Event('change'))`);
+                await waitForState(`document.querySelectorAll('.article-badges-table tbody tr').length === 13 && location.search.includes('size=20')`);
+                await evaluate('history.back()');
+                await waitForState(`document.querySelectorAll('.article-badges-table tbody tr').length === 10`);
+                await evaluate('history.back()');
+                await waitForState(`document.querySelectorAll('.article-badges-table tbody tr').length === 3`);
+                await evaluate('history.forward()');
+                await waitForState(`document.querySelectorAll('.article-badges-table tbody tr').length === 10`);
+                assert.ok(await evaluate('window.badgeDocument === document && badgeFilters.isConnected'));
+            } catch (error) {
+                failures.push({label, error: error.message});
+                console.error(label + ': ' + error.message);
+            }
+        }
         if (surfaces.includes('checks')) {
             const label = 'zh-hant/checks/history-paging';
             const section = '[data-consistency-history]';
@@ -4122,8 +4164,9 @@ async function checkInterface(assetRoot) {
                 await Promise.all([call('Page.navigate', {url: `${base}/checks/?page=1&lang=zh-hant#consistency_history`}, sessionId), loaded]);
                 await waitForApp();
                 await waitForSection(`document.querySelector('${section}[data-history-enhanced]')`);
-                await evaluate('new Promise(resolve => setTimeout(resolve, 250))');
-                assert.deepEqual(checksHistoryRequests, [], 'opening checks needs no speculative requests');
+                await waitForSection(`performance.getEntriesByType('resource').some(entry => entry.initiatorType === 'fetch' &&
+                    new URL(entry.name).pathname === '/checks/' && new URL(entry.name).searchParams.get('page') === '2')`);
+                assert.deepEqual(checksHistoryRequests, [{fixture: 'checks-history-page2', status: 200}]);
                 await evaluate(`(() => {
                     window.consistencyHistoryMarker = true;
                     const next = document.querySelector('${section} a[rel="next"]');
@@ -4137,7 +4180,7 @@ async function checkInterface(assetRoot) {
                 assert.equal(await evaluate(`document.activeElement.matches('${section}')`), true, 'focus moves to the section when Next is unavailable');
                 await evaluate(`document.querySelector('${section} a[rel="prev"]').click()`);
                 await waitForSection(`document.querySelector('${section}[data-page="1"]:not([aria-busy])')`);
-                assert.deepEqual(checksHistoryRequests.at(-1), {fixture: 'checks-history', status: 304}, 'previous conditionally reuses the initial page');
+                assert.equal(checksHistoryRequests.length, 1, 'previous reuses the fresh initial page');
                 await evaluate(`(() => {
                     const form = document.querySelector('[data-consistency-filters]');
                     for (const checkbox of form.querySelectorAll('input[type=checkbox]')) checkbox.checked = checkbox.value === 'dyk';
@@ -4317,7 +4360,6 @@ async function checkInterface(assetRoot) {
                         status: ${mode === 'http-error' ? 503 : 200}, headers: {'Content-Type': 'text/html'}
                     });
                 })()`);
-                const fallback = wait('Page.loadEventFired', sessionId);
                 await evaluate(`(() => {
                     const link = document.querySelector('.history-pagination a[rel="next"]');
                     const uncached = new URL(link.href);
@@ -4325,12 +4367,13 @@ async function checkInterface(assetRoot) {
                     link.href = uncached.href;
                     link.click();
                 })()`);
-                await fallback;
-                await waitForApp();
-                const native = await evaluate(`({reloaded: !window.reportHistoryFallbackMarker,
-                    page: new URL(location.href).searchParams.get('page'),
-                    available: Boolean(document.querySelector('#report-history [data-execution-history] table'))})`);
-                assert.deepEqual(native, {reloaded: true, page: '2', available: true}, 'invalid execution history responses must fall back to a usable requested page');
+                const native = await evaluate(`(async () => {
+                    const pager = document.querySelector('.history-pagination');
+                    while (pager.closest('[aria-busy]')) await new Promise(resolve => requestAnimationFrame(resolve));
+                    return {sameDocument: window.reportHistoryFallbackMarker, page: new URL(location.href).searchParams.get('page'),
+                        feedback: pager.querySelector('.ui-table-pager__range').textContent};
+                })()`);
+                assert.deepEqual(native, {sameDocument: true, page: '1', feedback: interfaceMessages['reports.page_failed'].en});
                 reportHistoryFallbacks++;
             } catch (error) {
                 failures.push({label, error: error.message});

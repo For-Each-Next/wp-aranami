@@ -10,12 +10,13 @@
   <link rel="stylesheet" href="{{ asset_url('codex.css') }}">
   <link rel="stylesheet" href="{{ asset_url('styles.css') }}">
   <link rel="stylesheet" href="{{ asset_url('quality_analysis.css') }}">
+  <script type="module" src="{{ asset_url('components.js') }}"></script>
 </head>
 <body><main class="shell">
   <h1>{{ t.quality_authorship.authors }}</h1>
   <p><a href="{{ return_url }}#quality-authors">{{ t.quality_analysis.heading }}</a></p>
 {% endif %}
-<div data-quality-page="{{ view }}" data-page="{{ page }}" data-total="{{ total }}" data-size="{{ size }}"{% if details is defined %} data-details='{{ details | tojson }}'{% endif %}>
+<div data-quality-page="{{ view }}" data-page="{{ page }}" data-total="{{ total }}" data-size="{{ size }}"{% if view == 'authors' %} data-standalone-authors data-controls='{{ controls | tojson }}' tabindex="-1"{% endif %}{% if details is defined %} data-details='{{ details | tojson }}'{% endif %}>
 {% if view == 'authors' %}{{ native_quality_pager(t.quality_authorship.authors) }}{% endif %}
 <div{% if view == 'authors' %} class="table-scroll" tabindex="0" role="region" aria-label="{{ t.quality_authorship.authors }}"{% endif %}>
 <table{% if view == 'authors' %} class="ui-table__table quality-data-table quality-author-directory"{% endif %}>

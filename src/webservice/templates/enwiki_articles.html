@@ -100,6 +100,7 @@
 </section>
 <section class="section-flat analysis-directory" aria-labelledby="enwiki-directory">
   <h2 id="enwiki-directory">{{ t.quality_analysis.articles }}</h2>
+  <div data-paged-table="page" data-total="{{ directory.paging.total }}" data-generation="{{ directory.observed.value }}">
   {% if directory.rows %}
   {{ directory_pager(directory.paging, t.quality_analysis.articles) }}
   <div class="table-scroll" tabindex="0" role="region" aria-labelledby="enwiki-directory">
@@ -137,10 +138,12 @@
     </table>
   </div>
   {% else %}<p class="notice">{{ t.quality_analysis.no_matches }}</p>{% endif %}
+  </div>
 </section>
 <section class="section-flat analysis-directory" aria-labelledby="enwiki-authors">
   <h2 id="enwiki-authors">{{ t.quality_analysis.by_author }}</h2>
   <p class="context">{{ t.enwiki_articles.author_note }}</p>
+  <div data-paged-table="author_page" data-total="{{ directory.author_paging.total }}" data-generation="{{ directory.observed.value }}">
   {% if directory.authors %}
   {{ directory_pager(directory.author_paging, t.quality_analysis.by_author) }}
   <div class="table-scroll" tabindex="0" role="region" aria-labelledby="enwiki-authors">
@@ -155,7 +158,9 @@
     </table>
   </div>
   {% else %}<p class="notice">{{ t.enwiki_articles.no_authors }}</p>{% endif %}
+  </div>
 </section>
+<div data-paged-dialogs>
 {% for row in directory.rows %}
 {% call popup(row.dialog_id, row.dialog_title, "#enwiki-directory") %}
   <dl class="analysis-detail-fields">
@@ -191,5 +196,6 @@
   </table>
 {% endcall %}
 {% endfor %}
+</div>
 {% endif %}
 {% endblock %}

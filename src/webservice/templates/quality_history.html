@@ -77,6 +77,7 @@
       {% if history.reset %}<a href="{{ history.reset }}">{{ t.quality_history.reset }}</a>{% endif %}
     </div>
   </form>
+  <div data-paged-table="page" data-total="{{ history.pagination.total }}">
   {% if history.events %}
   {{ pager(history.pagination, history.event_url, history.pager_fields, t.quality_history.events) }}
   <div class="table-scroll" tabindex="0" role="region" aria-label="{{ t.quality_history.events }}">
@@ -101,6 +102,7 @@
   {% else %}
   <p>{{ t.empty.period }}</p>
   {% endif %}
+  </div>
 </section>
 {% endif %}
 {% endblock %}

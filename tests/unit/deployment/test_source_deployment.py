@@ -408,7 +408,6 @@ class TestSourcePayload(TestCase):
             *(
                 f"src/webservice/public_html/{name}.js"
                 for name in (
-                    "article_badges",
                     "article_query",
                     "consistency_history",
                     "copy",
@@ -419,6 +418,7 @@ class TestSourcePayload(TestCase):
                     "number_format",
                     "observations",
                     "page_fragments",
+                    "paged_tables",
                     "quality_activity",
                     "quality_authorship",
                     "quality_analysis",

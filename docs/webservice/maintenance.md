@@ -64,12 +64,13 @@ Talk-page banner fixes section from the same URL with
 `Accept: application/vnd.aranami.checks-history+html`. The server validates
 the same controls and renders the same section as a full document. The
 returned range, links and language choices describe the selected page.
-The browser requests a fragment when the reader pages or filters, and uses a
-conditional GET for a recently visited selection. The saved validator
+The browser warms fragments covering up to 200 findings on either side of
+the displayed page and reuses fresh fragments on a jump. A recently visited
+selection can be revalidated with a conditional GET. The saved validator
 includes the selected findings, talk heads, exact revision metadata for
 visible proposals and localized title inputs. An unchanged selection can
 return a bodyless 304 without preparing any proposals or evidence.
-An invalid or unavailable fragment falls back to the full document.
+An invalid or unavailable fragment leaves the current findings visible for retry.
 
 Each web worker reuses one validated, grouped projection and the current
 compact talk heads. Atomic replacements invalidate the affected inputs.

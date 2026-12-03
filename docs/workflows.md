@@ -104,8 +104,8 @@ selection before opening the locally saved tables. See the
 [article directory guide](webservice/quality-analysis.md) for filters and units.
 
 **Cross-language badges** in the Article lists menu opens the read-only report
-at `/badges/`. The HTTP handler accepts repeated badge choices and either
-repeated or comma-separated edition codes. It validates the filters and
+at `/badges/`. The HTTP handler accepts repeated `badge` and `zh_status`
+choices and either repeated or comma-separated `edition` codes. It validates the filters and
 pagination before reading the last accepted Wikidata observation.
 
 The Node frontend owns versioned asset selection. Plain asset URLs and

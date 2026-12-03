@@ -1,12 +1,10 @@
-/** Update report history while preserving native navigation and focus. */
+/** Page report history, maintenance worklists and standalone contributor lists in place. */
 import {
     applyPageAtCurrentScroll, canLoadPageFragments, copyPageFragment, createAdjacentPageCache, fragmentPageKey,
-    fragmentPageWindow, fragmentURL, loadFragmentPage, updateLanguageLinks,
+    fragmentPageWindow, fragmentURL, loadFragmentPage, showPageFailure, updateLanguageLinks,
 } from "./page_fragments.js";
 
-const historyPath = "/monitor/";
-
-/** Capture only the execution history and language controls from a page. */
+/** Capture the requested region and its matched language controls. */
 function historyFragment(source, replacement) {
     const languageLinks = document.createDocumentFragment();
     const switcher = source.querySelector(".language-switcher");
@@ -14,10 +12,10 @@ function historyFragment(source, replacement) {
     return {replacement: copyPageFragment(replacement), languageLinks};
 }
 
-function initializeHistory() {
-    if (!canLoadPageFragments()) return;
-    const root = document.querySelector("#report-history");
-    const host = root?.querySelector("[data-execution-history]");
+function initializeRegion(selector, path, stateSelector) {
+    const root = document.querySelector(selector);
+    const state = region => stateSelector ? region?.querySelector(stateSelector) : region;
+    const host = state(root);
     if (!root || !host || root.hasAttribute("data-history-enhanced")) return;
     root.setAttribute("data-history-enhanced", "");
     const returnTarget = document.getElementById(location.hash.slice(1));
@@ -27,31 +25,35 @@ function initializeHistory() {
     let displayedURL = new URL(location.href);
     const pages = createAdjacentPageCache(async (url, signal, speculative) => {
         const page = await loadFragmentPage(url, signal, speculative);
-        const replacement = page.querySelector("#report-history");
-        const next = replacement?.querySelector("[data-execution-history]");
-        if (!next?.querySelector("table") ||
+        const replacement = page.querySelector(selector);
+        const next = state(replacement);
+        if (page.documentElement.lang !== document.documentElement.lang ||
+                !next?.querySelector(".ui-table-pager") ||
+                !next.querySelector(selector === "[data-worklist-page]" ? ".consistency-section" : "table") ||
                 !Number.isSafeInteger(Number(next.dataset.page)) || Number(next.dataset.page) < 1 ||
                 !Number.isSafeInteger(Number(next.dataset.total)) || Number(next.dataset.total) < 0 ||
                 replacement.querySelector("script, iframe, object, embed")) {
             throw new Error("Invalid report history response");
         }
-        if (!speculative || next.dataset.page === url.searchParams.get("page"))
-            return historyFragment(page, replacement);
+        const saved = historyFragment(page, replacement);
+        if (!speculative || fragmentPageKey(pageWindow(saved, url).current) === fragmentPageKey(url)) return saved;
     }, {
         key: fragmentPageKey,
-        identity: page => page.replacement.querySelector("[data-execution-history]").dataset.total,
+        identity: page => state(page.replacement).dataset.total,
         lifetime: 30000,
         available: () => root.isConnected,
     });
 
+    function pageWindow(saved, url) {
+        const nav = saved.replacement.querySelector(".ui-table-pager");
+        return fragmentPageWindow(nav, url, state(saved.replacement).dataset.page);
+    }
     function remember(url, saved) {
-        const nav = saved.replacement.querySelector(".history-pagination");
-        const number = saved.replacement.querySelector("[data-execution-history]").dataset.page;
-        const {current, neighbors} = fragmentPageWindow(nav, url, number);
+        const {current, neighbors} = pageWindow(saved, url);
         pages.show(current, saved, neighbors);
     }
 
-    remember(fragmentURL(displayedURL, historyPath) || new URL(historyPath, displayedURL), historyFragment(document, root));
+    remember(fragmentURL(displayedURL, path) || new URL(path, displayedURL), historyFragment(document, root));
 
     async function navigate(url, push) {
         const request = ++requestNumber;
@@ -72,12 +74,16 @@ function initializeHistory() {
             const scrollLeft =
                 root.querySelector(".ui-table__table-wrapper")?.scrollLeft ??
                 0;
-            applyPageAtCurrentScroll(root.querySelector(".history-pagination"), () =>
-                root.replaceChildren(...replacement.childNodes));
+            applyPageAtCurrentScroll(root.querySelector(".ui-table-pager"), () => {
+                Object.assign(root.dataset, replacement.dataset);
+                root.replaceChildren(...replacement.childNodes);
+            });
             window.aranamiComponents?.enhance(root);
+            if (root.querySelector("pre[data-wikitext]"))
+                void import("./wikitext.js").then(({initializeWikitext}) => initializeWikitext(root)).catch(() => {});
             const scroll = root.querySelector(".ui-table__table-wrapper");
             if (scroll) scroll.scrollLeft = scrollLeft;
-            if (push) history.pushState(null, "", url);
+            if (push && url.href !== location.href) history.pushState(null, "", url);
             displayedURL = url;
             updateLanguageLinks(page.languageLinks);
             if (focus) {
@@ -87,13 +93,15 @@ function initializeHistory() {
                               candidate.getAttribute("aria-label") === label &&
                               !candidate.disabled,
                       )
-                    : void 0;
+                    : initialFocus?.matches("select") ? root.querySelector(".page-size select") : null;
                 (button ?? root).focus({ preventScroll: true });
             }
             remember(url, page);
         } catch {
-            if (request === requestNumber && !signal.aborted)
-                location.assign(url.href);
+            if (request === requestNumber && !signal.aborted) {
+                showPageFailure(root.querySelector(".ui-table-pager"));
+                if (!push) history.replaceState(null, "", displayedURL);
+            }
         } finally {
             if (request === requestNumber) root.removeAttribute("aria-busy");
         }
@@ -109,25 +117,29 @@ function initializeHistory() {
             !(event.target instanceof Element)
         )
             return;
-        const link = event.target.closest(".history-pagination a[href]");
+        const link = event.target.closest(".ui-table-pager a[href]");
         if (
             !link ||
             link.hasAttribute("download") ||
             (link.target && link.target !== "_self")
         )
             return;
-        const url = fragmentURL(link.href, historyPath);
+        const url = fragmentURL(link.href, path);
         if (!url) return;
+        if (root.hasAttribute("data-worklist-page") && !url.searchParams.has("lang"))
+            url.searchParams.set("lang", document.documentElement.lang.toLowerCase());
         event.preventDefault();
         void navigate(url, true);
     });
     root.addEventListener("submit", event => {
         const form = event.target;
-        if (!form.matches(".history-pagination form")) return;
-        const url = fragmentURL(form.action, historyPath);
+        if (!form.matches(".ui-table-pager form")) return;
+        const url = fragmentURL(form.action, path);
         if (!url) return;
         event.preventDefault();
         url.search = new URLSearchParams(new FormData(form)).toString();
+        if (root.hasAttribute("data-worklist-page") && !url.searchParams.has("lang"))
+            url.searchParams.set("lang", document.documentElement.lang.toLowerCase());
         void navigate(url, true);
     });
     window.addEventListener("popstate", () => {
@@ -140,9 +152,18 @@ function initializeHistory() {
             root.removeAttribute("aria-busy");
             return;
         }
-        const url = fragmentURL(location.href, historyPath);
+        const url = fragmentURL(location.href, path);
         if (url) void navigate(url, false);
-        else location.assign(location.href);
     });
+    window.addEventListener("pagehide", () => {
+        controller?.abort();
+        pages.clear();
+    });
+}
+function initializeHistory() {
+    if (!canLoadPageFragments()) return;
+    initializeRegion("#report-history", "/monitor/", "[data-execution-history]");
+    initializeRegion("[data-worklist-page]", "/checks/");
+    initializeRegion("[data-standalone-authors]", location.pathname);
 }
 export { initializeHistory };

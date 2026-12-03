@@ -1,7 +1,8 @@
 /** Combine saved matrix statistics and keep every report view in one cohort. */
 import { groupedNumber, kilobyteLabel } from "./number_format.js";
 import { prepareQualityActivities } from "./quality_activity.js";
-import { createAdjacentPageCache, runQualityDirectoryRequest } from "./page_fragments.js";
+import { createAdjacentPageCache, pageReadSignal, qualityPageURL, runQualityDirectoryRequest, siblingPageNumbers } from "./page_fragments.js";
+export { qualityPageURL } from "./page_fragments.js";
 import { pageWindow } from "./table_pager.js";
 
 const metadataRequests = new WeakMap();
@@ -56,15 +57,6 @@ export function loadQualityMetadata(form) {
     return request;
 }
 
-/** Encode one selection and its controls on the same-origin directory route. */
-export function qualityPageURL(path, options) {
-    const url = new URL(path, location.href);
-    if (url.origin !== location.origin) throw new Error("Invalid article directory URL");
-    const encoded = btoa(String.fromCharCode(...new TextEncoder().encode(JSON.stringify(options))))
-        .replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
-    url.searchParams.set("q", encoded);
-    return url;
-}
 
 /** Read an HTML page of one author's articles for an already open dialog. */
 export async function requestAuthorArticles(path, options, signal, speculative) {
@@ -95,8 +87,7 @@ function readQualityTable(document, view, size) {
 async function fetchQualityPage(url, options, html, signal, speculative = false) {
     const response = await runQualityDirectoryRequest(async () => {
         let response;
-        const timeout = AbortSignal.timeout(speculative ? 4000 : 15000);
-        const requestSignal = signal ? AbortSignal.any([signal, timeout]) : timeout;
+        const requestSignal = pageReadSignal(signal);
         for (const delay of speculative ? [0] : [0, 125, 250]) {
             if (delay) await new Promise(resolve => setTimeout(resolve, delay));
             requestSignal.throwIfAborted();
@@ -188,10 +179,10 @@ function copyQualityPage(response) {
     };
 }
 
-/** Use the bounded server page size to warm the two main directories. */
-function hasDirectoryBuffer({view, size, regex}) {
-    return (view === "articles" || view === "authors") && !regex &&
-        !globalThis.navigator?.connection?.saveData && directoryBatchSize % size === 0;
+/** Use wide batches for tables whose rows do not contain article dialogs. */
+function hasDirectoryBuffer({size, view}) {
+    // Chart and author-detail rows can each carry a complete article dialog.
+    return ["articles", "authors", "coverage"].includes(view) && directoryBatchSize % size === 0;
 }
 
 function qualityPageTarget(entry, page, size = entry.options.size) {
@@ -232,6 +223,8 @@ export function createQualityPager(form, {detail, controls, available} = {}) {
             return result;
     }, {
         key: entry => JSON.stringify([entry.path, directorySelection(entry.selection), entry.options]),
+        identity: result => JSON.stringify([result.total, result.advanced?.generation, result.advanced?.observed_at]),
+        lifetime: 60000,
         available,
     });
 
@@ -239,21 +232,10 @@ export function createQualityPager(form, {detail, controls, available} = {}) {
         const {page, total} = result;
         const {size} = entry.options;
         const current = qualityPageTarget(entry, page);
-        const pages = Math.ceil(total / size);
-        const neighbors = [page + 1, page - 1].filter(number => number >= 1 && number <= pages)
-            .map(number => qualityPageTarget(entry, number));
-        if (total <= size || !hasDirectoryBuffer(entry.options)) {
-            cache.show(current, result, neighbors);
-            return;
-        }
-        const range = pageWindow(page, size, total);
-        const batch = directoryBatch(range.start);
-        const firstBatch = directoryBatch(Math.max(0, range.start - directoryBatchSize));
-        const lastBatch = directoryBatch(Math.min(total, range.end + directoryBatchSize) - 1);
-        const nearby = size === directoryBatchSize ? [batch + 1, batch - 1] : [batch, batch + 1, batch - 1];
-        const batches = nearby.filter(number => number >= firstBatch && number <= lastBatch)
-            .map(number => qualityPageTarget(entry, number, directoryBatchSize));
-        cache.show(current, result, batches, neighbors);
+        const batchSize = hasDirectoryBuffer(entry.options) ? directoryBatchSize : size;
+        const batches = siblingPageNumbers(page, size, total, batchSize)
+            .map(number => qualityPageTarget(entry, number, batchSize));
+        cache.show(current, result, batches);
     }
 
     return {
@@ -264,13 +246,11 @@ export function createQualityPager(form, {detail, controls, available} = {}) {
         },
         async load(options, signal) {
             const entry = target(options);
-            if (options.expression) cache.clear();
-            const saved = options.expression ? await load(entry, signal, false)
-                : await cache.read(entry, signal, bufferedDirectoryPage(entry));
+            const saved = await cache.read(entry, signal, bufferedDirectoryPage(entry));
             return {
                 response: copyQualityPage(saved),
                 shown() {
-                    if (!options.expression && !saved.regex_error && !saved.query_error) remember(entry, saved);
+                    if (!saved.regex_error && !saved.query_error) remember(entry, saved);
                 },
             };
         },

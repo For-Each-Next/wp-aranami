@@ -2,8 +2,12 @@
 import {
     canLoadPageFragments,
     copyPageFragment,
+    createAdjacentPageCache,
     fragmentPageKey,
+    fragmentPageWindow,
     fragmentURL,
+    pageReadSignal,
+    showPageFailure,
     updateLanguageLinks,
 } from "./page_fragments.js";
 
@@ -44,11 +48,12 @@ function savedSection(source, section, retain = true) {
 }
 
 /** Validate one same-route response before it can replace the active page. */
-async function loadSection(url, previous, signal) {
+async function loadSection(url, previous, signal, speculative) {
     const headers = {Accept: mediaType};
     if (previous) headers["If-None-Match"] = previous.tag;
     const response = await fetch(url, {
-        signal,
+        signal: speculative ? pageReadSignal(signal) : signal,
+        priority: speculative ? "low" : "auto",
         credentials: "same-origin",
         redirect: "error",
         headers,
@@ -87,19 +92,29 @@ function initializeConsistencyHistory() {
     if (!root || root.dataset.historyEnhanced !== undefined ||
             !digest.test(root.dataset.validator)) return;
     root.dataset.historyEnhanced = "";
-    let current = pageKey(new URL(location.href));
+    let displayed = new URL(location.href);
     let pending;
-    const pages = new Map();
-    if (root.outerHTML.length <= retainedMarkupLimit) {
-        pages.set(current, savedSection(document, root));
-    }
+    const visited = new Map();
+    const pages = createAdjacentPageCache(async (url, signal, speculative) => {
+        const saved = await loadSection(url, visited.get(pageKey(url)), signal, speculative);
+        if (!speculative || (saved.retain && saved.section.dataset.page === url.searchParams.get("page"))) return saved;
+    }, {
+        key: pageKey, identity: saved => saved.section.dataset.generation, lifetime: 30000,
+        available: () => root.isConnected,
+    });
 
-    function remember(key, saved) {
-        pages.delete(key);
-        if (!saved.retain) return;
-        pages.set(key, saved);
-        if (pages.size > retainedPages) pages.delete(pages.keys().next().value);
+    function remember(url, saved) {
+        const {current, neighbors} = fragmentPageWindow(saved.section.querySelector(pagerSelector), url, saved.section.dataset.page);
+        const key = pageKey(current);
+        visited.delete(key);
+        if (saved.retain) {
+            visited.set(key, saved);
+            if (visited.size > retainedPages) visited.delete(visited.keys().next().value);
+        }
+        pages.show(current, saved, neighbors);
     }
+    remember(fragmentURL(displayed, checksPath) || new URL(checksPath, displayed),
+        savedSection(document, root, root.outerHTML.length <= retainedMarkupLimit));
 
     async function navigate(url, push) {
         const key = pageKey(url);
@@ -115,11 +130,11 @@ function initializeConsistencyHistory() {
         const previousTop = pager?.getBoundingClientRect().top;
         root.setAttribute("aria-busy", "true");
         try {
-            const saved = await loadSection(url, pages.get(key), signal);
+            const saved = await pages.read(url, signal);
             if (signal.aborted) return;
             const replacement = saved.section.cloneNode(true);
             const restoreFocus = document.activeElement === focused && root.contains(focused);
-            if (root.dataset.generation !== replacement.dataset.generation) pages.clear();
+            if (root.dataset.generation !== replacement.dataset.generation) visited.clear();
             root.replaceChildren(...replacement.childNodes);
             root.dataset.page = replacement.dataset.page;
             root.dataset.generation = replacement.dataset.generation;
@@ -130,7 +145,7 @@ function initializeConsistencyHistory() {
             }
             updateLanguageLinks(saved.languageLinks);
             if (push && url.href !== location.href) history.pushState(null, "", url);
-            current = key;
+            displayed = url;
             if (restoreFocus) {
                 const selector = pager ? pagerSelector : "[data-consistency-filters]";
                 const control = [...root.querySelectorAll(`${selector} :is(a, button, select, input[type=number])`)]
@@ -143,11 +158,11 @@ function initializeConsistencyHistory() {
                     window.scrollBy(0, top - previousTop);
                 }
             }
-            remember(key, saved);
+            remember(url, saved);
         } catch {
             if (!signal.aborted) {
-                if (push) location.assign(url.href);
-                else location.reload();
+                showPageFailure(root.querySelector(pagerSelector));
+                if (!push) history.replaceState(null, "", displayed);
             }
         } finally {
             if (pending?.controller === controller) {
@@ -178,10 +193,13 @@ function initializeConsistencyHistory() {
     window.addEventListener("popstate", () => {
         const url = fragmentURL(location.href, checksPath);
         if (!url) return;
-        if (current === pageKey(url)) pending?.controller.abort();
+        if (pageKey(displayed) === pageKey(url)) pending?.controller.abort();
         else void navigate(url, false);
     });
-    window.addEventListener("pagehide", () => pending?.controller.abort());
+    window.addEventListener("pagehide", () => {
+        pending?.controller.abort();
+        pages.clear();
+    });
 }
 
 initializeConsistencyHistory();

@@ -25,6 +25,28 @@ if TYPE_CHECKING:
 
 ROUTE = "/badges/"
 _ALL_BADGES = tuple(ARTICLE_BADGES)
+_PROFILE = assessment_profile("zhwiki", "电子游戏")
+_GRADE_GROUPS = {
+    label.raw_value: label.article_group
+    for label in (*_PROFILE.classes, *_PROFILE.compatibility_classes)
+    if label.article_group
+}
+_ZH_STATUSES = (
+    "FA",
+    "A",
+    "GA",
+    "Bplus",
+    "B",
+    "C",
+    "D",
+    "Start",
+    "Stub",
+    "Substub",
+    "Unassessed",
+    "Other",
+    "NoBanner",
+    "Missing",
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -35,6 +57,7 @@ class BadgeSelection:
     editions: tuple[str, ...] = ()
     page: int = 1
     size: int = ARTICLE_PAGE_SIZE
+    zh_status: tuple[str, ...] = ()
 
 
 def selection(parameters: dict[str, list[str]]) -> BadgeSelection:
@@ -56,6 +79,7 @@ def selection(parameters: dict[str, list[str]]) -> BadgeSelection:
     }
     page = parameters.get("page", ["1"])
     size = parameters.get("size", [str(ARTICLE_PAGE_SIZE)])
+    statuses = parameters.get("zh_status", [])
     valid_badges = badges == [""] or (
         bool(badges)
         and len(badges) == len(set(badges))
@@ -70,13 +94,23 @@ def selection(parameters: dict[str, list[str]]) -> BadgeSelection:
         and re.fullmatch(r"[1-9][0-9]{0,8}", page[0]) is not None
     )
     valid_size = len(size) == 1 and size[0] in map(str, ARTICLE_PAGE_SIZES)
-    if (
-        parameters.keys() - {"badge", "edition", "page", "size"}
-        or not valid_badges
-        or not valid_editions
-        or not valid_page
-        or not valid_size
-    ):
+    valid_status = len(set(statuses)) == len(statuses) and set(
+        statuses
+    ).issubset(_ZH_STATUSES)
+    unknown = parameters.keys() - {
+        "badge",
+        "edition",
+        "page",
+        "size",
+        "zh_status",
+    }
+    if unknown or not all((
+        valid_badges,
+        valid_editions,
+        valid_status,
+        valid_page,
+        valid_size,
+    )):
         message = "Invalid article badge selection."
         raise ValueError(message)
     return BadgeSelection(
@@ -86,6 +120,7 @@ def selection(parameters: dict[str, list[str]]) -> BadgeSelection:
         editions=tuple(sorted(editions)),
         page=int(page[0]),
         size=int(size[0]),
+        zh_status=tuple(code for code in _ZH_STATUSES if code in statuses),
     )
 
 
@@ -184,14 +219,13 @@ def _add_sitelinks(
         ])
         by_item[link["qid"]][edition] = link
 
-    profile = assessment_profile("zhwiki", "电子游戏")
     for row in topics:
         versions = by_item[row["qid"]]
         chinese = versions.get("zh")
         row["subject"] = (
             chinese or versions.get("en") or next(iter(versions.values()))
         )
-        row["grade"] = profile.class_label(
+        row["grade"] = _PROFILE.class_label(
             chinese["pa_class"] if chinese else None
         )
         row["foreign"] = [
@@ -218,6 +252,19 @@ def badge_context(
     topics = links.group_by("qid").agg(
         pl.col("matching_foreign").sum().alias("edition_count")
     )
+    if filters.zh_status:
+        chinese = frame.filter(pl.col("edition") == "zh").select(
+            "qid",
+            pl
+            .col("pa_class")
+            .replace_strict(
+                {**_GRADE_GROUPS, None: "NoBanner"}, default="Other"
+            )
+            .alias("zh_status"),
+        )
+        topics = topics.join(chinese, on="qid", how="left").filter(
+            pl.col("zh_status").fill_null("Missing").is_in(filters.zh_status)
+        )
     if not filters.editions and filters.badges != _ALL_BADGES:
         topics = topics.filter(pl.col("edition_count") > 0)
     topics = topics.sort("edition_count", "qid", descending=[True, False])
@@ -232,18 +279,41 @@ def badge_context(
         fields["edition"] = ",".join(filters.editions)
     if filters.badges != _ALL_BADGES:
         fields["badge"] = filters.badges or ("none",)
+    if filters.zh_status:
+        fields["zh_status"] = filters.zh_status
     paging = _paging(topics, filters, fields, interface)
     _add_sitelinks(paging["items"], links, observation.languages, labels)
     recognized = frame.filter(pl.col("badges").list.len() > 0)[
         "edition"
     ].unique()
+    speakers = dict(observation.languages.iter_rows())
+    status_labels = {
+        key: interface.text(
+            f"article_badges.status_{key}"
+            if key in {"FA", "GA", "Other", "NoBanner", "Missing"}
+            else f"assessment.description.class.{key}"
+        )
+        for key in _ZH_STATUSES
+    }
     return {
         **context,
         "fields": fields,
         "paging": paging,
         "selected_badges": filters.badges,
         "selected_editions": filters.editions,
-        "editions": sorted(set(recognized) | set(filters.editions)),
+        "editions": sorted(
+            set(recognized) | set(filters.editions),
+            key=lambda code: (-speakers.get(code, -1), code),
+        ),
+        "all_editions_url": local_url(
+            ROUTE,
+            size=filters.size,
+            **{
+                key: value for key, value in fields.items() if key != "edition"
+            },
+        ),
+        "zh_status_labels": status_labels,
+        "selected_statuses": filters.zh_status,
         "labels": labels,
         "subject_classes": VIDEO_GAME_SUBJECT_CLASSES,
         "observed_at": observation.observed_at.isoformat(),
