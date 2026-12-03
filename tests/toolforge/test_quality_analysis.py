@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import json
 import unittest
 from http import HTTPStatus
 from pathlib import Path
@@ -545,6 +546,27 @@ class QualityAnalysisPresentationTests(unittest.TestCase):
 
 class QualityAnalysisHTTPTests(unittest.TestCase):
     """Read immutable report generations without source acquisition."""
+
+    @staticmethod
+    def test_retained_html_refreshes_query_labels() -> None:
+        """Deliver the current editor catalog with HTML-only presets."""
+        marker = "<div data-article-query='"
+        saved = marker + """{"heading": "Old filter"}'></div><p>Saved</p>"""
+        with TemporaryDirectory() as directory:
+            runtime = Path(directory)
+            client = TestClient(create_app(runtime))
+            for locale in ("en", "zh-hans", "zh-hant"):
+                preset = quality_pages.path_for(runtime, locale)
+                quality_pages.save(preset, saved, ())
+                response = client.get(f"/article-list/?lang={locale}")
+                remainder = response.text.partition(marker)[2]
+                payload, _, tail = remainder.partition("'")
+                assert tail == "></div><p>Saved</p>"
+                labels = json.loads(payload)
+                for key in ("heading", "created", "last_edit", "author"):
+                    assert labels[key] == Interface(locale).text(
+                        f"article_query.{key}"
+                    )
 
     @staticmethod
     def test_missing_store_does_not_create_runtime_files() -> None:

@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import datetime as dt
 import json
 import re
 import unicodedata
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal, TypedDict
 
 from shared.config import PROJECT_DATA_SCOPES
@@ -17,7 +19,7 @@ MAX_QUERY_BYTES = 2048
 MAX_CATEGORY_DEPTH = 5
 MAX_TITLE_BYTES = 255
 _MAX_NESTING = 12
-_MAX_TERMS = 24
+MAX_QUERY_TERMS = 24
 _MAX_VALUES = 48
 _MAX_NUMBER_LENGTH = 3
 _MAX_NAMESPACE = 10_000
@@ -26,6 +28,13 @@ _SYMBOL = re.compile(r"[a-z_]+|[0-9]+|[(){}&,|~=]")
 _DECODER = json.JSONDecoder()
 PAGE_PREDICATES = frozenset({"cat", "tl", "link", "backlink"})
 ASSESSMENT_PREDICATES = frozenset({"class", "imp", "wp"})
+_DATE_PREDICATES = frozenset({"created", "last_edit"})
+METADATA_PREDICATES = _DATE_PREDICATES | {"author"}
+_DATE_TIME = re.compile(
+    r"[0-9]{4}-[0-9]{2}-[0-9]{2}"
+    r"(?:T(?P<minute>(?:[01][0-9]|2[0-3]):[0-5][0-9])"
+    r"(?::(?P<second>[0-5][0-9]))?Z)?"
+)
 _OPTIONS = {
     "cat": {"site", "on", "depth"},
     "tl": {"site", "on"},
@@ -35,6 +44,9 @@ _OPTIONS = {
     "class": {"site", "project"},
     "imp": {"site", "project"},
     "has_wiki": set(),
+    "created": set(),
+    "last_edit": set(),
+    "author": {"role"},
 }
 _NAMESPACES = {
     "Talk": 1,
@@ -127,6 +139,14 @@ class Group(TypedDict):
 type Expression = Predicate | Group
 
 
+@dataclass(frozen=True, slots=True)
+class Truth:
+    """Keep confirmed matching and nonmatching Chinese article IDs."""
+
+    yes: set[int]
+    no: set[int]
+
+
 def predicates(tree: Expression | None) -> Iterator[Predicate]:
     """Yield literal predicates in expression order."""
     if tree is None:
@@ -136,6 +156,64 @@ def predicates(tree: Expression | None) -> Iterator[Predicate]:
         return
     for child in tree["children"]:
         yield from predicates(child)
+
+
+def wiki_predicates(tree: Expression | None) -> Iterator[Predicate]:
+    """Yield the predicates that require wiki observations."""
+    for term in predicates(tree):
+        if term["name"] not in METADATA_PREDICATES:
+            yield term
+
+
+def uses_wiki(tree: Expression | None) -> bool:
+    """Return whether any predicate requires wiki observations."""
+    return any(wiki_predicates(tree))
+
+
+def _date_interval(value: str) -> tuple[dt.datetime, dt.datetime]:
+    """Return the inclusive UTC interval at the literal's precision.
+
+    Raises:
+        ValueError: The literal is malformed or outside calendar limits.
+    """
+    match = _DATE_TIME.fullmatch(value)
+    if match is None:
+        message = "Expected a UTC date, minute or second."
+        raise ValueError(message)
+    start = dt.datetime.fromisoformat(value).replace(tzinfo=dt.UTC)
+    end = dt.datetime.combine(start.date(), dt.time.max, dt.UTC)
+    if match["minute"] is not None:
+        end = end.replace(hour=start.hour, minute=start.minute)
+    if match["second"] is not None:
+        end = end.replace(second=start.second)
+    return start, end
+
+
+def date_bounds(
+    value: str | list[str],
+) -> tuple[dt.datetime | None, dt.datetime | None]:
+    """Return the inclusive UTC limits of a date predicate.
+
+    A single literal selects its whole day, minute or second.
+    An omitted side of a range has no limit.
+
+    Raises:
+        ValueError: The value is malformed, empty or reversed.
+    """
+    if not isinstance(value, str) or not value:
+        message = "Expected a single UTC date or range."
+        raise ValueError(message)
+    lower, separator, upper = value.partition("..")
+    if not separator:
+        return _date_interval(value)
+    start = _date_interval(lower)[0] if lower else None
+    end = _date_interval(upper)[1] if upper else None
+    if (start is None and end is None) or (
+        start is not None and end is not None and start > end
+    ):
+        message = "Expected a nonempty UTC date range in ascending order."
+        raise ValueError(message)
+    return start, end
 
 
 def predicate_site(term: Predicate) -> str:
@@ -246,6 +324,7 @@ def _valid_options(name: str, options: dict[str, Argument]) -> bool:
     site = options.get("site", "zh")
     depth = options.get("depth", 0)
     on = options.get("on", "main")
+    role = options.get("role", "main")
     return (
         isinstance(site, str)
         and site in PROJECTS
@@ -254,6 +333,8 @@ def _valid_options(name: str, options: dict[str, Argument]) -> bool:
         and type(depth) is int
         and 0 <= depth <= MAX_CATEGORY_DEPTH
         and ("project" not in options or _text(options["project"]))
+        and isinstance(role, str)
+        and role in {"main", "significant"}
         and all(
             isinstance(options[key], (str, list))
             for key in ("class", "importance")
@@ -382,7 +463,7 @@ class _Parser:
         start = self._skip_space()
         name = self._token()
         self.terms += 1
-        if name not in _OPTIONS or self.terms > _MAX_TERMS:
+        if name not in _OPTIONS or self.terms > MAX_QUERY_TERMS:
             message = "Unknown predicate or too many terms."
             raise QuerySyntaxError(message, start)
         self._require("(")
@@ -393,6 +474,11 @@ class _Parser:
         ):
             message = "Invalid predicate value."
             raise QuerySyntaxError(message, start)
+        if name in _DATE_PREDICATES:
+            try:
+                date_bounds(value)
+            except ValueError as error:
+                raise QuerySyntaxError(str(error), start) from error
         options = {}
         while self._take(","):
             offset = self._skip_space()

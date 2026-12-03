@@ -1437,6 +1437,105 @@ class QualityResourcePresentationTests(unittest.TestCase):
 class QualityResourceHTTPTests(unittest.TestCase):
     """Serve saved generations without source reads or writes."""
 
+    def test_advanced_filters_use_directory_edit_times_and_attribution(
+        self,
+    ) -> None:
+        """Filter known evidence before selecting a page."""
+        data = _contributor_fixture()
+        analysis = data["analysis"]
+        articles = analysis["selection"]["articles"]
+        analysis["article_metadata"] = {
+            "1": {
+                "created_at": "2024-03-01T00:59:59+01:00",
+                "latest_at": "2026-03-01T09:30:59.999999Z",
+            },
+        }
+        articles[1].update(
+            authorship_start_timestamp="2024-03-01T00:00:00Z",
+            authorship_end_revision=articles[1]["article_revision_id"],
+            authorship_end_timestamp="2026-03-01T09:31:00Z",
+        )
+        articles[2].update(
+            authorship_end_revision=articles[2]["article_revision_id"] - 1,
+            authorship_end_timestamp="2025-01-01T00:00:00Z",
+        )
+        articles[2]["authorship_editors"][1]["prose_characters"] = None
+        articles[3]["authorship_available"] = False
+        articles[4]["authorship_editors"][1]["name"] = None
+        browser, resources = prepare_quality_view(
+            data, None, None, "en", navigation={}, resource_prefix=_PREFIX
+        )
+        directory = json.loads(browser)["context"]["quality_analysis"][
+            "directory_url"
+        ]
+        runtime = Path(self.enterContext(TemporaryDirectory()))
+        quality_pages.save(
+            quality_pages.path_for(runtime, "en"),
+            None,
+            (),
+            resources=resources,
+            browser=browser,
+        )
+        client = self.enterContext(TestClient(create_app(runtime)))
+
+        def query(expression: str, **options: object) -> dict:
+            """Return a directory page filtered by the expression."""
+            response = client.get(
+                directory_url(
+                    directory,
+                    {
+                        "view": "articles",
+                        "cells": ["FA:High"],
+                        "expression": expression,
+                        **options,
+                    },
+                )
+            )
+            assert response.status_code == HTTPStatus.OK
+            return response.json()
+
+        # A missing wiki observation leaves saved dates usable.
+        mixed = query('created("2024-02-29") | has_wiki("en")')
+        assert [row[0] for row in mixed["rows"]] == [1]
+        assert mixed["advanced"]["unknown"] == 12
+        self.enterContext(
+            patch.dict("os.environ", ARANAMI_LOCAL_ARTICLE_QUERY="1")
+        )
+        worker = self.enterContext(
+            patch("shared.article_query_transport.run_query_worker")
+        )
+        combined = (
+            'created("..2024-02-29") & last_edit("2026-03-01T09:30Z")'
+            ' & author({"paged_editor_01", "Other"})'
+        )
+        preview = client.get(
+            "/article-list/query/",
+            params={"expression": combined, "preview": "1"},
+        )
+        assert preview.status_code == HTTPStatus.OK
+        assert preview.json()["checks"] == []
+        for expression, matches, unknown in (
+            (combined, [1], 10),
+            ('~last_edit("2026-03-01T09:30:59Z")', [2], 11),
+            ('created("2024-03-01..")', [2], 11),
+            ('author("Paged Editor 03")', [], 3),
+            ('author("Paged Editor 03", role="significant")', [3], 2),
+            ('~author("Paged Editor 01")', [13], 1),
+        ):
+            with self.subTest(expression=expression):
+                result = query(expression)
+                assert [row[0] for row in result["rows"]] == matches
+                assert result["advanced"] == {
+                    "source": "directory",
+                    "generation": None,
+                    "observed_at": None,
+                    "unknown": unknown,
+                }
+        page = query('author("Paged Editor 01", role="significant")', page=2)
+        assert page["total"] == 12
+        assert [row[0] for row in page["rows"]] == [12, 13]
+        worker.assert_not_called()
+
     @staticmethod
     def test_retained_native_html_uses_current_navigation() -> None:
         """Keep the saved article results while updating their menu."""

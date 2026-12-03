@@ -16,16 +16,30 @@ import regex
 from data.articles import quality_pages, query_index
 from data.articles.article_query import ArticleQuery, QueryOptions
 from data.articles.quality_selection import LEGACY_FIRST_YEAR, quartiles
-from shared.article_query import parse
+from shared.article_query import (
+    METADATA_PREDICATES,
+    Truth,
+    date_bounds,
+    parse,
+    predicates,
+    uses_wiki,
+    values,
+)
 from shared.article_query_transport import (
     ArticleQueryResults,
     live_queries_enabled,
 )
-from webservice.presentation import Interface, display_title, kilobyte_label
+from webservice.presentation import (
+    Interface,
+    display_title,
+    kilobyte_label,
+    timestamp,
+)
 from webservice.quality_analysis import (
     ARTICLE_PAGE_SIZE,
     ARTICLE_PAGE_SIZES,
     article_assessment_date,
+    article_edit_times,
     article_rows,
     author_contribution_totals,
     catalog_article,
@@ -42,7 +56,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
 
-    from shared.article_query import Expression
+    from shared.article_query import Expression, Predicate
 
 _VIEWS = {
     "article",
@@ -878,14 +892,64 @@ def _summary(
     }
 
 
+def _author_evidence(
+    term: Predicate, rows: list[dict], record: dict, interface: Interface
+) -> Truth:
+    """Match named contributors against each article's attribution.
+
+    Returns:
+        Matches and confirmed absences for the selected role.
+    """
+    role = term["options"].get("role", "main")
+    wanted = {
+        _folded(name.strip().replace("_", " "))
+        for name in values(term["value"])
+    }
+    result = Truth(set(), set())
+    for row in rows:
+        names = _role_names(record, row, interface)
+        if any(
+            _folded(name.replace("_", " ")) in wanted for name in names[role]
+        ):
+            result.yes.add(row["page_id"])
+        elif names[f"{role}_available"]:
+            result.no.add(row["page_id"])
+    return result
+
+
+def _edit_time_evidence(
+    term: Predicate, rows: list[dict], metadata: dict
+) -> Truth:
+    """Compare each article's observed edit time with the UTC bounds.
+
+    Returns:
+        Matches and nonmatches among articles with a known time.
+    """
+    lower, upper = date_bounds(term["value"])
+    result = Truth(set(), set())
+    for row in rows:
+        page_id = row["page_id"]
+        created, latest = article_edit_times(
+            row, metadata.get(str(page_id), {})
+        )
+        observed = timestamp(created if term["name"] == "created" else latest)
+        if observed is not None:
+            matches = (lower is None or lower <= observed) and (
+                upper is None or observed <= upper
+            )
+            (result.yes if matches else result.no).add(page_id)
+    return result
+
+
 def _query_articles(  # ruff: ignore[too-many-arguments] - Saved and live query dependencies.
     runtime: Path | None,
     query: dict,
     tree: Expression,
-    ids: list[int],
+    rows: list[dict],
     *,
+    record: dict,
+    interface: Interface,
     query_results: ArticleQueryResults | None,
-    directory: tuple,
 ) -> dict:
     """Evaluate an advanced filter against the selected article IDs.
 
@@ -896,20 +960,31 @@ def _query_articles(  # ruff: ignore[too-many-arguments] - Saved and live query 
         redirects=query.get("query_redirects", True),
         variants=query.get("query_variants", True),
     )
-    if runtime is not None and live_queries_enabled(runtime):
+    ids = [row["page_id"] for row in rows]
+    article_metadata = record["data"].get("article_metadata", {})
+    metadata = {
+        term["start"]: _author_evidence(term, rows, record, interface)
+        if term["name"] == "author"
+        else _edit_time_evidence(term, rows, article_metadata)
+        for term in predicates(tree)
+        if term["name"] in METADATA_PREDICATES
+    }
+    needs_wiki = uses_wiki(tree)
+    if needs_wiki and runtime is not None and live_queries_enabled(runtime):
         return (query_results or ArticleQueryResults()).read(
             query["expression"],
             ids,
             redirects=options.redirects,
             variants=options.variants,
-            directory=directory,
+            directory=record["directory"],
+            metadata=metadata,
         )
     index = (
         query_index.load(runtime, query.get("query_generation"))
-        if runtime is not None
+        if needs_wiki and runtime is not None
         else None
     )
-    evaluated = ArticleQuery(tree, index, options)
+    evaluated = ArticleQuery(tree, index, options, metadata=metadata)
     matches, unknown = evaluated.select(ids)
     return {
         "matches": matches,
@@ -917,6 +992,7 @@ def _query_articles(  # ruff: ignore[too-many-arguments] - Saved and live query 
         "observed_at": index.observed_at if index is not None else None,
         "unknown": unknown,
         "counterparts": evaluated.counterparts(sorted(matches)),
+        **({} if needs_wiki else {"source": "directory"}),
     }
 
 
@@ -1002,22 +1078,23 @@ def read_directory(  # ruff: ignore[too-many-arguments] - Saved resource and res
     result = {}
     titles = {}
     if expression := parse(query.get("expression", "")):
-        ids = [row["page_id"] for row in filtered]
         details = _query_articles(
             runtime,
             query,
             expression,
-            ids,
+            filtered,
+            record=record,
+            interface=interface,
             query_results=query_results,
-            directory=record["directory"],
         )
         matches = set(details["matches"])
         titles = {
             int(key): title for key, title in details["counterparts"].items()
         }
         result["advanced"] = {
-            key: details[key]
-            for key in ("generation", "observed_at", "unknown")
+            key: value
+            for key, value in details.items()
+            if key not in {"matches", "counterparts"}
         }
         filtered = [row for row in filtered if row["page_id"] in matches]
     page = _page(_sort_articles(filtered, record, query, interface), query)

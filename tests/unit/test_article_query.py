@@ -26,7 +26,16 @@ from data.articles.article_query import ArticleQuery, QueryOptions
 from data.caching.article_query_checks import TitleChecks
 from runtime.services.query_server import evaluate
 from shared import article_query_transport as transport
-from shared.article_query import QuerySyntaxError, parse, title_key
+from shared.article_query import (
+    MAX_QUERY_TERMS,
+    QuerySyntaxError,
+    Truth,
+    date_bounds,
+    parse,
+    predicates,
+    title_key,
+    uses_wiki,
+)
 from shared.toolforge.state import QUERY_SERVICE_PATH
 from tasks.articles import article_query as collection
 from webservice.quality_directory import encode_directory_query
@@ -200,6 +209,23 @@ class TestArticleQuery(TestCase):
             '~has_wiki("en") | class("B", site="en")',
         ).select(_CANDIDATES) == ({1, 3}, 1)
 
+    def test_metadata_and_wiki_terms_share_three_valued_logic(self) -> None:
+        """Combine a confirmed contributor with unknown counterparts."""
+        tree = parse('author("Alice") | ~has_wiki("en")')
+        metadata = {0: Truth({4, 99}, {1, 2})}
+        saved = ArticleQuery(
+            tree, self.index, _DEFAULT_OPTIONS, metadata=metadata
+        )
+        assert saved.select(_CANDIDATES) == ({3, 4}, 0)
+        assert saved.select([1, 3]) == ({3}, 0)
+        assert saved.preview() == []
+        assert uses_wiki(tree)
+
+        unavailable = ArticleQuery(
+            tree, None, _DEFAULT_OPTIONS, metadata=metadata
+        )
+        assert unavailable.select(_CANDIDATES) == ({4}, 3)
+
     def test_missing_title_warnings_preserve_recorded_relationships(
         self,
     ) -> None:
@@ -349,6 +375,203 @@ class TestArticleQuery(TestCase):
             params={"expression": "cat("},
         )
         assert response.status_code == HTTPStatus.UNPROCESSABLE_CONTENT
+
+
+class TestMetadataPredicates(TestCase):
+    """Exercise UTC ranges and bounded directory observations."""
+
+    def test_date_bounds(self) -> None:
+        """Expand UTC precision and allow either open range limit."""
+        day = dt.datetime(2024, 2, 29, tzinfo=dt.UTC)
+        minute = day.replace(hour=9, minute=30)
+        second = minute.replace(second=15)
+        last = day.replace(hour=23, minute=59, second=59, microsecond=999999)
+        for value, expected in (
+            ("2024-02-29", (day, last)),
+            (
+                "2024-02-29T09:30Z",
+                (minute, minute.replace(second=59, microsecond=999999)),
+            ),
+            (
+                "2024-02-29T09:30:15Z",
+                (second, second.replace(microsecond=999999)),
+            ),
+            ("2024-02-29T09:30:15Z..2024-02-29", (second, last)),
+            ("..2024-02-29", (None, last)),
+            ("2024-02-29T09:30Z..", (minute, None)),
+            ("..9999-12-31", (None, dt.datetime.max.replace(tzinfo=dt.UTC))),
+        ):
+            with self.subTest(value=value):
+                assert date_bounds(value) == expected
+                assert parse(f"created({json.dumps(value)})")["value"] == value
+
+    def test_metadata_options_and_invalid_literals(self) -> None:
+        """Reject invalid ranges and unsupported directory options."""
+        source = (
+            'author({"甲", "乙"}, role="significant") '
+            '& last_edit("2024-02-29")'
+        )
+        tree = parse(source)
+        author, last_edit = predicates(tree)
+        assert author["value"] == ["甲", "乙"]
+        assert author["options"] == {"role": "significant"}
+        assert last_edit["start"] == source.index("last_edit")
+        assert not uses_wiki(tree)
+        assert parse('author("Alice", role="main")')["options"] == {
+            "role": "main"
+        }
+        for source in (
+            'created("")',
+            'created("..")',
+            'created("2023-02-29")',
+            'created("2024-02-29..2024-02-28")',
+            'created("..2024-02-29..")',
+            'created("2024-2-29")',
+            'created("2024-02-29T30:00Z")',
+            'created("2024-02-29T24:00Z")',
+            'created("2024-02-29T23:59:60Z")',
+            'created("2024-02-29T00:00")',
+            'created("2024-02-29 00:00Z")',
+            'created("2024-02-29T00:00+00:00")',
+            'last_edit("2024-02-29T00:00:00.123Z")',
+            'last_edit({"2024-02-29"})',
+            'created("2024-02-29", site="zh")',
+            'last_edit("2024-02-29", on="main")',
+            'author("Alice", site="en")',
+            'author("Alice", role={"main"})',
+            'author("Alice", role="all")',
+            'created("2024-02-29", role="main")',
+        ):
+            with (
+                self.subTest(source=source),
+                self.assertRaises(QuerySyntaxError),  # ruff: ignore[pytest-unittest-raises-assertion]
+            ):
+                parse(source)
+
+    @staticmethod
+    def test_pure_metadata_selects_without_an_index_or_title_checks() -> None:
+        """Restrict negated evidence to the known candidate IDs."""
+        source = '~author("Alice") & ~author("Bob")'
+        first, second = predicates(tree := parse(source))
+        checks = Mock(spec=TitleChecks)
+        query = ArticleQuery(
+            tree,
+            None,
+            _DEFAULT_OPTIONS,
+            checks,
+            metadata={
+                first["start"]: Truth({1}, {2, 3, 90}),
+                second["start"]: Truth({3}, {2, 4, 90}),
+            },
+        )
+        assert query.preview() == []
+        assert query.select(_CANDIDATES) == ({2}, 1)
+        assert query.counterparts([2]) == {}
+        assert checks.mock_calls == []
+
+    @staticmethod
+    def test_mixed_worker_uses_metadata_and_the_requested_wiki() -> None:
+        """Reuse worker results for the same directory evidence."""
+        source = 'author("Alice") | has_wiki("en")'
+        tables = {(site, name): frame for site, name, frame in _partitions()}
+        ids = [4, 3, 2, 1]
+        results = transport.ArticleQueryResults()
+
+        def worker(body: bytes) -> bytes:
+            return json.dumps(evaluate(json.loads(body))).encode()
+
+        with (
+            patch.object(
+                transport, "run_query_worker", side_effect=worker
+            ) as run,
+            patch.object(
+                collection,
+                "subjects",
+                return_value={"en": tables["en", "subjects"]},
+            ) as subjects,
+            patch.object(
+                collection,
+                "_request_site",
+                wraps=collection._request_site,  # ruff: ignore[private-member-access]
+            ) as site,
+        ):
+            args = {"redirects": True, "variants": True}
+            first = {0: Truth({3}, {1, 2})}
+            saved = results.read(source, ids, metadata=first, **args)
+            assert saved["matches"] == [1, 2, 3]
+            assert saved["counterparts"] == {
+                "1": "First_game",
+                "2": "Second_game",
+            }
+            assert saved["unknown"] == 1
+            assert results.read(source, ids, metadata=first, **args) == saved
+            run.assert_called_once()
+            subjects.assert_called_once_with(ids, include_english=True)
+            assert [call.args[0] for call in site.call_args_list] == ["en"]
+            changed = results.read(
+                source, ids, metadata={0: Truth({4}, {3})}, **args
+            )
+            assert changed["matches"] == [1, 2, 4]
+            assert changed["unknown"] == 0
+            assert run.call_count == 2
+
+    def test_worker_validates_masks_before_reading_replica_data(self) -> None:
+        """Reject wrong offsets, encodings, overlaps and stray bits."""
+        request = {
+            "expression": 'author("Alice") | cat("Games")',
+            "ids": [9, 2],
+            "redirects": True,
+            "variants": True,
+        }
+        with patch.object(collection, "subjects") as subjects:
+            for masks in (
+                None,
+                {},
+                {"1": ["AA==", "AA=="]},
+                {"0": ["AA=="]},
+                {"0": [None, "AA=="]},
+                {"0": ["!!!!", "AA=="]},
+                {"0": ["AB==", "AA=="]},
+                {"0": ["AAAA", "AA=="]},
+                {"0": ["BA==", "AA=="]},
+                {"0": ["AQ==", "AQ=="]},
+            ):
+                with (
+                    self.subTest(masks=masks),
+                    self.assertRaises(ValueError),  # ruff: ignore[pytest-unittest-raises-assertion]
+                ):
+                    evaluate({**request, "metadata": masks})
+            with self.assertRaises(ValueError):  # ruff: ignore[pytest-unittest-raises-assertion]
+                evaluate({**request, "ids": None, "metadata": {}})
+        subjects.assert_not_called()
+
+    @staticmethod
+    def test_metadata_preview_and_full_cohort_skip_replica_work() -> None:
+        """Fit all term masks within the original worker byte budget."""
+        source = " | ".join(['author("Alice")'] * MAX_QUERY_TERMS)
+        ids = list(range(1, transport.MAX_COHORT + 1))
+        truth = Truth({ids[0], ids[-1]}, {ids[1]})
+        metadata = {term["start"]: truth for term in predicates(parse(source))}
+        results = transport.ArticleQueryResults()
+
+        def worker(body: bytes) -> bytes:
+            assert len(body) <= transport.MAX_REQUEST_BYTES
+            return json.dumps(evaluate(json.loads(body))).encode()
+
+        with (
+            patch.object(transport, "run_query_worker", side_effect=worker),
+            patch.object(collection, "subjects") as subjects,
+            patch.object(collection, "_request_site") as site,
+        ):
+            preview = results.read(source, None, redirects=True, variants=True)
+            selected = results.read(
+                source, ids, redirects=True, variants=True, metadata=metadata
+            )
+        assert preview["checks"] == []
+        assert selected["matches"] == [ids[0], ids[-1]]
+        assert selected["unknown"] == len(ids) - 3
+        subjects.assert_not_called()
+        site.assert_not_called()
 
 
 class TestLiveArticleQuery(TestCase):

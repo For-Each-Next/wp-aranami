@@ -167,10 +167,11 @@ daily boundary. When a source promotion or service stop begins, the hub gives
 active children up to 15 seconds to finish after observing the stop signal.
 The next hub resumes eligible work from committed data and completion receipts.
 
-The web backend joins selected article IDs with current replica data when a
-reader runs an advanced query. It admits one directory or preview request
-at a time. A live cache miss runs in a fresh process under a 30-second
-deadline and logs the worker's peak memory. See the [Article List query
+The web backend uses saved directory evidence for creation, last edit and
+contributor conditions. Queries that also need wiki facts join selected
+article IDs with replica data. The backend admits one directory request or
+replica preview at a time. A live cache miss runs in a fresh process under
+a 30-second deadline and logs the worker's peak memory. See the [Article List query
 guide](webservice/quality-analysis.md#advanced-filter) for reuse and freshness.
 
 ### Inspect completeness and Article Statistics coverage

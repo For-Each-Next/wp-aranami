@@ -19,6 +19,7 @@ from shared.article_query_transport import (
     MAX_COHORT,
     MAX_REQUEST_BYTES,
     MAX_RESPONSE_BYTES,
+    decode_metadata,
     run_query_worker,
 )
 from tasks.articles.article_query import live_index
@@ -56,7 +57,7 @@ def evaluate(value: dict) -> dict:
     Raises:
         ValueError: The request is invalid or exceeds a limit.
     """
-    if not isinstance(value, dict) or set(value) != _FIELDS:
+    if not isinstance(value, dict) or value.keys() - {"metadata"} != _FIELDS:
         message = "Invalid Article List request."
         raise ValueError(message)
     ids = value["ids"]
@@ -71,15 +72,22 @@ def evaluate(value: dict) -> dict:
         and isinstance(value["expression"], str)
         and type(value["redirects"]) is bool
         and type(value["variants"]) is bool
+        and ("metadata" not in value or ids is not None)
     ):
         message = "Invalid Article List request."
         raise ValueError(message)
     tree = parse(value["expression"])
+    metadata = (
+        decode_metadata(tree, ids, value.get("metadata", {}))
+        if ids is not None
+        else None
+    )
     index = live_index(tree, ids)
     query = ArticleQuery(
         tree,
         index,
         QueryOptions(redirects=value["redirects"], variants=value["variants"]),
+        metadata=metadata,
     )
     details = {"generation": None, "observed_at": index.observed_at}
     if ids is None:

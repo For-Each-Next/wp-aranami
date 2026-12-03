@@ -22,6 +22,7 @@ from urllib.parse import unquote, urlencode, urlsplit
 
 import polars as pl
 from jinja2 import Environment, FileSystemLoader
+from jinja2.utils import htmlsafe_json_dumps
 from markupsafe import Markup, escape
 
 from data.parquet_preview import PAGE_SIZE, PAGE_SIZES
@@ -2528,6 +2529,21 @@ def refresh_saved_navigation(
         count=1,
         flags=re.DOTALL,
     )
+
+
+def refresh_article_query_labels(content: str, locale: str) -> str:
+    """Refresh the query editor labels in saved native HTML.
+
+    Returns:
+        The saved HTML with current labels when the editor is present.
+    """
+    before, opening, remainder = content.partition("<div data-article-query='")
+    if opening:
+        _, closing, after = remainder.partition("'")
+        if closing:
+            labels = htmlsafe_json_dumps(_messages(locale)["article_query"])
+            return f"{before}{opening}{labels}{closing}{after}"
+    return content
 
 
 def refresh_page_footer(content: str, status: Record, locale: str) -> str:

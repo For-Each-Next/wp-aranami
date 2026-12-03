@@ -7,16 +7,25 @@ import logging
 import os
 import subprocess  # ruff: ignore[suspicious-subprocess-import] - Fixed worker.
 import sys
+from base64 import b64decode, b64encode
 from collections import OrderedDict
 from hashlib import sha256
 from time import monotonic
 from typing import TYPE_CHECKING
 
+from shared.article_query import (
+    MAX_QUERY_TERMS,
+    METADATA_PREDICATES,
+    Truth,
+    predicates,
+)
 from shared.support.timestamps import parse_utc_timestamp
 from shared.toolforge.state import QUERY_SERVICE_PATH
 
 if TYPE_CHECKING:
     from pathlib import Path
+
+    from shared.article_query import Expression
 
 MAX_REQUEST_BYTES = 512 * 1024
 MAX_RESPONSE_BYTES = 4 * 1024 * 1024
@@ -25,6 +34,7 @@ QUERY_TIMEOUT = 30
 _MAX_CACHE_AGE = 60
 _MAX_CACHE_BYTES = 8 * 1024 * 1024
 _MAX_CACHE_ENTRIES = 32
+_INVALID_MASKS = "Invalid Article List metadata masks."
 _LOGGER = logging.getLogger(__name__)
 
 type _CacheKey = tuple[tuple, bytes]
@@ -66,6 +76,75 @@ def run_query_worker(body: bytes) -> bytes:
     return content
 
 
+def _pack_mask(ids: list[int], selected: set[int]) -> str:
+    """Return a Base64 mask with one bit per submitted article."""
+    bits = bytearray((len(ids) + 7) // 8)
+    for index, page_id in enumerate(ids):
+        if page_id in selected:
+            bits[index // 8] |= 1 << (index % 8)
+    return b64encode(bits).decode("ascii")
+
+
+def _unpack_mask(value: object, ids: list[int]) -> set[int]:
+    """Read one cohort mask with the exact size and zero padding.
+
+    Returns:
+        The article IDs selected by the mask.
+
+    Raises:
+        ValueError: The mask is malformed or exceeds the cohort.
+    """
+    size = (len(ids) + 7) // 8
+    if not isinstance(value, str) or len(value) != 4 * ((size + 2) // 3):
+        raise ValueError(_INVALID_MASKS)
+    bits = b64decode(value, validate=True, canonical=True)
+    remaining = len(ids) % 8
+    if len(bits) != size or (remaining and bits[-1] >> remaining):
+        raise ValueError(_INVALID_MASKS)
+    return {
+        page_id
+        for index, page_id in enumerate(ids)
+        if bits[index // 8] & (1 << (index % 8))
+    }
+
+
+def decode_metadata(
+    tree: Expression | None,
+    ids: list[int],
+    value: object,
+) -> dict[int, Truth]:
+    """Validate the saved observations for this expression and cohort.
+
+    Each offset maps to a positive mask followed by a negative mask.
+    Bit zero of the first byte corresponds to the first submitted ID.
+
+    Returns:
+        Disjoint truth sets keyed by each metadata term's start.
+
+    Raises:
+        ValueError: The term keys or their paired masks are invalid.
+    """
+    offsets = {
+        str(term["start"]): term["start"]
+        for term in predicates(tree)
+        if term["name"] in METADATA_PREDICATES
+    }
+    if not isinstance(value, dict) or offsets.keys() != value.keys():
+        raise ValueError(_INVALID_MASKS)
+    metadata = {}
+    for key, offset in offsets.items():
+        match value[key]:
+            case [positive, negative]:
+                yes = _unpack_mask(positive, ids)
+                no = _unpack_mask(negative, ids)
+                if not yes.isdisjoint(no):
+                    raise ValueError(_INVALID_MASKS)
+                metadata[offset] = Truth(yes, no)
+            case _:
+                raise ValueError(_INVALID_MASKS)
+    return metadata
+
+
 class ArticleQueryResults:
     """Reuse worker responses under the caller's admission lock."""
 
@@ -76,7 +155,7 @@ class ArticleQueryResults:
         )
         self._bytes = 0
 
-    def read(
+    def read(  # ruff: ignore[too-many-arguments] - Preview and directory inputs.
         self,
         expression: str,
         ids: list[int] | None,
@@ -84,6 +163,7 @@ class ArticleQueryResults:
         redirects: bool,
         variants: bool,
         directory: tuple = (),
+        metadata: dict[int, Truth] | None = None,
     ) -> dict:
         """Resolve one preview or candidate cohort within its freshness.
 
@@ -93,6 +173,7 @@ class ArticleQueryResults:
             redirects: Follow redirects when resolving references.
             variants: Resolve verified Chinese script alternatives.
             directory: The saved preset and directory resource identity.
+            metadata: Directory evidence by metadata predicate start.
 
         Returns:
             Title checks or matching IDs and coverage for this read.
@@ -100,12 +181,27 @@ class ArticleQueryResults:
         Raises:
             OSError: The request, worker or response failed.
         """
-        body = json.dumps({
+        request = {
             "expression": expression,
             "ids": ids,
             "redirects": redirects,
             "variants": variants,
-        }).encode()
+        }
+        if metadata:
+            if (
+                ids is None
+                or len(ids) > MAX_COHORT
+                or len(metadata) > MAX_QUERY_TERMS
+            ):
+                raise OSError(_INVALID_MASKS)
+            request["metadata"] = {
+                str(offset): [
+                    _pack_mask(ids, truth.yes),
+                    _pack_mask(ids, truth.no),
+                ]
+                for offset, truth in sorted(metadata.items())
+            }
+        body = json.dumps(request, separators=(",", ":")).encode()
         if len(body) > MAX_REQUEST_BYTES:
             message = "The Article List request exceeds its byte limit."
             raise OSError(message)

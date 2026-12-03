@@ -1,8 +1,10 @@
 /** Edit and pre-check a saved-data Article List query. */
 import { runQualityDirectoryRequest } from "./page_fragments.js";
 
-const predicates = ["cat", "tl", "link", "backlink", "wp", "class", "imp", "has_wiki"];
-const pagePredicates = new Set(predicates.slice(0, 4));
+const pagePredicates = ["cat", "tl", "link", "backlink"];
+const sitePredicates = [...pagePredicates, "wp", "class", "imp"];
+const datePredicates = ["created", "last_edit"];
+const predicates = [...sitePredicates, "has_wiki", ...datePredicates, "author"];
 const operators = ["and", "or", "not"];
 
 function element(tag, text, className) {
@@ -48,7 +50,7 @@ function input(value, change, type = "text") {
         item.min = "0";
         item.max = "5";
         item.step = "1";
-    } else item.maxLength = 255;
+    } else if (type === "text") item.maxLength = 255;
     item.addEventListener("input", () => change(item.value));
     return item;
 }
@@ -241,6 +243,12 @@ export function initializeArticleQuery(host, form, changed) {
         if (render) renderBlocks();
     }
 
+    function focusValue(term, name = "value", index = 0) {
+        const item = blocks.querySelectorAll(".article-query-term")[leaves(tree).indexOf(term)];
+        const inputs = item?.querySelectorAll('[data-query-values="' + name + '"] input');
+        (inputs?.[index] ?? item?.querySelector("select"))?.focus();
+    }
+
     /** Add a function to the builder and update the code. */
     function insertFunction(name) {
         const term = condition(name);
@@ -248,8 +256,7 @@ export function initializeArticleQuery(host, form, changed) {
         else if (tree.op === "and") tree.children.push(term);
         else tree = {op: "and", children: [tree, term]};
         edited(true);
-        const added = [...blocks.querySelectorAll('[data-query-op="term"]')].at(-1);
-        (added?.querySelector('[data-query-values="value"] input') || added?.querySelector("select"))?.focus();
+        focusValue(term);
     }
 
     function groupSelector(node, replace) {
@@ -283,15 +290,69 @@ export function initializeArticleQuery(host, form, changed) {
                 values.splice(index, 1);
                 set(values.length > 1 ? values : values[0]);
                 edited(true);
+                focusValue(term, name, Math.min(index, values.length - 1));
             }));
             container.append(row);
         });
         container.append(button(labels.add_value, () => {
             set([...values, ""]);
             edited(true);
+            focusValue(term, name, values.length);
         }));
         container.dataset.queryValues = name;
         return container;
+    }
+
+    /** Keep the selected UTC precision even when a native control omits zero seconds. */
+    function dateBound(label, value, change) {
+        const fields = element("div", undefined, "form-fields form-columns");
+        const initial = value.endsWith("Z") ? (value.length === 20 ? "second" : "minute") : "day";
+        const control = input("", write, "date");
+        const units = ["day", "minute", "second"].map(key => [key, labels[key]]);
+        const precision = select(labels.precision, units, initial, () => { configure(control.value); write(); });
+        function atPrecision(value) {
+            if (!value) return "";
+            const [date, time = "00:00"] = value.replace(/Z$/, "").split("T");
+            if (precision.value === "day") return date;
+            const clock = (time + ":00").slice(0, precision.value === "minute" ? 5 : 8);
+            return date + "T" + clock;
+        }
+        function configure(value) {
+            control.type = precision.value === "day" ? "date" : "datetime-local";
+            control.step = precision.value === "minute" ? "60" : "1";
+            control.max = atPrecision("9999-12-31T23:59:59");
+            control.value = atPrecision(value);
+        }
+        function write() {
+            const value = atPrecision(control.value);
+            change(value && precision.value !== "day" ? value + "Z" : value);
+        }
+        configure(value);
+        fields.append(field(labels.precision, precision), field(labels.utc_value, control));
+        if (!label) return fields;
+        const group = element("fieldset", undefined, "form-fieldset");
+        group.append(element("legend", label), fields);
+        return group;
+    }
+
+    function dateFields(form, term) {
+        const bounds = term.value.split("..");
+        const range = bounds.length === 2;
+        const mode = select(labels.period, [["single", labels.single], ["range", labels.range]],
+            range ? "range" : "single", next => {
+                term.value = next === "range" ? bounds[0] + ".." : bounds[0] || bounds[1] || "";
+                edited(true);
+            });
+        const container = element("div", undefined, "article-query-values");
+        container.dataset.queryValues = "value";
+        if (range) container.append(element("p", labels.open_range, "context"));
+        const headings = range ? [labels.from, labels.through] : [];
+        bounds.forEach((bound, index) => container.append(dateBound(headings[index], bound, value => {
+            bounds[index] = value;
+            term.value = bounds.join("..");
+            edited();
+        })));
+        form.append(field(labels.period, mode), container);
     }
 
     function termBlock(term) {
@@ -299,11 +360,30 @@ export function initializeArticleQuery(host, form, changed) {
         const {name, options} = term;
         const choose = select(labels.predicate, predicates.map(key => [key, labels[key]]), name, next => {
             term.name = next;
-            term.value = next === "has_wiki" ? "en" : name === "has_wiki" ? "" : term.value;
-            term.options = next !== "has_wiki" && options.site ? {site: options.site} : {};
+            if (name === "has_wiki" || next === "has_wiki" || datePredicates.includes(name) !== datePredicates.includes(next)) {
+                term.value = condition(next).value;
+            }
+            term.options = sitePredicates.includes(next) && options.site ? {site: options.site} : {};
             edited(true);
         });
         form.append(field(labels.predicate, choose));
+        function optionField(key, choices) {
+            const initial = choices[0][0];
+            return field(labels[key], select(labels[key], choices, options[key] ?? initial, value => {
+                if (value === initial) delete options[key];
+                else options[key] = value;
+                edited();
+            }));
+        }
+        if (datePredicates.includes(name)) {
+            dateFields(form, term);
+            return form;
+        }
+        if (name === "author") {
+            form.append(optionField("role", [["main", labels.role_main], ["significant", labels.role_significant]]),
+                valueFields(term, "value", labels.author_name, term.value, value => { term.value = value; }));
+            return form;
+        }
         const sites = ["zh", "en"].map(site => [site, labels[site]]);
         if (name === "has_wiki") {
             form.append(field(labels.site, select(labels.site, sites, term.value, value => {
@@ -312,18 +392,9 @@ export function initializeArticleQuery(host, form, changed) {
             })));
             return form;
         }
-        form.append(field(labels.site, select(labels.site, sites, options.site ?? "zh", site => {
-            if (site === "zh") delete options.site;
-            else options.site = site;
-            edited();
-        })));
-        if (pagePredicates.has(name)) {
-            form.append(field(labels.on,
-                select(labels.on, ["main", "talk"].map(page => [page, labels[page]]), options.on ?? "main", on => {
-                    if (on === "main") delete options.on;
-                    else options.on = on;
-                    edited();
-                })));
+        form.append(optionField("site", sites));
+        if (pagePredicates.includes(name)) {
+            form.append(optionField("on", ["main", "talk"].map(page => [page, labels[page]])));
         }
         if (name === "cat") {
             form.append(field(labels.depth, input(options.depth ?? 0, depth => {
@@ -462,9 +533,9 @@ export function initializeArticleQuery(host, form, changed) {
             }
             if (!response.ok) throw new Error("Article query unavailable");
             code.removeAttribute("aria-invalid");
-            feedback.textContent = "";
             tree = result.tree;
             if (precheck) results = result.checks ?? [];
+            feedback.textContent = precheck && tree && !results.length ? labels.valid : "";
             builder.disabled = false;
             renderBlocks();
             showChecks();
@@ -516,17 +587,20 @@ export function initializeArticleQuery(host, form, changed) {
         updated(result) {
             if (!applied || !result) return;
             if (result.generation) applied.query_generation = result.generation;
-            if (!result.observed_at) {
-                observed.textContent = labels.unavailable;
-                return;
-            }
             const locale = document.documentElement.lang;
-            const time = new Intl.DateTimeFormat(locale, {
-                dateStyle: "medium", timeStyle: "short", timeZone: "UTC",
-            }).format(new Date(result.observed_at)) + " UTC";
-            observed.textContent = labels.observed.replace("{time}", time) + (result.unknown
-                ? " " + labels.unknown.replace("{count}", new Intl.NumberFormat(locale).format(result.unknown))
-                : "");
+            const directory = result.source === "directory";
+            let message = directory ? labels.directory : labels.unavailable;
+            if (!directory && result.observed_at) {
+                const time = new Intl.DateTimeFormat(locale, {
+                    dateStyle: "medium", timeStyle: "short", timeZone: "UTC",
+                }).format(new Date(result.observed_at)) + " UTC";
+                message = labels.observed.replace("{time}", time);
+            }
+            if (result.unknown) {
+                const unknown = result.unknown === 1 ? labels.unknown_one : labels.unknown;
+                message += " " + unknown.replace("{count}", new Intl.NumberFormat(locale).format(result.unknown));
+            }
+            observed.textContent = message;
         },
         failed() { if (applied) feedback.textContent = labels.failed; },
     };

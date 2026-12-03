@@ -284,6 +284,27 @@ can be changed with `on="talk"`. Category depths from zero through five count
 subcategory edges starting from direct members. Use `site="en"` for the
 English counterpart or `has_wiki("en")` to test for one.
 
+`created()` and `last_edit()` use the Chinese article's creation and latest
+edit timestamps shown in its details. Enter one UTC date or time, or join two
+bounds with `..` for an inclusive range. Either bound can be left open.
+`2025-03-01` includes that whole UTC day. A time such as
+`2025-03-01T09:30Z` selects that minute, and `2025-03-01T09:30:15Z` selects
+that second. `author()` matches a full contributor name using the directory's
+main-contributor criteria. Name matching ignores case, folds Chinese script
+variants and accepts spaces or underscores. Use `role="significant"` to
+include contributors with at least a 10% attribution share. A set of names
+matches any member.
+
+```text
+created("2024-01-01..2024-12-31") & last_edit("2025-03-01T09:30Z..")
+author({"Alice", "Bob"}, role="significant")
+```
+
+These conditions read the selected directory's saved evidence. They can be
+combined with wiki conditions. Missing timestamps or incomplete attribution
+remain unknown under negation. A confirmed contributor still matches when
+another contributor's evidence is incomplete.
+
 Pre-check marks confirmed missing titles in red and leaves Run available.
 The title and its recorded relationships are evaluated independently.
 Auto-fix Chinese titles applies a verified variant lookup and retains the

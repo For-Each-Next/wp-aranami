@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026.1203.4
+
+- Filter Project articles by creation time, last edit time, and main or
+  significant contributor in the Advanced filter editor. UTC date and time
+  ranges can be combined with existing wiki conditions.
+
 ## 2026.1203.3
 
 - Add English Wikipedia articles to the Article lists menu. Browse the

@@ -4936,7 +4936,7 @@
   "article_query.heading": {
     "en": "Advanced filter",
     "zh-hans": "进阶筛选",
-    "zh-hant": "進階筛选"
+    "zh-hant": "進階篩選"
   },
   "article_query.blocks": {
     "en": "Blocks",
@@ -5043,6 +5043,96 @@
     "zh-hans": "有跨语言对应条目",
     "zh-hant": "有跨語言對應條目"
   },
+  "article_query.created": {
+    "en": "Created",
+    "zh-hans": "创建时间",
+    "zh-hant": "建立時間"
+  },
+  "article_query.last_edit": {
+    "en": "Last edited",
+    "zh-hans": "最近编辑时间",
+    "zh-hant": "最近編輯時間"
+  },
+  "article_query.period": {
+    "en": "Match",
+    "zh-hans": "匹配方式",
+    "zh-hant": "比對方式"
+  },
+  "article_query.single": {
+    "en": "Single date or time",
+    "zh-hans": "指定日期或时间",
+    "zh-hant": "指定日期或時間"
+  },
+  "article_query.range": {
+    "en": "Inclusive range",
+    "zh-hans": "范围（含起止时间）",
+    "zh-hant": "範圍（含起訖時間）"
+  },
+  "article_query.open_range": {
+    "en": "Leave either end blank for an open range.",
+    "zh-hans": "起止时间可留空一项，表示该端不限。",
+    "zh-hant": "起訖時間可留空一項，表示該端不限。"
+  },
+  "article_query.from": {
+    "en": "From",
+    "zh-hans": "起始时间",
+    "zh-hant": "起始時間"
+  },
+  "article_query.through": {
+    "en": "Through",
+    "zh-hans": "结束时间",
+    "zh-hant": "結束時間"
+  },
+  "article_query.precision": {
+    "en": "Precision",
+    "zh-hans": "时间精度",
+    "zh-hant": "時間精度"
+  },
+  "article_query.day": {
+    "en": "Day",
+    "zh-hans": "日",
+    "zh-hant": "日"
+  },
+  "article_query.minute": {
+    "en": "Minute",
+    "zh-hans": "分钟",
+    "zh-hant": "分鐘"
+  },
+  "article_query.second": {
+    "en": "Second",
+    "zh-hans": "秒",
+    "zh-hant": "秒"
+  },
+  "article_query.utc_value": {
+    "en": "Date or time (UTC)",
+    "zh-hans": "日期或时间（UTC）",
+    "zh-hant": "日期或時間（UTC）"
+  },
+  "article_query.author": {
+    "en": "Contributor",
+    "zh-hans": "贡献者",
+    "zh-hant": "貢獻者"
+  },
+  "article_query.author_name": {
+    "en": "Contributor name",
+    "zh-hans": "贡献者名称",
+    "zh-hant": "貢獻者名稱"
+  },
+  "article_query.role": {
+    "en": "Contribution",
+    "zh-hans": "贡献类型",
+    "zh-hant": "貢獻類型"
+  },
+  "article_query.role_main": {
+    "en": "Main contributor",
+    "zh-hans": "主要贡献者",
+    "zh-hant": "主要貢獻者"
+  },
+  "article_query.role_significant": {
+    "en": "Significant (≥10%)",
+    "zh-hans": "重大贡献（≥10%）",
+    "zh-hant": "重大貢獻（≥10%）"
+  },
   "article_query.site": {
     "en": "Wikipedia",
     "zh-hans": "维基百科",
@@ -5138,6 +5228,11 @@
     "zh-hans": "正在检查查询…",
     "zh-hant": "正在檢查查詢…"
   },
+  "article_query.valid": {
+    "en": "Valid query syntax.",
+    "zh-hans": "查询语法正确。",
+    "zh-hant": "查詢語法正確。"
+  },
   "article_query.failed": {
     "en": "Query failed to load. Try again.",
     "zh-hans": "查询加载失败，请重试。",
@@ -5158,8 +5253,18 @@
     "zh-hans": "采样于{time}。",
     "zh-hant": "取樣於{time}。"
   },
+  "article_query.directory": {
+    "en": "Filtered using saved article data.",
+    "zh-hans": "已根据保存的条目数据筛选。",
+    "zh-hant": "已依儲存的條目資料篩選。"
+  },
   "article_query.unknown": {
     "en": "Could not check {count} candidates.",
+    "zh-hans": "{count}篇候选条目无法检查。",
+    "zh-hant": "{count}篇候選條目無法檢查。"
+  },
+  "article_query.unknown_one": {
+    "en": "Could not check {count} candidate.",
     "zh-hans": "{count}篇候选条目无法检查。",
     "zh-hant": "{count}篇候選條目無法檢查。"
   },

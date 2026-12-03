@@ -13,6 +13,10 @@ matrix, then select **Apply filters**. Select a segment of the creation-year
 chart to open the matching articles. Directories and chart results have
 pagination.
 
+Open **Advanced filter** to search by creation time, last edit time, or
+contributor. Dates use UTC. Choose a main or significant contributor, combine
+conditions, then select **Run** to update the article list.
+
 The main contributor directory counts current articles and lists where a
 registered editor supplied over 33% of the eligible content and at least
 500 attributed characters in the current revision. It defaults to high-quality

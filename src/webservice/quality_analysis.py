@@ -620,11 +620,14 @@ def _edit_activity(years: list[dict]) -> dict | None:
     }
 
 
-def _article_details(row: dict, saved: dict, interface: Interface) -> dict:
-    """Localize full-article measurements and edit metadata.
+def article_edit_times(
+    row: dict, saved: dict
+) -> tuple[str | None, str | None]:
+    """Read the article's recorded creation and latest edit times.
 
     Returns:
-        Available timestamps, lengths, and editing activity.
+        The two timestamps, using attribution's end only at the
+        article's recorded head revision.
     """
     proof = row.get("authorship") or {}
     created = (
@@ -639,6 +642,16 @@ def _article_details(row: dict, saved: dict, interface: Interface) -> dict:
             latest = proof.get("range_end_timestamp")
         elif revision == row.get("authorship_end_revision"):
             latest = row.get("authorship_end_timestamp")
+    return created, latest
+
+
+def _article_details(row: dict, saved: dict, interface: Interface) -> dict:
+    """Localize full-article measurements and edit metadata.
+
+    Returns:
+        Available timestamps, lengths, and editing activity.
+    """
+    created, latest = article_edit_times(row, saved)
     return {
         "date_status": saved.get("date_status"),
         "date_diagnostic_url": coverage_diagnostic_url(row, saved, "dates"),
@@ -943,11 +956,17 @@ def contributor_names(row: dict, interface: Interface) -> dict:
     """Use the same evidence thresholds in display and search.
 
     Returns:
-        Display names and identities for the two contributor types.
+        Names, labels and evidence availability for each role.
     """
-    proof = _authorship(row, interface)
+    proof = _authorship(row, interface, details=False)
     main = _main_contributors(proof, interface)
+    # Both named accounts and public IPs have a source link. An
+    # unresolved identity cannot establish absence for a name query.
     return {
+        "main_available": proof["main_available"]
+        and all(editor["url"] for editor in _main_editors(proof)),
+        "significant_available": proof["available"]
+        and all(editor["url"] for editor in proof["editors"]),
         "main": [editor["name"] for editor in main],
         "labels": [editor["label"] for editor in main],
         "significant": [editor["name"] for editor in proof["editors"]]

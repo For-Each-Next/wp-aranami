@@ -491,11 +491,13 @@ their original spelling; article and discussion-heading display labels follow
 the interface's Chinese script conversion. Taiwan article labels additionally
 use saved MediaWiki `Games` and `Games-zh` conversion-group results collected
 in the background with exact transcluded revision provenance. The Article List
-delegates advanced filters and title previews to a short-lived worker. It reads
-current replica facts for the selected saved cohort, evaluates the expression
-in a bounded process and returns a transient result. Links and forms work
-without scripts. [Frontend](webservice/frontend.md) owns
-browser behavior, including the common page and attribution layout.
+evaluates creation, last edit and contributor conditions from the same saved
+directory as the displayed rows. A short-lived worker reads current replica
+facts for wiki conditions and title previews. Mixed expressions combine the
+directory's known matches and nonmatches with those replica observations
+using three-valued logic. Links and forms work without scripts.
+[Frontend](webservice/frontend.md) owns browser behavior, including the
+common page and attribution layout.
 
 ## State and source semantics
 

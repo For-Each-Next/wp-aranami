@@ -167,6 +167,45 @@ function formSpacingProblems() {
     return problems;
 }
 
+function buildArticleMetadataFilter(dialog) {
+    const code = dialog.querySelector('textarea');
+    const terms = () => [...dialog.querySelectorAll('.article-query-term')];
+    const choice = (term, option) => term.querySelector('select:has(option[value="' + option + '"])');
+    const set = (control, value) => {
+        control.value = value;
+        control.dispatchEvent(new Event(control.matches('select') ? 'change' : 'input'));
+    };
+    const shortcuts = [...dialog.querySelectorAll('.article-query-functions button')];
+    const add = name => shortcuts.find(button => button.querySelector('code').textContent === name + '()').click();
+    add('created');
+    const focusedDate = document.activeElement.matches('input[type=date]');
+    set(document.activeElement, '2024-01-01');
+    set(choice(terms()[0], 'range'), 'range');
+    const openEnd = code.value;
+    const end = terms()[0].querySelectorAll('fieldset')[1];
+    set(choice(end, 'minute'), 'second');
+    set(end.querySelector('input'), '2024-12-31T23:59:00');
+    add('last_edit');
+    const lastEdit = terms()[1];
+    set(choice(lastEdit, 'minute'), 'minute');
+    set(lastEdit.querySelector('input'), '2025-03-01T09:30');
+    add('author');
+    set(document.activeElement, 'Alice');
+    set(choice(terms()[2], 'significant'), 'significant');
+    terms()[2].querySelector('[data-query-values] > button').click();
+    const names = terms()[2].querySelectorAll('input');
+    const focusedNewName = document.activeElement === names[1];
+    set(names[1], 'Bob');
+    const labels = JSON.parse(dialog.querySelector('[data-article-query]').dataset.articleQuery);
+    const controls = terms().flatMap(term => [...term.querySelectorAll('select, input')]);
+    return {
+        openEnd, expression: code.value, focusedDate, focusedNewName,
+        labeled: controls.every(control => control.labels.length === 1 && control.labels[0].textContent.trim()),
+        wikiOptions: controls.filter(control => [labels.site, labels.on].includes(control.getAttribute('aria-label'))).length,
+        predicateLabels: terms().map(term => choice(term, 'created').selectedOptions[0].textContent),
+    };
+}
+
 async function bounded(operation, label, milliseconds = 10000) {
     let deadline;
     try {
@@ -3655,16 +3694,21 @@ async function checkInterface(assetRoot) {
                     trigger.focus();
                     trigger.click();
                     const dialog = document.querySelector('#article-query-dialog');
-                    dialog.querySelector('.article-query-blocks button').click();
+                    const metadata = (${buildArticleMetadataFilter})(dialog);
                     const body = dialog.querySelector('.ui-dialog__body');
                     const actions = dialog.querySelector('.form-actions');
                     actions.lastElementChild.scrollIntoView({block: 'nearest'});
-                    return {open: dialog.open, fits: body.scrollWidth <= body.clientWidth + 1,
+                    return {metadata, open: dialog.open, fits: body.scrollWidth <= body.clientWidth + 1,
                         editorLabel: dialog.querySelector('textarea').labels.length,
                         primaryLast: actions.lastElementChild.classList.contains('cdx-button--weight-primary'),
                         spacing: (${formSpacingProblems})()};
                 })()`);
-                assert.deepEqual(advanced, {open: true, fits: true, editorLabel: 1, primaryLast: true, spacing: []});
+                assert.deepEqual(advanced, {open: true, fits: true, editorLabel: 1, primaryLast: true, spacing: [],
+                    metadata: {openEnd: 'created("2024-01-01..")',
+                        expression: '(created("2024-01-01..2024-12-31T23:59:00Z") & last_edit("2025-03-01T09:30Z") & author({"Alice", "Bob"}, role="significant"))',
+                        focusedDate: true, focusedNewName: true, labeled: true, wikiOptions: 0,
+                        predicateLabels: ['created', 'last_edit', 'author'].map(name => interfaceMessages['article_query.' + name][locale]),
+                    }});
                 const shot = await call('Page.captureScreenshot', {format: 'png', captureBeyondViewport: false}, sessionId);
                 fs.writeFileSync(path.join(outputRoot, `${locale}-advanced-filter-${width}.png`), Buffer.from(shot.data, 'base64'));
                 await press('Escape', 27);

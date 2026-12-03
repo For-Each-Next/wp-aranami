@@ -39,11 +39,13 @@ class ArticleListBrowserPayloadTests(unittest.TestCase):
     """Check the Article List browser and native rendering inputs."""
 
     @staticmethod
-    def test_saved_model_uses_current_heading_and_navigation() -> None:
-        """Refresh the heading and global links of an older model."""
+    def test_saved_model_uses_current_messages() -> None:
+        """Refresh the heading, global links and query controls."""
         model = _prepared_model("zh-hant")
         model["context"]["heading"] = "條目列表"
         del model["context"]["t"]["nav"]["enwiki_articles"]
+        model["context"]["quality_analysis"]["directory_url"] = "/list"
+        model["context"]["t"]["article_query"] = {"heading": "舊標題"}
         saved = encode_data(model)
 
         native = render_prepared_quality(saved, None)
@@ -55,6 +57,7 @@ class ArticleListBrowserPayloadTests(unittest.TestCase):
         assert (
             vue["context"]["t"]["nav"]["enwiki_articles"] == "英語維基百科條目"
         )
+        assert vue["context"]["t"]["article_query"]["created"] == "建立時間"
 
     def test_localized_page_labels_and_shared_pagers(self) -> None:
         """Retain regional language tags and localized shared labels."""

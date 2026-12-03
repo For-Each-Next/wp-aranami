@@ -621,11 +621,12 @@ function attributionFixture() {
     return {context, body, labels, Element};
 }
 
-test("Run reuses Pre-check validation and checks edited syntax without a replica preview", async () => {
+function queryFixture(parse, locale = "en") {
     const {context, body: panel, Element} = attributionFixture();
+    context.document.documentElement.lang = locale;
     const labels = Object.fromEntries(Object.entries(interfaceMessages)
         .filter(([key]) => key.startsWith("article_query."))
-        .map(([key, label]) => [key.split(".")[1], label.en]));
+        .map(([key, label]) => [key.split(".")[1], label[locale]]));
     panel.dataset.articleQuery = JSON.stringify(labels);
     panel.isConnected = true;
     context.document.createElement = tag => Object.assign(new Element(tag), {
@@ -637,37 +638,89 @@ test("Run reuses Pre-check validation and checks edited syntax without a replica
         const parameters = new URL(url, context.location.href).searchParams;
         const expression = parameters.get("expression");
         const preview = parameters.get("preview");
-        const value = JSON.parse(expression.slice(5, -1));
-        const start = 0, end = expression.length;
-        const tree = {op: "term", name: "link", value, options: {}, start, end};
         reads.push([expression, preview]);
-        return {ok: true, json: async () => ({tree, ...(preview === "1" ? {
-            checks: [{site: "zh", entered: value, status: "missing", start, end}],
-        } : {})})};
+        return {ok: true, json: async () => parse(expression, preview)};
     }});
     vm.runInNewContext(querySource, context);
     const host = {querySelector: selector => selector === "[data-article-query]" ? panel : null};
     let changed;
     const editor = context.initializeArticleQuery(host, {querySelector: () => null}, () => changed());
     const descendants = node => [node, ...(node.childNodes ?? []).flatMap(descendants)];
-    const nodes = descendants(panel);
-    const code = nodes.find(node => node.tagName === "textarea");
-    const checks = nodes.find(node => node.tagName === "ul");
-    const click = label => nodes.find(node => node.tagName === "button" && node.textContent === label).handlers.click[0]();
+    const nodes = () => descendants(panel);
+    const code = nodes().find(node => node.tagName === "textarea");
+    const checks = nodes().find(node => node.tagName === "ul");
+    const click = label => nodes().find(node => node.tagName === "button" && node.textContent === label).handlers.click[0]();
+    const run = () => new Promise(resolve => { changed = resolve; click(labels.run); });
+    return {code, checks, labels, reads, editor, click, nodes, run};
+}
+
+test("Run reuses Pre-check validation and checks edited syntax without a replica preview", async () => {
+    const {code, checks, labels, reads, editor, click, run} = queryFixture((expression, preview) => {
+        const value = JSON.parse(expression.slice(5, -1));
+        const start = 0, end = expression.length;
+        const tree = {op: "term", name: "link", value, options: {}, start, end};
+        return {tree, ...(preview === "1" ? {
+            checks: [{site: "zh", entered: value, status: "missing", start, end}],
+        } : {})};
+    });
 
     code.value = 'link("First title")';
     await click(labels.precheck);
     assert.equal(checks.childNodes[0].dataset.queryStatus, "missing");
-    await new Promise(resolve => { changed = resolve; click(labels.run); });
+    await run();
     assert.deepEqual(reads, [[code.value, "1"]]);
     assert.equal(editor.options().expression, code.value);
     assert.equal(checks.childNodes[0].dataset.queryStatus, "missing");
 
     code.value = 'link("Edited title")';
     code.handlers.input[0]();
-    await new Promise(resolve => { changed = resolve; click(labels.run); });
+    await run();
     assert.deepEqual(reads, [['link("First title")', "1"], [code.value, "0"]]);
     assert.equal(editor.options().expression, code.value);
+});
+
+test("parsed metadata expressions restore UTC precision, open bounds, names, roles and localized coverage", async () => {
+    const expression = '(created("..2025-03-01T09:30:00Z") & last_edit("2025-04-01T08:45Z..") & author({"甲", "乙"}, role="significant"))';
+    for (const locale of ["en", "zh-hans", "zh-hant"]) {
+        const {code, click, editor, labels, nodes, run} = queryFixture(() => ({
+            tree: {op: "and", children: [
+                {op: "term", name: "created", value: "..2025-03-01T09:30:00Z", options: {}},
+                {op: "term", name: "last_edit", value: "2025-04-01T08:45Z..", options: {}},
+                {op: "term", name: "author", value: ["甲", "乙"], options: {role: "significant"}},
+            ]},
+            checks: [],
+        }), locale);
+        code.value = expression;
+        code.handlers.input[0]();
+        await click(labels.precheck);
+        const selects = label => nodes().filter(node => node.tagName === "select" && node.getAttribute("aria-label") === label);
+        const inputs = nodes().filter(node => node.tagName === "input" && node.type !== "checkbox");
+        assert.deepEqual(selects(labels.period).map(node => node.value), ["range", "range"]);
+        assert.deepEqual(selects(labels.precision).map(node => node.value), ["day", "second", "minute", "day"]);
+        assert.deepEqual(inputs.map(node => [node.type, node.value]), [
+            ["date", ""], ["datetime-local", "2025-03-01T09:30:00"], ["datetime-local", "2025-04-01T08:45"],
+            ["date", ""], ["text", "甲"], ["text", "乙"],
+        ]);
+        const [role] = selects(labels.role);
+        assert.equal(role.value, "significant");
+        assert.equal(selects(labels.site).length + selects(labels.on).length, 0);
+        assert.equal(nodes().find(node => node.className?.includes("article-query-feedback")).textContent, labels.valid);
+        await run();
+        assert.equal(editor.options().expression, expression);
+        editor.updated({source: "directory", observed_at: null, unknown: 1});
+        const observed = nodes().find(node => node.className?.includes("article-query-observed"));
+        assert.equal(observed.textContent, labels.directory + " " + labels.unknown_one.replace("{count}", "1"));
+        editor.updated({source: "directory", observed_at: null, unknown: 0});
+        assert.equal(observed.textContent, labels.directory);
+
+        // Native datetime-local controls can omit the explicitly selected zero seconds.
+        inputs[1].value = "2025-03-01T09:30";
+        inputs[1].handlers.input[0]();
+        assert.equal(code.value, expression);
+        role.value = "main";
+        role.handlers.change[0]();
+        assert.equal(code.value, expression.replace(', role="significant"', ""));
+    }
 });
 
 function pagerFixture(Element, template = "{start}–{end} of {total}", pageSize = "10") {

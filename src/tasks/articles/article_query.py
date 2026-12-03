@@ -22,9 +22,9 @@ from shared.article_query import (
     PAGE_PREDICATES,
     key_parts,
     predicate_site,
-    predicates,
     title_key,
     values,
+    wiki_predicates,
 )
 from shared.config import ARTICLE_GRADE_CATEGORIES
 from shared.sources.quarry import article_query as replica
@@ -550,9 +550,11 @@ def live_index(
         Typed observations scoped to the current request.
     """
     terms: dict[str, list[Predicate]] = {}
-    for term in predicates(tree):
+    for term in wiki_predicates(tree):
         terms.setdefault(predicate_site(term), []).append(term)
-    scopes = subjects(ids, include_english="en" in terms) if ids else {}
+    scopes = (
+        subjects(ids, include_english="en" in terms) if ids and terms else {}
+    )
     return LiveQueryIndex(
         {
             (site, name): frame

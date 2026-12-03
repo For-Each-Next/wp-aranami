@@ -9,13 +9,16 @@ import polars as pl
 
 from data.articles.query_index import MAX_TITLE_ROWS
 from shared.article_query import (
+    ASSESSMENT_PREDICATES,
+    METADATA_PREDICATES,
     PAGE_PREDICATES,
     PROJECTS,
+    Truth,
     predicate_site,
-    predicates,
     title_key,
     title_label,
     values,
+    wiki_predicates,
 )
 from shared.assessment_profiles import assessment_profile
 
@@ -46,14 +49,6 @@ class _Title:
     changed_by: str | None = None
 
 
-@dataclass(frozen=True, slots=True)
-class _Truth:
-    """Keep confirmed true and false rows."""
-
-    yes: set[int]
-    no: set[int]
-
-
 def _projects(term: Predicate) -> list[str]:
     """Select the projects whose assessments determine a term.
 
@@ -75,14 +70,17 @@ class ArticleQuery:
         index: QueryIndex | LiveQueryIndex | None,
         options: QueryOptions,
         checks: TitleChecks | None = None,
+        *,
+        metadata: dict[int, Truth] | None = None,
     ) -> None:
-        """Resolve the titles and settings used by the query."""
+        """Combine wiki facts with directory evidence by term start."""
         self.tree = tree
         self.index = index
         self.options = options
+        self._metadata = metadata or {}
         self._frames: dict[tuple[str, str], pl.DataFrame] = {}
         self._cached_bytes = 0
-        self._sites = {predicate_site(term) for term in predicates(tree)}
+        self._wiki_terms = list(wiki_predicates(tree))
         self._titles = self._load_titles(checks)
 
     def _read(self, site: str, name: str) -> pl.DataFrame:
@@ -112,7 +110,7 @@ class ArticleQuery:
         """
         pairs = {
             (site, title_key(site, term["name"], value))
-            for term in predicates(self.tree)
+            for term in self._wiki_terms
             if term["name"] in PAGE_PREDICATES
             for site in (predicate_site(term),)
             for value in values(term["value"])
@@ -156,7 +154,7 @@ class ArticleQuery:
                 and (site, key) not in suggestions
             )
         }
-        if checks is not None:
+        if pending and checks is not None:
             answers = checks.read(pending)
             for (site, key), result in answers.items():
                 for name, fact in result["titles"].items():
@@ -220,7 +218,7 @@ class ArticleQuery:
             Advisory statuses and source spans for the two editors.
         """
         result = []
-        for term in predicates(self.tree):
+        for term in self._wiki_terms:
             site, name = predicate_site(term), term["name"]
             if name in PAGE_PREDICATES:
                 for entered in values(term["value"]):
@@ -241,7 +239,7 @@ class ArticleQuery:
                         "start": term["start"],
                         "end": term["end"],
                     })
-            elif name in {"class", "imp", "wp"}:
+            elif name in ASSESSMENT_PREDICATES:
                 projects = (
                     set(self._read(site, "projects")["project"])
                     if self.index is not None
@@ -394,13 +392,24 @@ class ArticleQuery:
             matches.append(assessments.filter(keep).select("page_id"))
         return pl.concat(matches).unique()
 
-    def _leaf(self, term: Predicate, ids: list[int]) -> _Truth:
-        """Map one site's matches back to Chinese subjects.
+    def _leaf(self, term: Predicate, ids: list[int]) -> Truth:
+        """Apply one directory or wiki predicate to Chinese subjects.
 
         Returns:
             Confirmed positive and negative subject IDs.
         """
-        site, name = predicate_site(term), term["name"]
+        name = term["name"]
+        if name in METADATA_PREDICATES:
+            evidence = self._metadata.get(term["start"])
+            if evidence is None:
+                return Truth(set(), set())
+            return Truth(
+                evidence.yes.intersection(ids),
+                evidence.no.intersection(ids),
+            )
+        if self.index is None:
+            return Truth(set(), set())
+        site = predicate_site(term)
         scope = self._read(site, "subjects").filter(
             pl.col("article_id").is_in(ids) & pl.col("known"),
         )
@@ -409,7 +418,7 @@ class ArticleQuery:
             present = set(
                 scope.filter(pl.col("page_id").is_not_null())["article_id"],
             )
-            return _Truth(present, known - present)
+            return Truth(present, known - present)
         if name in PAGE_PREDICATES:
             if term["options"].get("on") == "talk":
                 scope = scope.drop("page_id").rename({"talk_id": "page_id"})
@@ -429,9 +438,9 @@ class ArticleQuery:
         known = set(
             scope.join(covered, on="page_id", how="semi")["article_id"],
         )
-        return _Truth(positive, (known | absent) - positive)
+        return Truth(positive, (known | absent) - positive)
 
-    def _evaluate(self, node: Expression, ids: list[int]) -> _Truth:
+    def _evaluate(self, node: Expression, ids: list[int]) -> Truth:
         """Apply three-valued Boolean operations.
 
         Returns:
@@ -443,13 +452,13 @@ class ArticleQuery:
         first, *others = node["children"]
         result = self._evaluate(first, ids)
         if operator == "not":
-            return _Truth(result.no, result.yes)
+            return Truth(result.no, result.yes)
         for child in others:
             other = self._evaluate(child, ids)
             if operator == "and":
-                result = _Truth(result.yes & other.yes, result.no | other.no)
+                result = Truth(result.yes & other.yes, result.no | other.no)
             else:
-                result = _Truth(result.yes | other.yes, result.no & other.no)
+                result = Truth(result.yes | other.yes, result.no & other.no)
         return result
 
     def select(self, ids: list[int]) -> tuple[set[int], int]:
@@ -460,8 +469,6 @@ class ArticleQuery:
         """
         if self.tree is None:
             return set(ids), 0
-        if self.index is None:
-            return set(), len(ids)
         result = self._evaluate(self.tree, ids)
         return result.yes, len(ids) - len(result.yes) - len(result.no)
 
@@ -471,7 +478,13 @@ class ArticleQuery:
         Returns:
             Chinese subject IDs mapped to their saved English titles.
         """
-        if self.index is None or "en" not in self._sites or not ids:
+        if (
+            self.index is None
+            or not ids
+            or not any(
+                predicate_site(term) == "en" for term in self._wiki_terms
+            )
+        ):
             return {}
         return dict(
             self

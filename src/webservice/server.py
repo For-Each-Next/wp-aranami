@@ -78,7 +78,7 @@ from data.website import (
     read_snapshot,
     validate_dashboard_snapshot,
 )
-from shared.article_query import QuerySyntaxError, parse
+from shared.article_query import QuerySyntaxError, parse, uses_wiki
 from shared.article_query_transport import (
     ArticleQueryResults,
     live_queries_enabled,
@@ -1619,7 +1619,7 @@ class _PublicViews:
         locale: str,
         navigation: dict[str, object],
     ) -> str | None:
-        """Refresh navigation in saved HTML with supported controls.
+        """Refresh navigation and query controls in saved HTML.
 
         Returns:
             A usable HTML view, or None to render the saved model.
@@ -1630,7 +1630,8 @@ class _PublicViews:
             content,
         ):
             return None
-        return pages.refresh_saved_navigation(content, locale, navigation)
+        content = pages.refresh_saved_navigation(content, locale, navigation)
+        return pages.refresh_article_query_labels(content, locale)
 
     def _quality_analysis_page(
         self,
@@ -2805,8 +2806,12 @@ class _PublicViews:
                 {"query_error": str(error), "offset": error.offset},
                 HTTPStatus.UNPROCESSABLE_CONTENT,
             )
-        if parameters.get("preview") != "1":
-            return _json({"tree": tree})
+        preview = parameters.get("preview") == "1"
+        if not preview or (tree is not None and not uses_wiki(tree)):
+            result = {"tree": tree}
+            if preview:
+                result.update(checks=[], generation=None, observed_at=None)
+            return _json(result)
         options = QueryOptions(
             redirects=parameters.get("redirects") != "0",
             variants=parameters.get("variants") != "0",

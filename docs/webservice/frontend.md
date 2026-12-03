@@ -370,14 +370,16 @@ behavior.
 
 The Article lists menu links to `/article-list/`. The earlier author-directory
 URL redirects here. The page displays current article and list assessments,
-saved measurements, and main contributors in one cohort. Use the grade,
-importance and creation-year controls, then select **Apply filters** to update
-the figures, coverage and article lists together. The in-page status announces
-the update and its outcome. The matrix, distribution summaries and annual
+saved measurements, and main contributors in one cohort. Select grade and
+importance cells, then select **Apply filters** to update the figures,
+coverage and article lists together. The in-page status announces the
+update and its outcome. The matrix, distribution summaries and annual
 table show all their rows. The annual chart groups articles and lists by the
 year of their earliest saved edit and their current project assessment.
-Pages without creation evidence remain eligible through the unknown-year
-control. Article lists retain paging even when empty.
+Use **Advanced filter** and **Run** to narrow the article directory by
+creation time, last edit time, contributor or wiki relationships.
+See the [query syntax and examples](quality-analysis.md#advanced-filter).
+Article lists retain paging even when empty.
 The article and contributor tables use Codex small text. Quality, importance,
 dates and measurements stay on one line. The assessment date column reserves
 space for the adjacent featured or good article milestone indicator. Keep
