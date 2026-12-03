@@ -50,7 +50,7 @@ class ArticleListBrowserPayloadTests(unittest.TestCase):
 
         native = render_prepared_quality(saved, None)
         assert "<h1>專題條目</h1>" in native
-        assert '<a href="/article-list/enwiki/">英語維基百科條目</a>' in native
+        assert '<a href="/article-list-enwiki/">英語維基百科條目</a>' in native
 
         vue = read_quality_data(render_prepared_quality(saved, "?render=html"))
         assert vue["context"]["heading"] == "專題條目"

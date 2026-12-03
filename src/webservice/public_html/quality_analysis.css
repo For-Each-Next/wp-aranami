@@ -287,6 +287,23 @@ table.quality-data-table {
 @media (forced-colors: active) { .analysis-pie-slice, .analysis-year-columns rect { fill: Highlight; stroke: CanvasText; } .analysis-year-grid { stroke: CanvasText; } .analysis-axis-label, .analysis-column-total { fill: CanvasText; } .analysis-summary > div { border: 1px solid CanvasText; } }
 .analysis-pies { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2.5rem; margin: 1.25rem 0; }
 .analysis-pie-panel { margin: 0; min-inline-size: 0; }
+.enwiki-filters.quality-history-controls {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+    gap: var(--spacing-75) var(--spacing-100);
+}
+.enwiki-filters.quality-history-controls .form-field { max-inline-size: none; }
+.enwiki-counterpart small { display: block; color: var(--color-subtle); }
+.enwiki-chart-key {
+    display: flex; flex-wrap: wrap; justify-content: center;
+    gap: var(--spacing-25) var(--spacing-100); padding: 0; list-style: none;
+    font-size: var(--font-size-small); font-variant-numeric: tabular-nums;
+}
+.enwiki-chart-key li { white-space: nowrap; }
+.analysis-directory .enwiki-articles :is(td.enwiki-byline, td.enwiki-counterpart) {
+    min-inline-size: 9rem; white-space: normal; overflow-wrap: anywhere;
+}
+#enwiki-overview .analysis-year-scroll { display: block; }
 .analysis-pie-panel h4 { font-size: 1.05rem; margin-bottom: .5rem; }
 .analysis-pie-panel [data-quality-chart] { display: flow-root; }
 .analysis-pie, .analysis-pie-panel [data-quality-chart]:empty::before {

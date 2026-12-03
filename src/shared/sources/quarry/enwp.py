@@ -503,18 +503,15 @@ def english_counterparts(page_ids: list[int]) -> pl.DataFrame:
     ).select(list(_EN_COUNTERPART_SCHEMA))
 
 
-def english_sitelinks(page_ids: list[int]) -> pl.DataFrame:
-    """Join Chinese subject IDs through Wikidata to English sitelinks.
+def _page_items(wiki: str, page_ids: Sequence[int]) -> pl.DataFrame:
+    """Resolve subject page IDs on one replica to numeric Wikidata IDs.
 
     Returns:
-        Chinese page IDs and exact English sitelink titles.
+        Source page IDs and their observed item IDs.
     """
-    schema = {"page_id": pl.Int64, "english_title": pl.String}
-    if not page_ids:
-        return pl.DataFrame(schema=schema)
     props = tables.PageProps
-    items = (
-        Replica("zhwiki")
+    return (
+        Replica(wiki)
         .query(
             select(
                 props.pp_page.label("page_id"),
@@ -534,7 +531,50 @@ def english_sitelinks(page_ids: list[int]) -> pl.DataFrame:
             .alias("item_id"),
         )
         .drop_nulls("item_id")
+        .select("page_id", "item_id")
     )
+
+
+def chinese_counterparts(page_ids: list[int]) -> pl.DataFrame:
+    """Find Chinese mainspace counterparts and their project grades.
+
+    Returns:
+        English page IDs with the canonical Chinese title and nullable
+        Chinese Video games assessment for each nonredirect article.
+    """
+    if not page_ids:
+        return pl.DataFrame(
+            schema={
+                "page_id": pl.Int64,
+                "zh_title": pl.String,
+                "zh_class": pl.String,
+            }
+        )
+    items = _page_items("enwiki", page_ids)
+    links = fetch_wikidata_sitelinks(items["item_id"].to_list())
+    states = fetch_zh_page_states(links["zh_title"].to_list())
+    return (
+        items
+        .join(links, on="item_id", validate="m:1")
+        .join(
+            states.filter(pl.col("zh_is_redirect") == 0),
+            on="zh_title",
+            validate="m:1",
+        )
+        .select("page_id", "zh_title", "zh_class")
+    )
+
+
+def english_sitelinks(page_ids: list[int]) -> pl.DataFrame:
+    """Join Chinese subject IDs through Wikidata to English sitelinks.
+
+    Returns:
+        Chinese page IDs and exact English sitelink titles.
+    """
+    schema = {"page_id": pl.Int64, "english_title": pl.String}
+    if not page_ids:
+        return pl.DataFrame(schema=schema)
+    items = _page_items("zhwiki", page_ids)
     if items.is_empty():
         return pl.DataFrame(schema=schema)
     site = tables.WbItemsPerSite

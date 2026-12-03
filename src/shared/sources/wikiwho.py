@@ -1,4 +1,4 @@
-"""Read bounded Chinese Wikipedia token provenance from WikiWho.
+"""Read bounded Wikipedia token provenance from WikiWho.
 
 The caller selects historical revisions and owns persistence. No
 credentials are sent to WikiWho. Source passes resolve registered user
@@ -16,7 +16,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
 from email.utils import parsedate_to_datetime
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 from urllib.parse import quote
 
 import polars as pl
@@ -36,7 +36,7 @@ if TYPE_CHECKING:
 
     from pywikibot.site import BaseSite
 
-_ROOT = "https://wikiwho-api.wmcloud.org/zh/api/v1.0.0-beta/"
+_ROOT = "https://wikiwho-api.wmcloud.org/{}/api/v1.0.0-beta/"
 _LIMIT = 32 * 1024 * 1024
 _MAX_NAME = 1000
 _EDITOR_ID = re.compile(r"[1-9][0-9]*|0\|[^\x00-\x20]+")
@@ -177,7 +177,7 @@ def _defer(error: urllib.error.HTTPError) -> None:
     _retry_at = max(now + dt.timedelta(seconds=1), retry_at)
 
 
-def _fetch(endpoint: str) -> dict:
+def _fetch(endpoint: str, *, language: Literal["zh", "en"] = "zh") -> dict:
     """Read one bounded JSON response without immediate retries.
 
     Returns:
@@ -192,7 +192,7 @@ def _fetch(endpoint: str) -> dict:
         message = "WikiWho requests are deferred by Retry-After."
         raise DeferredError(message)
     request = urllib.request.Request(  # ruff: ignore[suspicious-url-open-usage]
-        _ROOT + endpoint,
+        _ROOT.format(language) + endpoint,
         headers={
             "Accept": "application/json",
             "User-Agent": USER_AGENT,
@@ -255,6 +255,8 @@ def range_tokens(
     page_id: int,
     listing_revision: int,
     end_revision: int | None = None,
+    *,
+    language: Literal["zh", "en"] = "zh",
 ) -> pl.DataFrame:
     """Read the listing snapshot through a bounded half-open range.
 
@@ -265,6 +267,7 @@ def range_tokens(
         end_revision: Next processed revision, excluded by WikiWho's
             half-open range. If none exists, use the exact-revision
             endpoint because an equal-endpoint range returns no data.
+        language: Wikipedia edition owning both identities.
 
     Returns:
         One row per token surviving in the listing revision, retaining
@@ -293,7 +296,7 @@ def range_tokens(
         else f"rev_content/rev_id/{listing_revision}/"
     )
     return _tokens(
-        _fetch(endpoint + "?editor=true&o_rev_id=true"),
+        _fetch(endpoint + "?editor=true&o_rev_id=true", language=language),
         page_id,
         listing_revision,
     )
@@ -454,7 +457,7 @@ def usernames(site: BaseSite, identifiers: list[str]) -> dict[str, str]:
     """Resolve registered IDs and preserve anonymous identities.
 
     Args:
-        site: Existing Chinese Wikipedia site.
+        site: Wikipedia edition that owns the editor identifiers.
         identifiers: WikiWho editor identifiers.
 
     Returns:

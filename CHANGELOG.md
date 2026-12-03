@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026.1203.6
+
+- Move English Wikipedia project articles to `/article-list-enwiki/`. The
+  article table now includes main contributors, prose word counts and Chinese
+  counterparts with their own project grades. Filter either title, contributor,
+  assessment or counterpart status and explore the selected cohort's charts.
+
 ## 2026.1203.5
 
 - Filter Cross-language badges by several Wikipedia editions and badge types.

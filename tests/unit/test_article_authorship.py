@@ -806,6 +806,7 @@ class WikiWhoSourceTests(TestCase):
         ]
         fetch.assert_called_once_with(
             "range_rev_content/%E4%BA%9E%E7%B5%B2%E5%A8%9C%2F%E6%B8%AC%E8%A9%A6/10/5/?editor=true&o_rev_id=true",
+            language="zh",
         )
 
     @staticmethod
@@ -838,6 +839,7 @@ class WikiWhoSourceTests(TestCase):
         assert tokens["origin"].to_list() == [65357247]
         fetch.assert_called_once_with(
             "range_rev_content/%E4%BA%9E%E7%B5%B2%E5%A8%9C/72497028/72558893/?editor=true&o_rev_id=true",
+            language="zh",
         )
 
     @staticmethod
@@ -861,6 +863,7 @@ class WikiWhoSourceTests(TestCase):
             )
         fetch.assert_called_once_with(
             "rev_content/rev_id/20/?editor=true&o_rev_id=true",
+            language="zh",
         )
 
     def test_equal_endpoints_are_rejected_without_a_request(self) -> None:

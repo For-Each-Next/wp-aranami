@@ -179,6 +179,23 @@ def eligible_bytes(wikitext: str) -> int:
     )
 
 
+def english_prose_words(
+    text: str, site: BaseSite, *, include_template_values: bool
+) -> int:
+    """Count visible English words outside references and citations.
+
+    Returns:
+        A word count for this exact source and list-template policy.
+    """
+    prose = extract_prose(
+        _reference_mask(text).replace("\0", " "),
+        site=site,
+        profile=PROFILE,
+        include_template_values=include_template_values,
+    )
+    return sum(1 for _ in chinese_unit_positions(prose))
+
+
 def _source_scores(
     text: str,
     masked: str,
@@ -230,6 +247,7 @@ def _prose_scores(
     site: BaseSite,
     *,
     include_template_values: bool,
+    count_words: bool,
 ) -> dict[int, int] | None:
     """Index the article list's prose units by their source positions.
 
@@ -254,7 +272,7 @@ def _prose_scores(
         offset = offsets[index]
         if offset < 0:
             return None
-        counts[offset] = counts.get(offset, 0) + size
+        counts[offset] = counts.get(offset, 0) + (1 if count_words else size)
     return counts
 
 
@@ -264,6 +282,7 @@ def score_tokens(
     *,
     site: BaseSite | None = None,
     include_template_values: bool = False,
+    count_words: bool = False,
 ) -> pl.DataFrame:
     """Count source bytes and characters for surviving tokens.
 
@@ -274,6 +293,8 @@ def score_tokens(
         site: Supplies template normalization for optional prose counts.
         include_template_values: Match the article list's expanded
             extraction for list grades.
+        count_words: Return unweighted words in ``prose_words`` for
+            the English article directory.
 
     Returns:
         Original rows with UInt32 byte and character counts. Raw bytes
@@ -296,18 +317,20 @@ def score_tokens(
     ):
         message = "Byte scoring requires original source and token strings."
         raise ValueError(message)
+    masked = _reference_mask(wikitext)
     prose = (
         _prose_scores(
-            wikitext,
+            masked.replace("\0", " ") if count_words else wikitext,
             site,
             include_template_values=include_template_values,
+            count_words=count_words,
         )
         if site is not None
         else None
     )
     source, prefix, characters, raw, prose_prefix = _source_scores(
         wikitext,
-        _reference_mask(wikitext),
+        masked,
         prose,
     )
     scores, counts, sizes, position = [], [], [], 0
@@ -333,7 +356,9 @@ def score_tokens(
         pl.Series("bytes", scores, dtype=pl.UInt32),
         pl.Series("characters", counts, dtype=pl.UInt32),
         pl.Series("raw_bytes", sizes, dtype=pl.UInt32),
-        pl.Series("prose_characters", prose_counts, dtype=pl.UInt32)
-        if prose_prefix is not None
-        else pl.lit(None, dtype=pl.UInt32).alias("prose_characters"),
+        (
+            pl.Series(prose_counts, dtype=pl.UInt32)
+            if prose_prefix is not None
+            else pl.lit(None, dtype=pl.UInt32)
+        ).alias("prose_words" if count_words else "prose_characters"),
     )

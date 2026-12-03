@@ -1,8 +1,8 @@
 {% set page_actions = [('first', t.reports.first), ('previous', t.backlog.previous), ('next', t.backlog.next), ('last', t.reports.last)] %}
-{% macro page_number(page=1, total=1, field=false) -%}
+{% macro page_number(page=1, total=1, field=false, name='page') -%}
 {% set parts = t.quality_analysis.page_number.split('{page}') -%}
 {% set tail = parts[1].split('{total}') -%}
-<label class="quality-page-number">{{ parts[0] }}<input class="cdx-text-input__input" type="number" inputmode="numeric"{% if field %} name="page"{% endif %} min="1" max="{{ total }}" value="{{ page }}"{% if field %} required{% endif %} aria-label="{{ t.quality_analysis.go_to_page }}"{% if field %} aria-description="{{ t.data.page.format(page=page, total=total|grouped_number) }}"{% endif %}>{{ tail[0] }}<span data-quality-page-total>{{ total | grouped_number }}</span>{{ tail[1] }}</label>
+<label class="quality-page-number">{{ parts[0] }}<input class="cdx-text-input__input" type="number" inputmode="numeric"{% if field %} name="{{ name }}"{% endif %} min="1" max="{{ total }}" value="{{ page }}"{% if field %} required{% endif %} aria-label="{{ t.quality_analysis.go_to_page }}"{% if field %} aria-description="{{ t.data.page.format(page=page, total=total|grouped_number) }}"{% endif %}>{{ tail[0] }}<span data-quality-page-total>{{ total | grouped_number }}</span>{{ tail[1] }}</label>
 {%- endmacro %}
 {% macro pager_range(label='', range_width=none) -%}
 <span class="ui-table-pager__center" role="status"{% if range_width is not none %} data-page-range-width="{{ range_width }}"{% endif %}><span class="ui-table-pager__range">{{ label }}</span></span>
@@ -42,7 +42,7 @@
       <form action="{{ action }}" method="get">
         {{ pager_fields(size_fields) }}
         <input type="hidden" name="size" value="{{ paging.size }}">
-        {{ page_number(paging.page, paging.page_count, field=true) }}
+        {{ page_number(paging.page, paging.page_count, field=true, name=paging.page_field|default('page')) }}
         <button type="submit" hidden>{{ t.backlog.go }}</button>
       </form>
     {% endif %}

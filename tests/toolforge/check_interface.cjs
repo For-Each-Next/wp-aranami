@@ -296,7 +296,7 @@ async function checkInterface(assetRoot) {
             '/checks/': checksFixture,
             '/discussions/': 'discussions',
             '/article-list/': 'quality-analysis',
-            '/article-list/enwiki/': 'enwiki-articles',
+            '/article-list-enwiki/': 'enwiki-articles',
             '/quality-history/': 'quality-history',
             '/badges/': 'article-badges',
             '/about/': 'about',
@@ -1158,7 +1158,7 @@ async function checkInterface(assetRoot) {
                 summary: interfaceMessages['nav.article_lists'][locale],
                 links: [
                     ['/article-list/', interfaceMessages['quality_analysis.heading'][locale]],
-                    ['/article-list/enwiki/', interfaceMessages['nav.enwiki_articles'][locale]],
+                    ['/article-list-enwiki/', interfaceMessages['nav.enwiki_articles'][locale]],
                     ['/quality-history/', interfaceMessages['quality_analysis.guide_quality'][locale]],
                     ['/badges/', interfaceMessages['quality_analysis.badges'][locale]],
                 ],
@@ -1169,7 +1169,7 @@ async function checkInterface(assetRoot) {
                     ['/newsletter/', interfaceMessages['nav.newsletter'][locale]],
                 ],
             }], 'Article lists must precede Tools with the localized links in each native disclosure');
-            const currentPath = {'enwiki-articles': '/article-list/enwiki/', 'quality-history': '/quality-history/', 'article-badges': '/badges/'}[surface];
+            const currentPath = {'enwiki-articles': '/article-list-enwiki/', 'quality-history': '/quality-history/', 'article-badges': '/badges/'}[surface];
             if (currentPath) assert.deepEqual(navigation.current, [[currentPath, 'page']], 'only the current destination link should be marked');
         };
         const checkNavigationMenu = async (selector, name) => {
@@ -1313,6 +1313,35 @@ async function checkInterface(assetRoot) {
                 await press('Enter', 13);
                 assert.equal(await evaluate(`document.querySelector('${selector}').open`), false, 'native keyboard input must close the disclosure');
             }
+        };
+        const checkEnglishDirectory = async (locale, width) => {
+            const rows = await evaluate(`(() => Array.from(document.querySelectorAll('table.enwiki-articles tbody tr'), row => ({
+                english: row.querySelector('th a').hostname,
+                chinese: row.querySelector('.enwiki-counterpart a')?.hostname,
+                words: row.cells[6].textContent.trim(),
+                counterpart: row.querySelector('.enwiki-counterpart').textContent.trim(),
+            })))()`);
+            assert.ok(rows.some(row => row.english === 'en.wikipedia.org' && row.chinese === 'zh.wikipedia.org' && row.words === '521'));
+            assert.ok(rows.some(row => row.counterpart === interfaceMessages['enwiki_articles.no_article'][locale]));
+            if ([320, 1440].includes(width)) {
+                await evaluate("document.querySelector('#enwiki-directory').scrollIntoView()");
+                const shot = await call('Page.captureScreenshot', {format: 'png', captureBeyondViewport: false}, sessionId);
+                fs.writeFileSync(path.join(outputRoot, `${locale}-enwiki-directory-${width}.png`), Buffer.from(shot.data, 'base64'));
+            }
+            await evaluate(`(() => {
+                const form = document.querySelector('.enwiki-filters');
+                form.elements.counterpart.value = 'yes';
+                form.elements.zh_grade.value = 'FA';
+                form.querySelector('button[type=submit]').focus();
+            })()`);
+            const loaded = wait('Page.loadEventFired', sessionId);
+            await Promise.all([press('Enter', 13), loaded]);
+            const url = new URL(await evaluate('location.href'));
+            assert.equal(url.pathname, '/article-list-enwiki/');
+            assert.equal(url.searchParams.get('counterpart'), 'yes');
+            assert.equal(url.searchParams.get('zh_grade'), 'FA');
+            assert.equal(url.searchParams.get('lang'), locale);
+            assert.equal(url.hash, '#enwiki-directory');
         };
         const checkBadgeEditions = async (locale, width, scripting = true) => {
             const field = 'document.querySelector(".badge-editions")';
@@ -3508,7 +3537,7 @@ async function checkInterface(assetRoot) {
                     await press('ArrowDown', 40);
                     assert.ok(await evaluate(`document.activeElement.matches('${articleListsMenu} a[href="/article-list/"]')`), 'ArrowDown from Article lists must focus Project articles');
                     await press('ArrowDown', 40);
-                    assert.ok(await evaluate(`document.activeElement.matches('${articleListsMenu} a[href="/article-list/enwiki/"]')`), 'ArrowDown from Project articles must focus English Wikipedia articles');
+                    assert.ok(await evaluate(`document.activeElement.matches('${articleListsMenu} a[href="/article-list-enwiki/"]')`), 'ArrowDown from Project articles must focus English Wikipedia articles');
                     await press('ArrowDown', 40);
                     assert.ok(await evaluate(`document.activeElement === document.querySelector(${JSON.stringify(historyLink)})`), 'the next ArrowDown must focus the quality history link');
                     const historyLoaded = wait('Page.loadEventFired', sessionId);
@@ -3597,6 +3626,7 @@ async function checkInterface(assetRoot) {
                         assert.deepEqual(selectedReads, [warmed], 'execution history must reuse neighboring results on link and browser history navigation');
                     }
                 }
+                if (surface === 'enwiki-articles' && [320, 1440].includes(width)) await checkEnglishDirectory(locale, width);
                 checked++;
                 if (checked % (widths.length * surfaces.length) === 0) console.log(`Checked ${checked} page cases; completed ${locale}.`);
             } catch (error) {
@@ -4431,6 +4461,7 @@ async function checkInterface(assetRoot) {
                         });
                     })()`), true, "View and Edit must remain visible native links without JavaScript");
                 }
+                if (surface === 'enwiki-articles') await checkEnglishDirectory(locale, width);
                 withoutJavaScript++;
             } catch (error) {
                 failures.push({ label, error: error.message });

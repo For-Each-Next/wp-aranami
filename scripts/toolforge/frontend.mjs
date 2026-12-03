@@ -60,7 +60,7 @@ const navigation = [
 const menus = [
     ["nav.article_lists", [
         ["/article-list/", "quality_analysis.heading"],
-        ["/article-list/enwiki/", "nav.enwiki_articles"],
+        ["/article-list-enwiki/", "nav.enwiki_articles"],
         ["/quality-history/", "quality_analysis.guide_quality"],
         ["/badges/", "quality_analysis.badges"],
     ]],

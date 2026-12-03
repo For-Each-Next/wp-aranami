@@ -18,6 +18,7 @@ import polars as pl
 from starlette.testclient import TestClient
 
 from data import project_data
+from data.articles import enwiki_directory as facts
 from webservice import browser
 from webservice.presentation import Interface
 from webservice.server import create_app
@@ -25,7 +26,7 @@ from webservice.server import create_app
 if TYPE_CHECKING:
     from data.reports import ReportBundle
 
-_ROUTE = "/article-list/enwiki/"
+_ROUTE = "/article-list-enwiki/"
 _OBSERVED = dt.datetime(2026, 11, 20, 0, 7, tzinfo=dt.UTC)
 _EDITED = _OBSERVED - dt.timedelta(days=3)
 _SERIES = tuple(f"Arcade_series_{number:02}" for number in range(1, 12))
@@ -78,6 +79,7 @@ def save_enwiki_fixture(runtime: Path) -> ReportBundle:
     Returns:
         A daily snapshot with assessed, unassessed and excluded pages.
     """
+    _save_facts(runtime)
     return _save(
         runtime,
         [
@@ -116,6 +118,40 @@ def save_enwiki_fixture(runtime: Path) -> ReportBundle:
     )
 
 
+def _save_facts(runtime: Path) -> None:
+    """Save independent page, word and contributor observations."""
+    author = {"editor": "177", "name": "Arcade Lead", "words": 348}
+    for kind, rows in {
+        "details": [
+            (1, 1001, "街机系列", "优良", _EDITED, True),
+            (2, 1002, "街機續集", None, _EDITED, True),
+            (3, 1003, None, None, _EDITED, True),
+            (4, 1004, None, None, _EDITED, False),
+        ],
+        "prose": [
+            (1, 1001, False, 521),
+            (2, 1002, False, 0),
+            (3, 998, False, 72),
+            (4, 1004, False, 730),
+        ],
+        "credits": [
+            (1, 1001, False, [author]),
+            (2, 1002, False, []),
+            (3, 998, False, [author]),
+            (4, 1004, False, [author]),
+        ],
+    }.items():
+        facts.checkpoint(
+            runtime,
+            kind,
+            pl.DataFrame(
+                [(*row, _OBSERVED, _OBSERVED) for row in rows],
+                schema=facts.empty(kind).schema,
+                orient="row",
+            ),
+        )
+
+
 def _rows(document: str) -> dict[str, str]:
     """Read article rows in the displayed order.
 
@@ -123,7 +159,14 @@ def _rows(document: str) -> dict[str, str]:
         HTML for each row keyed by its linked English title.
     """
     rows = {}
-    for row in re.findall(r"<tr\b[^>]*>(.*?)</tr>", document, re.DOTALL):
+    table = re.search(
+        r'<table class="[^"]*\benwiki-articles\b[^"]*".*?</table>',
+        document,
+        re.DOTALL,
+    )
+    for row in re.findall(
+        r"<tr\b[^>]*>(.*?)</tr>", table[0] if table else "", re.DOTALL
+    ):
         article = re.search(
             r'href="https://en\.wikipedia\.org/wiki/([^"]+)"',
             row,
@@ -206,6 +249,49 @@ class EnglishProjectArticlesTests(TestCase):
         assert chinese.status_code == HTTPStatus.OK
         assert "<h1>Project articles</h1>" in chinese.text
         assert "Arcade series 01" not in chinese.text
+
+    def test_one_bilingual_table_and_exact_revision_authorship(self) -> None:
+        """Show Chinese status, English words and authors in one row."""
+        save_enwiki_fixture(self.runtime)
+        result = self.client.get(
+            _ROUTE, params={"lang": "zh-hant", "q": "arcade"}
+        )
+        rows = _rows(result.text)
+        assert "街機系列" in rows[_SERIES[0]]
+        assert "優良" in rows[_SERIES[0]]
+        assert "https://zh.wikipedia.org/wiki/" in rows[_SERIES[0]]
+        assert (
+            "https://en.wikipedia.org/wiki/User%3AArcade_Lead"
+            in rows[_SERIES[0]]
+        )
+        assert _cells(rows[_SERIES[0]])[6] == "521"
+        assert "無專題評級紀錄" in rows[_SERIES[1]]
+        assert _cells(rows[_SERIES[1]])[5:7] == ["無", "0"]
+        assert _cells(rows[_SERIES[2]])[4:6] == ["沒有條目", "未取得資料"]
+        assert _cells(rows[_SERIES[3]])[5] == "未取得資料"
+        assert "尚未核對中文版" in rows[_SERIES[4]]
+        assert "348" in result.text.split('id="enwiki-authors"', 1)[1]
+        for query, expected in (
+            (
+                {
+                    "q": "街機",
+                    "grade": "B",
+                    "counterpart": "yes",
+                    "zh_grade": "GA",
+                    "author": "arcade_lead",
+                },
+                _SERIES[:1],
+            ),
+            ({"zh_grade": "Missing"}, _SERIES[1:2]),
+            ({"counterpart": "no", "year": "2026"}, _SERIES[2:4]),
+            ({"sort": "prose", "counterpart": "yes"}, _SERIES[:2]),
+        ):
+            response = self.client.get(_ROUTE, params=query)
+            assert list(_rows(response.text)) == list(expected)
+        for path in ("/article-list/enwiki", "/article-list/enwiki/"):
+            response = self.client.get(path, follow_redirects=False)
+            assert response.status_code == HTTPStatus.NOT_FOUND
+            assert "location" not in response.headers
 
     def test_assessment_filters_and_literal_search(self) -> None:
         """Separate absent, blank, custom and declared observations."""
@@ -324,6 +410,9 @@ class EnglishProjectArticlesTests(TestCase):
                 "grade=FA&grade=B",
                 "grade=Disambig",
                 "importance=arbitrary",
+                "counterpart=arbitrary",
+                "zh_grade=arbitrary",
+                "author=one&author=two",
                 "sort=authors",
                 "order=random",
                 "size=11",

@@ -52,6 +52,7 @@ lazy from data.observations import (
     page_input_keys,
     project_snapshot_references,
 )
+lazy from data.project_data import latest_snapshot
 lazy from data.revisions import RevisionStore
 lazy from data.runtime.report_inputs import load_inputs, save_inputs
 lazy from runtime.backfills import article_statistics, quality_analysis
@@ -73,9 +74,10 @@ lazy from shared.identity import configure_pywikibot
 lazy from shared.sources.cycle import source_cycle
 lazy from shared.sources.quarry.projects import query_pages_by_wikiproject
 lazy from shared.sources.revisions import revision_text_cache
+lazy from tasks.enwiki import directory as english_directory
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Callable, Iterator
 
     import polars as pl
     from pywikibot.site import BaseSite
@@ -192,6 +194,26 @@ def _live_article_observation() -> tuple[BaseSite, pl.DataFrame, dt.datetime]:
     return site, membership, dt.datetime.now(dt.UTC)
 
 
+def _refresh_english_directory(
+    runtime: Path, cycle: dt.datetime, should_yield: Callable[[], bool]
+) -> None:
+    """Use a bounded share of the article pass for the English list."""
+    if should_yield():
+        return
+    snapshot = latest_snapshot(
+        "enwiki", "Video games", cycle.date(), runtime=runtime
+    )
+    if snapshot is not None:
+        stop_at = _utc_now() + dt.timedelta(seconds=40)
+        english_directory.refresh(
+            pywikibot.Site("en", "wikipedia"),
+            snapshot.tables["members"],
+            dt.datetime.fromisoformat(snapshot.manifest["calculated_at"]),
+            runtime,
+            should_yield=lambda: should_yield() or _utc_now() >= stop_at,
+        )
+
+
 def _refresh_article_data(runtime: Path, cycle: dt.datetime) -> None:
     """Refresh live sources and advance any due history sweep.
 
@@ -251,6 +273,8 @@ def _refresh_article_data(runtime: Path, cycle: dt.datetime) -> None:
                     membership_reader=revision_membership,
                     should_yield=current_yield,
                 )
+        with attempt():
+            _refresh_english_directory(runtime, cycle, current_yield)
         if observation is not None and not current_yield():
             site, membership, observed_at = observation
             with (

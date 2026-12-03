@@ -32,6 +32,7 @@ from data import project_data
 from data.articles import (
     assessment_history,
     badges,
+    enwiki_directory,
     quality_history,
     quality_pages,
     query_index,
@@ -195,6 +196,7 @@ _DIRECTORY_RESOURCE = re.compile(
     r"(0|all)/current/(directory-[0-9a-f]{64}\.json)",
 )
 _MAX_QUERY_FIELDS = 12
+_ENWIKI_QUERY_FIELDS = len(enwiki_articles.QUERY_FIELDS) + 2  # lang and render
 # Each selected language adds a separate native checkbox field.
 _MAX_BADGE_QUERY_FIELDS = _MAX_QUERY_FIELDS + _MAX_QUERY_BYTES // len(
     "edition=x&"
@@ -572,15 +574,16 @@ def _validate_request(request: Request) -> Response | None:
         or len(query)
         > (
             _MAX_DIRECTORY_QUERY_BYTES
-            if target.path == _ARTICLE_QUERY_PATH
+            if target.path in {_ARTICLE_QUERY_PATH, enwiki_articles.ROUTE}
             or _DIRECTORY_RESOURCE.fullmatch(target.path)
             else _MAX_QUERY_BYTES
         )
         or query.count(b"&")
         >= (
-            _MAX_BADGE_QUERY_FIELDS
-            if target.path == article_badges.ROUTE
-            else _MAX_QUERY_FIELDS
+            {
+                article_badges.ROUTE: _MAX_BADGE_QUERY_FIELDS,
+                enwiki_articles.ROUTE: _ENWIKI_QUERY_FIELDS,
+            }.get(target.path, _MAX_QUERY_FIELDS)
         )
     ):
         return _error(HTTPStatus.BAD_REQUEST)
@@ -839,7 +842,7 @@ def _navigation(request: Request, locale: str) -> dict[str, object]:
     if path == "/checks/" and "repair" in request.query_params:
         parameters["repair"] = request.query_params["repair"]
     assessment_fields = {
-        enwiki_articles.ROUTE: ("grade",),
+        enwiki_articles.ROUTE: enwiki_articles.QUERY_FIELDS,
         QUALITY_HISTORY_ROUTE: ("view", "article", "year", "grade"),
     }
     parameters.update({
@@ -1324,7 +1327,7 @@ class _PublicViews:
                 max_num_fields={
                     "/checks/": _MAX_QUERY_FIELDS,
                     QUALITY_HISTORY_ROUTE: _MAX_QUERY_FIELDS,
-                    enwiki_articles.ROUTE: _MAX_QUERY_FIELDS,
+                    enwiki_articles.ROUTE: _ENWIKI_QUERY_FIELDS,
                     article_badges.ROUTE: _MAX_BADGE_QUERY_FIELDS,
                 }.get(path, 5),
             )
@@ -1568,8 +1571,13 @@ class _PublicViews:
             snapshot = project_data.latest_snapshot(
                 "enwiki", "Video games", now.date(), runtime=self.runtime
             )
+        saved = {}
+        if snapshot is not None:
+            for kind in ("details", "prose", "credits"):
+                with suppress(OSError, ValueError, PolarsError):
+                    saved[kind] = enwiki_directory.read(self.runtime, kind)
         directory = enwiki_articles.article_context(
-            snapshot, filters, Interface(locale)
+            snapshot, filters, Interface(locale), saved
         )
         return self._native_document(
             pages.render_enwiki_articles(directory, locale, navigation), locale

@@ -79,13 +79,13 @@ class NavigationTests(unittest.TestCase):
                     f'<a href="/article-list/">{articles}</a>' in article_menu
                 )
                 assert (
-                    f'<a href="/article-list/enwiki/">{enwiki}</a>'
+                    f'<a href="/article-list-enwiki/">{enwiki}</a>'
                     in article_menu
                 )
                 assert f'<a href="/newsletter/">{newsletter}</a>' in tools_menu
                 assert re.findall(r'<a href="([^"]+)"', article_menu) == [
                     "/article-list/",
-                    "/article-list/enwiki/",
+                    "/article-list-enwiki/",
                     "/quality-history/",
                     "/badges/",
                 ]
@@ -112,7 +112,7 @@ class NavigationTests(unittest.TestCase):
                 "/monitor/",
                 "/discussions/",
                 "/article-list/",
-                "/article-list/enwiki/",
+                "/article-list-enwiki/",
                 "/quality-history/",
                 "/badges/",
                 "/checks/",

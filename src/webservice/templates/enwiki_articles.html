@@ -4,12 +4,17 @@
 {% block scripts %}<script type="module" src="{{ asset_url('components.js') }}"></script>{% endblock %}
 {% block contents_links %}
 {% if directory.available %}
-  <li><a href="#enwiki-directory">{{ t.quality_analysis.articles }}</a></li>
+  <li><a href="#enwiki-overview">{{ t.quality_analysis.overview }}</a></li>
   <li><a href="#enwiki-assessments">{{ t.enwiki_articles.assessments }}</a></li>
+  <li><a href="#enwiki-directory">{{ t.quality_analysis.articles }}</a></li>
+  <li><a href="#enwiki-authors">{{ t.quality_analysis.by_author }}</a></li>
 {% endif %}
 {% endblock %}
 {% macro count_link(cell, grade, importance) -%}
   {% if cell.count %}<a href="{{ cell.url }}" aria-label="{{ grade }} · {{ importance }} · {{ cell.count | grouped_number }}">{{ cell.count | grouped_number }}</a>{% else %}0{% endif %}
+{%- endmacro %}
+{% macro directory_pager(p, title) -%}
+  {{ pager(p, p.action, p.fields, title) }}
 {%- endmacro %}
 {% block content %}
 <p class="page-description">{{ t.enwiki_articles.intro }}</p>
@@ -17,15 +22,12 @@
 <p class="notice">{{ t.enwiki_articles.unavailable }}</p>
 {% else %}
 <p class="context">{{ t.observability.observed }} <time datetime="{{ directory.observed.value }}">{{ directory.observed.label }} UTC</time></p>
-<section class="section-flat analysis-directory" aria-labelledby="enwiki-directory">
-  <h2 id="enwiki-directory">{{ t.quality_analysis.articles }}</h2>
-  {% set action = directory.url ~ '#enwiki-directory' %}
-  <form class="quality-history-controls" action="{{ action }}" method="get">
+  <form class="quality-history-controls enwiki-filters" action="{{ directory.paging.action }}" method="get">
     {{ pager_fields(directory.filter_fields) }}
-    <label class="form-field"><span class="form-label">{{ t.quality_analysis.search }}</span>
+    <label class="form-field"><span class="form-label">{{ t.enwiki_articles.title_search }}</span>
       <input class="ui-text-input__input" type="search" name="q" maxlength="200" value="{{ directory.filters.get('q', '') }}">
     </label>
-    <label class="form-field"><span class="form-label">{{ t.quality_authorship.grade }}</span>
+    <label class="form-field"><span class="form-label">{{ t.enwiki_articles.english_grade }}</span>
       <select class="ui-select" name="grade">
         <option value="">{{ t.quality_history.any_grade }}</option>
         {% for row in directory.matrix.rows %}<option value="{{ row.value }}"{% if row.value == directory.filters.get('grade') %} selected{% endif %}>{{ row.label }}</option>{% endfor %}
@@ -37,39 +39,59 @@
         {% for column in directory.matrix.columns %}<option value="{{ column.value }}"{% if column.value == directory.filters.get('importance') %} selected{% endif %}>{{ column.label }}</option>{% endfor %}
       </select>
     </label>
+    <label class="form-field"><span class="form-label">{{ t.quality_analysis.contributors }}</span>
+      <input class="ui-text-input__input" type="search" name="author" maxlength="200" value="{{ directory.filters.get('author', '') }}">
+    </label>
+    <label class="form-field"><span class="form-label">{{ t.enwiki_articles.zh_article }}</span>
+      <select class="ui-select" name="counterpart">
+        {% for value, label in [('', t.enwiki_articles.all_articles), ('yes', t.enwiki_articles.with_zh), ('no', t.enwiki_articles.without_zh), ('pending', t.enwiki_articles.unchecked)] %}
+        <option value="{{ value }}"{% if directory.filters.get('counterpart', '') == value %} selected{% endif %}>{{ label }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <label class="form-field"><span class="form-label">{{ t.enwiki_articles.zh_grade }}</span>
+      <select class="ui-select" name="zh_grade">
+        <option value="">{{ t.quality_history.any_grade }}</option>
+        {% for grade in directory.zh_grades %}<option value="{{ grade.value }}"{% if grade.value == directory.filters.get('zh_grade') %} selected{% endif %}>{{ grade.label }}</option>{% endfor %}
+      </select>
+    </label>
+    {% if directory.year_options or directory.filters.year %}
+    <label class="form-field"><span class="form-label">{{ t.quality_analysis.creation_year }}</span>
+      <select class="ui-select" name="year">
+        <option value="">{{ t.quality_history.any_year }}</option>
+        {% for year in directory.year_options %}<option value="{{ year }}"{% if year|string == directory.filters.year %} selected{% endif %}>{{ year }}</option>{% endfor %}
+      </select>
+    </label>
+    {% endif %}
     <div class="quality-history-actions">
       <button class="cdx-button cdx-button--action-progressive cdx-button--weight-primary" type="submit">{{ t.quality_analysis.apply_filters }}</button>
-      {% if directory.filters %}<a href="{{ directory.url }}?lang={{ directory.pager_fields.lang }}#enwiki-directory">{{ t.quality_history.reset }}</a>{% endif %}
+      {% if directory.filters %}<a href="{{ directory.url }}?lang={{ directory.lang }}">{{ t.quality_history.reset }}</a>{% endif %}
     </div>
   </form>
-  {% if directory.rows %}
-  {{ pager(directory.paging, action, directory.pager_fields, t.quality_analysis.articles) }}
-  <div class="table-scroll" tabindex="0" role="region" aria-labelledby="enwiki-directory">
-    <table class="ui-table__table quality-data-table" data-no-pagination data-no-sort>
-      <caption class="visually-hidden">{{ t.quality_analysis.articles }}</caption>
-      <thead><tr>
-        <th scope="col">#</th>
-        {% for column in directory.columns %}
-        <th scope="col"{% if column.order %} aria-sort="{{ column.order }}"{% endif %}>
-          <a class="ui-table__table__sort-button" href="{{ column.url }}">{{ column.label }}{% if column.key == 'edited' %} (UTC){% endif %}</a>
-        </th>
-        {% endfor %}
-      </tr></thead>
-      <tbody>
-        {% for row in directory.rows %}
-        <tr>
-          <td>{{ ((directory.paging.page - 1) * directory.paging.size + loop.index) | grouped_number }}</td>
-          <th scope="row"><a lang="en" dir="auto" href="{{ row.url }}">{{ row.title }}</a>{% if row.talk_url %} <small>(<a href="{{ row.talk_url }}">{{ t.activity.link.talk }}</a>)</small>{% endif %}</th>
-          <td>{{ row.grade }}</td>
-          <td>{{ row.importance }}</td>
-          <td class="analysis-number">{{ row.bytes | grouped_number if row.bytes is not none else t.data.unknown }}</td>
-          <td>{% if row.revision_url %}<a href="{{ row.revision_url }}">{% endif %}{% if row.edited.known %}<time datetime="{{ row.edited.value }}">{{ row.edited.label }}</time>{% elif row.revision_url %}{{ t.enwiki_articles.revision }}{% else %}{{ t.data.unknown }}{% endif %}{% if row.revision_url %}</a>{% endif %}</td>
-        </tr>
-        {% endfor %}
-      </tbody>
-    </table>
+<section class="section-flat" aria-labelledby="enwiki-overview">
+  <h2 id="enwiki-overview">{{ t.quality_analysis.overview }}</h2>
+  {% set overview = directory.overview %}
+  <dl class="analysis-summary analysis-coverage">
+    {% for label, value in [(t.quality_analysis.total, overview.total), (t.quality_analysis.measured, overview.measured), (t.enwiki_articles.byline_coverage, overview.credited), (t.enwiki_articles.counterparts, overview.linked)] %}
+    <div><dt>{{ label }}</dt><dd>{{ value|grouped_number }}{% if loop.last %} <small>({{ t.enwiki_articles.link_coverage.format(count=overview.checked|grouped_number) }})</small>{% endif %}</dd></div>
+    {% endfor %}
+  </dl>
+  {% if overview.total %}
+  <div class="analysis-pies">
+    {% for chart in overview.pies %}
+    <figure class="analysis-pie-panel">
+      <figcaption>{{ chart.heading }}</figcaption>
+      {{ chart.svg }}
+      <ul class="enwiki-chart-key">
+        {% for item in chart.rows %}<li><svg viewBox="0 0 12 12" width="12" height="12" class="analysis-swatch" aria-hidden="true"><rect width="12" height="12" fill="{{ item.color }}"/></svg> <a href="{{ item.url }}">{{ item.label }}</a> {{ item.pages|grouped_number }}</li>{% endfor %}
+      </ul>
+    </figure>
+    {% endfor %}
   </div>
-  {% else %}<p class="notice">{{ t.quality_analysis.no_matches }}</p>{% endif %}
+  {% if overview.years %}<h3>{{ t.quality_analysis.creation_year }}</h3>
+  <div class="analysis-year-scroll" tabindex="0" role="region" aria-label="{{ t.quality_analysis.creation_year }}">{{ overview.years }}</div>{% endif %}
+  {% if overview.unknown_years %}<p class="context">{{ t.quality_analysis.creation_years_note.format(count=overview.unknown_years|grouped_number) }}</p>{% endif %}
+  {% endif %}
 </section>
 <section class="section-flat" aria-labelledby="enwiki-assessments">
   <h2 id="enwiki-assessments">{{ t.enwiki_articles.assessments }}</h2>
@@ -98,6 +120,60 @@
       </tr></tfoot>
     </table>
   </div>
+</section>
+<section class="section-flat analysis-directory" aria-labelledby="enwiki-directory">
+  <h2 id="enwiki-directory">{{ t.quality_analysis.articles }}</h2>
+  {% if directory.rows %}
+  {{ directory_pager(directory.paging, t.quality_analysis.articles) }}
+  <div class="table-scroll" tabindex="0" role="region" aria-labelledby="enwiki-directory">
+    <table class="ui-table__table quality-data-table enwiki-articles" data-no-pagination data-no-sort>
+      <caption class="visually-hidden">{{ t.quality_analysis.articles }}</caption>
+      <thead><tr>
+        <th scope="col">#</th>
+        {% for column in directory.columns %}
+        <th scope="col"{% if column.order %} aria-sort="{{ column.order }}"{% endif %}>
+          <a class="ui-table__table__sort-button" href="{{ column.url }}">{{ column.label }}{% if column.key == 'edited' %} (UTC){% endif %}</a>
+        </th>
+        {% endfor %}
+      </tr></thead>
+      <tbody>
+        {% for row in directory.rows %}
+        <tr>
+          <td>{{ ((directory.paging.page - 1) * directory.paging.size + loop.index) | grouped_number }}</td>
+          <th scope="row"><a lang="en" dir="auto" href="{{ row.url }}">{{ row.title }}</a> <small>(<a href="{{ row.talk_url }}">{{ t.activity.link.talk }}</a>)</small></th>
+          <td>{{ row.grade }}</td>
+          <td>{{ row.importance }}</td>
+          <td class="enwiki-counterpart">{% if row.zh_title %}<a hreflang="zh" lang="zh" dir="auto" href="{{ row.zh_url }}">{{ row.zh_title }}</a> <small>{{ row.zh_grade }}</small>{% elif row.counterpart == 'no' %}{{ t.enwiki_articles.no_article }}{% else %}{{ t.enwiki_articles.unchecked }}{% endif %}</td>
+          <td class="enwiki-byline">{% if row.authors is none %}{{ t.quality_analysis.main_unavailable }}{% elif not row.authors %}{{ t.quality_analysis.no_main_contributors }}{% else %}
+            {% for author in row.authors %}{% if not loop.first %} · {% endif %}{% if author.url %}<a href="{{ author.url }}"><bdi>{{ author.name }}</bdi></a>{% else %}<bdi>{{ author.name }}</bdi>{% endif %}{% endfor %}{% endif %}
+          </td>
+          <td class="analysis-number">{{ row.prose_words|grouped_number if row.prose_words is not none else t.data.unknown }}</td>
+          <td class="analysis-number">{{ row.bytes | grouped_number if row.bytes is not none else t.data.unknown }}</td>
+          <td>{% if row.revision_url %}<a href="{{ row.revision_url }}">{% endif %}{% if row.edited.known %}<time datetime="{{ row.edited.value }}">{{ row.edited.label }}</time>{% elif row.revision_url %}{{ t.enwiki_articles.revision }}{% else %}{{ t.data.unknown }}{% endif %}{% if row.revision_url %}</a>{% endif %}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}<p class="notice">{{ t.quality_analysis.no_matches }}</p>{% endif %}
+</section>
+<section class="section-flat analysis-directory" aria-labelledby="enwiki-authors">
+  <h2 id="enwiki-authors">{{ t.quality_analysis.by_author }}</h2>
+  <p class="context">{{ t.enwiki_articles.author_note }}</p>
+  {% if directory.authors %}
+  {{ directory_pager(directory.author_paging, t.quality_analysis.by_author) }}
+  <div class="table-scroll" tabindex="0" role="region" aria-labelledby="enwiki-authors">
+    <table class="ui-table__table quality-data-table quality-author-directory" data-no-pagination data-no-sort>
+      <caption class="visually-hidden">{{ t.quality_analysis.by_author }}</caption>
+      <thead><tr><th scope="col">#</th><th scope="col">{{ t.quality_analysis.author_filter }}</th><th scope="col">{{ t.quality_authorship.main_article_count }}</th><th scope="col">{{ t.enwiki_articles.attributed_words }}</th></tr></thead>
+      <tbody>{% for author in directory.authors %}
+        <tr><td>{{ ((directory.author_paging.page - 1) * directory.author_paging.size + loop.index)|grouped_number }}</td>
+          <th scope="row"><a href="{{ author.url }}"><bdi>{{ author.name }}</bdi></a></th>
+          <td class="analysis-number"><a href="{{ author.articles_url }}">{{ author.count|grouped_number }}</a></td><td class="analysis-number">{{ author.words|grouped_number }}</td></tr>
+      {% endfor %}</tbody>
+    </table>
+  </div>
+  {% else %}<p class="notice">{{ t.enwiki_articles.no_authors }}</p>{% endif %}
 </section>
 {% endif %}
 {% endblock %}

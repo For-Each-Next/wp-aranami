@@ -311,6 +311,21 @@ uses one `#invoke:PJ:VG/HOT/v2` JSON call per list, actual taskforce identities,
 complete periods and explicit nulls. Official site ranks cover the top 1,000.
 Project rankings cover the frozen cohort.
 
+**English project directory.** The daily English Video games snapshot owns
+membership and English assessments. During the article data pass, indexed
+English page IDs resolve to Wikidata items and Chinese sitelinks. Mainspace
+Chinese pages supply their own project grades. A completed lookup records
+the absence of a counterpart. The same batch records public English
+creation times and the visibility of the selected article revisions.
+Prose and main-author observations are bound to the English page, revision
+and list extraction policy. The reader joins only matching public revisions.
+The collector counts readable words in the exact English revision and scores
+its surviving English WikiWho tokens against that text. The list grades FL
+and List include readable template values. Independent checkpoints retain
+measured prose while attribution is pending. Initial collection prioritizes
+the first page of the alphabetical directory and high-grade articles. See the
+[directory contract](webservice/quality-analysis.md).
+
 **English comparisons and delegated reports.** English grades, Wikidata links
 and promotion dates retain their own source times. Stable IDs survive renames.
 Quality results order FA/FL/GA by promotion date with unknown years last.

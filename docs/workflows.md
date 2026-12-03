@@ -94,10 +94,13 @@ history for each article into a bounded event directory and annual counts.
 The history page reads that projection and applies its local selection. It
 carries former project members and source revision IDs.
 
-The English project article list at `/article-list/enwiki/` reads the latest
+The English project article list at `/article-list-enwiki/` reads the latest
 complete English Video games snapshot through the current UTC date. The
-daily project collection owns that input. The web handler validates the
-requested filters, sorting and pagination before opening the saved data.
+daily project collection owns membership. The hub's article data pass
+supplements it in bounded batches with Chinese counterparts, creation dates,
+English prose and contributor measurements. The web handler validates the
+selection before opening the locally saved tables. See the
+[article directory guide](webservice/quality-analysis.md) for filters and units.
 
 **Cross-language badges** in the Article lists menu opens the read-only report
 at `/badges/`. The HTTP handler accepts repeated badge choices and either

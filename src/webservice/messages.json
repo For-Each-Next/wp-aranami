@@ -4549,10 +4549,27 @@
     "zh-hant": "品質與重要度"
   },
   "enwiki_articles.counts_hint": {
-    "en": "Counts cover all assessments matching the title search. Select a count to see its articles.",
-    "zh-hans": "表中显示符合标题搜索条件的所有评级。选择数量即可查看对应条目。",
-    "zh-hant": "表中顯示符合標題搜尋條件的所有評級。選取數量即可查看對應條目。"
+    "en": "Select a count to show the articles with that English grade and importance.",
+    "zh-hans": "选择数量即可查看对应英文评级及重要度的条目。",
+    "zh-hant": "選取數量即可查看對應英文評級及重要度的條目。"
   },
+  "enwiki_articles.title_search": {"en": "English or Chinese title", "zh-hans": "英文或中文标题", "zh-hant": "英文或中文標題"},
+  "enwiki_articles.english_grade": {"en": "English project grade", "zh-hans": "英文专题评级", "zh-hant": "英文專題評級"},
+  "enwiki_articles.counterparts": {"en": "Chinese counterparts", "zh-hans": "中文对应条目", "zh-hant": "中文對應條目"},
+  "enwiki_articles.zh_article": {"en": "Chinese article", "zh-hans": "中文版条目", "zh-hant": "中文版條目"},
+  "enwiki_articles.zh_grade": {"en": "Chinese project grade", "zh-hans": "中文专题评级", "zh-hant": "中文專題評級"},
+  "enwiki_articles.all_articles": {"en": "All articles", "zh-hans": "所有条目", "zh-hant": "所有條目"},
+  "enwiki_articles.with_zh": {"en": "Has a Chinese article", "zh-hans": "有中文版", "zh-hant": "有中文版"},
+  "enwiki_articles.without_zh": {"en": "No Chinese article", "zh-hans": "无中文版", "zh-hant": "無中文版"},
+  "enwiki_articles.unchecked": {"en": "Chinese counterpart not checked", "zh-hans": "尚未核对中文版", "zh-hant": "尚未核對中文版"},
+  "enwiki_articles.no_grade": {"en": "No project grade recorded", "zh-hans": "无专题评级记录", "zh-hant": "無專題評級紀錄"},
+  "enwiki_articles.no_article": {"en": "No article", "zh-hans": "没有条目", "zh-hant": "沒有條目"},
+  "enwiki_articles.prose_words": {"en": "Prose words", "zh-hans": "正文词数", "zh-hant": "正文詞數"},
+  "enwiki_articles.attributed_words": {"en": "Attributed prose words", "zh-hans": "贡献正文词数", "zh-hant": "貢獻正文詞數"},
+  "enwiki_articles.byline_coverage": {"en": "Attribution measured", "zh-hans": "已分析贡献者", "zh-hant": "已分析貢獻者"},
+  "enwiki_articles.link_coverage": {"en": "{count} checked", "zh-hans": "已核对{count}篇", "zh-hant": "已核對{count}篇"},
+  "enwiki_articles.author_note": {"en": "Main contributors account for over 33% of the attributed bytes and at least 250 words of English prose. Select an article count to see a contributor’s articles.", "zh-hans": "主要贡献者占已归属字节的比例超过33%，且贡献了至少250个英文正文词。选择条目数可查看该贡献者的条目。", "zh-hant": "主要貢獻者占已歸屬位元組的比例超過33%，且貢獻了至少250個英文正文詞。選取條目數可查看該貢獻者的條目。"},
+  "enwiki_articles.no_authors": {"en": "No registered main contributors recorded for this selection.", "zh-hans": "当前筛选范围内未记录符合主要贡献标准的注册用户。", "zh-hant": "目前篩選範圍內未記錄符合主要貢獻標準的註冊使用者。"},
   "enwiki_articles.any_importance": {
     "en": "All importance levels",
     "zh-hans": "所有重要度",

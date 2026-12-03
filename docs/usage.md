@@ -47,9 +47,10 @@ the recorded Article history and links withdrawals to their source revisions.
 
 The Article lists menu also links to
 [Project articles](https://aranami.toolforge.org/article-list/) and
-[English Wikipedia articles](https://aranami.toolforge.org/article-list/enwiki/).
-On the English list, select a count in the assessment table or search for
-a title to find matching articles. Open
+[English Wikipedia articles](https://aranami.toolforge.org/article-list-enwiki/).
+Browse English articles and their main contributors, or compare their Chinese
+counterparts and project grades. Search by either title and combine the
+English and Chinese assessment filters. Open
 [maintenance checks](https://aranami.toolforge.org/checks/) from Tools to see
 issues grouped by type. [Their guide](webservice/maintenance.md) explains the evidence.
 The footer's [Operational status](https://aranami.toolforge.org/monitor/) page

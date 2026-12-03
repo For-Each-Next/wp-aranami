@@ -85,6 +85,7 @@ def _link(
     description: str,
     *,
     year: int | None = None,
+    url: str | None = None,
 ) -> ET.Element:
     """Add a labeled chart link for the corresponding directory cohort.
 
@@ -95,15 +96,16 @@ def _link(
     anchor = _mark(
         parent,
         "a",
-        href="#analysis-articles",
+        href=url or "#analysis-articles",
         tabindex=0,
         data_chart_group=group,
         data_chart_value=value,
         data_chart_label=label,
         aria_label=description,
-        aria_controls="analysis-chart-articles",
-        aria_haspopup="dialog",
     )
+    if url is None:
+        anchor.set("aria-controls", "analysis-chart-articles")
+        anchor.set("aria-haspopup", "dialog")
     if year is not None:
         anchor.set("data-chart-year", str(year))
     _mark(anchor, "title", text=description)
@@ -117,7 +119,7 @@ def _pie_point(angle: float) -> str:
     )
 
 
-def _pie(rows: list[dict], group: str, caption: str) -> str:
+def assessment_pie(rows: list[dict], group: str, caption: str) -> str:
     """Draw one shape per nonempty saved pie category.
 
     Returns:
@@ -140,6 +142,7 @@ def _pie(rows: list[dict], group: str, caption: str) -> str:
             svg,
             (group, value, label),
             f"{label} · {grouped_number(count)} ({share:.1%})",
+            url=row.get("url"),
         )
         color = row.get("color") or assessment_color(value, dimension)
         if count == total:
@@ -188,7 +191,7 @@ def _annual_mark_label(year: int, grade: str, count: int) -> str:
     return f"{year} · {grade} · {grouped_number(count)}"
 
 
-def _years(years: list[dict], grades: list[dict], caption: str) -> str:
+def annual_columns(years: list[dict], grades: list[dict], caption: str) -> str:
     """Plot one rectangle per nonempty saved year and grade.
 
     Returns:
@@ -237,6 +240,7 @@ def _years(years: list[dict], grades: list[dict], caption: str) -> str:
                 ("grade", value, label),
                 _annual_mark_label(year, label, count),
                 year=year,
+                url=row.get("urls", {}).get(value),
             )
             _mark(
                 link,
@@ -785,17 +789,17 @@ def render_prepared_charts(analysis: dict, interface: Interface) -> dict:
         default=0,
     )
     return {
-        "grades_svg": _pie(
+        "grades_svg": assessment_pie(
             grades,
             "grade",
             interface.text("quality_analysis.grade_pie"),
         ),
-        "importance_svg": _pie(
+        "importance_svg": assessment_pie(
             importance,
             "importance",
             interface.text("quality_analysis.importance_pie"),
         ),
-        "years_svg": _years(
+        "years_svg": annual_columns(
             years,
             year_grades,
             interface.text(

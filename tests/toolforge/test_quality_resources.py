@@ -1556,7 +1556,7 @@ class QualityResourceHTTPTests(unittest.TestCase):
             assert "<summary>條目列表</summary>" in page
             assert '<a href="/article-list/" aria-current="page">' in page
             assert (
-                '<a href="/article-list/enwiki/">英語維基百科條目</a>' in page
+                '<a href="/article-list-enwiki/">英語維基百科條目</a>' in page
             )
 
     @staticmethod

@@ -38,7 +38,7 @@ from test_quality_resources import (
     _contributor_fixture,  # ruff: ignore[import-private-name] - Shared paging fixture.
 )
 
-from data.articles import quality_pages
+from data.articles import enwiki_directory, quality_pages
 from data.articles.quality_analysis import QUALITY_GRADES
 from shared.config import routine_configuration
 from shared.deployment import resource_root
@@ -1024,7 +1024,15 @@ def write_interface_fixtures(
             documents.update({
                 "quality-history": _quality_history_document(locale),
                 "enwiki-articles": render_enwiki_articles(
-                    article_context(enwiki, {}, Interface(locale)),
+                    article_context(
+                        enwiki,
+                        {},
+                        Interface(locale),
+                        {
+                            kind: enwiki_directory.read(destination, kind)
+                            for kind in ("details", "prose", "credits")
+                        },
+                    ),
                     locale,
                     {"path": ENWIKI_ROUTE},
                 ),
