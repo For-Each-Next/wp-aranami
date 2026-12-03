@@ -94,6 +94,11 @@ history for each article into a bounded event directory and annual counts.
 The history page reads that projection and applies its local selection. It
 carries former project members and source revision IDs.
 
+The English project article list at `/article-list/enwiki/` reads the latest
+complete English Video games snapshot through the current UTC date. The
+daily project collection owns that input. The web handler validates the
+requested filters, sorting and pagination before opening the saved data.
+
 **Cross-language badges** in the Article lists menu opens the read-only report
 at `/badges/`. The HTTP handler validates the optional edition, badge, and
 paging inputs. The report uses the last accepted Wikidata observation.

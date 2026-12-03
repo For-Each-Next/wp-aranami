@@ -1,0 +1,103 @@
+{% extends "base.html" %}
+{% from "includes/table_pager.html" import pager, pager_fields with context %}
+{% block assets %}<link rel="stylesheet" href="{{ asset_url('quality_analysis.css') }}">{% endblock %}
+{% block scripts %}<script type="module" src="{{ asset_url('components.js') }}"></script>{% endblock %}
+{% block contents_links %}
+{% if directory.available %}
+  <li><a href="#enwiki-directory">{{ t.quality_analysis.articles }}</a></li>
+  <li><a href="#enwiki-assessments">{{ t.enwiki_articles.assessments }}</a></li>
+{% endif %}
+{% endblock %}
+{% macro count_link(cell, grade, importance) -%}
+  {% if cell.count %}<a href="{{ cell.url }}" aria-label="{{ grade }} · {{ importance }} · {{ cell.count | grouped_number }}">{{ cell.count | grouped_number }}</a>{% else %}0{% endif %}
+{%- endmacro %}
+{% block content %}
+<p class="page-description">{{ t.enwiki_articles.intro }}</p>
+{% if not directory.available %}
+<p class="notice">{{ t.enwiki_articles.unavailable }}</p>
+{% else %}
+<p class="context">{{ t.observability.observed }} <time datetime="{{ directory.observed.value }}">{{ directory.observed.label }} UTC</time></p>
+<section class="section-flat analysis-directory" aria-labelledby="enwiki-directory">
+  <h2 id="enwiki-directory">{{ t.quality_analysis.articles }}</h2>
+  {% set action = directory.url ~ '#enwiki-directory' %}
+  <form class="quality-history-controls" action="{{ action }}" method="get">
+    {{ pager_fields(directory.filter_fields) }}
+    <label class="form-field"><span class="form-label">{{ t.quality_analysis.search }}</span>
+      <input class="ui-text-input__input" type="search" name="q" maxlength="200" value="{{ directory.filters.get('q', '') }}">
+    </label>
+    <label class="form-field"><span class="form-label">{{ t.quality_authorship.grade }}</span>
+      <select class="ui-select" name="grade">
+        <option value="">{{ t.quality_history.any_grade }}</option>
+        {% for row in directory.matrix.rows %}<option value="{{ row.value }}"{% if row.value == directory.filters.get('grade') %} selected{% endif %}>{{ row.label }}</option>{% endfor %}
+      </select>
+    </label>
+    <label class="form-field"><span class="form-label">{{ t.quality_analysis.importance }}</span>
+      <select class="ui-select" name="importance">
+        <option value="">{{ t.enwiki_articles.any_importance }}</option>
+        {% for column in directory.matrix.columns %}<option value="{{ column.value }}"{% if column.value == directory.filters.get('importance') %} selected{% endif %}>{{ column.label }}</option>{% endfor %}
+      </select>
+    </label>
+    <div class="quality-history-actions">
+      <button class="cdx-button cdx-button--action-progressive cdx-button--weight-primary" type="submit">{{ t.quality_analysis.apply_filters }}</button>
+      {% if directory.filters %}<a href="{{ directory.url }}?lang={{ directory.pager_fields.lang }}#enwiki-directory">{{ t.quality_history.reset }}</a>{% endif %}
+    </div>
+  </form>
+  {% if directory.rows %}
+  {{ pager(directory.paging, action, directory.pager_fields, t.quality_analysis.articles) }}
+  <div class="table-scroll" tabindex="0" role="region" aria-labelledby="enwiki-directory">
+    <table class="ui-table__table quality-data-table" data-no-pagination data-no-sort>
+      <caption class="visually-hidden">{{ t.quality_analysis.articles }}</caption>
+      <thead><tr>
+        <th scope="col">#</th>
+        {% for column in directory.columns %}
+        <th scope="col"{% if column.order %} aria-sort="{{ column.order }}"{% endif %}>
+          <a class="ui-table__table__sort-button" href="{{ column.url }}">{{ column.label }}{% if column.key == 'edited' %} (UTC){% endif %}</a>
+        </th>
+        {% endfor %}
+      </tr></thead>
+      <tbody>
+        {% for row in directory.rows %}
+        <tr>
+          <td>{{ ((directory.paging.page - 1) * directory.paging.size + loop.index) | grouped_number }}</td>
+          <th scope="row"><a lang="en" dir="auto" href="{{ row.url }}">{{ row.title }}</a>{% if row.talk_url %} <small>(<a href="{{ row.talk_url }}">{{ t.activity.link.talk }}</a>)</small>{% endif %}</th>
+          <td>{{ row.grade }}</td>
+          <td>{{ row.importance }}</td>
+          <td class="analysis-number">{{ row.bytes | grouped_number if row.bytes is not none else t.data.unknown }}</td>
+          <td>{% if row.revision_url %}<a href="{{ row.revision_url }}">{% endif %}{% if row.edited.known %}<time datetime="{{ row.edited.value }}">{{ row.edited.label }}</time>{% elif row.revision_url %}{{ t.enwiki_articles.revision }}{% else %}{{ t.data.unknown }}{% endif %}{% if row.revision_url %}</a>{% endif %}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}<p class="notice">{{ t.quality_analysis.no_matches }}</p>{% endif %}
+</section>
+<section class="section-flat" aria-labelledby="enwiki-assessments">
+  <h2 id="enwiki-assessments">{{ t.enwiki_articles.assessments }}</h2>
+  <p>{{ t.enwiki_articles.counts_hint }}</p>
+  <div class="table-scroll" tabindex="0" role="region" aria-labelledby="enwiki-assessments">
+    <table class="analysis-matrix" data-no-pagination data-no-sort>
+      <caption class="visually-hidden">{{ t.enwiki_articles.assessments }}</caption>
+      <thead><tr>
+        <th scope="col">{{ t.quality_authorship.grade }}</th>
+        {% for column in directory.matrix.columns %}<th scope="col">{{ column.label }}</th>{% endfor %}
+        <th scope="col">{{ t.quality_analysis.editor_total }}</th>
+      </tr></thead>
+      <tbody>
+        {% for row in directory.matrix.rows %}
+        <tr>
+          <th scope="row">{{ row.label }}</th>
+          {% for cell in row.cells %}<td>{{ count_link(cell, row.label, directory.matrix.columns[loop.index0].label) }}</td>{% endfor %}
+          <td>{{ count_link(row.total, row.label, t.enwiki_articles.any_importance) }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+      <tfoot><tr>
+        <th scope="row">{{ t.quality_analysis.editor_total }}</th>
+        {% for cell in directory.matrix.totals %}<td>{{ count_link(cell, t.quality_history.any_grade, directory.matrix.columns[loop.index0].label) }}</td>{% endfor %}
+        <td>{{ count_link(directory.matrix.total, t.quality_history.any_grade, t.enwiki_articles.any_importance) }}</td>
+      </tr></tfoot>
+    </table>
+  </div>
+</section>
+{% endif %}
+{% endblock %}

@@ -28,6 +28,7 @@ from polars.exceptions import PolarsError
 from starlette.responses import Response, StreamingResponse
 lazy import uvicorn
 
+from data import project_data
 from data.articles import (
     assessment_history,
     badges,
@@ -95,7 +96,12 @@ from shared.toolforge.state import (
     hour,
     workload_receipt_path,
 )
-from webservice import article_badges, browser, reader_observations
+from webservice import (
+    article_badges,
+    browser,
+    enwiki_articles,
+    reader_observations,
+)
 from webservice.asgi import LiveSocket, SocketDisconnectError, Website
 from webservice.assessment_history import chart_data
 from webservice.asset_cache import AssetCache
@@ -759,7 +765,11 @@ def _browser_request(request: Request) -> tuple[Request, str | None]:
             },
             receive=request.receive,
         )
-    if path in {QUALITY_HISTORY_ROUTE, article_badges.ROUTE}:
+    if path in {
+        QUALITY_HISTORY_ROUTE,
+        article_badges.ROUTE,
+        enwiki_articles.ROUTE,
+    }:
         return request, None
     if mode != ["html"] and (
         mode == ["vue"]
@@ -822,12 +832,15 @@ def _navigation(request: Request, locale: str) -> dict[str, object]:
         parameters["edition"] = request.query_params["edition"]
     if path == "/checks/" and "repair" in request.query_params:
         parameters["repair"] = request.query_params["repair"]
-    if path == QUALITY_HISTORY_ROUTE:
-        parameters.update({
-            key: request.query_params[key]
-            for key in ("view", "article", "year", "grade")
-            if key in request.query_params
-        })
+    assessment_fields = {
+        enwiki_articles.ROUTE: ("grade",),
+        QUALITY_HISTORY_ROUTE: ("view", "article", "year", "grade"),
+    }
+    parameters.update({
+        key: request.query_params[key]
+        for key in assessment_fields.get(path, ())
+        if key in request.query_params
+    })
     mode = request.query_params.getlist("render")
     selected_language = Interface(locale).message_locale
     if path == "/article-list/":
@@ -1297,7 +1310,8 @@ class _PublicViews:
                 keep_blank_values=True,
                 errors="strict",
                 max_num_fields=_MAX_QUERY_FIELDS
-                if path in {"/checks/", QUALITY_HISTORY_ROUTE}
+                if path
+                in {"/checks/", QUALITY_HISTORY_ROUTE, enwiki_articles.ROUTE}
                 else 5,
             )
         except ValueError, UnicodeError:
@@ -1310,6 +1324,10 @@ class _PublicViews:
         navigation = _navigation(request, locale)
         if path == "/checks/":
             return self._checks(request, parameters, locale, navigation)
+        if path == enwiki_articles.ROUTE:
+            return self._enwiki_articles_page(
+                parameters, locale, navigation, now
+            )
         saved_tool = {
             "/quality-authorship/": self._article_list_redirect,
             "/article-list/": self._quality_analysis_page,
@@ -1513,6 +1531,36 @@ class _PublicViews:
             )
         return _html(content, locale)
 
+    def _enwiki_articles_page(
+        self,
+        parameters: dict[str, list[str]],
+        locale: str,
+        navigation: dict[str, object],
+        now: dt.datetime,
+    ) -> Response:
+        """Serve the latest saved English project article directory.
+
+        Returns:
+            Native HTML for the selected articles or a bad request.
+        """
+        try:
+            filters = enwiki_articles.selection(parameters)
+        except ValueError:
+            return _page_error(
+                "page.invalid_request", locale, HTTPStatus.BAD_REQUEST
+            )
+        snapshot = None
+        with suppress(OSError, ValueError, PolarsError):
+            snapshot = project_data.latest_snapshot(
+                "enwiki", "Video games", now.date(), runtime=self.runtime
+            )
+        directory = enwiki_articles.article_context(
+            snapshot, filters, Interface(locale)
+        )
+        return self._native_document(
+            pages.render_enwiki_articles(directory, locale, navigation), locale
+        )
+
     def _quality_history_page(
         self,
         parameters: dict[str, list[str]],
@@ -1566,19 +1614,23 @@ class _PublicViews:
         )
 
     @staticmethod
-    def _saved_quality_html(preset: Path) -> str | None:
-        """Skip saved HTML with controls retired from the Article List.
+    def _saved_quality_html(
+        preset: Path,
+        locale: str,
+        navigation: dict[str, object],
+    ) -> str | None:
+        """Refresh navigation in saved HTML with supported controls.
 
         Returns:
             A usable HTML view, or None to render the saved model.
         """
         content = quality_pages.read(preset)
-        if content and re.search(
+        if content is None or re.search(
             r"\bdata-(?:authorship-basis|matrix-(?:from|to|unknown))(?=[\s=>])",
             content,
         ):
             return None
-        return content
+        return pages.refresh_saved_navigation(content, locale, navigation)
 
     def _quality_analysis_page(
         self,
@@ -1626,7 +1678,9 @@ class _PublicViews:
 
         def build() -> PageDocument:
             content = (
-                self._saved_quality_html(preset) if fallback is None else None
+                self._saved_quality_html(preset, locale, navigation)
+                if fallback is None
+                else None
             )
             if content is None:
                 saved = quality_pages.read(preset, browser=True)
@@ -3542,6 +3596,7 @@ def create_app(runtime: Path, assets: Path = _ASSETS) -> Website:
     page_routes = (
         "/quality-authorship/",
         article_badges.ROUTE,
+        enwiki_articles.ROUTE,
         *_PAGE_ROUTES["pages"],
         *_ATTRIBUTION_PATHS,
     )

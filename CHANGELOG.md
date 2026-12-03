@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026.1203.3
+
+- Add English Wikipedia articles to the Article lists menu. Browse the
+  Video games project's daily snapshot by title, quality and importance,
+  with links to the English articles, talk pages and latest saved revisions.
+
 ## 2026.1203.1
 
 - Move Project articles, High-quality articles and Cross-language badges into

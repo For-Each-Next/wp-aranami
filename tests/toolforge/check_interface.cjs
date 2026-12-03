@@ -21,8 +21,8 @@ const widths = [320, 390, 600, 601, 639, 640, 641, 768, 943, 944, 1120, 1440, 16
 const locales = ["en", "zh-hans", "zh-hant"];
 const selectedSurfaces = process.env.ARANAMI_CHECK_SURFACES?.split(",");
 const renderVue = process.env.ARANAMI_CHECK_RENDER === "vue";
-const surfaces = ["home", "discussions", "quality-analysis", "quality-history", "article-badges", "checks", "consistency", "quarterly", "monitor", "monitor2", "logs", "dataset", "about", "contentcredits", "maintenancecredits", "codex", "gpl", "lgpl", "error", "newsletter"].filter(surface => !selectedSurfaces || selectedSurfaces.includes(surface));
-const usesVue = surface => renderVue && !['quality-history', 'article-badges'].includes(surface);
+const surfaces = ["home", "discussions", "quality-analysis", "enwiki-articles", "quality-history", "article-badges", "checks", "consistency", "quarterly", "monitor", "monitor2", "logs", "dataset", "about", "contentcredits", "maintenancecredits", "codex", "gpl", "lgpl", "error", "newsletter"].filter(surface => !selectedSurfaces || selectedSurfaces.includes(surface));
+const usesVue = surface => renderVue && !['enwiki-articles', 'quality-history', 'article-badges'].includes(surface);
 const pagerAssets = ["/number_format.js", "/table_pager.js"];
 const enhancementAssets = {
     home: [], discussions: [], about: [], contentcredits: [], checks: [],
@@ -257,6 +257,7 @@ async function checkInterface(assetRoot) {
             '/checks/': checksFixture,
             '/discussions/': 'discussions',
             '/article-list/': 'quality-analysis',
+            '/article-list/enwiki/': 'enwiki-articles',
             '/quality-history/': 'quality-history',
             '/badges/': 'article-badges',
             '/about/': 'about',
@@ -1117,6 +1118,7 @@ async function checkInterface(assetRoot) {
                 summary: interfaceMessages['nav.article_lists'][locale],
                 links: [
                     ['/article-list/', interfaceMessages['quality_analysis.heading'][locale]],
+                    ['/article-list/enwiki/', interfaceMessages['nav.enwiki_articles'][locale]],
                     ['/quality-history/', interfaceMessages['quality_analysis.guide_quality'][locale]],
                     ['/badges/', interfaceMessages['quality_analysis.badges'][locale]],
                 ],
@@ -1127,7 +1129,7 @@ async function checkInterface(assetRoot) {
                     ['/newsletter/', interfaceMessages['nav.newsletter'][locale]],
                 ],
             }], 'Article lists must precede Tools with the localized links in each native disclosure');
-            const currentPath = {'quality-history': '/quality-history/', 'article-badges': '/badges/'}[surface];
+            const currentPath = {'enwiki-articles': '/article-list/enwiki/', 'quality-history': '/quality-history/', 'article-badges': '/badges/'}[surface];
             if (currentPath) assert.deepEqual(navigation.current, [[currentPath, 'page']], 'only the current destination link should be marked');
         };
         const checkNavigationMenu = async (selector, name) => {
@@ -3393,6 +3395,8 @@ async function checkInterface(assetRoot) {
                     await evaluate(`document.querySelector('${articleListsMenu} summary').focus()`);
                     await press('ArrowDown', 40);
                     assert.ok(await evaluate(`document.activeElement.matches('${articleListsMenu} a[href="/article-list/"]')`), 'ArrowDown from Article lists must focus Project articles');
+                    await press('ArrowDown', 40);
+                    assert.ok(await evaluate(`document.activeElement.matches('${articleListsMenu} a[href="/article-list/enwiki/"]')`), 'ArrowDown from Project articles must focus English Wikipedia articles');
                     await press('ArrowDown', 40);
                     assert.ok(await evaluate(`document.activeElement === document.querySelector(${JSON.stringify(historyLink)})`), 'the next ArrowDown must focus the quality history link');
                     const historyLoaded = wait('Page.loadEventFired', sessionId);

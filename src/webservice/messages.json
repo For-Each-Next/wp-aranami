@@ -2139,6 +2139,11 @@
     "zh-hans": "条目列表",
     "zh-hant": "條目列表"
   },
+  "nav.enwiki_articles": {
+    "en": "English Wikipedia articles",
+    "zh-hans": "英语维基百科条目",
+    "zh-hant": "英語維基百科條目"
+  },
   "nav.tools": {
     "en": "Tools",
     "zh-hans": "工具",
@@ -4527,6 +4532,51 @@
     "en": "Project articles",
     "zh-hans": "专题条目",
     "zh-hant": "專題條目"
+  },
+  "enwiki_articles.intro": {
+    "en": "Articles and lists covered by WikiProject Video games on English Wikipedia.",
+    "zh-hans": "英语维基百科电子游戏专题收录的条目与列表。",
+    "zh-hant": "英語維基百科電子遊戲專題收錄的條目與列表。"
+  },
+  "enwiki_articles.unavailable": {
+    "en": "The English Wikipedia project snapshot is currently unavailable.",
+    "zh-hans": "暂时无法读取英语维基百科专题快照。",
+    "zh-hant": "暫時無法讀取英語維基百科專題快照。"
+  },
+  "enwiki_articles.assessments": {
+    "en": "Quality and importance",
+    "zh-hans": "质量与重要度",
+    "zh-hant": "品質與重要度"
+  },
+  "enwiki_articles.counts_hint": {
+    "en": "Counts cover all assessments matching the title search. Select a count to see its articles.",
+    "zh-hans": "表中显示符合标题搜索条件的所有评级。选择数量即可查看对应条目。",
+    "zh-hant": "表中顯示符合標題搜尋條件的所有評級。選取數量即可查看對應條目。"
+  },
+  "enwiki_articles.any_importance": {
+    "en": "All importance levels",
+    "zh-hans": "所有重要度",
+    "zh-hant": "所有重要度"
+  },
+  "enwiki_articles.other": {
+    "en": "Other",
+    "zh-hans": "其他",
+    "zh-hant": "其他"
+  },
+  "enwiki_articles.blank": {
+    "en": "Blank",
+    "zh-hans": "空值",
+    "zh-hant": "空值"
+  },
+  "enwiki_articles.bytes": {
+    "en": "Page size (bytes)",
+    "zh-hans": "页面大小（字节）",
+    "zh-hant": "頁面大小（位元組）"
+  },
+  "enwiki_articles.revision": {
+    "en": "View revision",
+    "zh-hans": "查看版本",
+    "zh-hant": "檢視版本"
   },
   "quality_analysis.badges": {
     "en": "Cross-language badges",

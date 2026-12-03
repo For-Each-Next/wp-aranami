@@ -68,11 +68,12 @@ Desktop and mobile contents start with a link to the page top. Level-three
 section links are indented beneath their level-two sections. At widths below
 1120 CSS pixels, a labeled icon to the left of the wordmark opens the contents
 in the header. The primary navigation has consistent gaps between controls.
-The Article lists disclosure opens links to Project articles, High-quality
-articles and Cross-language badges, in that order. Tools follows it and opens
-maintenance checks and newsletter drafts. Both dropdowns stay within the
-viewport at narrow widths. The current-page marker belongs to the destination
-link inside its disclosure.
+The Article lists disclosure opens links to Project articles, English Wikipedia
+articles, High-quality articles and Cross-language badges, in that order.
+Tools follows it and opens maintenance checks and newsletter drafts. Both
+dropdowns stay within the viewport at narrow widths. The current-page marker
+belongs to the destination link inside its disclosure. Retained Project
+articles documents use the current navigation in their interface language.
 
 JavaScript enhances sorting, pagination, copying and fragment navigation through
 browser APIs. Module entry points use `type="module"`. Standalone live-status

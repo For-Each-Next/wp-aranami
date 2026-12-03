@@ -5,6 +5,17 @@ Wikipedia Video games quality cohort and its contributor statistics. Links to
 `/quality-authorship/` redirect here and preserve the selected language.
 Author credits use the currently selected article and list contributions.
 
+The **English Wikipedia articles** entry in the same menu opens
+`/article-list/enwiki/`. It reads the latest complete daily English
+WikiProject Video games membership snapshot. Readers can filter the directory
+by title, grade and importance, sort the results and page through them. The
+assessment table shows all grade and importance combinations matching the
+title search. Each count opens the corresponding articles. Each directory
+row links to English Wikipedia and shows the recorded page size and latest
+revision time. The source stays English when the reader changes the
+interface language. Creation histories and contributor statistics on the
+Chinese page come from separate Chinese Wikipedia datasets.
+
 A leading quality-by-importance checkbox matrix selects any current article
 class, from featured through unassessed. Grade headers group their article
 and list columns, with one column for unassessed pages. The default includes

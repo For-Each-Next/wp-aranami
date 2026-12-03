@@ -85,10 +85,11 @@ test("forwards native navigations and serves compatibility assets and live socke
     assert.deepEqual(menus.map(([, title]) => title), ["条目列表", "工具"]);
     const destinations = menus.map(([, , links]) => Array.from(links.matchAll(/href="([^"]+)"/g), match => match[1]));
     assert.deepEqual(destinations, [
-        ["/article-list/", "/quality-history/", "/badges/"],
+        ["/article-list/", "/article-list/enwiki/", "/quality-history/", "/badges/"],
         ["/checks/", "/newsletter/"],
     ]);
     assert.match(menus[0][2], /<a href="\/article-list\/" aria-current="page">专题条目<\/a>/);
+    assert.match(menus[0][2], /<a href="\/article-list\/enwiki\/">英语维基百科条目<\/a>/);
     assert.match(frame.text, /\/assets\/images\/aranami-wordmark\.svg\?v=[0-9a-f]{64}/);
     assert.match(frame.text, /role="progressbar" aria-labelledby="page-load-message"/);
     assert.match(frame.text, /class="cdx-progress-bar__bar"/);
@@ -135,6 +136,8 @@ test("forwards native navigations and serves compatibility assets and live socke
 
     assert.equal((await navigate(page)).text, "saved data");
     assert.equal((await navigate(page + "&render=html")).text, "saved data");
+    const englishArticles = "/article-list/enwiki/?lang=zh-hant&render=vue";
+    assert.equal((await navigate(base + englishArticles)).text, "saved data");
     const badges = "/badges/?render=vue";
     assert.equal((await navigate(base + badges)).text, "saved data");
     const dynamic = await fetch(base + "/monitor/?lang=zh%2Dhant", { headers: { Cookie: "a=1" } });
@@ -147,6 +150,7 @@ test("forwards native navigations and serves compatibility assets and live socke
     assert.deepEqual(requests, [
         { target: "/article-list/?lang=zh-hans", cookie: undefined },
         { target: "/article-list/?lang=zh-hans&render=html", cookie: undefined },
+        { target: englishArticles, cookie: undefined },
         { target: badges, cookie: undefined },
         { target: "/monitor/?lang=zh%2Dhant", cookie: "a=1" },
         { target: "/app.js?v=other-generation", cookie: undefined },

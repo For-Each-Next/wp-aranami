@@ -40,6 +40,7 @@ function Navigation({ context, contents }) {
     const menus = [
         [t.nav.article_lists, [
             ["/article-list/", t.quality_analysis.heading],
+            ["/article-list/enwiki/", t.nav.enwiki_articles],
             ["/quality-history/", t.quality_analysis.guide_quality],
             ["/badges/", t.quality_analysis.badges],
         ]],

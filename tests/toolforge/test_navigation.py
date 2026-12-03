@@ -33,12 +33,13 @@ class NavigationTests(unittest.TestCase):
 
     def test_localized_navigation_groups(self) -> None:
         """List article pages immediately before the remaining tools."""
-        for locale, lists, tools, articles, newsletter, logs in (
+        for locale, lists, tools, articles, enwiki, newsletter, logs in (
             (
                 "en",
                 "Article lists",
                 "Tools",
                 "Project articles",
+                "English Wikipedia articles",
                 "Newsletter drafts",
                 "Run logs",
             ),
@@ -47,6 +48,7 @@ class NavigationTests(unittest.TestCase):
                 "条目列表",
                 "工具",
                 "专题条目",
+                "英语维基百科条目",
                 "简讯草稿",
                 "运行日志",
             ),
@@ -55,6 +57,7 @@ class NavigationTests(unittest.TestCase):
                 "條目列表",
                 "工具",
                 "專題條目",
+                "英語維基百科條目",
                 "簡訊草稿",
                 "執行日誌",
             ),
@@ -75,9 +78,14 @@ class NavigationTests(unittest.TestCase):
                 assert (
                     f'<a href="/article-list/">{articles}</a>' in article_menu
                 )
+                assert (
+                    f'<a href="/article-list/enwiki/">{enwiki}</a>'
+                    in article_menu
+                )
                 assert f'<a href="/newsletter/">{newsletter}</a>' in tools_menu
                 assert re.findall(r'<a href="([^"]+)"', article_menu) == [
                     "/article-list/",
+                    "/article-list/enwiki/",
                     "/quality-history/",
                     "/badges/",
                 ]
@@ -104,6 +112,7 @@ class NavigationTests(unittest.TestCase):
                 "/monitor/",
                 "/discussions/",
                 "/article-list/",
+                "/article-list/enwiki/",
                 "/quality-history/",
                 "/badges/",
                 "/checks/",

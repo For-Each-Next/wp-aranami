@@ -1438,6 +1438,29 @@ class QualityResourceHTTPTests(unittest.TestCase):
     """Serve saved generations without source reads or writes."""
 
     @staticmethod
+    def test_retained_native_html_uses_current_navigation() -> None:
+        """Keep the saved article results while updating their menu."""
+        with TemporaryDirectory() as directory:
+            runtime = Path(directory)
+            preset = quality_pages.path_for(runtime, "zh-hant")
+            result = "<main>Retained results</main>"
+            saved = (
+                '<header><nav class="global-navigation" aria-label="導覽">'
+                '<a href="/article-list/">專題條目</a></nav></header>' + result
+            )
+            quality_pages.save(preset, saved, ())
+            with TestClient(create_app(runtime)) as client:
+                response = client.get("/article-list/?lang=zh-hant")
+            assert response.status_code == HTTPStatus.OK
+            page = response.text
+            assert result in page
+            assert "<summary>條目列表</summary>" in page
+            assert '<a href="/article-list/" aria-current="page">' in page
+            assert (
+                '<a href="/article-list/enwiki/">英語維基百科條目</a>' in page
+            )
+
+    @staticmethod
     def test_article_popup_links_keep_their_generation_and_kind() -> None:
         """Read one popup from its original localized preset."""
         locale = "zh-hant"

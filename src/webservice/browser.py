@@ -52,6 +52,7 @@ _ARTICLE_LIST_MESSAGES = {
         "contents",
         "copy_section_link",
         "dashboard",
+        "enwiki_articles",
         "global",
         "html_version",
         "language",

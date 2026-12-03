@@ -33,6 +33,7 @@ from status_fixtures import (
 from test_article_badges import badge_observation
 from test_consistency_presentation import consistency_snapshot
 from test_dataset_viewer import dataset_fixture
+from test_enwiki_articles import save_enwiki_fixture
 from test_quality_resources import (
     _contributor_fixture,  # ruff: ignore[import-private-name] - Shared paging fixture.
 )
@@ -44,6 +45,7 @@ from shared.deployment import resource_root
 from webservice.article_badges import ROUTE as BADGE_ROUTE, badge_context
 from webservice.browser import browser_document, read_quality_data
 from webservice.consistency import ChecksView, history_selection
+from webservice.enwiki_articles import ROUTE as ENWIKI_ROUTE, article_context
 from webservice.pages import (
     prepare_quality_view,
     render_about,
@@ -54,6 +56,7 @@ from webservice.pages import (
     render_dashboard,
     render_dataset,
     render_discussions,
+    render_enwiki_articles,
     render_error,
     render_logs,
     render_maintenance,
@@ -882,6 +885,7 @@ def write_interface_fixtures(
         "label": "简体中文",
         "title": "Annual chart preview",
     }
+    enwiki = save_enwiki_fixture(destination) if suffix == ".html" else None
     for locale in ("en", "zh-hans", "zh-hant"):
         directory = destination / locale
         directory.mkdir(parents=True, exist_ok=True)
@@ -1013,12 +1017,19 @@ def write_interface_fixtures(
             ),
         }
         if suffix == ".html":
-            documents["quality-history"] = _quality_history_document(locale)
-            documents["article-badges"] = render_article_badges(
-                badge_context(badge_observation(), {}, Interface(locale)),
-                locale,
-                {"path": BADGE_ROUTE},
-            )
+            documents.update({
+                "quality-history": _quality_history_document(locale),
+                "enwiki-articles": render_enwiki_articles(
+                    article_context(enwiki, {}, Interface(locale)),
+                    locale,
+                    {"path": ENWIKI_ROUTE},
+                ),
+                "article-badges": render_article_badges(
+                    badge_context(badge_observation(), {}, Interface(locale)),
+                    locale,
+                    {"path": BADGE_ROUTE},
+                ),
+            })
         for surface, path in {
             "contentcredits": "/assets/icons/credits.html",
             "maintenancecredits": "/assets/icons/maintenance/credits.html",

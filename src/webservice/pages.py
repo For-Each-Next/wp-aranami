@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import re
 import secrets
 from functools import lru_cache
 from hashlib import sha256
@@ -2282,6 +2283,20 @@ def render_reader_observations(  # ruff: ignore[too-many-arguments] - Native fra
     )
 
 
+def render_enwiki_articles(
+    directory: Record, locale: str, navigation: Record
+) -> str:
+    """Render the localized English Wikipedia article directory.
+
+    Returns:
+        A localized native HTML document.
+    """
+    page = _Page(locale)
+    context = page.context(page.text("nav.enwiki_articles"))
+    context.update(navigation=navigation, directory=directory)
+    return _render("enwiki_articles.html", context)
+
+
 def render_article_badges(
     badges: Record, locale: str, navigation: Record
 ) -> str:
@@ -2492,6 +2507,26 @@ def render_prepared_quality(
         browser.encode_page_data(model)
         if browser.data_only()
         else browser.render_document(model, fallback, _asset_url)
+    )
+
+
+def refresh_saved_navigation(
+    content: str,
+    locale: str,
+    navigation: Record,
+) -> str:
+    """Update the global links in a retained native document.
+
+    Returns:
+        The saved HTML with the current localized navigation.
+    """
+    template = _templates().get_template("includes/global_navigation.html")
+    return re.sub(
+        r'<nav class="global-navigation"[^>]*>.*?</nav>',
+        lambda _: template.render(t=_messages(locale), navigation=navigation),
+        content,
+        count=1,
+        flags=re.DOTALL,
     )
 
 
