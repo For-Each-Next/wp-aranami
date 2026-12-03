@@ -263,6 +263,8 @@ def _refresh_article_data(runtime: Path, cycle: dt.datetime) -> None:
         ),
     ):
         observation = None
+        with attempt():
+            _refresh_english_directory(runtime, cycle, current_yield)
         if not current_yield():
             with attempt():
                 observation = _live_article_observation()
@@ -273,8 +275,6 @@ def _refresh_article_data(runtime: Path, cycle: dt.datetime) -> None:
                     membership_reader=revision_membership,
                     should_yield=current_yield,
                 )
-        with attempt():
-            _refresh_english_directory(runtime, cycle, current_yield)
         if observation is not None and not current_yield():
             site, membership, observed_at = observation
             with (

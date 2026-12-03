@@ -165,6 +165,48 @@ class _ServiceRuntime(TestCase):
         GROUPED_PATH.touch()
 
 
+class TestEnglishDirectoryScheduling(_ServiceRuntime):
+    """Verify the bounded English stage runs under a loaded hub."""
+
+    def test_english_directory_runs_before_slow_talk_collection(self) -> None:
+        """Collect English facts before a busy talk sweep."""
+        self.enable()
+        poll = self.cycle.replace(hour=11, minute=5)
+        self.clock.datetime.now.return_value = poll
+
+        def exhaust_interval(*_args: object, **_options: object) -> None:
+            self.clock.datetime.now.return_value = article_source_deadline(
+                poll
+            )
+
+        snapshot = mock.Mock(
+            manifest={"calculated_at": poll.isoformat()},
+            tables={"members": pl.DataFrame({"page_id": [17]})},
+        )
+        with (
+            mock.patch.object(workloads, "dt", self.clock),
+            mock.patch.object(workloads, "configure_pywikibot"),
+            mock.patch.object(workloads.pywikibot, "Site"),
+            mock.patch.object(
+                workloads, "latest_snapshot", return_value=snapshot
+            ),
+            mock.patch.object(
+                workloads, "_live_article_observation", return_value=None
+            ),
+            mock.patch.object(
+                workloads.english_directory, "refresh"
+            ) as directory,
+            mock.patch.object(
+                workloads.talk_revisions,
+                "refresh_inputs",
+                side_effect=exhaust_interval,
+            ),
+        ):
+            workloads.run_workload("fetch", ARTICLE_DATA, poll)
+        directory.assert_called_once()
+        assert directory.call_args.args[1] is snapshot.tables["members"]
+
+
 class TestHandoff(_ServiceRuntime):
     """Simulate scheduled phases without any wiki requests."""
 

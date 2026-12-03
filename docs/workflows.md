@@ -96,9 +96,10 @@ carries former project members and source revision IDs.
 
 The English project article list at `/article-list-enwiki/` reads the latest
 complete English Video games snapshot through the current UTC date. The
-daily project collection owns membership. The hub's article data pass
-supplements it in bounded batches with Chinese counterparts, creation dates,
-English prose and contributor measurements. The web handler validates the
+daily project collection owns membership. Each hub article data pass starts
+with a bounded batch of Chinese counterparts, creation dates, English prose
+and contributor measurements before querying live talk revisions. Each
+completed stage checkpoints independently. The web handler validates the
 selection before opening the locally saved tables. See the
 [article directory guide](webservice/quality-analysis.md) for filters and units.
 

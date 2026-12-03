@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026.1203.7
+
+- Collect the English project directory at the start of each article refresh
+  so a slow talk revision query cannot prevent its observations from updating.
+
 ## 2026.1203.6
 
 - Move English Wikipedia project articles to `/article-list-enwiki/`. The
