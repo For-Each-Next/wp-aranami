@@ -85,6 +85,7 @@
     }
     window.addEventListener("hashchange", openFragmentDialog);
     openFragmentDialog();
+    if (document.currentScript?.hasAttribute("data-dialogs-only")) return;
     const regions = [
         "tool-status",
         "live-server-status",

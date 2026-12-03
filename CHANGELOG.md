@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026.1203.10
+
+- Open article and contributor details from ellipsis icons in the English
+  Wikipedia directory. Article details include the talk page and saved
+  revision. Contributor profiles show their articles and attributed words.
+
 ## 2026.1203.9
 
 - Show the Stub-Class and Start-Class icons beside Chinese titles in the

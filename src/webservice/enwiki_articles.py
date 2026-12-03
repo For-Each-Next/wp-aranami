@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import datetime as dt
 import re
+from hashlib import sha256
 from typing import TYPE_CHECKING
 
 import polars as pl
@@ -405,6 +406,10 @@ def _row(row: dict, interface: Interface) -> Record:
     zh_grade = row["zh_grade"] if row["zh_class"] is not None else None
     return {
         "page_id": row["page_id"],
+        "dialog_id": f"enwiki-article-{row['page_id']}",
+        "dialog_title": interface.text(
+            "quality_analysis.article_details", title=title
+        ),
         "title": title,
         "url": title_url(title, "enwiki"),
         "counterpart": row["counterpart"],
@@ -419,6 +424,18 @@ def _row(row: dict, interface: Interface) -> Record:
         if zh_grade
         else None,
         "talk_url": title_url("Talk:" + title, "enwiki"),
+        "revision_id": row["rev_id"],
+        "revision_url": local_url(
+            "https://en.wikipedia.org/w/index.php", oldid=row["rev_id"]
+        )
+        if row["rev_id"] is not None
+        else None,
+        "created": observed_time(row["created_at"].isoformat())
+        if row["created_at"] is not None
+        else None,
+        "edited": observed_time(row["page_rev_timestamp"].isoformat())
+        if row["page_rev_timestamp"] is not None
+        else None,
         "grade": _label("grade", row["grade"], interface, row["pa_class"]),
         "importance": _label(
             "importance", row["importance"], interface, row["pa_importance"]
@@ -442,6 +459,7 @@ def _author(author: dict, interface: Interface) -> Record:
         return {
             "name": interface.text("quality_analysis.anonymous_user"),
             "url": None,
+            "words": author["words"],
         }
     return {
         "name": name
@@ -449,6 +467,7 @@ def _author(author: dict, interface: Interface) -> Record:
             "quality_analysis.unknown_editor", editor=author["editor"]
         ),
         "url": title_url("User:" + name, "enwiki") if name else None,
+        "words": author["words"],
     }
 
 
@@ -462,22 +481,28 @@ def _zh_label(code: str, interface: Interface, raw: str | None = None) -> str:
 
 
 def _author_directory(
-    articles: pl.DataFrame, fields: dict, interface: Interface
+    articles: pl.DataFrame,
+    article_page: pl.DataFrame,
+    fields: dict,
+    interface: Interface,
 ) -> Record:
-    """Page the registered main contributors to the selected articles.
+    """Page contributors and prepare profiles linked by either table.
 
     Returns:
         Attributed word totals and links to each author's articles.
     """
-    authors = (
+    contributions = (
         articles
-        .select("page_id", "authors")
+        .select("page_id", "title", "authors")
         .explode("authors", empty_as_null=False)
         .unnest("authors")
         .filter(
             pl.col("editor").str.contains(r"^[1-9][0-9]*$"),
             pl.col("name").is_not_null(),
         )
+    )
+    authors = (
+        contributions
         .group_by("name")
         .agg(
             pl.col("page_id").n_unique().alias("count"), pl.col("words").sum()
@@ -488,17 +513,52 @@ def _author_directory(
     filters = {
         key: value for key, value in fields.items() if key not in _PAGES
     }
+    directory_names = set(visible["name"])
+    bylines = article_page["authors"].explode(empty_as_null=False)
+    names = directory_names.union(bylines.struct.field("name").drop_nulls())
+    examples = (
+        contributions
+        .filter(pl.col("name").is_in(names))
+        .sort("words", "title", descending=[True, False])
+        .group_by("name")
+        .agg(
+            pl
+            .struct("title", "words")
+            .head(ARTICLE_PAGE_SIZE)
+            .alias("articles")
+        )
+    )
+    profiles = {}
+    for row in authors.join(
+        examples, on="name", maintain_order="left"
+    ).iter_rows(named=True):
+        name = row["name"]
+        profiles[name] = {
+            **row,
+            "dialog_id": "enwiki-author-"
+            + sha256(name.encode()).hexdigest()[:16],
+            "dialog_title": interface.text(
+                "quality_authorship.author_info", name=name
+            ),
+            "url": title_url("User:" + name, "enwiki"),
+            "talk_url": title_url("User talk:" + name, "enwiki"),
+            "contributions_url": title_url(
+                "Special:Contributions/" + name, "enwiki"
+            ),
+            "articles_url": local_url(
+                _RESULTS, **(filters | {"author": name})
+            ),
+            "articles": [
+                {**article, "url": title_url(article["title"], "enwiki")}
+                for article in row["articles"]
+            ],
+            "return_to": "#enwiki-authors"
+            if name in directory_names
+            else "#enwiki-directory",
+        }
     return {
-        "authors": [
-            {
-                **row,
-                "url": title_url("User:" + row["name"], "enwiki"),
-                "articles_url": local_url(
-                    _RESULTS, **(filters | {"author": row["name"]})
-                ),
-            }
-            for row in visible.iter_rows(named=True)
-        ],
+        "authors": [profiles[name] for name in visible["name"]],
+        "author_profiles": profiles,
         "author_paging": author_paging,
     }
 
@@ -633,7 +693,7 @@ def article_context(
             enriched["year"].drop_nulls().unique(), reverse=True
         ),
         "overview": _overview(articles, fields, interface),
-        **_author_directory(articles, page_fields, interface),
+        **_author_directory(articles, visible, page_fields, interface),
         "columns": [
             {
                 "label": interface.text(message),

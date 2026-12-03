@@ -225,13 +225,16 @@ class EnglishProjectArticlesTests(TestCase):
             key=str.casefold,
         )
         row = rows["Rank_B"]
-        assert {
-            "https://en.wikipedia.org/wiki/Rank_B",
-            "https://en.wikipedia.org/wiki/Talk:Rank_B",
-        } == {
-            unquote(unescape(href))
-            for href in re.findall(r'href="([^"]+)"', row)
-        }
+        assert 'href="https://en.wikipedia.org/wiki/Rank_B"' in row
+        assert 'href="#enwiki-article-22"' in row
+        assert "Talk:Rank_B" not in row
+        detail = response.text.split('<dialog id="enwiki-article-22"', 1)[1]
+        detail = detail.split("</dialog>", 1)[0]
+        assert 'href="https://en.wikipedia.org/wiki/Talk%3ARank_B"' in detail
+        assert (
+            'href="https://en.wikipedia.org/w/index.php?oldid=1022"' in detail
+        )
+        assert _EDITED.isoformat() in detail
         assert _cells(row)[-1] == "0"
         assert _cells(rows["Rank_C"])[-1] == "Not recorded"
         for title, labels in {
@@ -284,6 +287,27 @@ class EnglishProjectArticlesTests(TestCase):
         assert _cells(rows[_SERIES[3]])[5] == "未取得資料"
         assert "尚未核對中文版" in rows[_SERIES[4]]
         assert "348" in result.text.split('id="enwiki-authors"', 1)[1]
+        byline = re.search(
+            r'href="#(enwiki-author-[a-f0-9]+)"', rows[_SERIES[0]]
+        )
+        assert byline
+        profile_id = byline[1]
+        author_section = result.text.split('id="enwiki-authors"', 1)[1]
+        assert (
+            f'href="#{profile_id}"' in author_section.split("</section>", 1)[0]
+        )
+        assert result.text.count(f'<dialog id="{profile_id}"') == 1
+        profile = result.text.split(f'<dialog id="{profile_id}"', 1)[1].split(
+            "</dialog>", 1
+        )[0]
+        assert (
+            'href="https://en.wikipedia.org/wiki/Special%3AContributions%2FArcade_Lead"'
+            in profile
+        )
+        assert (
+            'href="https://en.wikipedia.org/wiki/Arcade_series_01"' in profile
+        )
+        assert ">348</td>" in profile
         for query, expected in (
             (
                 {
@@ -329,6 +353,58 @@ class EnglishProjectArticlesTests(TestCase):
             response = self.client.get(_ROUTE, params={"q": title_query})
             assert list(_rows(response.text)) == ["Space_(A+B)_&_DLC"]
             assert "Space (A+B) &amp; DLC" in response.text
+
+    def test_profiles_follow_visible_bylines_across_author_pages(self) -> None:
+        """Open off-page author profiles with bounded article lists."""
+        members = list(enumerate(_SERIES, 1))
+        _save(self.runtime, list(starmap(_member, members)))
+        for kind in ("details", "credits"):
+            records = []
+            for number, _ in members:
+                authors = [
+                    {"editor": "177", "name": "Shared", "words": 300 + number},
+                    {
+                        "editor": str(number),
+                        "name": f"Editor {number}",
+                        "words": 600 - number,
+                    },
+                ]
+                values = (
+                    (None, None, _EDITED, True)
+                    if kind == "details"
+                    else (False, authors)
+                )
+                records.append((
+                    number,
+                    1000 + number,
+                    *values,
+                    _OBSERVED,
+                    _OBSERVED,
+                ))
+            facts.checkpoint(
+                self.runtime,
+                kind,
+                pl.DataFrame(
+                    records, schema=facts.empty(kind).schema, orient="row"
+                ),
+            )
+        page = self.client.get(_ROUTE, params={"lang": "en", "page": "2"}).text
+        byline = _rows(page)[_SERIES[-1]]
+        shared, last_editor = re.findall(
+            r'href="#(enwiki-author-[a-f0-9]+)"', byline
+        )
+        directory = page.split('id="enwiki-authors"', 1)[1].split(
+            "</section>", 1
+        )[0]
+        assert f'href="#{last_editor}"' not in directory
+        assert f'<dialog id="{last_editor}"' in page
+        profile = page.split(f'<dialog id="{shared}"', 1)[1].split(
+            "</dialog>", 1
+        )[0]
+        assert re.findall(
+            r'href="https://en.wikipedia.org/wiki/(Arcade_series_\d+)"',
+            profile,
+        ) == list(reversed(_SERIES[1:]))
 
     def test_order_by_article_assessments_bytes_or_edit_time(self) -> None:
         """Sort using English ranks and place missing measures last."""

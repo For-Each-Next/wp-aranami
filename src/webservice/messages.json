@@ -4555,6 +4555,7 @@
   "enwiki_articles.no_grade": {"en": "No project grade recorded", "zh-hans": "无专题评级记录", "zh-hant": "無專題評級紀錄"},
   "enwiki_articles.no_article": {"en": "No article", "zh-hans": "没有条目", "zh-hant": "沒有條目"},
   "enwiki_articles.prose_words": {"en": "Words", "zh-hans": "词数", "zh-hant": "詞數"},
+  "enwiki_articles.size_bytes": {"en": "Page size (bytes)", "zh-hans": "页面大小（字节）", "zh-hant": "頁面大小（位元組）"},
   "enwiki_articles.attributed_words": {"en": "Attributed prose words", "zh-hans": "贡献正文词数", "zh-hant": "貢獻正文詞數"},
   "enwiki_articles.byline_coverage": {"en": "Attribution measured", "zh-hans": "已分析贡献者", "zh-hant": "已分析貢獻者"},
   "enwiki_articles.link_coverage": {"en": "{count} checked", "zh-hans": "已核对{count}篇", "zh-hant": "已核對{count}篇"},

@@ -1319,7 +1319,7 @@ async function checkInterface(assetRoot) {
                 assert.equal(await evaluate(`document.querySelector('${selector}').open`), false, 'native keyboard input must close the disclosure');
             }
         };
-        const checkEnglishDirectory = async (locale, width) => {
+        const checkEnglishDirectory = async (locale, width, scripting = true) => {
             const rows = await evaluate(`(() => Array.from(document.querySelectorAll('table.enwiki-articles tbody tr'), row => ({
                 english: row.querySelector('th a').hostname,
                 chinese: row.querySelector('.enwiki-counterpart a')?.hostname,
@@ -1332,6 +1332,23 @@ async function checkInterface(assetRoot) {
                 await evaluate("document.querySelector('#enwiki-directory').scrollIntoView()");
                 const shot = await call('Page.captureScreenshot', {format: 'png', captureBeyondViewport: false}, sessionId);
                 fs.writeFileSync(path.join(outputRoot, `${locale}-enwiki-directory-${width}.png`), Buffer.from(shot.data, 'base64'));
+            }
+            for (const selector of ['.enwiki-articles th[scope=row]', '.enwiki-byline', '[aria-labelledby=enwiki-authors] th[scope=row]']) {
+                const opener = `document.querySelector('${selector} .analysis-authorship-info')`;
+                const id = await evaluate(`${opener}.getAttribute('aria-controls')`);
+                const dialog = `document.getElementById(${JSON.stringify(id)})`;
+                await evaluate(`${opener}.focus()`);
+                await press('Enter', 13);
+                if (scripting) {
+                    assert.ok(await evaluate(`${dialog}.matches(':modal')`), 'the detail icon opens its modal');
+                    await press('Escape', 27);
+                    assert.ok(await evaluate(`!${dialog}.open && document.activeElement === ${opener}`), 'closing the modal returns focus to its icon');
+                } else {
+                    assert.ok(await evaluate(`${dialog}.matches(':target') && ${dialog}.getClientRects().length > 0`), 'the detail link reveals its section without JavaScript');
+                    await evaluate(`${dialog}.querySelector('noscript a').focus()`);
+                    await press('Enter', 13);
+                    assert.ok(await evaluate(`${dialog}.getClientRects().length === 0`));
+                }
             }
             await evaluate(`(() => {
                 const form = document.querySelector('.enwiki-filters');
@@ -4518,7 +4535,7 @@ async function checkInterface(assetRoot) {
                         });
                     })()`), true, "View and Edit must remain visible native links without JavaScript");
                 }
-                if (surface === 'enwiki-articles') await checkEnglishDirectory(locale, width);
+                if (surface === 'enwiki-articles') await checkEnglishDirectory(locale, width, false);
                 withoutJavaScript++;
             } catch (error) {
                 failures.push({ label, error: error.message });

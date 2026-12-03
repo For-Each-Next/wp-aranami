@@ -1,8 +1,12 @@
 {% extends "base.html" %}
-{% from "includes/quality_authorship_tables.html" import assessment_label %}
+{% from "includes/popup_dialog.html" import popup with context %}
+{% from "includes/quality_authorship_tables.html" import assessment_label, detail_info, detail_time with context %}
 {% from "includes/table_pager.html" import pager, pager_fields with context %}
 {% block assets %}<link rel="stylesheet" href="{{ asset_url('quality_analysis.css') }}">{% endblock %}
-{% block scripts %}<script type="module" src="{{ asset_url('components.js') }}"></script>{% endblock %}
+{% block scripts %}
+<script defer data-dialogs-only src="{{ asset_url('live.js') }}"></script>
+<script type="module" src="{{ asset_url('components.js') }}"></script>
+{% endblock %}
 {% block contents_links %}
 {% if directory.available %}
   <li><a href="#enwiki-overview">{{ t.quality_analysis.overview }}</a></li>
@@ -12,6 +16,10 @@
 {% endblock %}
 {% macro directory_pager(p, title) -%}
   {{ pager(p, p.action, p.fields, title) }}
+{%- endmacro %}
+{% macro contributor_name(author) -%}
+  {% if author.url %}<a href="{{ author.url }}"><bdi>{{ author.name }}</bdi></a>{% set profile = directory.author_profiles.get(author.name) %}{% if profile %}{{ detail_info(profile.dialog_id, profile.dialog_title) }}{% endif %}
+  {% else %}<bdi>{{ author.name }}</bdi>{% endif %}
 {%- endmacro %}
 {% block content %}
 <p class="page-description">{{ t.enwiki_articles.intro }}</p>
@@ -109,7 +117,7 @@
         {% for row in directory.rows %}
         <tr>
           <td>{{ ((directory.paging.page - 1) * directory.paging.size + loop.index) | grouped_number }}</td>
-          <th scope="row"><a lang="en" dir="auto" href="{{ row.url }}">{{ row.title }}</a> <small>(<a href="{{ row.talk_url }}">{{ t.activity.link.talk }}</a>)</small></th>
+          <th scope="row"><a lang="en" dir="auto" href="{{ row.url }}">{{ row.title }}</a>{{ detail_info(row.dialog_id, row.dialog_title) }}</th>
           <td>{{ row.grade }}</td>
           <td>{{ row.importance }}</td>
           <td class="enwiki-counterpart">
@@ -119,7 +127,7 @@
             {% elif row.counterpart == 'no' %}{{ t.enwiki_articles.no_article }}{% else %}{{ t.enwiki_articles.unchecked }}{% endif %}
           </td>
           <td class="enwiki-byline">{% if row.authors is none %}{{ t.quality_analysis.main_unavailable }}{% elif not row.authors %}{{ t.quality_analysis.no_main_contributors }}{% else %}
-            {% for author in row.authors %}{% if not loop.first %} · {% endif %}{% if author.url %}<a href="{{ author.url }}"><bdi>{{ author.name }}</bdi></a>{% else %}<bdi>{{ author.name }}</bdi>{% endif %}{% endfor %}{% endif %}
+            {% for author in row.authors %}{% if not loop.first %} · {% endif %}{{ contributor_name(author) }}{% endfor %}{% endif %}
           </td>
           <td class="analysis-number">{{ row.prose_words|grouped_number if row.prose_words is not none else t.data.unknown }}</td>
           <td class="analysis-number">{{ row.bytes | grouped_number if row.bytes is not none else t.data.unknown }}</td>
@@ -141,12 +149,47 @@
       <thead><tr><th scope="col">#</th><th scope="col">{{ t.quality_analysis.author_filter }}</th><th scope="col">{{ t.quality_authorship.main_article_count }}</th><th scope="col">{{ t.enwiki_articles.attributed_words }}</th></tr></thead>
       <tbody>{% for author in directory.authors %}
         <tr><td>{{ ((directory.author_paging.page - 1) * directory.author_paging.size + loop.index)|grouped_number }}</td>
-          <th scope="row"><a href="{{ author.url }}"><bdi>{{ author.name }}</bdi></a></th>
+          <th scope="row">{{ contributor_name(author) }}</th>
           <td class="analysis-number"><a href="{{ author.articles_url }}">{{ author.count|grouped_number }}</a></td><td class="analysis-number">{{ author.words|grouped_number }}</td></tr>
       {% endfor %}</tbody>
     </table>
   </div>
   {% else %}<p class="notice">{{ t.enwiki_articles.no_authors }}</p>{% endif %}
 </section>
+{% for row in directory.rows %}
+{% call popup(row.dialog_id, row.dialog_title, "#enwiki-directory") %}
+  <dl class="analysis-detail-fields">
+    <dt>{{ t.quality_analysis.search }}</dt><dd><a href="{{ row.url }}" lang="en" dir="auto">{{ row.title }}</a></dd>
+    <dt>{{ t.assessment.dimension.class }}</dt><dd>{{ row.grade }}</dd>
+    <dt>{{ t.assessment.dimension.importance }}</dt><dd>{{ row.importance }}</dd>
+    <dt>{{ t.quality_analysis.created }} (UTC)</dt><dd>{{ detail_time(row.created) }}</dd>
+    <dt>{{ t.quality_analysis.last_edited }} (UTC)</dt><dd>{{ detail_time(row.edited) }}</dd>
+    <dt>{{ t.enwiki_articles.prose_words }}</dt><dd>{{ row.prose_words|grouped_number if row.prose_words is not none else t.data.unknown }}</dd>
+    <dt>{{ t.enwiki_articles.size_bytes }}</dt><dd>{{ row.bytes|grouped_number if row.bytes is not none else t.data.unknown }}</dd>
+  </dl>
+  <p><a href="{{ row.talk_url }}">{{ t.activity.link.talk }}</a>{% if row.revision_url %} · <a href="{{ row.revision_url }}">{{ t.reports.source.revision.format(value=row.revision_id) }}</a>{% endif %}</p>
+  <h4>{{ t.quality_analysis.contributors }}</h4>
+  {% if row.authors %}
+  <table class="analysis-editor-table" data-no-pagination data-no-sort>
+    <thead><tr><th scope="col">{{ t.quality_analysis.author_filter }}</th><th scope="col">{{ t.enwiki_articles.attributed_words }}</th></tr></thead>
+    <tbody>{% for author in row.authors %}<tr><th scope="row">{% if author.url %}<a href="{{ author.url }}"><bdi>{{ author.name }}</bdi></a>{% else %}<bdi>{{ author.name }}</bdi>{% endif %}</th><td>{{ author.words|grouped_number }}</td></tr>{% endfor %}</tbody>
+  </table>
+  {% else %}<p>{{ t.quality_analysis.main_unavailable if row.authors is none else t.quality_analysis.no_main_contributors }}</p>{% endif %}
+{% endcall %}
+{% endfor %}
+{% for author in directory.author_profiles.values() %}
+{% call popup(author.dialog_id, author.dialog_title, author.return_to) %}
+  <dl class="analysis-detail-fields">
+    <dt>{{ t.quality_analysis.author_filter }}</dt><dd><a href="{{ author.url }}"><bdi>{{ author.name }}</bdi></a></dd>
+    <dt>{{ t.quality_authorship.main_article_count }}</dt><dd><a href="{{ author.articles_url }}">{{ author.count|grouped_number }}</a></dd>
+    <dt>{{ t.enwiki_articles.attributed_words }}</dt><dd>{{ author.words|grouped_number }}</dd>
+  </dl>
+  <p><a href="{{ author.talk_url }}">{{ t.activity.link.talk }}</a> · <a href="{{ author.contributions_url }}">{{ t.quality_authorship.public_edits }}</a></p>
+  <table class="analysis-editor-table" data-no-pagination data-no-sort>
+    <thead><tr><th scope="col">{{ t.quality_analysis.search }}</th><th scope="col">{{ t.enwiki_articles.attributed_words }}</th></tr></thead>
+    <tbody>{% for article in author.articles %}<tr><th scope="row"><a href="{{ article.url }}" lang="en" dir="auto">{{ article.title }}</a></th><td>{{ article.words|grouped_number }}</td></tr>{% endfor %}</tbody>
+  </table>
+{% endcall %}
+{% endfor %}
 {% endif %}
 {% endblock %}

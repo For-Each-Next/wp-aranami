@@ -16,6 +16,14 @@ the words attributed to each main contributor and links back to their articles.
 Main contributors have more than 33% of the attributed bytes and at least
 250 words of surviving English prose.
 
+The ellipsis after an English article title opens its details, including its
+talk page, creation and latest edit times, saved revision, size and main
+contributor word counts. The ellipsis after a registered contributor's name
+in either directory opens their project totals, up to ten articles ranked by
+attributed words, and English Wikipedia account links. The article count
+links to their full filtered directory. The names themselves link to
+Wikipedia. The detail links also work without JavaScript.
+
 The Chinese article column links to the counterpart. A swatch before its title
 shows the Chinese project's grade color, and the link's tooltip names the
 recorded grade. A counterpart with no recorded grade appears as a plain link.
