@@ -22,19 +22,6 @@ if TYPE_CHECKING:
     from webservice.presentation import Interface, Record
 
 ROUTE = "/badges/"
-LEGACY_ROUTE = "/article-list/badges/"
-
-
-def valid_edition(edition: str) -> bool:
-    """Check the Wikipedia edition path or query field.
-
-    Returns:
-        Whether the value is a supported form for an edition code.
-    """
-    return (
-        len(edition) <= MAX_EDITION_LENGTH
-        and re.fullmatch(EDITION_PATTERN, edition) is not None
-    )
 
 
 def selection(parameters: dict[str, list[str]]) -> dict[str, str]:
@@ -52,14 +39,14 @@ def selection(parameters: dict[str, list[str]]) -> dict[str, str]:
         "page": r"[1-9][0-9]{0,8}",
         "size": "|".join(map(str, ARTICLE_PAGE_SIZES)),
     }
-    if any(
-        name not in patterns
-        or len(values) != 1
-        or re.fullmatch(patterns[name], values[0]) is None
-        for name, values in parameters.items()
-    ) or (
-        (edition := parameters.get("edition", [""])[0])
-        and not valid_edition(edition)
+    if (
+        any(
+            name not in patterns
+            or len(values) != 1
+            or re.fullmatch(patterns[name], values[0]) is None
+            for name, values in parameters.items()
+        )
+        or len(parameters.get("edition", [""])[0]) > MAX_EDITION_LENGTH
     ):
         message = "Invalid article badge selection."
         raise ValueError(message)

@@ -759,10 +759,7 @@ def _browser_request(request: Request) -> tuple[Request, str | None]:
             },
             receive=request.receive,
         )
-    if path == QUALITY_HISTORY_ROUTE or path.startswith((
-        article_badges.ROUTE,
-        article_badges.LEGACY_ROUTE,
-    )):
+    if path in {QUALITY_HISTORY_ROUTE, article_badges.ROUTE}:
         return request, None
     if mode != ["html"] and (
         mode == ["vue"]
@@ -1313,13 +1310,6 @@ class _PublicViews:
         navigation = _navigation(request, locale)
         if path == "/checks/":
             return self._checks(request, parameters, locale, navigation)
-        if path.startswith(article_badges.LEGACY_ROUTE):
-            return self._article_badges_page(
-                parameters,
-                locale,
-                navigation,
-                legacy_edition=request.path_params.get("edition", ""),
-            )
         saved_tool = {
             "/quality-authorship/": self._article_list_redirect,
             "/article-list/": self._quality_analysis_page,
@@ -1553,36 +1543,17 @@ class _PublicViews:
         parameters: dict[str, list[str]],
         locale: str,
         navigation: dict[str, object],
-        *,
-        legacy_edition: str | None = None,
     ) -> Response:
-        """Render the topic table or redirect its former routes.
-
-        An empty legacy edition identifies the old index.
+        """Render the standalone cross-language badge report.
 
         Returns:
-            A native document, redirect or localized selection error.
+            A native document or localized selection error.
         """
-        if legacy_edition and not article_badges.valid_edition(legacy_edition):
-            return _page_error("page.not_found", locale, HTTPStatus.NOT_FOUND)
         try:
             filters = article_badges.selection(parameters)
         except ValueError:
             return _page_error(
                 "page.not_found", locale, HTTPStatus.BAD_REQUEST
-            )
-        if legacy_edition is not None:
-            if legacy_edition:
-                filters["edition"] = legacy_edition
-            return Response(
-                status_code=HTTPStatus.MOVED_PERMANENTLY,
-                headers={
-                    "Location": local_url(
-                        article_badges.ROUTE,
-                        **filters,
-                        lang=Interface(locale).message_locale,
-                    ),
-                },
             )
         observation = None
         with suppress(OSError, ValueError, PolarsError):
@@ -3571,8 +3542,6 @@ def create_app(runtime: Path, assets: Path = _ASSETS) -> Website:
     page_routes = (
         "/quality-authorship/",
         article_badges.ROUTE,
-        article_badges.LEGACY_ROUTE,
-        article_badges.LEGACY_ROUTE + "{edition}/",
         *_PAGE_ROUTES["pages"],
         *_ATTRIBUTION_PATHS,
     )

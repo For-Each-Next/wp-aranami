@@ -96,10 +96,7 @@ carries former project members and source revision IDs.
 
 **Cross-language badges** in the Article lists menu opens the read-only report
 at `/badges/`. The HTTP handler validates the optional edition, badge, and
-paging inputs. Bookmarks under `/article-list/badges/` redirect to the new
-report and retain their filters, selected language and page. Legacy edition
-paths select that edition in the table. The report uses the last accepted
-Wikidata observation.
+paging inputs. The report uses the last accepted Wikidata observation.
 
 The Node frontend owns versioned asset selection. Plain asset URLs and
 URLs with current digests use the selected generation. For `app.js` and
