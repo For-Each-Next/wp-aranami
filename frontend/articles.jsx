@@ -1,6 +1,7 @@
 /** Render saved article, review and discussion entries. */
 import { jsx, attribute, display } from "./rendering.js";
 import { Fragment } from "@vue/runtime-dom";
+import { Time } from "./shared.jsx";
 
 export function NoticeMessage({ message }) {
     return (
@@ -9,6 +10,11 @@ export function NoticeMessage({ message }) {
             <div class="cdx-message__content">{display(message)}</div>
         </div>
     );
+}
+
+export function SectionUpdated({ updated, label }) {
+    if (!updated?.time.known) return null;
+    return <span class="section-updated">{label} {Time(updated.time)}</span>;
 }
 
 function InfoChip({ status, activity }) {
@@ -32,21 +38,21 @@ function ReviewMetadata({ card, sizeClass }) {
             {card.review_link ? <li class="review-source">{display(card.review_link)}</li> : null}
             {dates.map((date) => {
                 const title = attribute(date.label);
-                const time = <time datetime={attribute(date.value)} title={title}>{display(date.elapsed)}</time>;
+                const phrase = date.prefix + date.elapsed + date.suffix;
                 return (
                     <li key={date.event} data-review-event={date.event}>
-                        {display(date.prefix)}
                         {date.url ? (
-                            <a href={attribute(date.url)} title={title}
-                                class="review-timestamp" aria-label={title}>{time}</a>
-                        ) : time}
-                        {display(date.suffix)}
+                            <a href={attribute(date.url)} title={title} data-wiki-time={title}
+                                class="review-timestamp review-date" aria-label={title}>
+                                <time datetime={attribute(date.value)}>{phrase}</time>
+                            </a>
+                        ) : <time class="review-date" datetime={attribute(date.value)} title={title}>{phrase}</time>}
                     </li>
                 );
             })}
             {counts?.participants ? <li class="review-participants">{display(counts.participants)}</li> : null}
             {counts?.comments ? <li class="review-comments">{display(counts.comments)}</li> : null}
-            {size ? <li class={sizeClass} title={attribute(size.description)}>{display(size.label)}</li> : null}
+            {size ? <li class={sizeClass}>{display(size.label)}</li> : null}
         </ul>
     );
 }
@@ -74,12 +80,8 @@ function HighlightMetadata({ card }) {
     return (
         <ul class="reader-metadata" role="list">
             {showcase_type ? <li class="homepage-type">{display(showcase_type.description)}</li> : kind ? <li>{display(kind)}</li> : null}
-            {date ? (
-                <li>
-                    <time datetime={attribute(date.value)} title={attribute(date.title || date.value)} aria-label={date.description ?? undefined}>{display(date.label)}</time>
-                    {date_note ? <abbr class="date-note-marker" title={attribute(date_note)} aria-label={attribute(date_note)}>†</abbr> : null}
-                </li>
-            ) : null}
+            {date ? <li><time datetime={attribute(date.value)}>{display(date.label)}</time></li> : null}
+            {date_note ? <li>{display(date_note)}</li> : null}
         </ul>
     );
 }
@@ -136,7 +138,7 @@ export function ArticleEntries({ section }) {
 }
 
 export function Highlights(context) {
-    const { sections } = context;
+    const { sections, t } = context;
     if (!sections?.length) return null;
     return (
         <div class="dashboard-highlights reader-panel reader-panel--secondary">
@@ -147,6 +149,7 @@ export function Highlights(context) {
                         {section.period ? (
                             <time class="ranking-date" datetime={attribute(section.period.value)} title={attribute(section.period.value)}>{display(section.period.label)}</time>
                         ) : null}
+                        {section.key === "recognized" ? <SectionUpdated updated={section.updated} label={t.page.updated} /> : null}
                     </header>
                     {section.description ? <p class="reader-section-intro">{display(section.description)}</p> : null}
                     <ArticleEntries section={section} />
@@ -163,6 +166,7 @@ export function Reviews(context) {
         <section class="reader-section" id="reviews" aria-labelledby="reviews-heading">
             <header class="reader-section-header">
                 <h2 id="reviews-heading">{t.reviews.heading}</h2>
+                <SectionUpdated updated={reviews.updated} label={t.page.updated} />
             </header>
             <ArticleEntries section={reviews} />
         </section>

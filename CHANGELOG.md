@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026.1210.2
+
+- Refresh the project dashboard with section update times, readable review
+  metadata and main-page dates, and aligned reading columns.
+- Order project activity by the Chinese project workflow, group page deletion
+  discussions, and include notability and substub flags.
+- Use interwiki references in Wikimedia page link tooltips throughout Aranami.
+
 ## 2026.1210.1
 
 - Keep Project articles current during slow talk revision scans. Save the

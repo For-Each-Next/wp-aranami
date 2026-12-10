@@ -288,7 +288,7 @@ def _report_plan(
         source_id = (
             "nomination-sources:discussions:recent-outcomes:15"
             if name == "reviews"
-            else "zhwiki-project-alert-discussions-and-recent-closures:3"
+            else "zhwiki-project-alert-discussions-and-recent-closures:4"
             if name == "project_alerts"
             else (
                 "zhwiki-video-games-consistency:article-history-projection:"

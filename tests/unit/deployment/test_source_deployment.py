@@ -428,6 +428,7 @@ class TestSourcePayload(TestCase):
                     "quality_matrix",
                     "quality_search_characters",
                     "table_pager",
+                    "wiki_link_titles",
                     "wikitext",
                 )
             ),

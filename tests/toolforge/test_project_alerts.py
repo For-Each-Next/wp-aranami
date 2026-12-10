@@ -2,7 +2,7 @@
 
 import datetime as dt
 from unittest import TestCase
-from unittest.mock import patch
+from unittest.mock import call, patch
 from urllib.parse import unquote, urlsplit
 
 import polars as pl
@@ -544,9 +544,11 @@ class TestProjectAlerts(TestCase):
 
     @staticmethod
     def test_subject_and_talk_categories_match_saved_page_ids() -> None:
-        """Include old marks and dated splits, with unique results."""
+        """Match article-only flags and other current marks."""
         site = offline_site()
         split_month = "自2023年6月需要拆分的条目"
+        substub_month = "2026年11月小小作品"
+        notability = "所有主題不滿足收錄標準的條目"
         membership = pl.DataFrame({
             "page_id": [11, 22, 33],
             "page_namespace": [Namespace.MAIN, Namespace.MAIN, 10],
@@ -554,7 +556,7 @@ class TestProjectAlerts(TestCase):
             "talk_page_id": [111, None, 333],
         })
         marks = pl.DataFrame({
-            "page_id": [11, 22, 77, 22, 111, 333, 333, 333],
+            "page_id": [11, 22, 77, 22, 111, 333, 333, 333, 11, 33, 22, 22],
             "name": [
                 "条目删除候选",
                 split_month,
@@ -564,6 +566,10 @@ class TestProjectAlerts(TestCase):
                 "維基百科編輯被保護頁面請求",
                 "討論中的移動請求",
                 "待处理的移动请求",
+                notability,
+                notability,
+                substub_month,
+                "小小作品",
             ],
         }).with_columns(
             pl.lit(value=None, dtype=pl.Datetime("us", "UTC")).alias(
@@ -574,9 +580,10 @@ class TestProjectAlerts(TestCase):
             patch.object(
                 project_alerts,
                 "category_members",
-                return_value=pl.DataFrame({
-                    "page_title": [split_month, "无关分类"],
-                }),
+                side_effect=(
+                    pl.DataFrame({"page_title": [split_month, "无关分类"]}),
+                    pl.DataFrame({"page_title": [substub_month]}),
+                ),
             ) as subcategories,
             patch.object(
                 project_alerts,
@@ -599,20 +606,22 @@ class TestProjectAlerts(TestCase):
             ),
         ):
             data = project_alerts.collect_alerts(site, membership)
-        subcategories.assert_called_once_with(
-            site,
-            "需要拆分的条目",
-            namespace=Namespace.CATEGORY,
-        )
+        assert subcategories.call_args_list == [
+            call(site, "需要拆分的条目", namespace=Namespace.CATEGORY),
+            call(site, "小小作品", namespace=Namespace.CATEGORY),
+        ]
         categories = observations.call_args.args[1]
         assert categories[split_month] == "split"
+        assert categories[substub_month] == "substub"
         assert "无关分类" not in categories
         assert valid_report_data("project_alerts", data, 1)
         indexed = {(row["page_id"], row["kind"]): row for row in data["items"]}
         assert set(indexed) == {
             (11, "afd"),
             (11, "rfc"),
+            (11, "notability"),
             (22, "split"),
+            (22, "substub"),
             (33, "edit_request"),
             (33, "move"),
         }
@@ -624,6 +633,9 @@ class TestProjectAlerts(TestCase):
             "/wiki/Template_talk:Game_list",
         )
         assert all("date" not in row for row in data["items"])
+        for key in ((11, "notability"), (22, "substub")):
+            assert not indexed[key].get("started_at")
+            assert not indexed[key].get("source_revision_id")
 
     @staticmethod
     def test_saved_alerts_reject_duplicate_and_unsafe_rows() -> None:

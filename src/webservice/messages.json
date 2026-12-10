@@ -50,14 +50,19 @@
     "zh-hant": "專題看板"
   },
   "page.welcome": {
-    "en": "Welcome to Aranami,",
-    "zh-hans": "欢迎莅临Aranami，",
-    "zh-hant": "歡迎蒞臨Aranami，"
+    "en": "Welcome to Aranami",
+    "zh-hans": "欢迎莅临Aranami",
+    "zh-hant": "歡迎蒞臨Aranami"
   },
   "page.tagline": {
-    "en": "a tool for the {project}.",
-    "zh-hans": "{project}辅助工具。",
-    "zh-hant": "{project}輔助工具。"
+    "en": "WikiProject Video games on the Chinese Wikipedia",
+    "zh-hans": "中文维基百科之电子游戏专题",
+    "zh-hant": "中文維基百科之電子遊戲專題"
+  },
+  "page.updated": {
+    "en": "Updated",
+    "zh-hans": "更新于",
+    "zh-hant": "更新於"
   },
   "page.article_counts": {
     "en": "The project maintains {total} articles, including {high_quality} high-quality articles.",
@@ -75,9 +80,9 @@
     "zh-hant": "專題動態"
   },
   "activity.tfa": {
-    "en": "Today's featured articles",
-    "zh-hans": "今日典范条目",
-    "zh-hant": "今日典範條目"
+    "en": "Scheduled main-page appearances",
+    "zh-hans": "首页内容展示",
+    "zh-hant": "首頁內容展示"
   },
   "activity.afd": {
     "en": "Articles for deletion",
@@ -91,38 +96,28 @@
   },
   "activity.copyvio": {
     "en": "Suspected copyright violations",
-    "zh-hans": "疑似侵权",
-    "zh-hant": "疑似侵權"
+    "zh-hans": "疑似侵犯著作权",
+    "zh-hant": "疑似侵犯著作權"
   },
   "activity.llmprod": {
     "en": "AI content removal proposals",
     "zh-hans": "人工智能推定移除",
     "zh-hant": "人工智能推定移除"
   },
-  "activity.cfd": {
-    "en": "Categories for discussion",
-    "zh-hans": "分类存废讨论",
-    "zh-hant": "分類存廢討論"
-  },
-  "activity.tfd": {
-    "en": "Templates for discussion",
-    "zh-hans": "模板存废讨论",
-    "zh-hant": "模板存廢討論"
-  },
-  "activity.rfd": {
-    "en": "Redirects for discussion",
-    "zh-hans": "重定向存废讨论",
-    "zh-hant": "重新導向存廢討論"
-  },
-  "activity.ffd": {
-    "en": "Files for discussion",
-    "zh-hans": "文件存废讨论",
-    "zh-hant": "檔案存廢討論"
-  },
   "activity.mfd": {
-    "en": "Miscellaneous pages for deletion",
-    "zh-hans": "其他页面存废讨论",
-    "zh-hant": "其他頁面存廢討論"
+    "en": "Pages for deletion",
+    "zh-hans": "页面存废讨论",
+    "zh-hant": "頁面存廢討論"
+  },
+  "activity.notability": {
+    "en": "Notability concerns",
+    "zh-hans": "收录标准",
+    "zh-hant": "收錄標準"
+  },
+  "activity.substub": {
+    "en": "Substubs",
+    "zh-hans": "小小作品",
+    "zh-hant": "小小作品"
   },
   "activity.ftc": {
     "en": "Featured topic nominations",
@@ -564,6 +559,16 @@
     "zh-hans": "被标记为疑似侵权",
     "zh-hant": "被標記為疑似侵權"
   },
+  "activity.action.notability": {
+    "en": "is flagged for notability concerns",
+    "zh-hans": "被标记为可能不符合收录标准",
+    "zh-hant": "被標記為可能不符合收錄標準"
+  },
+  "activity.action.substub": {
+    "en": "is tagged as a substub",
+    "zh-hans": "被标记为小小作品",
+    "zh-hant": "被標記為小小作品"
+  },
   "activity.action.llmprod": {
     "en": "is proposed for removal as suspected AI-generated content",
     "zh-hans": "因疑似由人工智能生成而被提议移除",
@@ -760,9 +765,9 @@
     "zh-hant": "暫時無法取得維護動態。"
   },
   "activity.reviews_unavailable": {
-    "en": "Nomination reviews are temporarily unavailable.",
-    "zh-hans": "暂时无法获取内容评审。",
-    "zh-hant": "暫時無法取得內容評審。"
+    "en": "Article reviews are temporarily unavailable.",
+    "zh-hans": "暂时无法获取条目评审。",
+    "zh-hant": "暫時無法取得條目評審。"
   },
   "nav.skip": {
     "en": "Skip to content",
@@ -856,6 +861,11 @@
     "en": "Sampling date",
     "zh-hans": "采样日期",
     "zh-hant": "取樣日期"
+  },
+  "date.with_relative": {
+    "en": "{date} ({relative})",
+    "zh-hans": "{date}（{relative}）",
+    "zh-hant": "{date}（{relative}）"
   },
   "date.estimated": {
     "en": "Estimated for {date}",
@@ -1113,9 +1123,9 @@
     "zh-hant": "執行紀錄"
   },
   "reviews.heading": {
-    "en": "Content reviews",
-    "zh-hans": "内容评审",
-    "zh-hant": "內容評審"
+    "en": "Article reviews",
+    "zh-hans": "条目评审",
+    "zh-hant": "條目評審"
   },
   "reviews.ended": {
     "en": "Ended",
@@ -1134,8 +1144,8 @@
   },
   "reviews.age_months": {
     "en": "{count}mo ago",
-    "zh-hans": "{count}月前",
-    "zh-hant": "{count}月前"
+    "zh-hans": "{count}个月前",
+    "zh-hant": "{count}個月前"
   },
   "reviews.age_days": {
     "en": "{count}d ago",
@@ -1188,9 +1198,9 @@
     "zh-hant": "特色列表評選"
   },
   "reviews.acc": {
-    "en": "A-class review",
-    "zh-hans": "甲级评审",
-    "zh-hant": "甲級評審"
+    "en": "Project A-class review",
+    "zh-hans": "专题甲级条目评审",
+    "zh-hant": "專題甲級條目評審"
   },
   "reviews.gan": {
     "en": "Good article nomination",
@@ -1198,9 +1208,9 @@
     "zh-hant": "優良條目評選"
   },
   "reviews.bpan": {
-    "en": "B-plus review",
-    "zh-hans": "乙上级条目评审",
-    "zh-hant": "乙上級條目評審"
+    "en": "Project B-plus review",
+    "zh-hans": "专题乙上级条目评审",
+    "zh-hant": "專題乙上級條目評審"
   },
   "reviews.pr": {
     "en": "Peer review",
@@ -1218,9 +1228,9 @@
     "zh-hant": "新條目推薦候選"
   },
   "reviews.reassess": {
-    "en": "Reassessment",
-    "zh-hans": "重新评级",
-    "zh-hant": "重新評級"
+    "en": "Project assessment requests",
+    "zh-hans": "专题评级请求",
+    "zh-hant": "專題評級請求"
   },
   "pageviews.heading": {
     "en": "Popular articles",
@@ -1414,8 +1424,8 @@
   },
   "time.unit_months": {
     "en": "{count}mo",
-    "zh-hans": "{count}月",
-    "zh-hant": "{count}月"
+    "zh-hans": "{count}个月",
+    "zh-hant": "{count}個月"
   },
   "time.unit_weeks": {
     "en": "{count}w",
@@ -2679,13 +2689,13 @@
   },
   "time.months_ago": {
     "en": "({count}mo ago)",
-    "zh-hans": "（{count}月前）",
-    "zh-hant": "（{count}月前）"
+    "zh-hans": "（{count}个月前）",
+    "zh-hant": "（{count}個月前）"
   },
   "time.months_ahead": {
     "en": "({count}mo from now)",
-    "zh-hans": "（{count}月后）",
-    "zh-hant": "（{count}月後）"
+    "zh-hans": "（{count}个月后）",
+    "zh-hant": "（{count}個月後）"
   },
   "time.minutes_ago_one": {
     "en": "({count}m ago)",
@@ -2719,13 +2729,13 @@
   },
   "time.months_ago_one": {
     "en": "({count}mo ago)",
-    "zh-hans": "（{count}月前）",
-    "zh-hant": "（{count}月前）"
+    "zh-hans": "（{count}个月前）",
+    "zh-hant": "（{count}個月前）"
   },
   "time.months_ahead_one": {
     "en": "({count}mo from now)",
-    "zh-hans": "（{count}月后）",
-    "zh-hant": "（{count}月後）"
+    "zh-hans": "（{count}个月后）",
+    "zh-hant": "（{count}個月後）"
   },
   "backlog.rows": {
     "en": "Rows per page",
@@ -4163,11 +4173,6 @@
     "en": "Showing results {start}–{end} of {total}",
     "zh-hans": "第{start}–{end}项，共{total}项",
     "zh-hant": "第{start}–{end}項，共{total}項"
-  },
-  "reviews.section_size": {
-    "en": "Section source, {bytes} bytes",
-    "zh-hans": "话题源码{bytes}字节",
-    "zh-hant": "話題原始碼{bytes}位元組"
   },
   "nav.copy_section_link": {
     "en": "Copy link to {heading}",

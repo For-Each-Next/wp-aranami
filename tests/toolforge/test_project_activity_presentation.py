@@ -194,7 +194,7 @@ class ProjectActivityPresentationTests(TestCase):
 
     @staticmethod
     def test_scheduled_featured_slots_have_pinned_blurbs() -> None:
-        """Display current and future slots ahead of active reviews."""
+        """List current and future slots after article reviews."""
         scheduled = {
             **_ARTICLE,
             "kind": "fa",
@@ -231,9 +231,9 @@ class ProjectActivityPresentationTests(TestCase):
         assert "Legacy game" not in result
         assert f'href="{_SOURCE}">blurb</a>' in result
         assert (
-            result.index('datetime="2026-10-18"')
+            result.index("Good article reassessments")
+            < result.index('datetime="2026-10-18"')
             < result.index('datetime="2026-10-24"')
-            < result.index("Good article reassessments")
         )
         assert '<strong class="project-activity-subject">' in result
         future = result.partition('datetime="2026-10-24"')[2]

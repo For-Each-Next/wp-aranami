@@ -410,6 +410,10 @@ use `需要拆分的条目` and its direct dated subcategories. Merge proposals 
 `全部需要合併的條目頁面` and `需要合併的非條目頁面`. Talk-page categories
 include `維基百科徵求意見`, `維基百科編輯被保護頁面請求`, `討論中的移動請求`,
 and `待处理的移动请求`.
+The notability and substub alert kinds record current article membership in
+their [maintenance categories](tasks/project-activity.md). These observations
+carry the report's check time without an inferred nomination, opening, or
+source revision.
 [Alertlivebot configuration][alertlivebot] · [Split][alert-split] ·
 [Split category handling][alert-message-box] · [Merge][alert-merge] ·
 [Move categories][alert-move] · [RfC][alert-rfc] · [Edit requests][alert-ep]

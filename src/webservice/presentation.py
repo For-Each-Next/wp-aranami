@@ -642,7 +642,7 @@ def relative_date(value: str, interface: Interface, now: dt.datetime) -> str:
 
     Args:
         value: Saved ISO calendar date without a time of day.
-        interface: Locale for the tooltip.
+        interface: Locale for the relative date label.
         now: Aware rendering clock.
 
     Returns:

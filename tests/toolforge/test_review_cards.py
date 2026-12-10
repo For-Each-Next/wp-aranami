@@ -71,10 +71,19 @@ def _times(section: str) -> list[tuple[str, str, str]]:
     Returns:
         Source value, hover text and visible age.
     """
-    return re.findall(
-        r'<time datetime="([^"]+)" title="([^"]+)">([^<]+)</time>',
+    times = []
+    for indicator in re.findall(
+        r'<li data-review-event="[^"]+">(.*?)</li>',
         section,
-    )
+    ):
+        time = re.search(
+            r'<time\b[^>]* datetime="([^"]+)"[^>]*>([^<]+)</time>', indicator
+        )
+        title = re.search(r' title="([^"]+)"', indicator)
+        assert time is not None
+        assert title is not None
+        times.append((time[1], title[1], time[2]))
+    return times
 
 
 class ReviewCardTests(TestCase):
@@ -127,12 +136,8 @@ class ReviewCardTests(TestCase):
                     f'<li class="review-participants">{person}</li>' in section
                 )
                 assert f'<li class="review-comments">{comment}</li>' in section
-                assert "35\u00a0kB" in section
                 assert (
-                    interface.text(
-                        "reviews.section_size",
-                        bytes="35\N{THIN SPACE}000",
-                    )
+                    '<li class="review-section-size">35\u00a0kB</li>'
                     in section
                 )
 

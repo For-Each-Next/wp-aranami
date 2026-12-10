@@ -16,6 +16,12 @@
 {% if card.extract %}<p class="article-extract"><bdi lang="{{ card.extract_language }}">{{ card.extract }}</bdi></p>{% endif %}
 {%- endmacro %}
 
+{% macro section_updated(updated, label) -%}
+{% if updated and updated.time.known %}
+<span class="section-updated">{{ label }} {% with time=updated.time %}{% include "includes/time.html" %}{% endwith %}</span>
+{% endif %}
+{%- endmacro %}
+
 {% macro info_chip(status, activity=false) -%}
 {% if status %}
 <div class="cdx-info-chip cdx-info-chip--{{ status.tone }}"{% if activity %} data-discussion-activity="{{ status.key }}"{% endif %}>

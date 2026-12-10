@@ -7,7 +7,7 @@
   <li><a href="#project-activity">{{ t.page.project_activity }}</a></li>
 {% endblock %}
 {% block content %}
-{% from "includes/reader_components.html" import notice_message %}
+{% from "includes/reader_components.html" import notice_message, section_updated %}
 <div class="dashboard-welcome">
   <p><strong>{{ t.page.welcome }}</strong><span>{{ tagline }}</span></p>
   {% if article_counts %}<p class="dashboard-article-counts">{{ article_counts }}</p>{% endif %}
@@ -17,7 +17,10 @@
   <div class="dashboard-activity reader-panel">
     {% include "includes/reviews.html" %}
     <section class="reader-section" id="discussions" aria-labelledby="discussions-heading">
-      <header class="reader-section-header"><h2 id="discussions-heading">{{ t.reviews.discussions }}</h2></header>
+      <header class="reader-section-header">
+        <h2 id="discussions-heading">{{ t.reviews.discussions }}</h2>
+        {{ section_updated(discussions.updated, t.page.updated) }}
+      </header>
       {% if discussions %}
         {% with section=discussions %}{% include "includes/article_cards.html" %}{% endwith %}
       {% endif %}
@@ -26,7 +29,10 @@
   {% if sections %}<div class="dashboard-highlights reader-panel reader-panel--secondary">{% include "includes/highlights.html" %}</div>{% endif %}
 </div>
 <section class="reader-section reader-panel project-activity" id="project-activity" aria-labelledby="project-activity-heading">
-  <header class="reader-section-header"><h2 id="project-activity-heading">{{ t.page.project_activity }}</h2></header>
+  <header class="reader-section-header">
+    <h2 id="project-activity-heading">{{ t.page.project_activity }}</h2>
+    {{ section_updated(project_activity.updated, t.page.updated) }}
+  </header>
   {% if project_activity.empty %}
   <p class="reader-empty">{{ project_activity.empty }}</p>
   {% else %}

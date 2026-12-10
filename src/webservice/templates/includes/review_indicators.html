@@ -1,11 +1,14 @@
 {% if card.review_link %}<li class="review-source">{{ card.review_link }}</li>{% endif %}
 {% for date in card.review_dates %}
-<li data-review-event="{{ date.event }}">{{ date.prefix }}
-  {%- if date.url %}<a href="{{ date.url }}" title="{{ date.label }}" class="review-timestamp" aria-label="{{ date.label }}">{% endif -%}
-  <time datetime="{{ date.value }}" title="{{ date.label }}">{{ date.elapsed }}</time>
-  {%- if date.url %}</a>{% endif -%}
-  {{ date.suffix }}</li>
+{% set phrase = date.prefix ~ date.elapsed ~ date.suffix %}
+<li data-review-event="{{ date.event }}">
+  {%- if date.url -%}
+    <a href="{{ date.url }}" title="{{ date.label }}" data-wiki-time="{{ date.label }}" class="review-timestamp review-date" aria-label="{{ date.label }}"><time datetime="{{ date.value }}">{{ phrase }}</time></a>
+  {%- else -%}
+    <time class="review-date" datetime="{{ date.value }}" title="{{ date.label }}">{{ phrase }}</time>
+  {%- endif -%}
+</li>
 {% endfor %}
 {% if card.review_counts.participants %}<li class="review-participants">{{ card.review_counts.participants }}</li>{% endif %}
 {% if card.review_counts.comments %}<li class="review-comments">{{ card.review_counts.comments }}</li>{% endif %}
-{% if card.review_section_size %}<li class="{{ size_class }}" title="{{ card.review_section_size.description }}">{{ card.review_section_size.label }}</li>{% endif %}
+{% if card.review_section_size %}<li class="{{ size_class }}">{{ card.review_section_size.label }}</li>{% endif %}

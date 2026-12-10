@@ -1000,11 +1000,12 @@ async function checkInterface(assetRoot) {
                 const alerts = list.querySelector(':scope > li > a[href="https://github.com/shizhao/alertlive"]');
                 return {tag: list.tagName, items: list.querySelectorAll(':scope > li').length,
                     cards: list.querySelectorAll('.ui-card').length, alerts: alerts?.textContent,
-                    artwork: artwork?.textContent,
+                    artwork: artwork?.textContent, artworkTitle: artwork?.title,
                     publicDomain: artwork?.parentElement.textContent.includes(${JSON.stringify(interfaceMessages['about.public_domain'][locale])})};
             })()`);
             assert.deepEqual(credits, {tag: 'UL', items: 10, cards: 0, alerts: 'Alertlivebot',
-                artwork: interfaceMessages['about.logo_artwork_title'][locale], publicDomain: true},
+                artwork: interfaceMessages['about.logo_artwork_title'][locale],
+                artworkTitle: 'c:File:Tsunami by hokusai 19th century.jpg', publicDomain: true},
                 'the credits identify the public-domain logo artwork and Alertlivebot');
         };
         const checkServerSummary = async locale => {
@@ -2443,6 +2444,7 @@ async function checkInterface(assetRoot) {
                         const subject = row.cells[0];
                         const icon = subject.querySelector('img');
                         const title = subject.querySelector('a');
+                        const item = row.querySelector('a[href^="https://www.wikidata.org/wiki/Q"]');
                         const selector = 'input[type="checkbox"][name="badge"]';
                         const choices = [...document.querySelectorAll(selector)];
                         const cleared = choices[0].form.cloneNode(true);
@@ -2450,7 +2452,7 @@ async function checkInterface(assetRoot) {
                         return {
                             count: row.cells[2].textContent.trim(),
                             codes: [...row.cells[3].querySelectorAll('a')].map(link => link.textContent),
-                            title: subject.innerText.trim(),
+                            title: subject.innerText.trim(), itemReference: item.title === 'd:' + item.textContent.trim(),
                             leadingIcon: icon.complete && icon.naturalWidth > 0 &&
                                 Boolean(icon.compareDocumentPosition(title.lastChild) & Node.DOCUMENT_POSITION_FOLLOWING),
                             checked: choices.filter(box => box.checked).map(box => box.value).sort(),
@@ -2458,7 +2460,7 @@ async function checkInterface(assetRoot) {
                         };
                     })()`);
                     assert.deepEqual(topic, {
-                        count: '2', codes: ['en', 'ja'], title: '第一款遊戲', leadingIcon: true,
+                        count: '2', codes: ['en', 'ja'], title: '第一款遊戲', leadingIcon: true, itemReference: true,
                         checked: ['Q17437796', 'Q17437798', 'Q17506997', 'Q17559452', 'Q51759403'],
                         cleared: ['none'],
                     });
@@ -2467,11 +2469,18 @@ async function checkInterface(assetRoot) {
                     await checkHomeIntroduction();
                     const metadata = await evaluate(`(() => ({
                         reviewAges: [...document.querySelectorAll('.reader-metadata [data-review-event] time')].map(time => ({
-                            text: time.textContent.trim(), value: time.dateTime, title: time.title,
+                            text: time.textContent.trim(), value: time.dateTime, title: time.closest('.review-date').title,
                             event: time.closest('li').dataset.reviewEvent,
                             eventLabel: time.closest('li').textContent.trim(),
                         })),
                         dates: [...document.querySelectorAll('.ranking-date')].map(time => ({value: time.dateTime, title: time.title, text: time.textContent.trim()})),
+                        updates: [...document.querySelectorAll('.section-updated')].map(update => ({
+                            heading: update.parentElement.querySelector('h2').id, label: update.textContent.trim(),
+                            time: update.querySelector('time').dateTime,
+                        })),
+                        showcaseDates: [...document.querySelectorAll('[aria-labelledby=homepage-recognized] .reader-metadata time')].map(time => ({
+                            text: time.textContent, title: time.title,
+                        })),
                         participants: [...document.querySelectorAll('.review-participants')].map(item => item.textContent.trim()),
                         comments: [...document.querySelectorAll('.review-comments')].map(item => item.textContent.trim()),
                     }))()`);
@@ -2501,6 +2510,7 @@ async function checkInterface(assetRoot) {
                             ordered: [heading, footer, summary].every((element, index, elements) => !index || elements[index - 1].compareDocumentPosition(element) & Node.DOCUMENT_POSITION_FOLLOWING),
                             assessments: card.querySelectorAll('[data-assessment]').length,
                             size: footer.querySelector('.discussion-size').textContent,
+                            sizeTooltip: footer.querySelector('.discussion-size').hasAttribute('title'),
                             lastFact: footer.lastElementChild.className,
                             latestUrl: footer.querySelector('[data-review-event="replied"] a').href,
                         };
@@ -2537,24 +2547,28 @@ async function checkInterface(assetRoot) {
                         assert.equal(item.text, label, 'the activity state is conveyed in localized visible text');
                     }
 
+                    assert.equal(discussion.sizeTooltip, false);
                     const ageUnits = new Set();
                     const expectedAgeUnits = {
                         en: ['m', 'h', 'd', 'mo', 'yr'],
-                        'zh-hans': ['分钟', '小时', '日', '月', '年'],
-                        'zh-hant': ['分鐘', '小時', '日', '月', '年'],
+                        'zh-hans': ['分钟', '小时', '日', '个月', '年'],
+                        'zh-hant': ['分鐘', '小時', '日', '個月', '年'],
                     }[locale];
                     const agePattern = {
                         en: /^\d+(mo|yr|m|h|d) ago$/,
-                        'zh-hans': /^\d+(分钟|小时|日|月|年)前$/,
-                        'zh-hant': /^\d+(分鐘|小時|日|月|年)前$/,
+                        'zh-hans': /^\d+(分钟|小时|日|个月|年)前$/,
+                        'zh-hant': /^\d+(分鐘|小時|日|個月|年)前$/,
                     }[locale];
                     for (const age of metadata.reviewAges) {
-                        const match = age.text.match(agePattern);
+                        const [prefix, suffix] = interfaceMessages['reviews.' + age.event + '_age'][locale].split('{age}');
+                        assert.ok(age.text.startsWith(prefix) && age.text.endsWith(suffix));
+                        const compact = age.text.slice(prefix.length, age.text.length - suffix.length);
+                        const match = compact.match(agePattern);
                         assert.ok(match, 'card ages must use English abbreviations or the selected Chinese units');
                         ageUnits.add(match[1]);
                         assert.match(age.value, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}/);
                         assert.ok(age.title.includes(age.value.slice(0, 16).replace('T', ' ')), 'age tooltip must retain its absolute source time to the minute');
-                        assert.equal(age.eventLabel, interfaceMessages['reviews.' + age.event + '_age'][locale].replace('{age}', age.text));
+                        assert.equal(age.eventLabel, age.text);
                     }
                     assert.deepEqual([...ageUnits].sort(), [...expectedAgeUnits].sort(), 'review fixtures must cover the five localized age units');
                     const soloReview = await evaluate(`(() => {
@@ -2562,13 +2576,14 @@ async function checkInterface(assetRoot) {
                         const times = [...card.querySelectorAll('time')];
                         const article = card.querySelector('h3 a');
                         const review = card.querySelector('.reader-metadata > li:first-child a');
-                        return {times: times.map(time => time.dateTime), latest: times.at(-1).title,
+                        return {times: times.map(time => time.dateTime), latest: times.at(-1).closest('a').title,
                             latestUrl: times.at(-1).closest('a').href,
                             articleUrl: article.href, reviewUrl: review.href, reviewLabel: review.textContent,
                             status: card.querySelector('.cdx-info-chip__text')?.textContent ?? null,
                             participants: card.querySelector('.review-participants').textContent.trim(),
                             comments: card.querySelector('.review-comments').textContent.trim(),
-                            size: card.querySelector('.review-section-size').textContent};
+                            size: card.querySelector('.review-section-size').textContent,
+                            sizeTooltip: card.querySelector('.review-section-size').hasAttribute('title')};
                     })()`);
                     assert.equal(soloReview.times.length, 2, 'one-comment reviews retain both start and latest times');
                     assert.ok(soloReview.articleUrl.endsWith('/wiki/Game'));
@@ -2577,10 +2592,12 @@ async function checkInterface(assetRoot) {
                     assert.equal(soloReview.status, null);
                     assert.equal(soloReview.times[0], soloReview.times[1], 'one observed comment can supply both timestamps');
                     assert.ok(soloReview.latest.includes('OpeningEditor') && soloReview.latest.includes(interfaceMessages['reviews.replied_action'][locale]), 'latest comment tooltip must identify the actual author and action');
+                    assert.ok(soloReview.latest.startsWith('w:zh:Talk:Game#c-Solo\n'));
                     assert.ok(soloReview.latestUrl.endsWith('#c-Solo'), 'latest comment needs its independently observed anchor');
                     assert.equal(soloReview.participants, interfaceMessages['reviews.participant_count_one'][locale].replace('{count}', '1'));
                     assert.equal(soloReview.comments, interfaceMessages['reviews.comments_one'][locale].replace('{count}', '1'));
                     assert.equal(soloReview.size, '35\u00a0kB');
+                    assert.equal(soloReview.sizeTooltip, false);
                     const showcaseTypes = await evaluate("[...document.querySelectorAll('section[aria-labelledby=homepage-recognized] .homepage-type')].map(type => ({tag: type.tagName, text: type.textContent, title: type.closest('.article-card-body').querySelector('h3 a').textContent}))");
                     const actualTypeLabels = Object.entries(interfaceMessages).filter(([key]) => key.startsWith('homepage.type.')).map(([, labels]) => labels[locale]);
                     assert.ok(showcaseTypes.length && showcaseTypes.every(type => type.tag === 'LI' && actualTypeLabels.includes(type.text)), 'showcase types identify actual homepage appearances');
@@ -2591,6 +2608,13 @@ async function checkInterface(assetRoot) {
                     assert.match(period.value, /^\d{4}-\d{2}-\d{2}$/);
                     assert.equal(period.title, period.value, 'popularity retains its full observation date');
                     assert.ok(period.text.includes(period.value.slice(0, 4)), 'ranking period includes its year');
+                    assert.deepEqual(metadata.updates,
+                        ['reviews-heading', 'discussions-heading', 'homepage-recognized', 'project-activity-heading'].map(heading => ({
+                            heading, label: interfaceMessages['page.updated'][locale] + ' 2026-10-18 12:00',
+                            time: '2026-10-18T12:00:00Z',
+                        })));
+                    assert.ok(metadata.showcaseDates.length >= 4 && metadata.showcaseDates.every(date =>
+                        !date.title && /[（(][^）)]+[）)]$/.test(date.text)));
                     assert.ok(metadata.participants.every(count => (locale === 'en' ? /^[\d\s]+ (person|people)$/ : /^[\d\s]+人(讨论|討論|参与|參與)$/).test(count)));
                     assert.ok(metadata.comments.every(count => (locale === 'en' ? /^[\d\s]+ comments?$/ : /^[\d\s]+[条條]留言$/).test(count)));
 
@@ -2604,9 +2628,11 @@ async function checkInterface(assetRoot) {
                         const popularityStyle = getComputedStyle(popularity);
                         return {sideBySide,
                             stacked: highlights.top >= activity.bottom,
+                            aligned: highlights.bottom === activity.bottom,
+                            sameExcerptSize: getComputedStyle(activityPanel.querySelector('.article-extract')).fontSize ===
+                                getComputedStyle(popularity.querySelector('.article-extract')).fontSize,
                             archive: document.querySelector('.global-navigation a[href="/discussions/"]').pathname,
                             intro: Boolean(document.querySelector('#discussions .reader-section-intro')),
-                            timestamps: document.querySelectorAll('.dashboard-grid .source-updated').length,
                             topicCount: topics.length,
                             hiddenCards: [...document.querySelectorAll('.dashboard-grid .article-card')].filter(card => !card.checkVisibility()).length,
                             popularity: [...popularity.children].map(card => card.value),
@@ -2630,9 +2656,10 @@ async function checkInterface(assetRoot) {
                     })()`);
                     assert.equal(structure.sideBySide, width >= 900, 'wide dashboards place highlights next to activity');
                     assert.equal(structure.stacked, width < 900, 'narrow dashboards place highlights below the activity');
+                    if (width >= 900) assert.ok(structure.aligned, 'wide dashboard columns end at the same height');
+                    assert.ok(structure.sameExcerptSize, 'excerpts use the same size in both columns');
                     assert.equal(structure.archive, '/discussions/');
                     assert.equal(structure.intro, false);
-                    assert.equal(structure.timestamps, 0);
                     assert.equal(structure.topicCount, 12, 'all seven-day discussions remain on the dashboard');
                     assert.equal(structure.hiddenCards, 0, 'all cards chosen at render time are visible');
                     assert.ok(structure.popularity.length >= 4 && showcaseTypes.length >= 4);
@@ -2653,19 +2680,21 @@ async function checkInterface(assetRoot) {
                         const groups = Array.from(activity.querySelectorAll(':scope > h3 + ul'), list => ({
                             heading: list.previousElementSibling, list,
                         }));
-                        const nomination = groups[0].list.querySelector('li');
+                        const nomination = groups.find(({heading}) => heading.textContent ===
+                            ${JSON.stringify(interfaceMessages['reviews.dykc'][locale])}).list.querySelector('li');
                         const groupBounds = groups.flatMap(({heading, list}) => [heading.getBoundingClientRect(), list.getBoundingClientRect()]);
                         const activityBounds = activity.querySelector(':scope > header').getBoundingClientRect();
                         return {ordered: welcome.getBoundingClientRect().bottom <= grid.getBoundingClientRect().top && grid.getBoundingClientRect().bottom <= activity.getBoundingClientRect().top,
                             welcome: welcome.querySelector('strong').textContent,
                             tagline: welcome.querySelector('span').textContent,
                             project: welcome.querySelector('span a').href,
+                            projectReference: welcome.querySelector('span a').title,
                             counts: counts.textContent,
                             countLinks: [...counts.querySelectorAll('a')].map(link => ({
                                 number: link.textContent, path: link.pathname,
                                 language: new URL(link.href).searchParams.get('lang'),
                             })),
-                            timestampDecoration: getComputedStyle(timestamp).textDecorationLine,
+                            timestampDecoration: getComputedStyle(timestamp).textDecoration,
                             reviewDate: nomination.querySelector('time')?.dateTime,
                             groups: groups.map(({heading}) => heading.textContent),
                             fullWidthGroups: groupBounds.every((bounds, index) =>
@@ -2723,18 +2752,20 @@ async function checkInterface(assetRoot) {
                     })()`);
                     assert.ok(welcome.ordered, 'the welcome precedes the reading columns and project activity follows them');
                     assert.equal(welcome.welcome, interfaceMessages['page.welcome'][locale]);
-                    assert.equal(welcome.tagline, interfaceMessages['page.tagline'][locale].replace('{project}', interfaceMessages['nav.project'][locale]));
+                    assert.equal(welcome.tagline, interfaceMessages['page.tagline'][locale]);
                     assert.equal(welcome.project, 'https://zh.wikipedia.org/wiki/PJ:VG');
+                    assert.equal(welcome.projectReference, 'w:zh:PJ:VG');
                     assert.equal(welcome.counts, interfaceMessages['page.article_counts'][locale].replace('{total}', '17\u2009820').replace('{high_quality}', '1\u2009093'));
                     assert.deepEqual(welcome.countLinks, [
                         {number: '17\u2009820', path: '/article-list/', language: locale},
                         {number: '1\u2009093', path: '/quality-history/', language: locale},
                     ]);
-                    assert.equal(welcome.timestampDecoration, 'none', 'timestamps use the resting inline link style');
+                    assert.match(welcome.timestampDecoration, /underline dotted/, 'timestamps use the dotted tooltip treatment');
                     assert.equal(welcome.reviewDate, '2026-10-07', 'project activity includes the review opening date');
-                    const groupKeys = ['reviews.dykc', 'activity.afd', 'reviews.fac', 'reviews.flc', 'reviews.acc', 'reviews.gan',
-                        'reviews.bpan', 'reviews.reassess', 'activity.rfc', 'reviews.pr', 'reviews.ppr', 'activity.merge', 'activity.split'];
-                    assert.deepEqual(welcome.groups, groupKeys.map(key => interfaceMessages[key][locale]), 'direct heading and list pairs use the fixed Article Alerts order');
+                    const groupKeys = ['activity.afd', 'activity.mfd', 'activity.notability', 'activity.substub', 'activity.rfc',
+                        'activity.split', 'activity.merge', 'reviews.fac', 'reviews.flc', 'reviews.acc', 'reviews.gan',
+                        'reviews.bpan', 'reviews.pr', 'reviews.ppr', 'reviews.dykc', 'reviews.reassess'];
+                    assert.deepEqual(welcome.groups, groupKeys.map(key => interfaceMessages[key][locale]), 'groups follow the Chinese project workflow');
                     assert.ok(welcome.fullWidthGroups, 'workflow headings and lists stack at full content width');
                     assert.ok(welcome.headingsStyled, 'workflow headings use bold body-sized text');
                     if (width === 320) assert.ok(welcome.nominationWraps, 'the nomination wraps inside the narrow activity list');
@@ -2755,6 +2786,10 @@ async function checkInterface(assetRoot) {
                         '/wiki/Talk:Game#Review_dykc',
                     ]);
                     const alertsFor = key => welcome.alerts[interfaceMessages[key][locale]];
+                    assert.deepEqual(alertsFor('activity.mfd').map(item => item.discussionLinks[0]), [
+                        '/wiki/Wikipedia:頁面存廢討論/記錄/2026/10/16#Category:Games',
+                        '/wiki/Wikipedia:頁面存廢討論/記錄/2026/10/08#Template:Game_list',
+                    ], 'page deletion entries keep their individual source discussions');
                     const [featuredReview] = alertsFor('reviews.fac');
                     assert.ok(featuredReview.text.endsWith({en: '; see discussion', 'zh-hans': '；见讨论', 'zh-hant': '；見討論'}[locale]),
                         'featured article reviews end with the original discussion');

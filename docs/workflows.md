@@ -80,11 +80,12 @@ during selection, scrolling and open dialogs. A successful refresh keeps
 the reader's position and focus on available links. Native links and the
 complete initial document work without JavaScript.
 
-The dashboard estimates its two wide-screen column heights when preparing
+The dashboard estimates its two wide-screen column content heights when preparing
 the view. It keeps every current review, every discussion with a comment
 within seven elapsed days, and the first four available entries in each
 highlights list. It adds ordered entries to the shorter column to minimize
-the estimated difference. The native document, observation fragment and
+the estimated difference. Both panels extend to the taller content height.
+The native document, observation fragment and
 compatibility view render the selected entries in their reading order.
 
 The saved Article List preparation publishes both homepage counts from the

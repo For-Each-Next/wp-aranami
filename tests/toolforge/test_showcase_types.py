@@ -116,13 +116,18 @@ class TestShowcaseTypes(TestCase):
                 }
                 assert '<abbr class="homepage-type"' not in output
                 dates = re.findall(
-                    r'<time datetime="(\d{4}-\d{2}-\d{2})" title="([^"]+)"',
+                    r'<time datetime="(\d{4}-\d{2}-\d{2})">([^<]+)</time>',
                     output,
                 )
                 assert len(dates) == len(labels)
                 assert all(
-                    tooltip == relative_date(day, interface, _NOW)
-                    for day, tooltip in dates
+                    label
+                    == interface.text(
+                        "date.with_relative",
+                        date=interface.date(day, compact=True),
+                        relative=relative_date(day, interface, _NOW),
+                    )
+                    for day, label in dates
                 )
 
     @staticmethod

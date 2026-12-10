@@ -1,6 +1,10 @@
 {% if reviews %}
+{% from "includes/reader_components.html" import section_updated %}
 <section class="reader-section" id="reviews" aria-labelledby="reviews-heading">
-  <header class="reader-section-header"><h2 id="reviews-heading">{{ t.reviews.heading }}</h2></header>
+  <header class="reader-section-header">
+    <h2 id="reviews-heading">{{ t.reviews.heading }}</h2>
+    {{ section_updated(reviews.updated, t.page.updated) }}
+  </header>
   {% with section=reviews %}{% include "includes/article_cards.html" %}{% endwith %}
 </section>
 {% endif %}

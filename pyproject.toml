@@ -1,6 +1,6 @@
 [project]
 name = "aranami"
-version = "2026.1210.1"
+version = "2026.1210.2"
 description = "Wikipedia reports and a read-only web dashboard."
 readme = "README.md"
 authors = [

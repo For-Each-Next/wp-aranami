@@ -61,6 +61,8 @@ if TYPE_CHECKING:
 
 _SPLIT_CATEGORY = "需要拆分的条目"
 _SPLIT_MONTH = r"^自[0-9]{4}年[0-9]{1,2}月需要拆分的条目$"
+_SUBSTUB_CATEGORY = "小小作品"
+_ARTICLE_FLAGS = frozenset({"notability", "substub"})
 _SUBJECT_CATEGORIES = {
     "条目删除候选": "afd",
     "重定向删除候选": "rfd",
@@ -73,6 +75,8 @@ _SUBJECT_CATEGORIES = {
     "所有刪除候選": "deletion",
     "快速删除候选": "speedy",
     "怀疑侵犯版权页面": "copyvio",
+    "所有主題不滿足收錄標準的條目": "notability",
+    _SUBSTUB_CATEGORY: "substub",
     "全部需要合併的條目頁面": "merge",
     "需要合併的非條目頁面": "merge",
     _SPLIT_CATEGORY: "split",
@@ -207,8 +211,13 @@ def _category_marks(site: BaseSite, membership: pl.DataFrame) -> pl.DataFrame:
         _SPLIT_CATEGORY,
         namespace=Namespace.CATEGORY,
     ).filter(pl.col("page_title").str.contains(_SPLIT_MONTH))["page_title"]
-    subject_categories = _SUBJECT_CATEGORIES | dict.fromkeys(
-        split_months, "split"
+    substub_categories = category_members(
+        site, _SUBSTUB_CATEGORY, namespace=Namespace.CATEGORY
+    )["page_title"]
+    subject_categories = (
+        dict.fromkeys(substub_categories, "substub")
+        | _SUBJECT_CATEGORIES
+        | dict.fromkeys(split_months, "split")
     )
     categories = subject_categories | _TALK_CATEGORIES
     observed = category_observations(
@@ -281,6 +290,22 @@ def _deletion_kind(
     return _DELETION_NAMESPACES.get(subject.namespace, "mfd")
 
 
+def _category_flags(
+    marks: pl.DataFrame, subjects: Mapping[int, _Subject]
+) -> list[_Marked]:
+    """Keep article-only flag observations at category precision.
+
+    Returns:
+        Current flagged articles without inferred template evidence.
+    """
+    return [
+        _Marked(subject, kind, None)
+        for page_id, kind in marks.select("page_id", "kind").iter_rows()
+        if (subject := subjects[page_id]).namespace == Namespace.MAIN
+        and not subject.redirect
+    ]
+
+
 def _read_marked(
     site: BaseSite,
     marks: pl.DataFrame,
@@ -292,11 +317,13 @@ def _read_marked(
         Alert candidates and current readable source pages by title.
     """
     by_id = {item.page_id: item for item in subjects}
-    selected = [by_id[page_id] for page_id in marks["page_id"].unique()]
+    article_flag = pl.col("kind").is_in(list(_ARTICLE_FLAGS))
+    candidates = _category_flags(marks.filter(article_flag), by_id)
+    marks = marks.filter(~article_flag)
     identifiers = [
         identifier
-        for member in selected
-        for identifier in (member.page_id, member.talk_id)
+        for page_id in marks["page_id"].unique()
+        for identifier in (page_id, by_id[page_id].talk_id)
         if identifier is not None
     ]
     loaded = read_current_page_ids(site, identifiers) if identifiers else []
@@ -310,7 +337,6 @@ def _read_marked(
         for page_id, kind, _, _ in marks.iter_rows()
         if kind in _DELETION_KINDS
     }
-    candidates = []
     seen = set()
     for page_id, category, source_id, link_update in marks.iter_rows():
         subject = by_id[page_id]

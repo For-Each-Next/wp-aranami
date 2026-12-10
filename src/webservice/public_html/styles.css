@@ -1034,6 +1034,10 @@ main {
         grid-template-columns: minmax(0, 1.65fr) minmax(17rem, 1fr);
     }
 
+    .dashboard-grid:has(.dashboard-highlights) {
+        align-items: stretch;
+    }
+
     .dashboard-grid:has(.dashboard-highlights) .article-extract, .discussion-archive-grid .article-extract {
         max-inline-size: 72ch;
     }
@@ -1212,9 +1216,14 @@ main {
     list-style: none;
 }
 
-.ranking-date {
+.ranking-date, .section-updated {
     color: var(--color-subtle);
     font-size: var(--font-size-small);
+}
+
+.section-updated {
+    margin-inline-start: auto;
+    text-align: end;
 }
 
 .reader-list > li {
@@ -1266,10 +1275,6 @@ main {
     font-size: var(--font-size-medium);
 }
 
-.dashboard-highlights .article-extract {
-    font-size: var(--font-size-small);
-}
-
 .reader-metadata {
     display: flex;
     flex-wrap: wrap;
@@ -1295,9 +1300,13 @@ main {
     color: var(--color-subtle);
 }
 
-.date-note-marker {
+.reader-metadata .review-date {
+    text-decoration: underline dotted;
+    text-underline-offset: .15em;
+}
+
+time.review-date {
     cursor: help;
-    text-decoration: none;
 }
 
 :where(button, input, select) {

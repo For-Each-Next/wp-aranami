@@ -149,6 +149,8 @@ PROJECT_ALERT_TYPES = frozenset({
     *_DELETION_DISCUSSIONS,
     "speedy",
     "copyvio",
+    "notability",
+    "substub",
     "rfc",
     "edit_request",
     "move",

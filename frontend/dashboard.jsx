@@ -1,7 +1,7 @@
 /** Build the dashboard from the current saved observations. */
 import { jsx, attribute, display, hasContent } from "./rendering.js";
 import { Fragment } from "@vue/runtime-dom";
-import { ArticleEntries, Highlights, NoticeMessage, Reviews } from "./articles.jsx";
+import { ArticleEntries, Highlights, NoticeMessage, Reviews, SectionUpdated } from "./articles.jsx";
 
 export function DashboardContents(context) {
     const { reviews, sections, t } = context;
@@ -25,10 +25,13 @@ export function DashboardContents(context) {
     );
 }
 
-function ProjectActivity({ activity, title, dateSeparator }) {
+function ProjectActivity({ activity, title, dateSeparator, updatedLabel }) {
     return (
         <section class="reader-section reader-panel project-activity" id="project-activity" aria-labelledby="project-activity-heading">
-            <header class="reader-section-header"><h2 id="project-activity-heading">{title}</h2></header>
+            <header class="reader-section-header">
+                <h2 id="project-activity-heading">{title}</h2>
+                <SectionUpdated updated={activity.updated} label={updatedLabel} />
+            </header>
             {activity.empty || activity.notice ? (
                 <p class="reader-empty">{display(activity.empty || activity.notice)}</p>
             ) : null}
@@ -67,13 +70,14 @@ export function Dashboard(context) {
                     <section class="reader-section" id="discussions" aria-labelledby="discussions-heading">
                         <header class="reader-section-header">
                             <h2 id="discussions-heading">{t.reviews.discussions}</h2>
+                            <SectionUpdated updated={discussions?.updated} label={t.page.updated} />
                         </header>
                         {discussions ? <ArticleEntries section={discussions} /> : null}
                     </section>
                 </div>
                 <Highlights {...context} />
             </div>
-            <ProjectActivity activity={project_activity} title={t.page.project_activity} dateSeparator={t.activity.date_separator} />
+            <ProjectActivity activity={project_activity} title={t.page.project_activity} dateSeparator={t.activity.date_separator} updatedLabel={t.page.updated} />
         </>
     );
 }

@@ -594,6 +594,26 @@ def _browser_project_alerts() -> dict[str, object]:
                 "kind": "rfc",
                 "discussion_url": "https://zh.wikipedia.org/wiki/Talk:Game",
             },
+            {**game_alert, "kind": "substub"},
+            {**game_alert, "kind": "notability"},
+            {
+                "page_id": 114,
+                "title": "Category:Games",
+                "url": title_url("Category:Games"),
+                "kind": "cfd",
+                "started_on": "2026-10-16",
+                "discussion_kind": "discussion",
+                "discussion_url": f"{deletion_log}#Category:Games",
+            },
+            {
+                "page_id": 115,
+                "title": "Template:Game list",
+                "url": title_url("Template:Game list"),
+                "kind": "tfd",
+                "started_on": "2026-10-08",
+                "discussion_kind": "discussion",
+                "discussion_url": f"{earlier_log}#Template:Game_list",
+            },
             {
                 "page_id": 110,
                 "title": "Arcade combat game",
@@ -1199,7 +1219,8 @@ class ReviewPresentationTests(unittest.TestCase):
                     self.now,
                 )
                 assert re.search(
-                    rf'<time datetime="{re.escape(source)}" '
+                    r'<time class="review-date" '
+                    rf'datetime="{re.escape(source)}" '
                     r'title="[^"]*2026-10-18 08:00[^:"]*">',
                     dashboard,
                 )
@@ -1303,10 +1324,16 @@ class ReviewPresentationTests(unittest.TestCase):
                 )
                 assert "<img" not in section
                 assert 'class="cdx-info-chip ' not in section
-                assert 'class="source-updated"' not in section
+                assert (
+                    '<span class="section-updated">'
+                    f"{interface.text('page.updated')} "
+                    '<time datetime="2026-10-18T12:00:00Z">'
+                    "2026-10-18 12:00</time>"
+                ) in section
                 assert "highlights" not in section
                 review_times = re.findall(
-                    r'<time datetime="([^"]+)" title="([^"]+)">([^<]+)</time>',
+                    r'<time class="review-date" datetime="([^"]+)" '
+                    r'title="([^"]+)">([^<]+)</time>',
                     section,
                 )
                 assert [
@@ -1314,19 +1341,31 @@ class ReviewPresentationTests(unittest.TestCase):
                 ] == [
                     (
                         "2026-10-07T03:04:00Z",
-                        interface.text("reviews.age_days", count=11),
+                        interface.text(
+                            "reviews.started_age",
+                            age=interface.text("reviews.age_days", count=11),
+                        ),
                     ),
                     (
                         "2026-10-16T12:00:30Z",
-                        interface.text("reviews.age_days", count=2),
+                        interface.text(
+                            "reviews.replied_age",
+                            age=interface.text("reviews.age_days", count=2),
+                        ),
                     ),
                     (
                         "2026-10-18T10:00:00Z",
-                        interface.text("reviews.age_hours", count=2),
+                        interface.text(
+                            "reviews.started_age",
+                            age=interface.text("reviews.age_hours", count=2),
+                        ),
                     ),
                     (
                         "2026-10-18T10:00:00Z",
-                        interface.text("reviews.age_hours", count=2),
+                        interface.text(
+                            "reviews.replied_age",
+                            age=interface.text("reviews.age_hours", count=2),
+                        ),
                     ),
                 ]
                 for value, tooltip, _ in review_times:
@@ -1396,10 +1435,11 @@ class ReviewPresentationTests(unittest.TestCase):
                         ),
                         time=utc_time(row["replied_at"]),
                     )
+                    phrase = interface.text("reviews.replied_age", age=compact)
                     assert (
-                        f'<time datetime="{row["replied_at"]}" '
-                        f'title="{tooltip}">'
-                        f"{compact}</time>" in section
+                        '<time class="review-date" '
+                        f'datetime="{row["replied_at"]}" '
+                        f'title="{tooltip}">{phrase}</time>' in section
                     )
 
     def test_review_months_and_metadata_labels(self) -> None:
@@ -1500,13 +1540,14 @@ class ReviewPresentationTests(unittest.TestCase):
                         self.now,
                     )
                     review_times = re.findall(
-                        rf'<time datetime="{re.escape(instant)}" '
+                        r'<time class="review-date" '
+                        rf'datetime="{re.escape(instant)}" '
                         r'title="([^"]+)">'
                         r"([^<]+)</time>",
                         output,
                     )
                     assert len(review_times) == 2
-                    for event, (tooltip, age) in zip(
+                    for event, (tooltip, phrase) in zip(
                         ("started", "replied"),
                         review_times,
                         strict=True,
@@ -1529,7 +1570,7 @@ class ReviewPresentationTests(unittest.TestCase):
                             }.get(locale, "\uff086日2小时前\uff09") in tooltip
                         assert utc_time(instant) in tooltip
                         assert utc_time(instant, seconds=True) not in tooltip
-                        assert age == (
+                        age = (
                             "just now"
                             if locale == "en" and unit == "just_now"
                             else f"{compact} ago"
@@ -1538,6 +1579,9 @@ class ReviewPresentationTests(unittest.TestCase):
                                 f"reviews.age_{unit}",
                                 count=count,
                             )
+                        )
+                        assert phrase == interface.text(
+                            f"reviews.{event}_age", age=age
                         )
 
     def test_known_participant_counts_survive_missing_reply_times(
@@ -1971,7 +2015,7 @@ class PresentationTests(unittest.TestCase):
                 (3600, "hours", "h", "小时", "小時"),
                 (86400, "days", "d", "日", "日"),
                 (604800, "weeks", "w", "周", "週"),
-                (2629800, "months", "mo", "月", "月"),
+                (2629800, "months", "mo", "个月", "個月"),
                 (31557600, "years", "yr", "年", "年"),
             ):
                 suffix = (
@@ -2178,17 +2222,14 @@ class PresentationTests(unittest.TestCase):
                 },
             ]
         expected = {
-            "Date showcase": ("2026-12-31", "Dec 31, 2026", "Dec 31, 2026"),
-            "Date DYK": ("2026-10-31", "Oct 31, 2026", "Oct 31, 2026"),
-            "Date news": ("2026-12-31", "Dec 31, 2026", "Dec 31, 2026"),
+            "Date showcase": "2026-12-31",
+            "Date DYK": "2026-10-31",
+            "Date news": "2026-12-31",
         }
         original = copy.deepcopy(snapshot)
-        for reference_index, clock in enumerate(
-            (
-                dt.datetime(2026, 12, 31, 23, 59, 59, tzinfo=dt.UTC),
-                dt.datetime(2027, 1, 1, tzinfo=dt.UTC),
-            ),
-            start=1,
+        for clock in (
+            dt.datetime(2026, 12, 31, 23, 59, 59, tzinfo=dt.UTC),
+            dt.datetime(2027, 1, 1, tzinfo=dt.UTC),
         ):
             for locale in ("en", "zh-hans", "zh-hant"):
                 with self.subTest(clock=clock, locale=locale):
@@ -2199,23 +2240,20 @@ class PresentationTests(unittest.TestCase):
                         re.DOTALL,
                     )
                     assert ">Date upcoming</a>" not in output
-                    for title, dates in expected.items():
+                    for title, day in expected.items():
                         card = next(
                             body for body in cards if f">{title}</a>" in body
                         )
-                        date = dates[0]
-                        label = (
-                            dates[reference_index]
-                            if locale == "en"
-                            else Interface(locale).date(date)
+                        interface = Interface(locale)
+                        label = interface.text(
+                            "date.with_relative",
+                            date=interface.date(day, compact=True),
+                            relative=relative_date(day, interface, clock),
                         )
-                        tooltip = relative_date(date, Interface(locale), clock)
-                        opening = f'<time datetime="{date}" title="{tooltip}"'
-                        assert opening in card
-                        assert f">{label}</time>" in card
+                        assert f'<time datetime="{day}">{label}</time>' in card
         assert snapshot == original
 
-    def test_news_date_tooltip_uses_whole_utc_calendar_days(self) -> None:
+    def test_news_date_label_uses_whole_utc_calendar_days(self) -> None:
         """Keep the News date visible across UTC midnight."""
         day = "2026-11-24"
         news = {
@@ -2246,15 +2284,19 @@ class PresentationTests(unittest.TestCase):
                 ("8d ago", "8日前", "8日前"),
             ),
         )
-        for clock, forecasts, tooltips in cases:
-            for locale, tooltip in zip(
+        for clock, forecasts, relative_labels in cases:
+            for locale, relative in zip(
                 ("en", "zh-hans", "zh-hant"),
-                tooltips,
+                relative_labels,
                 strict=True,
             ):
                 with self.subTest(locale=locale, clock=clock):
                     interface = Interface(locale)
-                    label = interface.date(day, compact=True)
+                    label = interface.text(
+                        "date.with_relative",
+                        date=interface.date(day, compact=True),
+                        relative=relative,
+                    )
                     if forecasts:
                         label = interface.text("date.scheduled", date=label)
                     output = render_dashboard(
@@ -2265,11 +2307,7 @@ class PresentationTests(unittest.TestCase):
                         clock,
                         forecasts=forecasts,
                     )
-                    description = f"{label} {tooltip}"
-                    assert (
-                        f'<time datetime="{day}" title="{tooltip}" '
-                        f'aria-label="{description}">{label}</time>' in output
-                    )
+                    assert f'<time datetime="{day}">{label}</time>' in output
                     with browser_document("/?render=html", data_only=True):
                         model = json.loads(
                             render_dashboard(
@@ -2289,8 +2327,6 @@ class PresentationTests(unittest.TestCase):
                     assert highlight["date"] == {
                         "value": day,
                         "label": label,
-                        "title": tooltip,
-                        "description": description,
                     }
 
     def _assert_showcase_metadata_order(self) -> None:
@@ -2326,17 +2362,16 @@ class PresentationTests(unittest.TestCase):
                 re.DOTALL,
             )[1]
             items = re.findall(r"<li\b([^>]*)>(.*?)</li>", metadata, re.DOTALL)
-            assert len(items) == 2
+            assert len(items) == 3
             assert items[0][0] == ' class="homepage-type"'
             assert interface.text("homepage.type.tfa") == unescape(items[0][1])
-            label = interface.date("2026-10-13", compact=True)
-            tooltip = relative_date("2026-10-13", interface, self.now)
-            assert (
-                f'<time datetime="2026-10-13" title="{tooltip}" '
-                f'aria-label="{label} {tooltip}">{label}</time>' in items[1][1]
+            label = interface.text(
+                "date.with_relative",
+                date=interface.date("2026-10-13", compact=True),
+                relative=relative_date("2026-10-13", interface, self.now),
             )
-            assert interface.text("date.observed") in items[1][1]
-            assert 'class="date-note-marker"' in items[1][1]
+            assert f'<time datetime="2026-10-13">{label}</time>' in items[1][1]
+            assert interface.text("date.observed") == items[2][1]
 
     def _assert_popularity_ordinals(self) -> None:
         """Show English metric phrases with correct ordinal endings."""
@@ -2681,6 +2716,7 @@ class PresentationTests(unittest.TestCase):
                     "quality_matrix",
                     "quality_search_characters",
                     "table_pager",
+                    "wiki_link_titles",
                     "wikitext",
                 )
             ),

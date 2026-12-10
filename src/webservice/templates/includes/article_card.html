@@ -18,7 +18,8 @@
   {% elif card.showcase_type or card.kind or card.date %}
     <ul class="reader-metadata" role="list">
       {% if card.showcase_type %}<li class="homepage-type">{{ card.showcase_type.description }}</li>{% elif card.kind %}<li>{{ card.kind }}</li>{% endif %}
-      {% if card.date %}<li><time datetime="{{ card.date.value }}" title="{{ card.date.title or card.date.value }}"{% if card.date.description %} aria-label="{{ card.date.description }}"{% endif %}>{{ card.date.label }}</time>{% if card.date_note %}<abbr class="date-note-marker" title="{{ card.date_note }}" aria-label="{{ card.date_note }}">†</abbr>{% endif %}</li>{% endif %}
+      {% if card.date %}<li><time datetime="{{ card.date.value }}">{{ card.date.label }}</time></li>{% endif %}
+      {% if card.date_note %}<li>{{ card.date_note }}</li>{% endif %}
     </ul>
   {% endif %}
   {{ article_excerpt(card) }}

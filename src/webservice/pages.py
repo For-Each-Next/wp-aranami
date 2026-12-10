@@ -26,7 +26,12 @@ from jinja2.utils import htmlsafe_json_dumps
 from markupsafe import Markup, escape
 
 from data.parquet_preview import PAGE_SIZE, PAGE_SIZES
-from data.website import REVIEW_RESULTS, REVIEW_TYPES, recent_project_closure
+from data.website import (
+    APPEARANCE_SECTIONS,
+    REVIEW_RESULTS,
+    REVIEW_TYPES,
+    recent_project_closure,
+)
 from shared.assessment_profiles import assessment_profile
 from shared.config import HOMEPAGE_FORECAST_DAYS, routine_configuration
 from shared.deployment import project_version, resource_root
@@ -118,44 +123,44 @@ _SHOWCASE_TYPES = {
     "history": "OTD",
 }
 _LONG_TITLE_WORD_LENGTH = 40
-# Use the active Article Alerts workflow order, with Chinese Wikipedia
-# workflows placed next to related groups.
 _PROJECT_ACTIVITY_ORDER = (
-    "tfa",
-    "dykc",
+    # Deletion and key issues.
     "afd",
+    "mfd",
+    "copyvio",
     "llmprod",
     "speedy",
-    "copyvio",
-    "cfd",
-    "tfd",
-    "rfd",
-    "ffd",
-    "mfd",
-    "fac",
-    "flc",
-    "ftc",
-    "acc",
-    "gan",
-    "bpan",
-    "gtc",
-    "far",
-    "flrc",
-    "ftrc",
-    "gar",
-    "reassess",
+    "notability",
+    "substub",
     "rfc",
     "edit_request",
+    # Changes to scope and drafts.
+    "split",
+    "merge",
+    "move",
+    "afc",
+    # Article reviews, related topic reviews, and main-page appearances.
+    "fac",
+    "far",
+    "flc",
+    "flrc",
+    "acc",
+    "gan",
+    "gar",
+    "bpan",
     "pr",
     "ppr",
-    "move",
-    "merge",
-    "split",
-    "afc",
+    "dykc",
+    "reassess",
+    "ftc",
+    "ftrc",
+    "gtc",
+    "tfa",
 )
 _LOCALLY_OPENED_REVIEWS = frozenset({"acc", "bpan", "ppr", "reassess"})
 _REMOVAL_REVIEWS = frozenset({"far", "flrc", "gar"})
-_DELETION_ACTIVITY = frozenset({"afd", "cfd", "tfd", "rfd", "ffd", "mfd"})
+_PAGE_DELETION_ACTIVITY = frozenset({"cfd", "tfd", "rfd", "ffd", "mfd"})
+_DELETION_ACTIVITY = _PAGE_DELETION_ACTIVITY | {"afd"}
 _ACTIVITY_SHORTCUTS = Markup(
     '<small class="project-activity-shortcuts">{}</small>'
 )
@@ -515,21 +520,15 @@ _DISCUSSION_HOT_PARTICIPANTS = 3
 _DISCUSSION_HOT_COMMENTS = 10
 
 
-def _section_size(value: object, interface: Interface) -> Record | None:
+def _section_size(value: object) -> Record | None:
     """Format observed topic bytes as a decimal-kilobyte label.
 
     Returns:
-        The SI size label and exact source-byte tooltip, if known.
+        The SI size label, if known.
     """
     if type(value) is not int or value <= 0:
         return None
-    return {
-        "label": f"{kilobyte_label(value)}\u00a0kB",
-        "description": interface.text(
-            "reviews.section_size",
-            bytes=grouped_number(value),
-        ),
-    }
+    return {"label": f"{kilobyte_label(value)}\u00a0kB"}
 
 
 def _discussion_subject(item: Record) -> tuple[str | None, str | None]:
@@ -906,8 +905,8 @@ class _Page:
         Args:
             item: Saved observations, including the appearance kind.
             pageviews: Observed metadata for the popularity section.
-            section: Source section for DYK or showcase appearances.
-            now: UTC clock for date labels and appearance tooltips.
+            section: Showcase or popularity section.
+            now: UTC clock for relative appearance dates.
 
         Returns:
             An article card preserving each observation's meaning.
@@ -960,26 +959,16 @@ class _Page:
             return card
         date = item.get("date")
         date_kind = item.get("date_kind")
-        date_label = (
-            self.interface.date(
-                date,
-                compact=True,
-                reference_year=now.year if section != "recognized" else None,
+        card_date = None
+        if date is not None:
+            date_label = self.text(
+                "date.with_relative",
+                date=self.interface.date(date, compact=True),
+                relative=relative_date(date, self.interface, now),
             )
-            if date is not None
-            else None
-        )
-        if date_kind in {"estimated", "scheduled"}:
-            date_label = self.text(f"date.{date_kind}", date=date_label)
-        card_date = (
-            {"value": date, "label": date_label} if date is not None else None
-        )
-        if card_date is not None:
-            tooltip = relative_date(date, self.interface, now)
-            card_date.update(
-                title=tooltip,
-                description=f"{date_label} {tooltip}",
-            )
+            if date_kind in {"estimated", "scheduled"}:
+                date_label = self.text(f"date.{date_kind}", date=date_label)
+            card_date = {"value": date, "label": date_label}
         kind = {
             "fa": "appearance.featured",
             "fl": "appearance.featured",
@@ -1012,6 +1001,26 @@ class _Page:
             if value is not None
             else None
         )
+
+    def report_updated(self, snapshot: Record, *names: str) -> Record | None:
+        """Use the dashboard section's latest successful source refresh.
+
+        Returns:
+            UTC display metadata, or none without a successful refresh.
+        """
+        reports = snapshot.get("reports") or {}
+        stamps = (
+            (reports.get(name) or {}).get("last_success_at") for name in names
+        )
+        latest = max(
+            (
+                (instant, stamp)
+                for stamp in stamps
+                if (instant := timestamp(stamp))
+            ),
+            default=None,
+        )
+        return self.source_updated(latest[1]) if latest else None
 
     def _review_counts(
         self, item: Record, *, discussion: bool
@@ -1244,10 +1253,7 @@ class _Page:
                     discussion=discussion,
                 ),
                 review_counts=self._review_counts(item, discussion=discussion),
-                review_section_size=_section_size(
-                    item.get("section_bytes"),
-                    self.interface,
-                ),
+                review_section_size=_section_size(item.get("section_bytes")),
             )
             cards.append(card)
         section = {
@@ -1260,12 +1266,7 @@ class _Page:
             else self.text("empty.period")
             if not cards
             else None,
-            "updated": self.source_updated(
-                snapshot
-                .get("reports", {})
-                .get("reviews", {})
-                .get("last_success_at"),
-            ),
+            "updated": self.report_updated(snapshot, "reviews"),
         }
         if minimum is not None:
             section["dashboard_minimum"] = minimum
@@ -1646,9 +1647,9 @@ class _Page:
                 if item.get("discussion_kind") == "discussion"
                 else ""
             )
-            key = f"{item['page_id']}:{discussion or ''}"
+            key = f"{kind}:{item['page_id']}:{discussion or ''}"
             if case_id := item.get("case_id"):
-                key = json.dumps((item["page_id"], discussion, case_id))
+                key = json.dumps((kind, item["page_id"], discussion, case_id))
             if not opened:
                 key = json.dumps((key, item.get("started_at"), period))
             tooltip_id = None
@@ -1764,7 +1765,8 @@ class _Page:
             self._activity_featured_slots(forecasts or {}, now),
         ):
             for kind, entry in entries:
-                groups.setdefault(kind, []).append(entry)
+                group = "mfd" if kind in _PAGE_DELETION_ACTIVITY else kind
+                groups.setdefault(group, []).append(entry)
         missing = (
             "activity.reviews_unavailable"
             if reviews is None
@@ -1790,6 +1792,9 @@ class _Page:
             if groups
             else self.text("empty.section" if missing else "empty.period"),
             "notice": self.text(missing) if missing and groups else None,
+            "updated": self.report_updated(
+                snapshot, "reviews", "project_alerts", "recognized"
+            ),
         }
 
     def highlights(
@@ -1802,7 +1807,7 @@ class _Page:
 
         Args:
             snapshot: Saved dashboard observations.
-            now: Dashboard clock used to label current-year dates.
+            now: Dashboard clock used to label relative dates.
             forecasts: Saved forecasts, when available.
 
         Returns:
@@ -1813,9 +1818,6 @@ class _Page:
             key = section["key"]
             views = snapshot.get("pageviews") if key == "pageviews" else None
             day = views.get("date") if views is not None else None
-            updated = (
-                snapshot.get("reports", {}).get(key, {}).get("last_success_at")
-            )
             sections.append({
                 "key": key,
                 "title": self.text(
@@ -1843,7 +1845,10 @@ class _Page:
                     self.article_card(item, views, key, now)
                     for item in section["items"] or []
                 ],
-                "updated": self.source_updated(updated),
+                "updated": self.report_updated(
+                    snapshot,
+                    *(APPEARANCE_SECTIONS if key == "recognized" else (key,)),
+                ),
             })
         return sections
 
@@ -1956,9 +1961,7 @@ def _dashboard_text_width(text: str) -> int:
     )
 
 
-def _dashboard_card_height(
-    card: Record, columns: int, *, highlight: bool
-) -> int:
+def _dashboard_card_height(card: Record, columns: int) -> int:
     """Estimate the heading, metadata and excerpt as wrapped lines.
 
     Returns:
@@ -1982,6 +1985,7 @@ def _dashboard_card_height(
         (card.get("showcase_type") or {}).get("description")
         or card.get("kind"),
         (card.get("date") or {}).get("label"),
+        card.get("date_note"),
     )
     metadata_width = sum(
         2 + _dashboard_text_width(label) for label in metadata if label
@@ -1992,8 +1996,7 @@ def _dashboard_card_height(
     if metadata_width:
         height += 8 + 22 * ceil(metadata_width / small_text_columns)
     if excerpt_width:
-        width = small_text_columns if highlight else min(columns, 78)
-        height += 8 + (22 if highlight else 25) * ceil(excerpt_width / width)
+        height += 8 + 25 * ceil(excerpt_width / min(columns, 78))
     return height
 
 
@@ -2011,7 +2014,7 @@ def _dashboard_section_heights(section: Record) -> list[int]:
     for index, card in enumerate(section["cards"]):
         if index:
             height += 25
-        height += _dashboard_card_height(card, columns, highlight=highlight)
+        height += _dashboard_card_height(card, columns)
         heights.append(height)
     return heights
 
@@ -2117,10 +2120,8 @@ def _dashboard_content(
     if not discussions["cards"] and not discussions["empty"]:
         discussions["empty"] = page.text("empty.period")
     return {
-        "tagline": escape(page.text("page.tagline")).format(
-            project=wiki_link(
-                "https://zh.wikipedia.org/wiki/PJ:VG", page.text("nav.project")
-            )
+        "tagline": wiki_link(
+            "https://zh.wikipedia.org/wiki/PJ:VG", page.text("page.tagline")
         ),
         "notice": page.text("notice.preparing")
         if snapshot is None

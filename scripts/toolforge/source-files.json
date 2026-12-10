@@ -398,6 +398,7 @@
     "src/webservice/public_html/quality_search_characters.js",
     "src/webservice/public_html/styles.css",
     "src/webservice/public_html/table_pager.js",
+    "src/webservice/public_html/wiki_link_titles.js",
     "src/webservice/public_html/wikitext.js",
     "src/webservice/quality_analysis.py",
     "src/webservice/quality_authorship.py",

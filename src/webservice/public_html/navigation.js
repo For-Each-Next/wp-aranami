@@ -1,4 +1,5 @@
 import { initializeHeadingLinks } from "./heading_links.js";
+import { initializeWikiLinkTitles } from "./wiki_link_titles.js";
 
 // Forward copied section links from the former About layout.
 if (location.pathname === "/about/" && [
@@ -8,6 +9,7 @@ if (location.pathname === "/about/" && [
 }
 
 initializeHeadingLinks();
+initializeWikiLinkTitles();
 (() => {
     const menus = [...document.querySelectorAll(".navigation-tools")];
     const hoverOpened = /* @__PURE__ */ new WeakSet();

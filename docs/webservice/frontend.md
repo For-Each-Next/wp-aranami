@@ -216,20 +216,25 @@ their own observed dates. API and HTML renderers read prepared facts through
 saved-data interfaces. Confirmed empty and unknown are distinct states. A
 failed refresh retains the last healthy result.
 
-A two-line welcome introduces Aranami and links to the Chinese Wikipedia
-WikiProject Video games shortcut. The saved article and high-quality counts
+A two-line welcome introduces Aranami and links the full project name to the
+Chinese Wikipedia WikiProject Video games shortcut. The saved article and high-quality counts
 link to Project articles and the quality history using the current interface
-locale. The dashboard puts content reviews and active discussions
+locale. The dashboard puts article reviews and active discussions
 in one pale green panel, with popular articles and main-page highlights in a pale blue panel.
 Each column has one outer border and uses heading strips in its own color to
-group sections. Horizontal rules separate entries. The panels sit side by side
-on wide screens and follow reading order on narrow screens, where excerpts use
-the full space inside each panel. Section headings
+group sections. Horizontal rules separate entries. The panels share a height
+on wide screens and follow reading order on narrow screens. Excerpts use the
+regular body size in both panels. Section headings
 and links in Contents keep their stable fragment targets. Entries keep their
 own linked headings,
 complete saved excerpts and metadata lists. Links to different source evidence
 have separate focus targets. Review and highlight evidence appears before the
 full saved article introduction, which is visible in the initial document.
+Article reviews and active discussions show the review report's last successful
+refresh at the right of their headers. Project activity uses the latest successful
+refresh of reviews, alerts, and the featured schedule. Main-page highlights use
+the latest successful refresh of their combined appearance reports. Display
+these times in UTC when the corresponding observation is known.
 Unusually long unbroken titles use compact type and wrap, with status chips
 below long titles on narrow screens. Status chips sit beside the heading
 when room allows.
@@ -249,7 +254,9 @@ and can draw more from saved observations to balance the wide columns. The
 showcase starts with upcoming appearances in UTC date order. It shows estimated
 slots from the closed-passed DYK queue and scheduled featured articles,
 featured lists, good articles, and anniversaries for the next two UTC dates.
-Each card labels its estimated or scheduled date. Latest distinct confirmed
+Each card shows the full local calendar date and its relative distance in UTC
+calendar days in parentheses. Estimated and scheduled dates identify their
+status. A sampling date carries a visible note. Latest distinct confirmed
 appearances fill the remaining slots, with DYK and news times ordering
 appearances within a day. A returning subject moves up using its latest
 confirmed appearance. The popularity heading carries the ranking date.
@@ -262,10 +269,17 @@ an explicit unknown latest time remains unknown. Keep every known start,
 latest comment, participant/comment count and full section source length
 visible, including a single participant and a single comment. Counts and size
 remain available without known timestamps. The review source and indicators
-share a metadata line that wraps as needed. Linked timestamps use the standard
-inline link treatment. Chinese time labels put the age
-before the action and identify the number of participants. Sizes round up to
-whole decimal kilobytes with exact byte counts in their tooltips.
+share a metadata line that wraps as needed. The entire opening or last-comment
+phrase has a dotted underline and a tooltip with the source time and any known
+author. Linked timestamps retain their verified comment destinations. Chinese
+time labels put the age before the action and use 個月 or 个月 for relative
+months. Sizes round up to whole decimal kilobytes.
+
+The shared browser navigation sets Wikimedia page link tooltips to interwiki
+references such as `w:zh:條目名#章節名` and `d:Q12345`. It reads the link's
+destination, including revision and section links, and also applies to links
+added by browser enhancements. Last-comment links show their source-time
+details with the reference.
 
 The article heading links to its page and the review type links to the review
 section. Once voting closes, DYK, GAN, FAC and FLC entries show the outcome or
@@ -311,10 +325,11 @@ existing order. The estimate uses wide-screen column widths and text wrapping.
 The same entries follow reading order in the stacked layout. The global
 navigation links to the full discussion archive.
 
-Project activity follows both dashboard columns. It combines reviews
-from the saved nomination boards with maintenance alerts. Groups
-follow the order of [the English WikiProject Video games Article Alerts][article-alerts],
-with additional Chinese Wikipedia workflows beside related groups. Review
+Project activity follows both dashboard columns. It combines reviews from the
+saved nomination boards with maintenance alerts and scheduled appearances.
+Groups follow [the Chinese project activity workflow](../tasks/project-activity.md).
+Article deletion has its own heading. Other deletion discussions share the
+page deletion heading and retain their original discussion links. Review
 openings and dated maintenance proposals are newest first. Ongoing reviews
 can have an older or unknown opening date. Closed entries follow open entries
 in their group and are ordered by closing date. They remain visible on the
