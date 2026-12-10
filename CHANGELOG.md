@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026.1210.1
+
+- Keep Project articles current during slow talk revision scans. Save the
+  latest verified article cohort first and reserve a minute for publication.
+
 ## 2026.1203.14
 
 - Match table headers throughout Aranami to the Project articles directory.

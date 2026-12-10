@@ -98,10 +98,14 @@ The English project article list at `/article-list-enwiki/` reads the latest
 complete English Video games snapshot through the current UTC date. The
 daily project collection owns membership. Each hub article data pass starts
 with a bounded batch of Chinese counterparts, creation dates, English prose
-and contributor measurements before querying live talk revisions. Each
-completed stage checkpoints independently. The web handler validates the
-selection before opening the locally saved tables. See the
-[article directory guide](webservice/quality-analysis.md) for filters and units.
+and contributor measurements. The Chinese directory checks exact revision
+visibility and checkpoints the current cohort before enrichment and the
+general talk revision scan. Unfinished scans resume from saved progress.
+Each completed stage checkpoints independently. The hub reserves the final
+minute of each refresh window for publication from committed evidence. The
+web handler validates the selection before opening the locally saved tables.
+See the [article directory guide](webservice/quality-analysis.md) for filters
+and units.
 
 **Cross-language badges** in the Article lists menu opens the read-only report
 at `/badges/`. The HTTP handler accepts repeated `badge` and `zh_status`

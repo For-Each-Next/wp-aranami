@@ -86,6 +86,7 @@ NEWSLETTER = "newsletter-daily"
 ARTICLE_OUTPUT = "article-statistics-output"
 _HISTORY_WINDOW = dt.timedelta(seconds=55)
 _ARTICLE_CHECKPOINT = dt.timedelta(seconds=5)
+_LIVE_METADATA_WINDOW = dt.timedelta(seconds=100)
 _LOGGER = logging.getLogger(__name__)
 _WORKLOADS = {
     "fetch": {
@@ -268,15 +269,11 @@ def _refresh_article_data(runtime: Path, cycle: dt.datetime) -> None:
         if not current_yield():
             with attempt():
                 observation = _live_article_observation()
-        if not current_yield():
-            with attempt():
-                talk_revisions.refresh_inputs(
-                    cycle,
-                    membership_reader=revision_membership,
-                    should_yield=current_yield,
-                )
         if observation is not None and not current_yield():
             site, membership, observed_at = observation
+            metadata_deadline = min(
+                current_deadline, _utc_now() + _LIVE_METADATA_WINDOW
+            )
             with (
                 attempt(),
                 collection_run(ARTICLE_METADATA, trigger="scheduled"),
@@ -286,6 +283,13 @@ def _refresh_article_data(runtime: Path, cycle: dt.datetime) -> None:
                     membership,
                     runtime=runtime,
                     observed_at=observed_at,
+                    should_yield=partial(should_yield, metadata_deadline),
+                )
+        if not current_yield():
+            with attempt():
+                talk_revisions.refresh_inputs(
+                    cycle,
+                    membership_reader=revision_membership,
                     should_yield=current_yield,
                 )
         if history_due and not history_yield():

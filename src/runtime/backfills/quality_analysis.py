@@ -71,6 +71,7 @@ _TASK_ID = "quality-analysis"
 _AUTHOR_TASK_ID = "quality-authorship"
 _MAX_PAGES = 50
 _TIME_BUDGET = 60
+_LIVE_PROSE_SECONDS = 30
 _CORRECTION_SECONDS = 30
 _WORKER_TIMEOUT = 180
 _TERMINATION_TIMEOUT = 10
@@ -458,7 +459,7 @@ def collect_live_metadata(
     observed_at: dt.datetime,
     should_yield: Callable[[], bool],
 ) -> None:
-    """Advance per-page facts from one fresh project observation.
+    """Checkpoint the current cohort before collecting other facts.
 
     Args:
         site: Existing Chinese Wikipedia client in a shared text scope.
@@ -510,10 +511,18 @@ def collect_live_metadata(
             "observed_at": observed_at,
             "should_yield": should_yield,
         }
-        steps += [
+        steps.insert(
+            0,
             partial(
-                collect, site, membership, visibility=visibility, **options
+                collect,
+                site,
+                membership,
+                visibility=visibility,
+                time_budget=_LIVE_PROSE_SECONDS,
+                **options,
             ),
+        )
+        steps.append(
             partial(
                 refresh_current_versions,
                 site,
@@ -521,7 +530,7 @@ def collect_live_metadata(
                 unavailable_revisions=visibility.unavailable,
                 **options,
             ),
-        ]
+        )
     for refresh in steps:
         if should_yield():
             break

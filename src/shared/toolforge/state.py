@@ -22,7 +22,7 @@ HOURLY_ACTIVE = "hourly-active"
 MAINTENANCE_AUDIT_MINUTE = 38
 MAINTENANCE_DEADLINE_MINUTE = 58
 _ARTICLE_HANDOFF = dt.timedelta(seconds=5)
-_ARTICLE_OUTPUT_WINDOW = dt.timedelta(seconds=30)
+_ARTICLE_OUTPUT_WINDOW = dt.timedelta(minutes=1)
 _RECEIPT_BYTES = 512
 
 

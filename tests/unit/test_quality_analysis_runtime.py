@@ -26,6 +26,36 @@ _RUN = "b" * 32
 class AnalysisWorkerTests(TestCase):
     """Keep native allocation pools in the bounded worker process."""
 
+    @staticmethod
+    def test_live_cohort_checkpoints_before_slow_metadata() -> None:
+        """Measure the verified cohort before slow chart work."""
+        stop = Event()
+        site, members = Mock(), Mock()
+        visibility = Mock()
+        observed = dt.datetime(2026, 12, 10, 11, 5, tzinfo=dt.UTC)
+        with (
+            patch.object(worker, "observe_heads", return_value=visibility),
+            patch.object(worker, "collect") as collect,
+            patch.object(
+                worker,
+                "_collect_metadata",
+                side_effect=lambda *_args, **_options: stop.set(),
+            ),
+            patch.object(worker, "refresh_rating_history") as ratings,
+        ):
+            worker.collect_live_metadata(
+                site,
+                members,
+                runtime=Path(),
+                observed_at=observed,
+                should_yield=stop.is_set,
+            )
+        collect.assert_called_once()
+        assert collect.call_args.args == (site, members)
+        assert collect.call_args.kwargs["visibility"] is visibility
+        assert collect.call_args.kwargs["observed_at"] == observed
+        ratings.assert_not_called()
+
     def test_saved_report_errors_do_not_prevent_startup_or_worker_progress(
         self,
     ) -> None:

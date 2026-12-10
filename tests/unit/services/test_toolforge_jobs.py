@@ -165,14 +165,26 @@ class _ServiceRuntime(TestCase):
         GROUPED_PATH.touch()
 
 
-class TestEnglishDirectoryScheduling(_ServiceRuntime):
-    """Verify the bounded English stage runs under a loaded hub."""
+class TestArticleDirectoryScheduling(_ServiceRuntime):
+    """Verify both directories refresh under a loaded hub."""
 
-    def test_english_directory_runs_before_slow_talk_collection(self) -> None:
-        """Collect English facts before a busy talk sweep."""
+    def test_directories_run_before_slow_talk_collection(self) -> None:
+        """Refresh both directories before the talk scan."""
         self.enable()
         poll = self.cycle.replace(hour=11, minute=5)
         self.clock.datetime.now.return_value = poll
+        chinese_members = pl.DataFrame({"page_id": [10]})
+        stages = mock.Mock()
+
+        def spend_metadata_window(*_args: object, **options: object) -> None:
+            """Continue to the talk scan at the live metadata cutoff."""
+            should_yield = options["should_yield"]
+            assert callable(should_yield)
+            assert not should_yield()
+            self.clock.datetime.now.return_value = poll + dt.timedelta(
+                seconds=100,
+            )
+            assert should_yield()
 
         def exhaust_interval(*_args: object, **_options: object) -> None:
             self.clock.datetime.now.return_value = article_source_deadline(
@@ -191,20 +203,35 @@ class TestEnglishDirectoryScheduling(_ServiceRuntime):
                 workloads, "latest_snapshot", return_value=snapshot
             ),
             mock.patch.object(
-                workloads, "_live_article_observation", return_value=None
+                workloads,
+                "_live_article_observation",
+                return_value=(mock.Mock(), chinese_members, poll),
             ),
             mock.patch.object(
                 workloads.english_directory, "refresh"
             ) as directory,
             mock.patch.object(
+                workloads.quality_analysis,
+                "collect_live_metadata",
+                side_effect=spend_metadata_window,
+            ) as metadata,
+            mock.patch.object(
                 workloads.talk_revisions,
                 "refresh_inputs",
                 side_effect=exhaust_interval,
-            ),
+            ) as talk_revisions,
         ):
+            stages.attach_mock(directory, "english")
+            stages.attach_mock(metadata, "chinese")
+            stages.attach_mock(talk_revisions, "talk_revisions")
             workloads.run_workload("fetch", ARTICLE_DATA, poll)
-        directory.assert_called_once()
+        assert [call[0] for call in stages.mock_calls] == [
+            "english",
+            "chinese",
+            "talk_revisions",
+        ]
         assert directory.call_args.args[1] is snapshot.tables["members"]
+        assert metadata.call_args.args[1] is chinese_members
 
 
 class TestHandoff(_ServiceRuntime):
@@ -375,7 +402,7 @@ class TestHandoff(_ServiceRuntime):
         hourly.run_article_data(stop)
         poll = self.cycle.replace(minute=10)
         expected = [
-            mock.call("fetch", ARTICLE_DATA, poll, 145, stopped=stop),
+            mock.call("fetch", ARTICLE_DATA, poll, 115, stopped=stop),
             mock.call(
                 "analyze", workloads.ARTICLE_OUTPUT, poll, 175, stopped=stop
             ),
@@ -400,16 +427,16 @@ class TestHandoff(_ServiceRuntime):
             """
             if phase == "fetch":
                 self.clock.datetime.now.return_value = deadline
-                raise subprocess.TimeoutExpired(ARTICLE_DATA, 265)
+                raise subprocess.TimeoutExpired(ARTICLE_DATA, 235)
 
         self.worker.side_effect = work
         stop = Event()
         with self.assertLogs(hourly.__name__, level="ERROR"):
             hourly.run_article_data(stop)
         assert self.worker.call_args_list == [
-            mock.call("fetch", ARTICLE_DATA, poll, 265, stopped=stop),
+            mock.call("fetch", ARTICLE_DATA, poll, 235, stopped=stop),
             mock.call(
-                "analyze", workloads.ARTICLE_OUTPUT, poll, 30, stopped=stop
+                "analyze", workloads.ARTICLE_OUTPUT, poll, 60, stopped=stop
             ),
         ]
 
@@ -457,7 +484,7 @@ class TestHandoff(_ServiceRuntime):
             ):
                 workloads.run_workload("fetch", ARTICLE_DATA, poll)
             errors = failures.exception.exceptions
-            assert [type(error) for error in errors] == [ValueError, OSError]
+            assert [type(error) for error in errors] == [OSError, ValueError]
             assert not completed(self.runtime, ARTICLE_HISTORY, boundary)
             self.clock.datetime.now.return_value = poll + dt.timedelta(
                 minutes=3,
