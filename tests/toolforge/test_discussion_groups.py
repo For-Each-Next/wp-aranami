@@ -167,24 +167,29 @@ class DiscussionGroupTests(TestCase):
                         "</article>",
                         1,
                     )[0]
-                    timestamps = re.findall(
-                        r'<time datetime="([^"]+)" '
-                        r'title="([^"]+)">([^<]+)</time>',
-                        card,
-                    )
-                    assert len(timestamps) == len(compact)
-                    for (value, tooltip, visible), short, full in zip(
-                        timestamps,
+                    interface = Interface(locale)
+                    for (event, field), short, full in zip(
+                        (("started", "started_at"), ("replied", "replied_at")),
                         compact,
                         detail,
                         strict=True,
                     ):
-                        assert full in tooltip
-                        assert utc_time(value) in tooltip
-                        assert visible == short
-                    assert "Opening editor" in timestamps[0][1]
-                    assert "Opening editor" not in timestamps[1][1]
-                    assert 'class="review-timestamp"' in card
+                        indicator = card.split(
+                            f'<li data-review-event="{event}">', 1
+                        )[1].split("</li>", 1)[0]
+                        tooltip = re.search(r' title="([^"]+)"', indicator)
+                        assert tooltip is not None
+                        assert full in tooltip[1]
+                        assert utc_time(row[field]) in tooltip[1]
+                        assert ("Opening editor" in tooltip[1]) == (
+                            event == "started"
+                        )
+                        phrase = interface.text(
+                            f"reviews.{event}_age", age=short
+                        )
+                        assert f'datetime="{row[field]}"' in indicator
+                        assert f">{phrase}</time>" in indicator
+                    assert 'class="review-timestamp review-date"' in card
                     assert "tabindex=" not in card
                     assert f'href="{row["replied_url"]}"' in card
 

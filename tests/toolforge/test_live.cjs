@@ -510,8 +510,8 @@ test("relative clocks use English abbreviations and localized Chinese units", as
     ));
     const units = {
         "en": {minutes: "m", hours: "h", days: "d", weeks: "w", months: "mo", years: "yr"},
-        "zh-hans": {minutes: "分钟", hours: "小时", days: "日", weeks: "周", months: "月", years: "年"},
-        "zh-hant": {minutes: "分鐘", hours: "小時", days: "日", weeks: "週", months: "月", years: "年"},
+        "zh-hans": {minutes: "分钟", hours: "小时", days: "日", weeks: "周", months: "个月", years: "年"},
+        "zh-hant": {minutes: "分鐘", hours: "小時", days: "日", weeks: "週", months: "個月", years: "年"},
     };
     for (const language of ["en", "zh-hans", "zh-hant"]) {
         const labels = Object.fromEntries(Object.entries(catalog)

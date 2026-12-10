@@ -233,7 +233,7 @@ class DiscussionParserTests(TestCase):
         assert 'data-assessment="class"' not in section
         assert 'data-assessment="importance"' not in section
         assert "討論區" not in section
-        assert "</time></a>最後留言</li>" in section
+        assert "最後留言</time></a></li>" in section
 
     @staticmethod
     def test_images_are_removed_but_full_utf8_size_is_retained() -> None:
