@@ -1000,12 +1000,11 @@ async function checkInterface(assetRoot) {
                 const alerts = list.querySelector(':scope > li > a[href="https://github.com/shizhao/alertlive"]');
                 return {tag: list.tagName, items: list.querySelectorAll(':scope > li').length,
                     cards: list.querySelectorAll('.ui-card').length, alerts: alerts?.textContent,
-                    artwork: artwork?.textContent, artworkTitle: artwork?.title,
+                    artwork: artwork?.textContent,
                     publicDomain: artwork?.parentElement.textContent.includes(${JSON.stringify(interfaceMessages['about.public_domain'][locale])})};
             })()`);
             assert.deepEqual(credits, {tag: 'UL', items: 10, cards: 0, alerts: 'Alertlivebot',
-                artwork: interfaceMessages['about.logo_artwork_title'][locale],
-                artworkTitle: 'c:File:Tsunami by hokusai 19th century.jpg', publicDomain: true},
+                artwork: interfaceMessages['about.logo_artwork_title'][locale], publicDomain: true},
                 'the credits identify the public-domain logo artwork and Alertlivebot');
         };
         const checkServerSummary = async locale => {
@@ -2314,6 +2313,9 @@ async function checkInterface(assetRoot) {
                 }
                 if (surface === "about") {
                     await checkAboutCredits(locale);
+                    assert.equal(await evaluate(
+                        'document.querySelector(\'.about-credits a[href$="Tsunami_by_hokusai_19th_century.jpg"]\').title',
+                    ), 'c:File:Tsunami by hokusai 19th century.jpg');
                     assert.equal(await evaluate(`document.querySelector('footer a[href="/monitor/"]').textContent`), interfaceMessages['nav.monitor'][locale]);
                     assert.equal(await evaluate("document.querySelector('#live-server-status, #tool-status')"), null);
                     if ([320, 1440].includes(width)) await checkHeadingCopy('main .page-heading h1', '', '/about/');
