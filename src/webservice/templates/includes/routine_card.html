@@ -10,22 +10,20 @@
     {% if routine.targets | length > 1 %}
     <ul class="routine-targets" role="list">
       {% for target in routine.targets %}
-      <li><a href="{{ target.url }}" title="{{ target.title }}" aria-label="{{ target.title }}">{{ target.label }}</a>{% if target.result %} {{ target.result }}{% endif %}</li>
+      <li><a href="{{ target.url }}" title="{{ target.title }}" aria-label="{{ target.title }}">{{ target.label }}</a></li>
       {% endfor %}
     </ul>
-    {% elif routine.targets and routine.targets[0].result %}
-    <span class="operation-note">{{ routine.targets[0].result }}</span>
     {% endif %}
   </div>
   <p class="routine-status">
-    <a class="status-link" id="report-details-{{ routine.identifier }}" href="{{ routine.detail_url }}">{{ routine.status }}</a>
+    <strong>{{ routine.publication }}</strong>
+    {% if routine.status %}<span class="operation-note">{{ routine.status }}</span>{% endif %}
     {% for note in routine.notes %}<span class="operation-note">{{ note }}</span>{% endfor %}
-    {% if routine.coverage %}<span class="operation-note routine-coverage">{{ routine.coverage }}</span>{% endif %}
   </p>
   <dl class="routine-meta">
-    {% if routine.observed.known %}
-    <div><dt>{{ t.reports.execution_started if routine.running else t.reports.last_execution }}</dt><dd>{% with time=routine.observed %}{% include "includes/time.html" %}{% endwith %} UTC</dd></div>
-    {% endif %}
+    <div><dt>{{ t.reports.data_through_previous if routine.coverage and routine.previous_coverage else t.reports.data_through }}</dt><dd>{% if routine.coverage %}{{ routine.coverage }} (UTC){% else %}{{ t.data.unknown }}{% endif %}</dd></div>
+    <div><dt>{{ t.reports.execution_started if routine.running else t.reports.last_execution }}</dt><dd>{% if routine.observed.known %}{% with time=routine.observed, split_time=true %}{% include "includes/time.html" %}{% endwith %} UTC{% else %}{{ t.data.unknown }}{% endif %}</dd></div>
     <div><dt>{{ t.reports.next_execution }}</dt><dd{% if routine.schedule.expires %} data-observation-expires="{{ routine.schedule.expires }}" data-stale-text="{{ t.ops.schedule_stale }}"{% endif %}>{% if routine.schedule.time.known %}{% with time=routine.schedule.time %}{% include "includes/time.html" %}{% endwith %} UTC{% else %}{{ routine.schedule.label }}{% endif %}</dd></div>
   </dl>
+  <a id="report-details-{{ routine.identifier }}" href="{{ routine.detail_url }}" aria-describedby="routine-{{ routine.identifier }}-heading" aria-label="{{ t.reports.view_run_named.format(report=routine.name) }}">{{ t.reports.view_run }}</a>
 </li>

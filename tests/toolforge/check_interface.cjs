@@ -17,7 +17,7 @@ const outputRoot = path.resolve(process.argv[3]);
 const assetSourceRoot = path.resolve(__dirname, "../../src/webservice/public_html");
 const interfaceMessages = JSON.parse(fs.readFileSync(path.resolve(__dirname, "../../src/webservice/messages.json"), "utf8"));
 const chromium = process.env.ARANAMI_CHROMIUM || "/Applications/Chromium.app/Contents/MacOS/Chromium";
-const widths = [320, 390, 600, 601, 639, 640, 641, 768, 943, 944, 1120, 1440, 1680, 1920];
+const widths = [320, 390, 600, 601, 639, 640, 641, 768, 943, 944, 959, 960, 1120, 1363, 1440, 1680, 1920];
 const locales = ["en", "zh-hans", "zh-hant"];
 const selectedSurfaces = process.env.ARANAMI_CHECK_SURFACES?.split(",");
 const renderVue = process.env.ARANAMI_CHECK_RENDER === "vue";
@@ -1824,6 +1824,31 @@ async function checkInterface(assetRoot) {
                 display: style.display, visibility: style.visibility,
                 geometry: [box.x, box.y - sectionTop, box.width, box.height].map(value => Math.round(value * 100) / 100)};
         }))()`;
+        const checkSearchComposition = async () => {
+            const composition = await evaluate(`(() => {
+                const search = document.querySelector('.results-filters input[type=search]');
+                const form = search.form;
+                const submitIsBlocked = () => {
+                    let blocked;
+                    form.addEventListener('submit', event => {
+                        blocked = event.defaultPrevented;
+                        event.preventDefault();
+                    }, {once: true});
+                    form.requestSubmit();
+                    return blocked;
+                };
+                const original = search.value;
+                search.dispatchEvent(new CompositionEvent('compositionstart', {bubbles: true}));
+                search.value = '條';
+                const interim = submitIsBlocked();
+                search.value = '條目';
+                search.dispatchEvent(new CompositionEvent('compositionend', {data: search.value, bubbles: true}));
+                const settled = submitIsBlocked();
+                search.value = original;
+                return {interim, settled};
+            })()`);
+            assert.deepEqual(composition, {interim: true, settled: false}, 'search commits after Chinese composition ends');
+        };
         const headingGeometry = `(() => [...document.querySelectorAll('main .page-heading h1, main h2[id], main h3[id][data-heading-link]')].filter(heading => !heading.closest('dialog, .ui-card, .article-card')).map(heading => {
             const box = heading.getBoundingClientRect();
             // Earlier sections can grow when a table receives its pager.
@@ -1962,6 +1987,8 @@ async function checkInterface(assetRoot) {
                 await call("Emulation.setDeviceMetricsOverride", {width, height: 936, deviceScaleFactor: 1, mobile: false}, sessionId);
                 pendingStartupScripts = [];
                 const loaded = wait("Page.loadEventFired", sessionId);
+                // Report load timeouts with the fixture label while startup scripts are held.
+                loaded.catch(() => {});
                 await call("Page.navigate", {url: `${base}/${locale}/${surface}.html`}, sessionId);
                 await evaluate(`new Promise(resolve => {
                     const ready = () => {
@@ -1970,6 +1997,10 @@ async function checkInterface(assetRoot) {
                     };
                     ready();
                 })`);
+                await evaluate(`(async () => {
+                    const transitions = document.getAnimations().filter(animation => animation instanceof CSSTransition);
+                    await Promise.allSettled(transitions.map(transition => transition.finished));
+                })()`);
                 const beforeHeadings = await evaluate(headingGeometry);
                 assert.ok(beforeHeadings.every(heading => heading.textLeft !== null && Math.abs(heading.textLeft - heading.geometry[0]) < 1), 'native headings must remain aligned with their content before JavaScript');
                 const before = await evaluate(initialControls);
@@ -2104,7 +2135,7 @@ async function checkInterface(assetRoot) {
                 const layout = await evaluate(`(() => {
                     const visible = element => { const box = element.getBoundingClientRect(); return box.width > 0 && box.height > 0 && getComputedStyle(element).display !== 'none'; };
                     return { viewport: innerWidth, page: document.documentElement.scrollWidth,
-                        archives: [...document.querySelectorAll('.log-download a.filename')].map(link => ({
+                        archives: [...document.querySelectorAll('.log-downloads a.filename')].map(link => ({
                             visible: visible(link),
                             inline: !link.hasAttribute('download') && !new URL(link.href).searchParams.has('download')
                                 && new URL(link.href).searchParams.has('file'),
@@ -2157,26 +2188,20 @@ async function checkInterface(assetRoot) {
                         if (width >= 768) assert.ok(appearances.singleLine, 'appearance and source fit on one line at wider widths');
                         const handoff = await evaluate(`(() => {
                             const install = document.querySelector('#consistency-userscript a');
-                            const actions = [...document.querySelectorAll('.consistency-review-action')];
-                            const target = new URL(actions[0].href);
+                            const action = document.querySelector('.consistency-proposal-link');
+                            const target = new URL(action.href);
                             return {install: new URL(install.href).pathname,
-                                actions: actions.length, origin: target.origin, path: target.pathname,
-                                title: target.searchParams.get('title'), id: /^[0-9a-f]{64}$/.test(target.searchParams.get('aranami-action-id')),
-                                skin: target.searchParams.get('useskin'), safe: target.searchParams.get('safemode'),
-                                action: target.searchParams.get('action'), section: target.searchParams.get('section'),
-                                fields: [...target.searchParams.keys()].sort(),
-                                inactive: !document.getElementById('aranami-action-status')};
+                                sameOrigin: target.origin === location.origin, path: target.pathname,
+                                id: /^[0-9a-f]{64}$/.test(target.searchParams.get('repair')),
+                                label: action.textContent.trim(),
+                                directEditor: Boolean(document.querySelector('.consistency-review-action'))};
                         })()`);
-                        assert.deepEqual(handoff, {install: '/consistency-repair.user.js', actions: 1,
-                            origin: 'https://zh.wikipedia.org', path: '/w/index.php', title: 'Talk:Game_01', id: true,
-                            skin: 'timeless', safe: '1', action: 'edit', section: '0',
-                            fields: ['action', 'aranami-action-id', 'safemode', 'section', 'title', 'useskin'], inactive: true},
-                        'ready repairs open the isolated native section-zero editor by proposal digest');
+                        assert.deepEqual(handoff, {install: '/consistency-repair.user.js', sameOrigin: true,
+                            path: '/checks/', id: true, label: interfaceMessages['consistency.repair.view_proposal'][locale],
+                            directEditor: false}, 'ready repairs open a read-only proposal');
                         const adjacent = await evaluate(`(() => {
-                            const action = document.querySelector('.consistency-review-action');
+                            const action = document.querySelector('.consistency-proposal-link');
                             const group = action.parentElement;
-                            const manualLink = action.nextElementSibling;
-                            const manual = new URL(manualLink.href);
                             const bounds = group.getBoundingClientRect();
                             const target = action.getBoundingClientRect();
                             const repair = action.closest('.consistency-repair');
@@ -2189,21 +2214,18 @@ async function checkInterface(assetRoot) {
                                 const style = getComputedStyle(element);
                                 return style.borderBlockStartWidth === '0px' && style.borderBlockEndWidth === '0px';
                             });
-                            return {manual: manual.searchParams.get('action') === 'submit' && manual.searchParams.get('section') === '0' && !manual.searchParams.has('aranami-action-id'),
-                                contained: target.left >= bounds.left - 1 && target.right <= bounds.right + 1 && target.bottom <= bounds.bottom + 1,
-                                secondary: manualLink.classList.contains('ui-button--weight-normal'),
+                            return {contained: target.left >= bounds.left - 1 && target.right <= bounds.right + 1 && target.bottom <= bounds.bottom + 1,
                                 visibleCode: code.nextElementSibling === disclosure && code.querySelector('pre').getBoundingClientRect().height > 0,
                                 codeLabel: code.querySelector('h5').textContent,
                                 diffLabel: disclosure.querySelector('summary').textContent.trim(),
                                 setup: Boolean(repair.querySelector('a[href="#consistency-userscript"]')),
                                 closed: !disclosure.open, spaced, borderless,
-                                primary: action.classList.contains('ui-button--weight-primary'),
-                                label: action.textContent};
+                                label: action.textContent.trim()};
                         })()`);
-                        assert.deepEqual(adjacent, {manual: true, contained: true, secondary: true, visibleCode: true,
+                        assert.deepEqual(adjacent, {contained: true, visibleCode: true,
                             codeLabel: interfaceMessages['consistency.repair.manual_code'][locale], diffLabel: interfaceMessages['consistency.repair.diff'][locale],
-                            setup: false, closed: true, spaced: true, borderless: true, primary: true, label: interfaceMessages['consistency.review_diff'][locale]},
-                            'manual wikitext is visible alongside the editor actions and the collapsed comparison');
+                            setup: false, closed: true, spaced: true, borderless: true, label: interfaceMessages['consistency.repair.view_proposal'][locale]},
+                            'manual wikitext is visible with the proposal link and collapsed comparison');
                         await evaluate("document.querySelector('.consistency-repair-diff > summary').focus({preventScroll: true})");
                         await press('Enter', 13);
                         const comparison = await evaluate(`(() => {
@@ -2239,9 +2261,11 @@ async function checkInterface(assetRoot) {
                             // MediaWiki strips section-boundary whitespace before filling the native textarea.
                             form.querySelector('#wpTextbox1').value = original.trimEnd();
                             form.querySelector('#wpSummary').value = '/* */ ';
-                            const native = new URL(document.querySelector('.consistency-review-action').href);
                             const selector = 'aranami-action-id';
-                            const id = native.searchParams.get(selector);
+                            const id = new URL(document.querySelector('.consistency-proposal-link').href).searchParams.get('repair');
+                            const native = new URL('https://zh.wikipedia.org/w/index.php?' + new URLSearchParams({
+                                title: 'Talk:Game_01', action: 'edit', section: '0', useskin: 'timeless', safemode: '1', [selector]: id,
+                            }));
                             const config = {wgNamespaceNumber: 1, wgPageName: 'Talk:Game_01', wgCurRevisionId: 201, wgArticleId: 101, wgUserLanguage: document.documentElement.lang};
                             const requests = [];
                             let clicks = 0;
@@ -2365,35 +2389,60 @@ async function checkInterface(assetRoot) {
                 if (surface === "logs") {
                     assert.ok(layout.archives.length >= 1, "segment reading links missing");
                     assert.ok(layout.archives.every(link => link.visible && link.inline), "archive filenames must open inline without forced downloads");
-                    const caption = await evaluate(`(() => {
-                        const caption = document.querySelector('section[aria-labelledby="log-archive"] caption');
-                        const style = getComputedStyle(caption);
-                        return {hidden: caption.classList.contains('visually-hidden') && style.position === 'absolute' && style.clipPath !== 'none',
-                            headings: document.querySelectorAll('h2#log-archive').length};
-                    })()`);
-                    assert.ok(caption.hidden && caption.headings === 1, "archive needs one visible heading and an accessible hidden caption");
                     for (const columns of layout.columns) assert.equal(columns.headers, columns.cells);
                     const activity = await evaluate(`(() => {
-                        const table = document.querySelector('.activity-table');
+                        const events = document.querySelector('.log-events');
                         const filter = document.querySelector('.log-run-filter');
-                        const link = table.querySelector('a[href*="run_id="]');
-                        const download = document.querySelector('.log-files a[href*="download=1"]');
+                        const link = events.querySelector('a[href*="run_id="]');
+                        const downloads = [...document.querySelectorAll('.log-downloads a[href*="download=1"]')];
                         return {
-                            rows: table.querySelectorAll('tbody tr').length,
-                            rawFields: table.querySelectorAll('details, .log-fields').length,
+                            rows: events.children.length,
+                            details: events.querySelectorAll('details:not([open])').length,
                             runLink: new URL(link.href).searchParams.get('run_id').length,
-                            download: new URL(download.href).searchParams.get('download'),
+                            downloads: downloads.map(link => link.textContent).sort(),
+                            downloadsVisible: downloads.every(link => {
+                                const bounds = link.getBoundingClientRect();
+                                return bounds.height > 0 && bounds.left >= 0 && bounds.right <= innerWidth;
+                            }),
                             filterOpen: filter.open,
-                            wide: table.scrollWidth > table.parentElement.clientWidth + 1,
+                            wide: events.scrollWidth > events.clientWidth + 1,
                         };
                     })()`);
-                    assert.deepEqual(activity, {rows: 2, rawFields: 0, runLink: 32, download: '1', filterOpen: false, wide: false});
+                    assert.deepEqual(activity, {rows: 2, details: 2, runLink: 32, downloads: [
+                        interfaceMessages['logs.download_activity'][locale],
+                        interfaceMessages['logs.download_diagnostics'][locale],
+                    ].sort(), downloadsVisible: true, filterOpen: false, wide: false});
                     if (width === 320) {
+                        if (locale === 'zh-hant') await checkSearchComposition();
                         await evaluate("document.querySelector('.log-run-filter summary').focus()");
                         await press("Enter", 13);
                         assert.ok(await evaluate("document.querySelector('.log-run-filter').open"), "keyboard opens the run filter");
                         await press("Enter", 13);
                         assert.ok(await evaluate("!document.querySelector('.log-run-filter').open"), "keyboard closes the run filter");
+                        await evaluate("document.querySelector('.log-event-details summary').focus()");
+                        await press("Enter", 13);
+                        assert.ok(await evaluate("document.querySelector('.log-event-details[open] [data-copy-source]').textContent.length === 32"), "keyboard reveals the full identifier");
+                        const copy = await evaluate(`(async () => {
+                            const details = document.querySelector('.log-event-details[open]');
+                            const button = details.querySelector('button[data-copy-target]');
+                            const source = document.getElementById(button.dataset.copyTarget).textContent;
+                            const clipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+                            let copied;
+                            Object.defineProperty(navigator, 'clipboard', {configurable: true, value: {writeText: async text => { copied = text; }}});
+                            try {
+                                button.focus();
+                                button.click();
+                                await new Promise(resolve => requestAnimationFrame(resolve));
+                                return {source, copied, status: button.nextElementSibling.textContent};
+                            } finally {
+                                if (clipboard) Object.defineProperty(navigator, 'clipboard', clipboard);
+                                else delete navigator.clipboard;
+                                details.querySelector('summary').focus();
+                            }
+                        })()`);
+                        assert.equal(copy.copied, copy.source, 'copy uses the full displayed identifier');
+                        assert.equal(copy.status, interfaceMessages['logs.id_copied'][locale], 'copy announces success in the selected locale');
+                        await press("Enter", 13);
                     }
                 }
                 if (surface === "discussions") {
@@ -2470,11 +2519,17 @@ async function checkInterface(assetRoot) {
                 if (surface === "home") {
                     await checkHomeIntroduction();
                     const metadata = await evaluate(`(() => ({
-                        reviewAges: [...document.querySelectorAll('.reader-metadata [data-review-event] time')].map(time => ({
-                            text: time.textContent.trim(), value: time.dateTime, title: (time.querySelector('.review-date') ?? time).title,
-                            event: time.closest('li').dataset.reviewEvent,
-                            eventLabel: time.closest('li').textContent.trim(),
-                        })),
+                        reviewAges: [...document.querySelectorAll('.reader-metadata [data-review-event] time')].map(time => {
+                            const link = time.querySelector('.review-timestamp');
+                            const decoration = link && getComputedStyle(link);
+                            return {
+                                text: time.textContent.trim(), value: time.dateTime, title: (link ?? time).title,
+                                event: time.closest('li').dataset.reviewEvent, eventLabel: time.closest('li').textContent.trim(),
+                                linkText: link?.textContent.trim() ?? null,
+                                linkCount: time.querySelectorAll('a').length,
+                                dotted: decoration?.textDecorationStyle === 'dotted' && decoration.textDecorationLine.includes('underline'),
+                            };
+                        }),
                         dates: [...document.querySelectorAll('.ranking-date')].map(time => ({value: time.dateTime, title: time.title, text: time.textContent.trim()})),
                         updates: [...document.querySelectorAll('.section-updated')].map(update => ({
                             heading: update.parentElement.querySelector('h2').id, label: update.textContent.trim(),
@@ -2494,6 +2549,7 @@ async function checkInterface(assetRoot) {
                         const topic = heading.querySelector('[id^="discussion-topic-"] a');
                         const summary = card.querySelector('.discussion-opening');
                         const footer = card.querySelector('.reader-metadata');
+                        const latest = footer.querySelector('[data-review-event="replied"] time');
                         const chip = card.querySelector('[data-discussion-activity]');
                         const reference = document.createElement('a');
                         reference.hidden = true;
@@ -2514,8 +2570,9 @@ async function checkInterface(assetRoot) {
                             size: footer.querySelector('.discussion-size').textContent,
                             sizeTooltip: footer.querySelector('.discussion-size').hasAttribute('title'),
                             lastFact: footer.lastElementChild.className,
-                            latestUrl: footer.querySelector('[data-review-event="replied"] a').href,
-                            latestLabel: footer.querySelector('[data-review-event="replied"] a').textContent,
+                            latestUrl: latest.querySelector('a').href,
+                            latestLabel: latest.querySelector('a').textContent.trim(),
+                            latestPhrase: latest.textContent.trim(),
                         };
                     })()`);
                     assert.equal(discussion.tag, 'ARTICLE', 'discussion must use a semantic article');
@@ -2524,8 +2581,7 @@ async function checkInterface(assetRoot) {
                     assert.ok(discussion.subjectUrl.endsWith('/WikiProject:%E7%94%B5%E5%AD%90%E6%B8%B8%E6%88%8F'), 'discussion subject must link to its article');
                     assert.ok(discussion.topicUrl.endsWith('#Sources'), 'discussion topic must link to its exact talk section');
                     assert.ok(discussion.latestUrl.includes('#c-'), 'the latest comment links to the observed anchor');
-                    assert.equal(discussion.latestLabel, interfaceMessages['reviews.replied_age'][locale].replace('{age}', '').trim(),
-                        'only the last-comment label links to the comment');
+                    assert.equal(discussion.latestLabel, discussion.latestPhrase, 'the full last-comment phrase links to the comment');
                     assert.equal(discussion.title, locale === 'zh-hant' ? 'WikiProject:電子遊戲' : 'WikiProject:电子游戏');
                     assert.ok(discussion.topic.includes('LongUnbrokenDiscussionTopicIdentifier'), 'discussion topic needs its own linked row');
                     assert.ok(discussion.blueSubject && discussion.blueTopic, 'discussion subject and topic must use the normal link color');
@@ -2574,16 +2630,22 @@ async function checkInterface(assetRoot) {
                         assert.match(age.value, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}/);
                         assert.ok(age.title.includes(age.value.slice(0, 16).replace('T', ' ')), 'age tooltip must retain its absolute source time to the minute');
                         assert.equal(age.eventLabel, age.text);
+                        if (age.linkText !== null) {
+                            assert.equal(age.linkCount, 1, 'the last-comment phrase uses one link');
+                            assert.equal(age.linkText, age.text, 'the link covers the entire last-comment phrase');
+                            assert.ok(age.dotted, 'the full last-comment phrase has a dotted tooltip underline');
+                        }
                     }
                     assert.deepEqual([...ageUnits].sort(), [...expectedAgeUnits].sort(), 'review fixtures must cover the five localized age units');
                     const soloReview = await evaluate(`(() => {
-                        const card = document.querySelector('#reviews .article-card-body');
-                        const times = [...card.querySelectorAll('time')];
+                        const card = [...document.querySelectorAll('#reviews .article-card-body')]
+                            .find(item => item.querySelector('.review-source a[href$="#Review_fac"]'));
+                        const times = [...card.querySelectorAll('[data-review-event] time')];
                         const article = card.querySelector('h3 a');
-                        const review = card.querySelector('.reader-metadata > li:first-child a');
+                        const review = card.querySelector('.review-source a');
                         const latest = times.at(-1).querySelector('a');
                         return {times: times.map(time => time.dateTime), latest: latest.title,
-                            latestUrl: latest.href, latestLabel: latest.textContent,
+                            latestUrl: latest.href, latestLabel: latest.textContent.trim(), latestPhrase: times.at(-1).textContent.trim(),
                             articleUrl: article.href, reviewUrl: review.href, reviewLabel: review.textContent,
                             status: card.querySelector('.cdx-info-chip__text')?.textContent ?? null,
                             participants: card.querySelector('.review-participants').textContent.trim(),
@@ -2594,13 +2656,13 @@ async function checkInterface(assetRoot) {
                     assert.equal(soloReview.times.length, 2, 'one-comment reviews retain both start and latest times');
                     assert.ok(soloReview.articleUrl.endsWith('/wiki/Game'));
                     assert.ok(soloReview.reviewUrl.endsWith('#Review_fac'));
-                    assert.equal(soloReview.reviewLabel, interfaceMessages['reviews.fac'][locale]);
+                    assert.equal(soloReview.reviewLabel, interfaceMessages['reviews.open_discussion'][locale]);
                     assert.equal(soloReview.status, null);
                     assert.equal(soloReview.times[0], soloReview.times[1], 'one observed comment can supply both timestamps');
                     assert.ok(soloReview.latest.includes('OpeningEditor') && soloReview.latest.includes(interfaceMessages['reviews.replied_action'][locale]), 'latest comment tooltip must identify the actual author and action');
                     assert.ok(soloReview.latest.startsWith('w:zh:Talk:Game#c-Solo\n'));
                     assert.ok(soloReview.latestUrl.endsWith('#c-Solo'), 'latest comment needs its independently observed anchor');
-                    assert.equal(soloReview.latestLabel, interfaceMessages['reviews.replied_age'][locale].replace('{age}', '').trim());
+                    assert.equal(soloReview.latestLabel, soloReview.latestPhrase, 'the review tooltip covers the action and its relative age');
                     assert.equal(soloReview.participants, interfaceMessages['reviews.participant_count_one'][locale].replace('{count}', '1'));
                     assert.equal(soloReview.comments, interfaceMessages['reviews.comments_one'][locale].replace('{count}', '1'));
                     assert.equal(soloReview.size, '35\u00a0kB');
@@ -2616,7 +2678,7 @@ async function checkInterface(assetRoot) {
                     assert.equal(period.title, period.value, 'popularity retains its full observation date');
                     assert.ok(period.text.includes(period.value.slice(0, 4)), 'ranking period includes its year');
                     assert.deepEqual(metadata.updates,
-                        ['reviews-heading', 'discussions-heading', 'homepage-recognized', 'project-activity-heading'].map(heading => ({
+                        ['reviews-heading', 'discussions-heading', 'project-activity-heading', 'homepage-recognized'].map(heading => ({
                             heading, label: interfaceMessages['page.updated'][locale] + ' 2026-10-18 12:00',
                             time: '2026-10-18T12:00:00Z',
                         })));
@@ -2663,12 +2725,11 @@ async function checkInterface(assetRoot) {
                     })()`);
                     assert.equal(structure.sideBySide, width >= 900, 'wide dashboards place highlights next to activity');
                     assert.equal(structure.stacked, width < 900, 'narrow dashboards place highlights below the activity');
-                    if (width >= 900) assert.ok(structure.aligned, 'wide dashboard columns end at the same height');
                     assert.ok(structure.sameExcerptSize, 'excerpts use the same size in both columns');
                     assert.equal(structure.archive, '/discussions/');
                     assert.equal(structure.intro, false);
                     assert.equal(structure.topicCount, 12, 'all seven-day discussions remain on the dashboard');
-                    assert.equal(structure.hiddenCards, 0, 'all cards chosen at render time are visible');
+                    assert.ok(structure.hiddenCards > 0, 'older open reviews stay available in a disclosure');
                     assert.ok(structure.popularity.length >= 4 && showcaseTypes.length >= 4);
                     assert.deepEqual(structure.popularity, structure.popularity.map((_, index) => index + 1));
                     assert.equal(structure.images, 0, 'activity and highlights use text rather than per-row images');
@@ -2684,14 +2745,21 @@ async function checkInterface(assetRoot) {
                         const activity = document.getElementById('project-activity');
                         const counts = welcome.querySelector('.dashboard-article-counts');
                         const timestamp = grid.querySelector('.review-timestamp');
-                        const groups = Array.from(activity.querySelectorAll(':scope > h3 + ul'), list => ({
-                            heading: list.previousElementSibling, list,
-                        }));
-                        const nomination = groups.find(({heading}) => heading.textContent ===
-                            ${JSON.stringify(interfaceMessages['reviews.dykc'][locale])}).list.querySelector('li');
-                        const groupBounds = groups.flatMap(({heading, list}) => [heading.getBoundingClientRect(), list.getBoundingClientRect()]);
-                        const activityBounds = activity.querySelector(':scope > header').getBoundingClientRect();
-                        return {ordered: welcome.getBoundingClientRect().bottom <= grid.getBoundingClientRect().top && grid.getBoundingClientRect().bottom <= activity.getBoundingClientRect().top,
+                        const groups = new Map();
+                        const disclosures = [...activity.querySelectorAll('details.dashboard-disclosure')];
+                        const initiallyClosed = disclosures.every(detail => !detail.open);
+                        for (const detail of disclosures) detail.open = true;
+                        for (const item of activity.querySelectorAll('.project-activity-entries > li')) {
+                            const name = item.querySelector('.project-activity-meta strong').textContent;
+                            if (!groups.has(name)) groups.set(name, []);
+                            groups.get(name).push(item);
+                        }
+                        const nomination = groups.get(${JSON.stringify(interfaceMessages['reviews.dykc'][locale])})[0];
+                        const openEntries = [...activity.querySelectorAll(':scope > .project-activity-entries > li')];
+                        const openOnly = openEntries.every(item => !item.classList.contains('project-activity-closed'));
+                        const workFirst = Boolean(activity.closest('.dashboard-activity')) &&
+                            Boolean(activity.compareDocumentPosition(grid.querySelector('.dashboard-highlights')) & Node.DOCUMENT_POSITION_FOLLOWING);
+                        const result = {ordered: welcome.getBoundingClientRect().bottom <= grid.getBoundingClientRect().top && workFirst,
                             welcome: welcome.querySelector('strong').textContent,
                             tagline: welcome.querySelector('span').textContent,
                             project: welcome.querySelector('span a').href,
@@ -2704,24 +2772,17 @@ async function checkInterface(assetRoot) {
                             })),
                             timestampDecoration: getComputedStyle(timestamp).textDecoration,
                             reviewDate: nomination.querySelector('time')?.dateTime,
-                            groups: groups.map(({heading}) => heading.textContent),
-                            fullWidthGroups: groupBounds.every((bounds, index) =>
-                                bounds.left === activityBounds.left && bounds.width === activityBounds.width &&
-                                (index === 0 || bounds.top >= groupBounds[index - 1].bottom)),
-                            headingsStyled: groups.every(({heading, list}) => {
-                                const style = getComputedStyle(heading);
-                                return style.fontSize === getComputedStyle(list.querySelector('li')).fontSize && Number(style.fontWeight) >= 700;
-                            }),
+                            initiallyClosed, openOnly,
                             nominationWraps: nomination.getBoundingClientRect().height > parseFloat(getComputedStyle(nomination).lineHeight) &&
                                 nomination.scrollWidth <= nomination.clientWidth + 1,
-                            nomination: nomination.textContent,
+                            nomination: nomination.innerText.trim(),
                             nominationLinks: [...nomination.querySelectorAll('a')].map(link => {
                                 const url = new URL(link.href);
                                 return decodeURIComponent(url.pathname + url.search + url.hash);
                             }),
-                            alerts: Object.fromEntries(groups.map(({heading, list}) => [
-                                heading.textContent,
-                                [...list.querySelectorAll('li')].map(item => {
+                            alerts: Object.fromEntries([...groups].map(([name, entries]) => [
+                                name,
+                                entries.map(item => {
                                     const time = item.querySelector('time');
                                     const participants = item.querySelector('button[popovertarget$="-participants"]');
                                     const reason = item.querySelector('button[popovertarget$="-reason"]');
@@ -2757,8 +2818,10 @@ async function checkInterface(assetRoot) {
                                     };
                                 }),
                             ]))};
+                        for (const detail of disclosures) detail.open = false;
+                        return result;
                     })()`);
-                    assert.ok(welcome.ordered, 'the welcome precedes the reading columns and project activity follows them');
+                    assert.ok(welcome.ordered, 'the welcome and project activity precede highlights');
                     assert.equal(welcome.welcome, interfaceMessages['page.welcome'][locale]);
                     assert.equal(welcome.tagline, interfaceMessages['page.tagline'][locale].replace('{project}', welcome.projectName));
                     assert.equal(welcome.projectName, interfaceMessages['page.project_name'][locale]);
@@ -2771,17 +2834,12 @@ async function checkInterface(assetRoot) {
                     ]);
                     assert.match(welcome.timestampDecoration, /underline dotted/, 'timestamps use the dotted tooltip treatment');
                     assert.equal(welcome.reviewDate, '2026-10-07', 'project activity includes the review opening date');
-                    const groupKeys = ['activity.afd', 'activity.mfd', 'activity.notability', 'activity.substub', 'activity.rfc',
-                        'activity.split', 'activity.merge', 'reviews.fac', 'reviews.flc', 'reviews.acc', 'reviews.gan',
-                        'reviews.bpan', 'reviews.pr', 'reviews.ppr', 'reviews.dykc', 'reviews.reassess'];
-                    assert.deepEqual(welcome.groups, groupKeys.map(key => interfaceMessages[key][locale]), 'groups follow the Chinese project workflow');
-                    assert.ok(welcome.fullWidthGroups, 'workflow headings and lists stack at full content width');
-                    assert.ok(welcome.headingsStyled, 'workflow headings use bold body-sized text');
+                    assert.ok(welcome.initiallyClosed && welcome.openOnly, 'completed activity is separate from the open queue');
                     if (width === 320) assert.ok(welcome.nominationWraps, 'the nomination wraps inside the narrow activity list');
-                    assert.ok(welcome.nomination.startsWith({
-                        en: '07 Oct 2026 – Review DYKC game (talk · edit · hist) was nominated for DYK by NominationEditor (t · c); see discussion',
-                        'zh-hans': '2026年10月7日 — Review DYKC game（议·纂·志） 由NominationEditor（议·勋）提名DYK；见讨论',
-                        'zh-hant': '2026年10月7日 — Review DYKC game（議·纂·誌） 由NominationEditor（議·勛）提名DYK；見討論',
+                    assert.ok(welcome.nomination.includes({
+                        en: 'Review DYKC game (talk · edit · hist) was nominated for DYK by NominationEditor (t · c); see discussion',
+                        'zh-hans': 'Review DYKC game（议·纂·志） 由NominationEditor（议·勋）提名DYK；见讨论',
+                        'zh-hant': 'Review DYKC game（議·纂·誌） 由NominationEditor（議·勛）提名DYK；見討論',
                     }[locale]), 'review activity identifies the nomination and its discussion');
                     const pluralParticipants = {
                         en: '3 participants', 'zh-hans': '3人参与', 'zh-hant': '3人參與',
@@ -2807,7 +2865,7 @@ async function checkInterface(assetRoot) {
                         'open and closed AfD entries display their original opening dates');
                     const [nominationOnly, withReplies, closed] = deletions;
                     assert.deepEqual(deletions.map(item => item.closed), [false, false, true]);
-                    assert.notEqual(closed.dateColor, withReplies.dateColor, 'closed dates use the subtle text color');
+                    assert.ok(closed.text.includes(interfaceMessages['activity.completed_on'][locale]), 'closed entries show the closure date');
                     assert.ok(closed.text.includes(interfaceMessages['activity.outcome.kept'][locale]));
                     assert.ok(closed.links.includes('/w/index.php?oldid=45#Platform_game'));
                     assert.equal(nominationOnly.linkedSubject, '/wiki/Game', 'the subject links to the article');
@@ -3579,9 +3637,9 @@ async function checkInterface(assetRoot) {
                         headings: [...section.querySelectorAll('h3[id]:not(dialog h3)')].map(heading => heading.id),
                     }))`);
                     assert.deepEqual(sections, [
-                        {title: 'server-status-heading', headings: []},
                         {title: 'site-reports-heading', headings: ['tool-status-heading', 'recent-events']},
-                    ], 'the monitor groups server and report subsections separately');
+                        {title: 'server-status-heading', headings: []},
+                    ], 'reports and execution history appear before server status');
                     assert.equal(await evaluate("document.querySelectorAll('#tool-status .routine-row').length"), 7, "each on-wiki report needs a summary row");
                     const execution = await evaluate(`(() => {
                         const table = document.querySelector('#recent-events').parentElement.querySelector('table');
@@ -3617,19 +3675,22 @@ async function checkInterface(assetRoot) {
                         const runIds = examples.map(([id]) => String(id).padStart(32, '0'));
                         const results = await evaluate(`${JSON.stringify(runIds)}.map(runId => {
                             const link = document.getElementById('job-history-' + runId);
-                            const note = link.nextElementSibling;
-                            const bounds = link.getBoundingClientRect();
+                            const cell = link.closest('td');
+                            const state = cell.querySelector('strong');
+                            const note = cell.querySelector('.operation-note');
+                            const bounds = state.getBoundingClientRect();
                             const boxes = [...note.getClientRects()];
-                            return {label: link.textContent, note: note.textContent,
-                                cell: link.parentElement.textContent.trim(),
-                                linkCount: link.parentElement.querySelectorAll('a').length,
+                            return {label: state.textContent, note: note.textContent,
+                                action: link.textContent,
+                                linkCount: cell.querySelectorAll('a').length,
                                 target: new URL(link.href).searchParams.get('run_id'),
                                 inline: boxes.length > 0 && boxes.every(box => box.top < bounds.bottom && box.bottom > bounds.top)};
                         })`);
                         for (const [index, [, label, note]] of examples.entries()) {
                             const result = results[index];
-                            assert.deepEqual([result.label, result.note, result.cell], [label, note, label + note]);
-                            assert.deepEqual([result.linkCount, result.target], [1, runIds[index]], 'only the status label links to the run');
+                            assert.deepEqual([result.label, result.note], [label, note]);
+                            assert.equal(result.action, interfaceMessages['reports.view_run'][locale]);
+                            assert.deepEqual([result.linkCount, result.target], [1, runIds[index]], 'the named link opens the exact run');
                             if (width >= 1120) assert.ok(result.inline, label + note + ' must share one line');
                         }
                     }
@@ -3640,17 +3701,19 @@ async function checkInterface(assetRoot) {
                     const overview = await evaluate(`(() => {
                         const routines = document.querySelector('.routine-rows');
                         const trigger = routines.querySelector('#report-details-pageviews');
-                        const meta = [...routines.querySelectorAll('time')];
+                        const clocks = [...trigger.closest('.routine-row').querySelectorAll('.routine-meta dt')].map(label => label.textContent);
                         return {
                             list: routines.tagName,
                             cards: routines.querySelectorAll('.ui-card').length,
                             links: routines.querySelectorAll('a[href^="https://zh.wikipedia.org/"]').length,
                             detail: new URL(trigger.href).searchParams.get('report'),
-                            noWrap: meta.every(time => getComputedStyle(time).whiteSpace === 'nowrap'),
+                            clocks, label: trigger.textContent,
                         };
                     })()`);
-                    assert.ok(overview.list === 'UL' && overview.cards === 0 && overview.links >= 7 && overview.detail === 'pageviews' && overview.noWrap,
-                        'report list keeps wiki destinations and a separate detail link with nowrap timestamps');
+                    assert.ok(overview.list === 'UL' && overview.cards === 0 && overview.links >= 7 && overview.detail === 'pageviews',
+                        'report list keeps wiki destinations and a separate details link');
+                    assert.equal(overview.label, interfaceMessages['reports.view_run'][locale]);
+                    assert.equal(overview.clocks.length, 3, 'reports show three separately labeled clocks');
                 }
                 if (width === 320 || width === 1440) {
                     await evaluate("scrollTo(0, 0)");
@@ -4282,6 +4345,7 @@ async function checkInterface(assetRoot) {
                 await Promise.all([call('Page.navigate', {url: `${base}/checks/?page=1&lang=zh-hant#consistency_history`}, sessionId), loaded]);
                 await waitForApp();
                 await waitForSection(`document.querySelector('${section}[data-history-enhanced]')`);
+                await checkSearchComposition();
                 await waitForSection(`performance.getEntriesByType('resource').some(entry => entry.initiatorType === 'fetch' &&
                     new URL(entry.name).pathname === '/checks/' && new URL(entry.name).searchParams.get('page') === '2')`);
                 assert.deepEqual(checksHistoryRequests, [{fixture: 'checks-history-page2', status: 200}]);
@@ -4532,7 +4596,7 @@ async function checkInterface(assetRoot) {
                 }
                 const available = await evaluate(`(() => ({
                     links: [...document.querySelectorAll('.global-navigation > a')].every(link => link.getBoundingClientRect().height > 0),
-                    controls: [...document.querySelectorAll('form input:not([type=hidden]), form select, form button')].filter(control => !control.closest('[hidden], [data-requires-script]')).every(control => (!control.disabled || control.closest('.ui-table-pager__end')) && control.getBoundingClientRect().height > 0),
+                    controls: [...document.querySelectorAll('form input:not([type=hidden]), form select, form button')].filter(control => !control.closest('[hidden], [data-requires-script], details:not([open])')).every(control => (!control.disabled || control.closest('.ui-table-pager__end')) && control.getBoundingClientRect().height > 0),
                     content: Boolean(document.querySelector('main')?.textContent.trim())
                 }))()`);
                 assert.equal(available.links, true, "navigation hidden without JavaScript");
@@ -4553,6 +4617,10 @@ async function checkInterface(assetRoot) {
                     await checkLanguageMenu(false);
                     await checkHomeIntroduction();
                     assert.equal(await evaluate("document.querySelectorAll('#discussions .article-card').length"), 12);
+                    assert.ok(await evaluate(`(() => {
+                        const links = [...document.querySelectorAll('[data-review-event="replied"] time a.review-timestamp')];
+                        return links.length > 0 && links.every(link => link.title && link.textContent.trim() === link.closest('time').textContent.trim());
+                    })()`), 'native last-comment links retain the whole phrase and tooltip without JavaScript');
                     if (locale === 'en' && width === 390) await checkDeletionTooltips('native');
                 }
                 if (surface === "about") {

@@ -6,5 +6,9 @@
     {{ section_updated(reviews.updated, t.page.updated) }}
   </header>
   {% with section=reviews %}{% include "includes/article_cards.html" %}{% endwith %}
+  {% if older_reviews %}<details class="dashboard-disclosure" data-reader-disclosure>
+    <summary>{{ t.reviews.older_open }}</summary>
+    {% with section=older_reviews %}{% include "includes/article_cards.html" %}{% endwith %}
+  </details>{% endif %}
 </section>
 {% endif %}

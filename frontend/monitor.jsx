@@ -16,7 +16,6 @@ export function MonitorContents(context) {
     }
     return (
         <>
-            <li><a href="#server-status-heading">{t.server.heading}</a></li>
             <li>
                 <a href="#site-reports-heading">{t.reports.heading}</a>
                 <ul>
@@ -24,6 +23,7 @@ export function MonitorContents(context) {
                     <li><a href="#recent-events">{t.reports.log}</a></li>
                 </ul>
             </li>
+            <li><a href="#server-status-heading">{t.server.heading}</a></li>
         </>
     );
 }
@@ -33,15 +33,15 @@ export function Monitor(context) {
     if (report_detail) return ReportDetails(context);
     return (
         <>
-            <section class="section-flat" aria-labelledby="server-status-heading">
-                {Server(context)}
-            </section>
             <section class="section-flat" aria-labelledby="site-reports-heading">
                 <h2 id="site-reports-heading">{t.reports.heading}</h2>
                 {Routines(context)}
                 <div id="report-history" tabindex="-1">
                     {ReportLog(context)}
                 </div>
+            </section>
+            <section class="section-flat" aria-labelledby="server-status-heading">
+                {Server(context)}
             </section>
         </>
     );

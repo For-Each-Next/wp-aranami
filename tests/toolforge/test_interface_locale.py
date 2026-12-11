@@ -104,7 +104,10 @@ class InterfaceLocaleTests(unittest.TestCase):
                     r'href="/assets/icons/report-icons\.svg\?v=[a-f0-9]{64}#language"',
                     page.text,
                 )
-                assert "繁体中文" in page.text
+                assert re.search(
+                    r'lang="zh-Hant"[^>]*>繁體中文</a>',
+                    page.text,
+                )
                 language, text = article_extract(
                     {"extract_hant": "裏"},
                     variant,

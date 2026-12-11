@@ -6,7 +6,9 @@ import json
 import re
 import tempfile
 import unittest
+from html import unescape
 from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
 
 from starlette.testclient import TestClient
 
@@ -71,7 +73,7 @@ class LogControlsTests(unittest.TestCase):
             assert label in response.text
             assert "routine_finished" not in response.text
             assert "boot_id" not in response.text
-            assert "event_id" not in response.text
+            assert interface.text("logs.event_id") in response.text
             assert "run_id=" + "3" * 32 in response.text
             details = RUN_FILTER.search(response.text)
             assert details is not None
@@ -79,6 +81,8 @@ class LogControlsTests(unittest.TestCase):
             assert "diagnostic details" not in response.text
             assert "file=20261023.000.log" in response.text
             assert "file=20261023.000.jsonl" in response.text
+            assert interface.text("logs.download_activity") in response.text
+            assert interface.text("logs.download_diagnostics") in response.text
             assert 'id="live-uptime"' in response.text
 
     def test_archive_filters_by_date_and_run_links_remain_usable(self) -> None:
@@ -94,8 +98,76 @@ class LogControlsTests(unittest.TestCase):
         filtered = self.client.get("/logs/", params={"run_id": "3" * 32})
         details = RUN_FILTER.search(filtered.text)
         assert details is not None
-        assert details["open"]
+        assert details["open"] is None
+        assert Interface("en").text("logs.remove_run") in filtered.text
         assert Interface("en").text("logs.view_run") not in filtered.text
+
+    def test_clear_search_and_language_keep_the_archive_and_run(self) -> None:
+        """Preserve scope when clearing a search with no matches."""
+        state = {"date": "2026-10-23", "run_id": "3" * 32, "order": "oldest"}
+        response = self.client.get(
+            "/logs/", params={**state, "q": "absent", "lang": "en"}
+        )
+        assert "No events match this search on 2026-10-23." in response.text
+        clear = re.search(r'href="([^"]+)">Clear search</a>', response.text)
+        assert clear is not None
+        clear_target = unescape(clear[1])
+        assert parse_qs(urlsplit(clear_target).query) == {
+            key: [value] for key, value in {**state, "lang": "en"}.items()
+        }
+        assert (
+            Interface("en").text("logs.kind.routine_finished")
+            in self.client.get(clear_target).text
+        )
+        change = re.search(
+            r'href="([^"]+)"\s+lang="zh-Hant"[^>]*>\s*繁體中文\s*</a>',
+            response.text,
+        )
+        assert change is not None
+        target = unescape(change[1])
+        assert parse_qs(urlsplit(target).query) == {
+            key: [value]
+            for key, value in {
+                **state,
+                "q": "absent",
+                "lang": "zh-hant",
+            }.items()
+        }
+        localized = self.client.get(target)
+        assert localized.headers["Content-Language"] == "zh-Hant"
+        assert 'name="date"' in localized.text
+        assert 'value="2026-10-23"' in localized.text
+        assert 'value="' + "3" * 32 + '"' in localized.text
+
+    def test_empty_and_unavailable_archive_are_distinct(self) -> None:
+        """Distinguish an empty retained archive from a failed read."""
+        archive = self.runtime / "logs/activity/20261023.000.jsonl"
+        archive.write_text("")
+        assert (
+            "No activity was recorded for 2026-10-23."
+            in self.client.get("/logs/?lang=en").text
+        )
+        archive.write_text("invalid\n")
+        output = self.client.get("/logs/?lang=en").text
+        assert (
+            "The activity archive for 2026-10-23 could not be loaded."
+            in output
+        )
+        assert "Try again" in output
+
+    def test_activity_download_covers_the_full_selected_segment(self) -> None:
+        """Export the full activity segment from an unmatched search."""
+        page = self.client.get("/logs/?lang=en&date=2026-10-23&q=absent")
+        link = re.search(
+            r'href="([^"]+)"[^>]*>Download activity \(\.jsonl\)</a>', page.text
+        )
+        assert link is not None
+        response = self.client.get(unescape(link[1]))
+        assert (
+            'filename="20261023.000.jsonl"'
+            in response.headers["content-disposition"]
+        )
+        assert json.loads(response.text) == self.event
 
     def test_api_has_version_and_explicit_availability(self) -> None:
         """Expose versioned events with explicit availability."""

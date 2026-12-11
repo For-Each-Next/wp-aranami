@@ -55,16 +55,13 @@ outline. Links in result rows keep the site's link styling.
 Use the CSS-only Codex Accordion for inline disclosures in Jinja and
 `CdxAccordion` in the Vue compatibility view. Reserve the newsletter
 heading outline for draft sections and use CSS-only Accordion labels in
-both renderers for the source and figure controls. Use `none` for repair
-comparisons, evidence, newsletter drafts and the log run filter. These disclosures
-use native `details` and `summary`.
-Stack checks accordions in single rows with aligned titles and let each
-open independently. Repair cards show the suggested manual wikitext directly.
-The comparison starts collapsed, fills the card width when opened and puts
-before and after code side by side where both columns fit. Open a populated run
-filter on navigation. Replacement check results and newsletter drafts render
-their own initially closed disclosures. Keep the Accordion's local chevron
-and visible keyboard focus.
+both renderers for the source and figure controls. Repair evidence,
+newsletter drafts and filter disclosures use native `details` and `summary`.
+Checks and Logs keep their title or event search visible and group secondary
+options in a disclosure. Controls wrap against their content width. Native GET
+links retain the other filters and locale when clearing search or removing a
+run. Title search and issue changes begin on the first result page. The active
+run and result count remain visible with the disclosure closed.
 Preserve forced-color support and use platform fonts without external requests.
 Retained icon artwork keeps its original source and license attribution.
 [WP interface guidance][wp-interface]
@@ -75,7 +72,7 @@ section links are indented beneath their level-two sections. At widths below
 in the header. The primary navigation has consistent gaps between controls.
 The Article lists disclosure opens links to Project articles, English Wikipedia
 articles, High-quality articles and Cross-language badges, in that order.
-Tools follows it and opens maintenance checks and newsletter drafts. Both
+Tools follows it and opens Consistency checks and newsletter drafts. Both
 dropdowns stay within the viewport at narrow widths. The current-page marker
 belongs to the destination link inside its disclosure. Retained Project
 articles documents use the current navigation in their interface language.
@@ -155,12 +152,13 @@ language query from copied links.
 
 ## Saved-data presentation
 
-The operational status page opens from the shared footer. Its Wikipedia reports
-section shows each configured routine once, with its wiki destinations,
-latest observed result, confirmed coverage and next check. A running or
-unsuccessful result shows the known phase, attempted date or cause. Success
-shows confirmed edits when known, including zero. Prior coverage stays visible
-when a later run fails or awaits a retry.
+The operational status page opens from the shared footer and leads with
+Wikipedia reports. It shows each configured routine once, with its wiki destinations and
+one observed publication outcome. A separate execution label identifies an
+active or failed run. The next scheduled run, actual execution time and data
+cutoff have individual labels. Prior coverage is identified as the last
+successful cutoff when a later run fails or awaits a retry. The named run
+details link identifies its report.
 The next scheduled check comes from the scheduler's eligibility observation.
 Once the daily report is confirmed, it shows the next UTC day's check.
 Pending daily work can retain an hourly retry. The last run and confirmed
@@ -168,9 +166,9 @@ report date stay separate from the schedule.
 
 Recent history excludes source collections and covers the last 168 hours, with
 ten records per page. Each response carries the selected page's start times,
-routine names, results and detail links. The status label links to the run.
+routine names, results and named detail links.
 Confirmed edit counts and failure reasons appear inline after it as plain text.
-Completed runs with zero confirmed edits show “Completed (no edits needed)”.
+Completed runs with zero confirmed edits show that count in recent history.
 Enhanced pagination updates the table in place, preserving focus and browser
 history. Native GET links work without JavaScript. Live status refreshes the
 current report rows separately.
@@ -204,11 +202,13 @@ labels with full destination titles. Stage descriptions in execution details
 link source pages, page IDs and documented database tables.
 
 `/logs/` shows structured activity and archived segments for the selected UTC
-date. Activity rows show the event, affected routine or target, and a known
-outcome or useful count. A run link applies its exact ID to the day's filter.
-The date picker reaches every retained date. The archive's filename links open
-the saved segment and its download links return the full raw file. Technical
-fields remain available in raw activity and the versioned `/api/logs` response.
+date. Activity rows lead with the event or target and place timestamps, level
+and identifiers alongside it or in its details. A run link applies its exact
+ID to the day's filter. The date picker reaches every retained date. The page
+distinguishes an available empty archive, an unsuccessful search and an
+unavailable read. Named activity and diagnostics links download each full
+segment independently of the activity filters. Downloads sit outside the
+event list. Raw activity and `/api/logs` keep their existing data contracts.
 
 Project snapshot dates identify completed days. Midnight membership retains
 its snapshot date when the Pageviews report arrives. Capture and traffic keep
@@ -220,11 +220,10 @@ A two-line welcome introduces Aranami as a tool for the Chinese Wikipedia
 Video games project and links its name to the project page. The saved article
 and high-quality counts
 link to Project articles and the quality history using the current interface
-locale. The dashboard puts article reviews and active discussions
-in one pale green panel, with popular articles and main-page highlights in a pale blue panel.
-Each column has one outer border and uses heading strips in its own color to
-group sections. Horizontal rules separate entries. The panels share a height
-on wide screens and follow reading order on narrow screens. Excerpts use the
+locale. The dashboard puts recent reviews, active discussions and open project
+activity in the work column. Older open reviews and completed activity remain
+available in disclosures. Popular articles and main-page highlights follow
+the work column and can sit alongside it on wide screens. Excerpts use the
 regular body size in both panels. Section headings
 and links in Contents keep their stable fragment targets. Entries keep their
 own linked headings,
@@ -250,8 +249,7 @@ On `WikiProject talk:电子游戏`, each signed level-three topic has its own
 title, activity counts and section link. Level-two topics count only comments
 before their first level-three topic.
 
-The popularity and showcase sections start with four available entries each
-and can draw more from saved observations to balance the wide columns. The
+The popularity and showcase sections show up to four available entries each. The
 showcase starts with upcoming appearances in UTC date order. It shows estimated
 slots from the closed-passed DYK queue and scheduled featured articles,
 featured lists, good articles, and anniversaries for the next two UTC dates.
@@ -270,11 +268,10 @@ an explicit unknown latest time remains unknown. Keep every known start,
 latest comment, participant/comment count and full section source length
 visible, including a single participant and a single comment. Counts and size
 remain available without known timestamps. The review source and indicators
-share a metadata line that wraps as needed. The opening phrase has a dotted
-underline and a tooltip with the source time and any known author. Where a
-verified comment destination exists, only the last-comment action is linked
-and carries the underline and tooltip. The relative time remains plain text.
-Without a comment link, the tooltip applies to the whole phrase. Chinese
+share a metadata line that wraps as needed. The full opening and last-comment
+phrases have a dotted underline and a tooltip with the source time and any
+known author. The full last-comment phrase links to the verified destination
+when available. Chinese
 time labels put the age before the action and use 個月 or 个月 for relative
 months. Sizes round up to whole decimal kilobytes.
 
@@ -284,7 +281,7 @@ destination, including revision and section links, and also applies to links
 added by browser enhancements. Last-comment links show their source-time
 details with the reference.
 
-The article heading links to its page and the review type links to the review
+The article heading links to its page. Open discussion links to the review
 section. Once voting closes, DYK, GAN, FAC and FLC entries show the outcome or
 closing status beside the heading and in the review link's accessible name.
 An elapsed deadline establishes an ended vote. Explicit DYK closing results establish selection or
@@ -328,14 +325,13 @@ existing order. The estimate uses wide-screen column widths and text wrapping.
 The same entries follow reading order in the stacked layout. The global
 navigation links to the full discussion archive.
 
-Project activity follows both dashboard columns. It combines reviews from the
-saved nomination boards with maintenance alerts and scheduled appearances.
-Groups follow [the Chinese project activity workflow](../tasks/project-activity.md).
-Article deletion has its own heading. Other deletion discussions share the
-page deletion heading and retain their original discussion links. Review
-openings and dated maintenance proposals are newest first. Ongoing reviews
-can have an older or unknown opening date. Closed entries follow open entries
-in their group and are ordered by closing date. They remain visible on the
+Project activity follows recent reviews and active discussions in the work
+column. It combines reviews from the saved nomination boards with maintenance
+alerts and scheduled appearances. Each entry identifies its case type from
+[the Chinese project activity workflow](../tasks/project-activity.md).
+Page deletion entries keep their original discussion links. Open reviews and
+dated maintenance proposals are newest first. Completed entries have a
+separate disclosure and are ordered by closing date. They remain available on the
 closure day and the next six UTC dates, following [AAlertBot's retention
 window][article-alerts-archiving]. Show the original opening date in gray and
 use the recorded result in the sentence. Use the unknown opening date label

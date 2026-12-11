@@ -13,11 +13,8 @@ import re
 import secrets
 from functools import lru_cache
 from hashlib import sha256
-from itertools import product
-from math import ceil
 from operator import itemgetter
 from typing import TYPE_CHECKING
-from unicodedata import east_asian_width
 from urllib.parse import unquote, urlencode, urlsplit
 
 import polars as pl
@@ -30,7 +27,6 @@ from data.website import (
     APPEARANCE_SECTIONS,
     PROJECT_ALERT_TAG_PLACEMENT_KINDS,
     REVIEW_RESULTS,
-    REVIEW_TYPES,
     recent_project_closure,
 )
 from shared.assessment_profiles import assessment_profile
@@ -210,6 +206,16 @@ def _review_status_key(item: Record, now: dt.datetime) -> str | None:
     return None
 
 
+def _review_type_label(interface: Interface, kind: str) -> str:
+    """Use a consistent label in the queue and the activity feed.
+
+    Returns:
+        The localized name of the case type.
+    """
+    key = f"reviews.{kind}"
+    return interface.text(key if key in catalog() else f"activity.{kind}")
+
+
 # Known Chinese Wikipedia talk namespaces, verified against siteinfo on
 # 9 November 2026. Legacy saved titles are canonical; local aliases also
 # resolve without creating a source client during page rendering.
@@ -349,8 +355,7 @@ _DISCUSSION_SUBJECT_PREFIXES = {
 _DISCUSSION_WEEKS = ("week-1", "week-2", "week-3", "week-4")
 _DISCUSSION_ARCHIVE_DAYS = 7 * len(_DISCUSSION_WEEKS)
 _DASHBOARD_DISCUSSION_DAYS = 7
-_DASHBOARD_HIGHLIGHT_MINIMUM = 4
-_DASHBOARD_SECTION_GAP = 24
+_DASHBOARD_HIGHLIGHT_COUNT = 4
 _DISCUSSION_GROUPS = (
     *_DISCUSSION_WEEKS,
     "drafts",
@@ -1131,8 +1136,6 @@ class _Page:
                 "value": value,
                 "label": label,
                 "event": event,
-                # The comment link uses the action without its age.
-                "event_label": (prefix + suffix).strip(),
                 "prefix": prefix,
                 "suffix": suffix,
                 "url": item.get(f"{latest}_url")
@@ -1158,14 +1161,13 @@ class _Page:
             snapshot: Saved dashboard facts, possibly without reviews.
             now: Aware server time for duration calculations.
             discussion: Select saved active discussion topics.
-            dashboard: Include older topics for homepage balancing.
+            dashboard: Select the homepage window and work order.
 
         Returns:
             Activity entries or a localized empty state. A confirmed
             empty review list leaves out that dashboard section.
         """
         data = snapshot.get("reviews")
-        minimum = None
         if discussion:
             data = (
                 {"items": data["discussions"]}
@@ -1177,21 +1179,23 @@ class _Page:
                 selected = _discussion_selection(
                     items,
                     now,
-                    days=_DISCUSSION_ARCHIVE_DAYS,
+                    days=_DASHBOARD_DISCUSSION_DAYS,
                     grouped=False,
                     reviews=(snapshot.get("reviews") or {}).get("items", []),
                 )
-                minimum = selected.filter(
-                    pl.col("latest")
-                    >= now - dt.timedelta(days=_DASHBOARD_DISCUSSION_DAYS),
-                ).height
                 data = {
                     "items": [items[index] for index in selected["index"]],
                 }
-        if data is not None and not data["items"] and not dashboard:
+        if data is not None and not data["items"] and not discussion:
             return None
         cards = []
         for item in (data or {}).get("items", []):
+            if (
+                dashboard
+                and not discussion
+                and item.get("result") in REVIEW_RESULTS
+            ):
+                continue
             subject, subject_url = (
                 _discussion_subject(item) if discussion else (None, None)
             )
@@ -1215,12 +1219,14 @@ class _Page:
                         for word in topic.split()
                     ),
                 )
-            review_type = item["review_type"]
-            review_label = self.text(f"reviews.{review_type}")
             status = _review_status_key(item, now)
             status_label = self.text(status) if status else None
             activity = (
                 _discussion_activity(item, now) if discussion else "ordinary"
+            )
+            dates = self._review_dates(item, now, discussion=discussion)
+            latest = max(
+                (timestamp(date["value"]) for date in dates), default=None
             )
             card.update(
                 key=item["review_url"],
@@ -1243,20 +1249,41 @@ class _Page:
                 else None,
                 review_link=wiki_link(
                     item["review_url"],
-                    review_label,
-                    f"{review_label} · {status_label}" if status else None,
+                    self.text("reviews.open_discussion"),
+                    self.text(
+                        "reviews.open_discussion_named", title=item["title"]
+                    ),
                 )
                 if not discussion
                 else None,
-                review_dates=self._review_dates(
-                    item,
-                    now,
-                    discussion=discussion,
-                ),
+                review_type_label=_review_type_label(
+                    self.interface,
+                    item.get("activity_kind") or item["review_type"],
+                )
+                if not discussion
+                else None,
+                review_dates=dates,
                 review_counts=self._review_counts(item, discussion=discussion),
                 review_section_size=_section_size(item.get("section_bytes")),
             )
+            if dashboard and not discussion:
+                card["latest_activity"] = observed_time(
+                    latest.isoformat() if latest else None
+                )
+                card["latest_activity_label"] = self.text(
+                    "reviews.latest_activity"
+                )
+                card["recent_review"] = (
+                    latest is not None
+                    and latest
+                    >= now - dt.timedelta(days=_DASHBOARD_DISCUSSION_DAYS)
+                )
             cards.append(card)
+        if dashboard and not discussion:
+            cards.sort(
+                key=lambda row: row["latest_activity"].get("value") or "",
+                reverse=True,
+            )
         section = {
             "cards": cards,
             "is_review": True,
@@ -1269,8 +1296,6 @@ class _Page:
             else None,
             "updated": self.report_updated(snapshot, "reviews"),
         }
-        if minimum is not None:
-            section["dashboard_minimum"] = minimum
         return section
 
     def _activity_link(
@@ -1567,7 +1592,9 @@ class _Page:
                 continue
             kind = item.get("activity_kind") or item["review_type"]
             closed, status = None, None
-            if _review_status_key(item, now):
+            if item.get("result") in REVIEW_RESULTS or _review_status_key(
+                item, now
+            ):
                 result = item.get("result") or "voting_ended"
                 if item.get("result"):
                     closed = (
@@ -1605,6 +1632,10 @@ class _Page:
                 {
                     "key": key,
                     "closed": not opened,
+                    "sort_date": value,
+                    "closed_date": self._activity_date(value[:10])
+                    if not opened
+                    else None,
                     **self._activity_date(day, checked if opened else None),
                     "sentence": self._activity_sentence(
                         kind,
@@ -1667,6 +1698,10 @@ class _Page:
                 {
                     "key": key,
                     "closed": not opened,
+                    "sort_date": value,
+                    "closed_date": self._activity_date(value[:10])
+                    if not opened
+                    else None,
                     **self._activity_date(
                         day,
                         checked if opened else None,
@@ -1716,6 +1751,7 @@ class _Page:
                 "tfa",
                 {
                     "key": f"{day}:{item['title']}",
+                    "sort_date": day,
                     **self._activity_date(day),
                     "sentence": self._activity_sentence(
                         "tfa",
@@ -1777,19 +1813,24 @@ class _Page:
             if alerts is None
             else None
         )
-        return {
-            "groups": [
-                {
-                    "key": kind,
-                    "title": self.text(
-                        f"reviews.{kind}"
-                        if kind in REVIEW_TYPES
-                        else f"activity.{kind}",
-                    ),
-                    "entries": groups[kind],
-                }
+        entries = sorted(
+            (
+                {**entry, "type": _review_type_label(self.interface, kind)}
                 for kind in _PROJECT_ACTIVITY_ORDER
-                if kind in groups
+                for entry in groups.get(kind, [])
+            ),
+            key=itemgetter("sort_date"),
+            reverse=True,
+        )
+        return {
+            "open": [
+                entry for entry in entries if entry.get("closed") is False
+            ],
+            "completed": [
+                entry for entry in entries if entry.get("closed") is True
+            ],
+            "scheduled": [
+                entry for entry in reversed(entries) if "closed" not in entry
             ],
             "empty": None
             if groups
@@ -1950,141 +1991,6 @@ def render_dashboard(  # ruff: ignore[too-many-arguments]
     return _render("dashboard.html", context)
 
 
-def _dashboard_text_width(text: str) -> int:
-    """Count the width of visible text.
-
-    Returns:
-        Half-em units, with full-width characters counted twice.
-    """
-    if isinstance(text, Markup):
-        text = text.striptags()
-    return sum(
-        2 if east_asian_width(char) in {"W", "F"} else 1
-        for char in " ".join(text.split())
-    )
-
-
-def _dashboard_card_height(card: Record, columns: int) -> int:
-    """Estimate the heading, metadata and excerpt as wrapped lines.
-
-    Returns:
-        Card height in CSS pixels before its separator.
-    """
-    heading = _dashboard_text_width(card["link"])
-    if topic := card.get("discussion_link"):
-        heading += 3 + _dashboard_text_width(topic)
-    if chip := card.get("review_status") or card.get("discussion_activity"):
-        heading += 7 + _dashboard_text_width(chip["label"])
-    metadata = (
-        card.get("review_link"),
-        *(
-            date["prefix"] + date["elapsed"] + date["suffix"]
-            for date in card.get("review_dates", ())
-        ),
-        *(card.get("review_counts") or {}).values(),
-        (card.get("review_section_size") or {}).get("label"),
-        card.get("views"),
-        card.get("site_rank"),
-        (card.get("showcase_type") or {}).get("description")
-        or card.get("kind"),
-        (card.get("date") or {}).get("label"),
-        card.get("date_note"),
-    )
-    metadata_width = sum(
-        2 + _dashboard_text_width(label) for label in metadata if label
-    )
-    small_text_columns = columns * 8 // 7
-    excerpt_width = _dashboard_text_width(card.get("extract") or "")
-    height = 24 * max(1, ceil(heading / columns))
-    if metadata_width:
-        height += 8 + 22 * ceil(metadata_width / small_text_columns)
-    if excerpt_width:
-        height += 8 + 25 * ceil(excerpt_width / min(columns, 78))
-    return height
-
-
-def _dashboard_section_heights(section: Record) -> list[int]:
-    """Estimate the height of each possible selection in list order.
-
-    Returns:
-        Section heights by card count, starting with the empty state.
-    """
-    # Half-em columns at the 90rem shell limit, inside the panels.
-    highlight = not section.get("is_review")
-    columns = 48 if highlight else 82
-    heights = [74]
-    height = 50
-    for index, card in enumerate(section["cards"]):
-        if index:
-            height += 25
-        height += _dashboard_card_height(card, columns)
-        heights.append(height)
-    return heights
-
-
-def _fit_dashboard(
-    reviews: Record | None,
-    discussions: Record,
-    highlights: list[Record],
-) -> None:
-    """Keep mandatory rows and add entries to the shorter column."""
-    topics = discussions.pop("dashboard_minimum", 0)
-    counts = tuple(
-        min(_DASHBOARD_HIGHLIGHT_MINIMUM, len(section["cards"]))
-        for section in highlights
-    )
-    if highlights:
-        discussion_heights = _dashboard_section_heights(discussions)
-        review_height = (
-            _dashboard_section_heights(reviews)[-1] + _DASHBOARD_SECTION_GAP
-            if reviews
-            else 0
-        )
-        highlight_heights = [
-            _dashboard_section_heights(section) for section in highlights
-        ]
-        gaps = (len(highlights) - 1) * _DASHBOARD_SECTION_GAP
-        highlight_height = gaps + sum(
-            heights[count]
-            for heights, count in zip(highlight_heights, counts, strict=True)
-        )
-        activity_height = review_height + discussion_heights[topics]
-        if activity_height < highlight_height:
-            topics = min(
-                range(topics, len(discussion_heights)),
-                key=lambda count: abs(
-                    review_height
-                    + discussion_heights[count]
-                    - highlight_height
-                ),
-            )
-        elif highlight_height < activity_height:
-
-            def distance(prefixes: tuple[int, ...]) -> tuple[int, int]:
-                height = gaps + sum(
-                    heights[count]
-                    for heights, count in zip(
-                        highlight_heights, prefixes, strict=True
-                    )
-                )
-                return abs(activity_height - height), sum(prefixes)
-
-            counts = min(
-                product(
-                    *(
-                        range(count, len(heights))
-                        for heights, count in zip(
-                            highlight_heights, counts, strict=True
-                        )
-                    )
-                ),
-                key=distance,
-            )
-    discussions["cards"] = discussions["cards"][:topics]
-    for section, count in zip(highlights, counts, strict=True):
-        section["cards"] = section["cards"][:count]
-
-
 def _dashboard_content(
     page: _Page,
     snapshot: Record | None,
@@ -2114,14 +2020,25 @@ def _dashboard_content(
             ),
         )
     saved = snapshot or {}
-    reviews = page.reviews(saved, now)
+    reviews = page.reviews(saved, now, dashboard=True)
+    older_reviews = None
+    if reviews and reviews["cards"]:
+        older = [
+            card for card in reviews["cards"] if not card["recent_review"]
+        ]
+        if older:
+            older_reviews = {**reviews, "cards": older, "key": "older-reviews"}
+        reviews["cards"] = [
+            card for card in reviews["cards"] if card["recent_review"]
+        ]
+        if not reviews["cards"]:
+            reviews["empty"] = page.text("reviews.no_recent_open")
     discussions = page.reviews(
         saved, now, discussion=True, dashboard=True
     ) or {"cards": [], "empty": page.text("empty.period")}
     sections = page.highlights(saved, now, forecasts)
-    _fit_dashboard(reviews, discussions, sections)
-    if not discussions["cards"] and not discussions["empty"]:
-        discussions["empty"] = page.text("empty.period")
+    for section in sections:
+        section["cards"] = section["cards"][:_DASHBOARD_HIGHLIGHT_COUNT]
     return {
         "tagline": escape(page.text("page.tagline")).format(
             project=wiki_link(
@@ -2140,6 +2057,7 @@ def _dashboard_content(
             snapshot or {}, now, forecasts
         ),
         "reviews": reviews,
+        "older_reviews": older_reviews,
         "discussions": discussions,
         "discussions_url": local_url(
             "/discussions/",
@@ -3160,9 +3078,8 @@ def render_consistency_checks(  # ruff: ignore[too-many-arguments]
     coverage = coverage_status(view.worklists.snapshot, page.interface)
     coverage["updated"] = page.source_updated(coverage.get("observed_at"))
     sections = []
-    for group in consistency_groups(
-        None, page.interface, worklists=view.worklists
-    ):
+    groups = consistency_groups(None, page.interface, worklists=view.worklists)
+    for group in sorted(groups, key=lambda row: not row["ordered"]):
         if not group["items"]:
             continue
         if group["ordered"]:
@@ -3245,13 +3162,14 @@ def render_consistency_history_fragment(
     )
 
 
-def render_consistency_repair(
+def render_consistency_repair(  # ruff: ignore[too-many-arguments]
     repair: Record | None,
     plan: Record | None,
     locale: str,
     navigation: Record,
     *,
     expired: bool = False,
+    filters: dict[str, list[str]] | None = None,
 ) -> str:
     """Render one complete repair or a localized unavailable state.
 
@@ -3265,7 +3183,9 @@ def render_consistency_repair(
         if repair is not None and plan is not None
         else None,
         navigation=navigation,
-        checks_url=local_url("/checks/", lang=locale) + "#consistency_history",
+        checks_url="/checks/?"
+        + urlencode({**(filters or {}), "lang": locale}, doseq=True)
+        + "#consistency_history",
         message=page.text(
             "consistency.repair.complete_expired"
             if expired
@@ -3833,6 +3753,8 @@ def render_logs(  # ruff: ignore[too-many-arguments]
     config: Record | None = None,
     now: dt.datetime | None = None,
     navigation: Record | None = None,
+    view_page: str = "1",
+    view_order: str = "newest",
 ) -> str:
     """Render log archive links for online reading and activity filters.
 
@@ -3843,6 +3765,8 @@ def render_logs(  # ruff: ignore[too-many-arguments]
         config: Current source version and routine definitions.
         now: Optional clock for deterministic uptime.
         navigation: Request route and language choices.
+        view_page: Requested page of the bounded matched events.
+        view_order: Chronological order within the matched events.
 
     Returns:
         A file archive without interpreting diagnostic text.
@@ -3850,8 +3774,14 @@ def render_logs(  # ruff: ignore[too-many-arguments]
     page = _Page(locale)
     context = page.context(page.text("logs.heading"), live=True)
     context.update(navigation=navigation)
-    context.update(_log_archive(data, page.interface))
+    context.update(_log_archive(data, page.interface, view_page, view_order))
     context.update(page.uptime(status, (config or {}).get("version"), now))
+    if browser.fallback_url() is not None:
+        context["log_content"] = Markup(  # ruff: ignore[unsafe-markup-use] - Escaped authored template.
+            _templates()
+            .get_template("includes/logs_content.html")
+            .render(context),
+        )
     return _render("logs.html", context)
 
 
@@ -3963,7 +3893,9 @@ def render_monitor(  # ruff: ignore[too-many-arguments]
     return _render("monitor.html", context)
 
 
-def _log_archive(data: Record, interface: Interface) -> Record:
+def _log_archive(
+    data: Record, interface: Interface, view_page: str, view_order: str
+) -> Record:
     """Prepare structured activity and safe per-segment viewing links.
 
     Returns:
@@ -3972,6 +3904,45 @@ def _log_archive(data: Record, interface: Interface) -> Record:
     files = data.get("files", [])
     selected_date = data.get("date") or (files[0]["date"] if files else "")
     run_id = data.get("run_id")
+    query = data.get("query", "")
+    params = {
+        key: value
+        for key, value in {
+            "date": selected_date,
+            "lang": interface.message_locale,
+            "order": view_order,
+            "q": query,
+            "run_id": run_id,
+        }.items()
+        if value
+    }
+    events = sorted(
+        data.get("events", []),
+        key=lambda event: timestamp(event["time"]),
+        reverse=view_order == "newest",
+    )
+    portion = maintenance_page(events, view_page, 20)
+    count = len(events)
+    numbers = {"count": grouped_number(count), "date": selected_date}
+    availability = data.get("availability", "missing")
+    issue = None
+    if availability == "unreadable" and count:
+        issue = interface.text("logs.partial")
+    elif availability != "available":
+        issue = (
+            interface.text("logs.archive_unavailable", **numbers)
+            if selected_date
+            else interface.text("logs.empty")
+        )
+    elif not count:
+        key = (
+            "no_search_match"
+            if query
+            else "no_run_match"
+            if run_id
+            else "no_activity_for_date"
+        )
+        issue = interface.text(f"logs.{key}", **numbers)
     return {
         "archive_dates": sorted({row["date"] for row in files}, reverse=True),
         "files": [
@@ -3979,6 +3950,9 @@ def _log_archive(data: Record, interface: Interface) -> Record:
                 "name": row["name"],
                 "size_label": readable_size(row["size"]),
                 "stream_label": interface.text(f"logs.stream_{row['stream']}"),
+                "download_label": interface.text(
+                    f"logs.download_{row['stream']}"
+                ),
                 "view_url": local_url(
                     "/logs/",
                     date=row["date"],
@@ -3997,15 +3971,60 @@ def _log_archive(data: Record, interface: Interface) -> Record:
             if row["date"] == selected_date
         ],
         "selected_date": selected_date,
-        "query": data.get("query", ""),
+        "download_heading": interface.text(
+            "logs.downloads_for", date=selected_date
+        )
+        if selected_date
+        else interface.text("logs.archive"),
+        "query": query,
         "run_id": run_id or "",
-        "log_availability": data.get("availability", "missing"),
+        "view_order": view_order,
+        "log_availability": availability,
+        "log_message": issue,
+        "log_scope": interface.text("logs.run_scope", id=run_id[:8] + "…")
+        if run_id
+        else None,
+        "log_count": interface.text(
+            "logs.result_count_one" if count == 1 else "logs.result_count",
+            **numbers,
+        )
+        if count
+        else None,
+        "clear_search_url": local_url(
+            "/logs/",
+            **{key: value for key, value in params.items() if key != "q"},
+        )
+        if query
+        else None,
+        "remove_run_url": local_url(
+            "/logs/",
+            **{key: value for key, value in params.items() if key != "run_id"},
+        )
+        if run_id
+        else None,
+        "retry_url": local_url("/logs/", **params, page=portion["page"])
+        if availability == "unreadable"
+        else None,
+        "log_previous": local_url("/logs/", **params, page=portion["page"] - 1)
+        + "#log-results"
+        if portion["page"] > 1
+        else None,
+        "log_next": local_url("/logs/", **params, page=portion["page"] + 1)
+        + "#log-results"
+        if portion["page"] < portion["pages"]
+        else None,
+        "log_page_status": interface.text(
+            "reports.page_status",
+            start=portion["offset"] + 1,
+            end=portion["offset"] + len(portion["items"]),
+            total=grouped_number(count),
+        ),
         "log_truncated": data.get("truncated", False),
         "activity": [
             _activity_row(
                 event, interface, selected_date, filtered=bool(run_id)
             )
-            for event in data.get("events", [])
+            for event in portion["items"]
         ],
     }
 
@@ -4047,7 +4066,12 @@ def _activity_row(
         observed["label"] = observed["label"].split(" ", 1)[-1]
     return {
         "id": event["event_id"],
+        "run_id": event.get("run_id"),
         "time": observed,
+        "level": interface.text(f"logs.{event['level'].lower()}"),
+        "target_language": "zh"
+        if event.get("title") and event.get("site") == "zhwiki"
+        else None,
         "label": label,
         "target": target,
         "notes": _activity_notes(event, interface),

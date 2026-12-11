@@ -126,7 +126,8 @@ class TestConsistencyPreview(TestCase):
             "Remove the dykdate parameter": ("2026-09-05", None),
             "Remove the dykentry parameter": ("", None),
         }
-        assert not preview["detail_url"]
+        assert preview["detail_url"]
+        assert not preview["shortened"]
         output = render_consistency_checks(snapshot, None, None, "en")
         assert "Empty value" in output
         assert "Parameter absent" in output
@@ -215,15 +216,15 @@ class TestConsistencyPreview(TestCase):
             complete = client.get(preview["detail_url"])
             assert complete.status_code == HTTPStatus.OK
             assert complete.headers["Cache-Control"] == "no-store"
-            assert "Complete Article history comparison" in complete.text
+            assert "Proposed changes" in complete.text
             assert "Earlier hook" in complete.text
             assert "end of hook" in complete.text
-            assert "Talk header" not in complete.text
-            assert "retained body" not in complete.text
+            assert "Talk header" in complete.text
+            assert "retained body" in complete.text
             assert "&lt;script&gt;alert(1)&lt;/script&gt;" in complete.text
             assert "<script>alert(1)" not in complete.text
             assert "aranami-action-id=" in complete.text
-            assert "action=submit&amp;section=0" in complete.text
+            assert "action=edit&amp;section=0" in complete.text
             response = client.get(
                 "/api/consistency-repair",
                 params={
@@ -287,7 +288,8 @@ class TestConsistencyPreview(TestCase):
         preview = _preview(snapshot)
         assert preview["action"]
         assert not preview["changes"]
-        assert not preview["detail_url"]
+        assert preview["detail_url"]
+        assert not preview["shortened"]
 
     @staticmethod
     def test_expired_and_incomplete_repairs_keep_manual_source() -> None:
@@ -301,14 +303,14 @@ class TestConsistencyPreview(TestCase):
         assert "Fresh check needed" in output
         assert "aranami-action-id" not in output
         assert "2026-10-30" in output
-        assert "Edit manually" in output
+        assert "Open editor manually" in output
         snapshot["consistency"]["section0_repairs"] = {}
         preview = _preview(snapshot)
         assert preview["heading"] == "Suggested manual edit"
         assert preview["changes"] == []
         assert preview["action"] is None
         assert parse_qs(urlsplit(preview["manual_url"]).query) == {
-            "action": ["submit"],
+            "action": ["edit"],
             "section": ["0"],
             "title": ["Talk:Game_01"],
         }
@@ -327,6 +329,6 @@ class TestConsistencyPreview(TestCase):
             "Multiple Article history templates require manual review."
             in output
         )
-        assert "Edit manually" in output
+        assert "Open editor manually" in output
         assert "data-copy-target=" not in output
         assert 'consistency-review-action"' not in output

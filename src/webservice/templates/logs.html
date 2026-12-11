@@ -1,82 +1,9 @@
 {% extends "base.html" %}
-{% from "includes/reader_components.html" import accordion %}
 {% block scripts %}<script type="module" src="{{ asset_url('components.js') }}"></script>{% endblock %}
 {% block contents_links %}
 <li><a href="#log-activity">{{ t.logs.activity }}</a></li>
 <li><a href="#log-archive">{{ t.logs.archive }}</a></li>
 {% endblock %}
 {% block content %}
-<section class="section-flat" aria-labelledby="log-activity">
-  <h2 id="log-activity">{{ t.logs.activity }}</h2>
-  <form class="log-filters form-layout form-module" method="get" action="/logs/">
-    <input type="hidden" name="lang" value="{{ language_tag }}">
-    <div class="form-fields form-columns">
-      <div class="form-field">
-        <label class="form-label" for="log-date">{{ t.logs.utc_date }}</label>
-        <div class="ui-text-input">
-          <input class="ui-text-input__input" id="log-date" type="date" name="date" list="log-dates" required value="{{ selected_date }}">
-        </div>
-      </div>
-      <div class="form-field">
-        <label class="form-label" for="log-query">{{ t.logs.query }}</label>
-        <div class="ui-text-input">
-          <input class="ui-text-input__input" id="log-query" type="search" name="q" value="{{ query }}" maxlength="256">
-        </div>
-      </div>
-    </div>
-    <datalist id="log-dates">{% for date in archive_dates %}<option value="{{ date }}"></option>{% endfor %}</datalist>
-    {% call accordion(t.logs.run_id, "log-run-filter", "h3", expanded=run_id) %}
-      <div class="ui-text-input">
-        <label class="visually-hidden" for="log-run-id">{{ t.logs.run_id }}</label>
-        <input class="ui-text-input__input" id="log-run-id" name="run_id" value="{{ run_id }}" pattern="[0-9a-f]{32}" maxlength="32">
-      </div>
-    {% endcall %}
-    <div class="form-actions">
-      <button class="ui-button ui-button--action-progressive ui-button--weight-primary" type="submit">{{ t.logs.apply }}</button>
-    </div>
-  </form>
-  {% if log_availability == 'unreadable' %}<p class="ui-message ui-message--warning" role="status">{{ t.logs.partial }}</p>{% elif log_availability == 'missing' %}<p class="context">{{ t.logs.missing }}</p>{% endif %}
-  {% if activity %}
-  <div class="ui-table"><div class="ui-table__table-wrapper table-scroll" tabindex="0" role="region" aria-label="{{ t.logs.activity }}">
-    <table class="ui-table__table operations-table activity-table" data-no-pagination>
-      <thead><tr><th scope="col">{{ t.logs.utc_time }}</th><th scope="col">{{ t.logs.event }}</th><th scope="col">{{ t.logs.status }}</th></tr></thead>
-      <tbody>
-      {% for event in activity %}
-        <tr>
-          <td>{% with time=event.time %}{% include "includes/time.html" %}{% endwith %}</td>
-          <th scope="row">{{ event.target or event.label }}{% if event.target %}<span class="operation-note">{{ event.label }}</span>{% endif %}</th>
-          <td>
-            {% for note in event.notes %}<span class="operation-note">{{ note }}</span>{% endfor %}
-            {% if event.run_url %}<a href="{{ event.run_url }}">{{ t.logs.view_run }}</a>{% endif %}
-          </td>
-        </tr>
-      {% endfor %}
-      </tbody>
-    </table>
-  </div></div>
-  {% elif log_availability == 'available' %}<p class="context">{{ t.logs.no_events }}</p>{% endif %}
-  {% if log_truncated %}<p class="context">{{ t.logs.truncated }}</p>{% endif %}
-</section>
-<section class="section-flat" aria-labelledby="log-archive">
-  <h2 id="log-archive">{{ t.logs.archive }}</h2>
-  {% if files %}
-  <div class="ui-table"><div class="ui-table__table-wrapper table-scroll" tabindex="0" role="region" aria-label="{{ t.logs.archive }}">
-    <table class="ui-table__table operations-table log-files" data-no-pagination>
-      <caption class="visually-hidden">{{ t.logs.archive }}</caption>
-      <thead><tr><th scope="col">{{ t.logs.column_file }}</th><th scope="col">{{ t.logs.stream }}</th></tr></thead>
-      <tbody>
-      {% for file in files %}
-        <tr>
-          <th scope="row" class="log-download">
-            <a class="filename" href="{{ file.view_url }}">{{ file.name }}</a>
-            <span class="operation-note">{{ file.size_label }}</span>
-          </th>
-          <td>{{ file.stream_label }}<div><a href="{{ file.download_url }}">{{ t.logs.download }}</a></div></td>
-        </tr>
-      {% endfor %}
-      </tbody>
-    </table>
-  </div></div>
-  {% else %}<p class="context">{{ t.logs.no_files_for_date if archive_dates else t.logs.empty }}</p>{% endif %}
-</section>
+{% include "includes/logs_content.html" %}
 {% endblock %}

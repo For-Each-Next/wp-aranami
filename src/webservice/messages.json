@@ -1587,6 +1587,7 @@
     "zh-hans": "执行计划未获取",
     "zh-hant": "排程資訊未取得"
   },
+  "ops.schedule_unscheduled": {"en": "Not scheduled", "zh-hans": "未排期", "zh-hant": "未排程"},
   "ops.no_record": {
     "en": "No record",
     "zh-hans": "尚无记录",
@@ -1912,7 +1913,7 @@
   "nav.language": {
     "en": "English",
     "zh-hans": "简体中文",
-    "zh-hant": "繁体中文"
+    "zh-hant": "繁體中文"
   },
   "assessment.dimension.class": {
     "en": "Quality",
@@ -2400,15 +2401,29 @@
     "zh-hant": "已檢查至{date}{hour}時"
   },
   "reports.last_execution": {
-    "en": "Last run",
-    "zh-hans": "上次执行",
-    "zh-hant": "上次執行"
+    "en": "Last run finished",
+    "zh-hans": "上次执行结束",
+    "zh-hant": "上次執行結束"
   },
   "reports.next_execution": {
-    "en": "Next scheduled check",
-    "zh-hans": "下次排期",
-    "zh-hant": "下次排期"
+    "en": "Next scheduled run",
+    "zh-hans": "下次计划执行",
+    "zh-hant": "下次預定執行"
   },
+  "reports.data_through": {"en": "Data through", "zh-hans": "数据截至", "zh-hant": "資料截至"},
+  "reports.data_through_previous": {"en": "Last confirmed data cutoff", "zh-hans": "上次确认的数据截止日期", "zh-hant": "上次確認的資料截止日期"},
+  "reports.view_run": {"en": "View run details", "zh-hans": "查看执行详情", "zh-hant": "檢視執行詳細資料"},
+  "reports.view_run_named": {"en": "View run details for {report}", "zh-hans": "查看{report}的执行详情", "zh-hant": "檢視{report}的執行詳細資料"},
+  "reports.outcome.unchanged": {"en": "No changes to publish", "zh-hans": "没有可发布的更改", "zh-hant": "沒有可發佈的變更"},
+  "reports.outcome.saved_one": {"en": "Published 1 edit", "zh-hans": "已发布 1 次编辑", "zh-hant": "已發佈 1 次編輯"},
+  "reports.outcome.saved_many": {"en": "Published {count} edits", "zh-hans": "已发布 {count} 次编辑", "zh-hant": "已發佈 {count} 次編輯"},
+  "reports.outcome.unpublished": {"en": "Not published", "zh-hans": "未发布", "zh-hant": "未發佈"},
+  "reports.outcome.unknown": {"en": "Publication outcome unknown", "zh-hans": "发布结果未知", "zh-hant": "發佈結果未知"},
+  "reports.outcome.zero_confirmed": {"en": "No confirmed edits", "zh-hans": "未确认有编辑", "zh-hant": "未確認有編輯"},
+  "reports.outcome.running": {"en": "Run in progress", "zh-hans": "正在执行", "zh-hant": "正在執行"},
+  "reports.outcome.failed": {"en": "Run failed", "zh-hans": "执行失败", "zh-hant": "執行失敗"},
+  "reports.outcome.deferred": {"en": "Run deferred", "zh-hans": "执行已延后", "zh-hant": "執行已延後"},
+  "reports.outcome.interrupted": {"en": "Run interrupted", "zh-hans": "执行已中断", "zh-hant": "執行已中斷"},
   "reports.edits_unknown": {"en": "Edit count unknown", "zh-hans": "编辑次数未知", "zh-hant": "編輯次數未知"},
   "reports.edits_none": {"en": "No edits", "zh-hans": "无编辑", "zh-hant": "無編輯"},
   "reports.edits_one": {"en": "1 confirmed edit", "zh-hans": "已确认1次编辑", "zh-hant": "已確認1次編輯"},
@@ -2568,9 +2583,9 @@
     "zh-hant": "完成"
   },
   "reports.history.edits_none": {
-    "en": " (no edits needed)",
-    "zh-hans": "（无需编辑）",
-    "zh-hant": "（無需編輯）"
+    "en": " (0 confirmed edits)",
+    "zh-hans": "（确认 0 次编辑）",
+    "zh-hant": "（確認 0 次編輯）"
   },
   "reports.history.edits_one": {
     "en": " (1 edit)",
@@ -2767,6 +2782,16 @@
     "zh-hans": "（自动生成的维基代码）",
     "zh-hant": "（自動產生的維基代碼）"
   },
+  "reviews.older_open": {"en": "Older open reviews", "zh-hans": "较早且仍开放的评审", "zh-hant": "較早且仍開放的評審"},
+  "reviews.no_recent_open": {"en": "No recent activity on open reviews.", "zh-hans": "开放的评审近期没有活动。", "zh-hant": "開放的評審近期沒有活動。"},
+  "reviews.latest_activity": {"en": "Latest activity", "zh-hans": "最近活动", "zh-hant": "最近活動"},
+  "reviews.open_discussion": {"en": "Open discussion", "zh-hans": "打开讨论", "zh-hant": "開啟討論"},
+  "reviews.open_discussion_named": {"en": "Open discussion for {title}", "zh-hans": "打开「{title}」的讨论", "zh-hant": "開啟「{title}」的討論"},
+  "activity.open": {"en": "Open work", "zh-hans": "进行中的工作", "zh-hant": "進行中的工作"},
+  "activity.no_open": {"en": "No open project activity.", "zh-hans": "暂无进行中的专题事项。", "zh-hant": "暫無進行中的專題事項。"},
+  "activity.completed": {"en": "Completed activity", "zh-hans": "已完成的活动", "zh-hant": "已完成的活動"},
+  "activity.completed_on": {"en": "Closed", "zh-hans": "关闭于", "zh-hant": "關閉於"},
+  "activity.scheduled": {"en": "Scheduled appearances", "zh-hans": "预定的首页展示", "zh-hant": "預定的首頁展示"},
   "consistency.heading": {
     "en": "Consistency checks",
     "zh-hans": "一致性检查",
@@ -2803,14 +2828,18 @@
     "zh-hant": "討論頁橫幅修復"
   },
   "consistency.history_issues": {
-    "en": "Show articles with these issues",
-    "zh-hans": "显示有以下问题的条目",
-    "zh-hant": "顯示有以下問題的條目"
+    "en": "Check types",
+    "zh-hans": "检查类型",
+    "zh-hant": "檢查類型"
   },
+  "consistency.title_search": {"en": "Search article titles", "zh-hans": "搜索条目标题", "zh-hant": "搜尋條目標題"},
+  "consistency.filtered_count": {"en": "Showing {count} of {total} articles", "zh-hans": "显示 {total} 篇条目中的 {count} 篇", "zh-hant": "顯示 {total} 篇條目中的 {count} 篇"},
+  "consistency.reset_issues": {"en": "Reset check types", "zh-hans": "重置检查类型", "zh-hant": "重設檢查類型"},
+  "consistency.no_issue_selected": {"en": "No check types selected", "zh-hans": "未选择检查类型", "zh-hant": "未選取檢查類型"},
   "consistency.history_no_matches": {
-    "en": "No articles match the selected issues.",
-    "zh-hans": "没有符合所选问题的条目。",
-    "zh-hant": "沒有符合所選問題的條目。"
+    "en": "No articles match these filters.",
+    "zh-hans": "没有符合筛选条件的条目。",
+    "zh-hant": "沒有符合篩選條件的條目。"
   },
   "consistency.article_count": {
     "en": "{count} articles",
@@ -3202,6 +3231,31 @@
     "zh-hans": "搜索事件",
     "zh-hant": "搜尋事件"
   },
+  "logs.more_filters": {"en": "More filters", "zh-hans": "更多筛选条件", "zh-hant": "更多篩選條件"},
+  "logs.clear_search": {"en": "Clear search", "zh-hans": "清除搜索", "zh-hant": "清除搜尋"},
+  "logs.remove_run": {"en": "Remove run filter", "zh-hans": "移除作业筛选条件", "zh-hant": "移除作業篩選條件"},
+  "logs.run_scope": {"en": "Filtered to run {id}", "zh-hans": "已筛选作业 {id}", "zh-hant": "已篩選作業 {id}"},
+  "logs.event_id": {"en": "Event ID", "zh-hans": "事件 ID", "zh-hant": "事件 ID"},
+  "logs.copy_id": {"en": "Copy ID", "zh-hans": "复制 ID", "zh-hant": "複製 ID"},
+  "logs.id_copied": {"en": "ID copied", "zh-hans": "已复制 ID", "zh-hant": "已複製 ID"},
+  "logs.order": {"en": "Event order", "zh-hans": "事件顺序", "zh-hant": "事件順序"},
+  "logs.newest": {"en": "Newest first", "zh-hans": "最新事件优先", "zh-hant": "最新事件優先"},
+  "logs.oldest": {"en": "Oldest first", "zh-hans": "最早事件优先", "zh-hant": "最早事件優先"},
+  "logs.info": {"en": "Info", "zh-hans": "信息", "zh-hant": "資訊"},
+  "logs.debug": {"en": "Debug", "zh-hans": "调试", "zh-hant": "偵錯"},
+  "logs.result_count": {"en": "{count} events", "zh-hans": "{count} 个事件", "zh-hant": "{count} 個事件"},
+  "logs.result_count_one": {"en": "{count} event", "zh-hans": "{count} 个事件", "zh-hant": "{count} 個事件"},
+  "logs.archive_unavailable": {"en": "The activity archive for {date} could not be loaded.", "zh-hans": "无法加载 {date} 的活动存档。", "zh-hant": "無法載入 {date} 的活動存檔。"},
+  "logs.no_search_match": {"en": "No events match this search on {date}.", "zh-hans": "{date} 没有符合此搜索条件的事件。", "zh-hant": "{date} 沒有符合此搜尋條件的事件。"},
+  "logs.no_run_match": {"en": "No events for this run were recorded on {date}.", "zh-hans": "{date} 没有此作业的事件记录。", "zh-hant": "{date} 沒有此作業的事件記錄。"},
+  "logs.no_activity_for_date": {"en": "No activity was recorded for {date}.", "zh-hans": "{date} 没有活动记录。", "zh-hant": "{date} 沒有活動記錄。"},
+  "logs.choose_date": {"en": "Choose another date", "zh-hans": "选择其他日期", "zh-hant": "選擇其他日期"},
+  "logs.available_dates": {"en": "Dates with archives", "zh-hans": "有存档的日期", "zh-hant": "有存檔的日期"},
+  "logs.try_again": {"en": "Try again", "zh-hans": "重试", "zh-hant": "再試一次"},
+  "logs.downloads_for": {"en": "Downloads for {date} (UTC)", "zh-hans": "下载 {date}（UTC）的存档", "zh-hant": "下載 {date}（UTC）的存檔"},
+  "logs.download_diagnostics": {"en": "Download diagnostics (.log)", "zh-hans": "下载诊断记录（.log）", "zh-hant": "下載診斷記錄（.log）"},
+  "logs.download_activity": {"en": "Download activity (.jsonl)", "zh-hans": "下载活动记录（.jsonl）", "zh-hant": "下載活動記錄（.jsonl）"},
+  "logs.download_scope": {"en": "Downloads include each full archive file for this date, regardless of activity filters.", "zh-hans": "下载会包含该日期的完整存档文件，不受活动筛选条件影响。", "zh-hant": "下載會包含該日期的完整存檔檔案，不受活動篩選條件影響。"},
   "logs.run_id": {
     "en": "Run ID",
     "zh-hans": "作业ID",
@@ -3543,12 +3597,12 @@
     "zh-hant": "報告日期：{date}"
   },
   "nav.checks": {
-    "en": "Maintenance tag checks",
-    "zh-hans": "维护标记检查",
-    "zh-hant": "維護標記檢查"
+    "en": "Consistency checks",
+    "zh-hans": "一致性检查",
+    "zh-hant": "一致性檢查"
   },
   "consistency.copy_code": {
-    "en": "Copy wikicode",
+    "en": "Copy wikitext",
     "zh-hans": "复制维基代码",
     "zh-hant": "複製維基代碼"
   },
@@ -3868,10 +3922,11 @@
     "zh-hant": "確認編號欄位已經填好後，移除舊參數 "
   },
   "consistency.remove_dyk": {
-    "en": "After transferring the recorded displays, remove {count} standalone DYK templates.",
-    "zh-hans": "转移展示记录后，移除 {count} 个独立的 DYK 模板。",
-    "zh-hant": "轉移展示紀錄後，移除 {count} 個獨立的 DYK 模板。"
+    "en": "After transferring the recorded Did you know entries, remove the {count} standalone DYK templates.",
+    "zh-hans": "转移新条目推荐记录后，移除这 {count} 个独立的 DYK 模板。",
+    "zh-hant": "轉移新條目推薦紀錄後，移除這 {count} 個獨立的 DYK 模板。"
   },
+  "consistency.remove_dyk_one": {"en": "After transferring the recorded Did you know entries, remove the standalone DYK template.", "zh-hans": "转移新条目推荐记录后，移除独立的 DYK 模板。", "zh-hant": "轉移新條目推薦紀錄後，移除獨立的 DYK 模板。"},
   "quality_coverage.total": {"en": "Total articles", "zh-hans": "总条目", "zh-hant": "總條目"},
   "quality_coverage.authorship": {"en": "Contributor information", "zh-hans": "获取贡献者信息", "zh-hant": "取得貢獻者資訊"},
   "quality_coverage.dates": {"en": "Assessment dates", "zh-hans": "获取评级时间信息", "zh-hant": "取得評級時間資訊"},
@@ -5518,9 +5573,9 @@
     "zh-hant": "手動核對"
   },
   "consistency.repair.ready_description": {
-    "en": "Review the proposed changes to {template} in section 0 of the talk page on Wikipedia.",
-    "zh-hans": "请在维基百科核对讨论页第 0 节中 {template} 的修改。",
-    "zh-hant": "請在維基百科核對討論頁第 0 節中 {template} 的修改。"
+    "en": "Review the proposed changes to {template} in the opening section of the talk page.",
+    "zh-hans": "核对讨论页开头章节对 {template} 的建议修改。",
+    "zh-hant": "核對討論頁開頭章節對 {template} 的建議修改。"
   },
   "consistency.repair.ready_migration_description": {
     "en": "Update {template} in the opening section of the talk page (section 0) and remove the older notices.",
@@ -5633,14 +5688,14 @@
     "zh-hant": "查看完整的 Article history 對照"
   },
   "consistency.repair.complete_heading": {
-    "en": "Complete Article history comparison",
-    "zh-hans": "Article history 完整对比",
-    "zh-hant": "Article history 完整對照"
+    "en": "Proposed changes",
+    "zh-hans": "建议的修改",
+    "zh-hant": "建議的修改"
   },
   "consistency.repair.complete_description": {
-    "en": "Open the Wikipedia diff to review the complete edit.",
-    "zh-hans": "完整修改可在维基百科差异页核对。",
-    "zh-hant": "可在維基百科差異頁核對完整修改。"
+    "en": "Compare the checked and proposed wikitext for the opening section of this talk page.",
+    "zh-hans": "比较此讨论页开头章节的已检查和建议维基代码。",
+    "zh-hant": "比較此討論頁開頭章節的已檢查和建議維基代碼。"
   },
   "consistency.repair.complete_expired": {
     "en": "The checked revision changed or is unavailable. Choose a proposal from the latest checks.",
@@ -5663,14 +5718,19 @@
     "zh-hant": "供手動修改的建議代碼"
   },
   "consistency.repair.edit_manually": {
-    "en": "Edit manually",
-    "zh-hans": "手动编辑",
-    "zh-hant": "手動編輯"
+    "en": "Open editor manually",
+    "zh-hans": "手动打开编辑器",
+    "zh-hant": "手動開啟編輯器"
   },
+  "consistency.repair.view_proposal": {"en": "View proposed changes", "zh-hans": "查看建议的修改", "zh-hant": "查看建議的修改"},
+  "consistency.repair.open_editor": {"en": "Open Wikipedia editor", "zh-hans": "打开维基百科编辑器", "zh-hant": "開啟維基百科編輯器"},
+  "consistency.repair.back": {"en": "Back to consistency checks", "zh-hans": "返回一致性检查", "zh-hant": "返回一致性檢查"},
+  "consistency.repair.checked_revision": {"en": "View the checked revision", "zh-hans": "查看已检查的版本", "zh-hant": "查看已檢查的版本"},
+  "consistency.repair.editor_handoff": {"en": "This opens Wikipedia’s editor. Review and publish there.", "zh-hans": "这会打开维基百科编辑器。请在那里核对后发布。", "zh-hant": "這會開啟維基百科編輯器。請在那裡核對後發佈。"},
   "consistency.userscript_note": {
-    "en": "Install or update the Aranami Tampermonkey script. “Edit with this proposal” fills the source and summary in Wikipedia and opens the diff. Publish after reviewing it.",
-    "zh-hans": "安装或更新 Aranami Tampermonkey 脚本后，点击「用这个方案修改」即可在维基百科填入代码及摘要，并显示差异。请核对后再发布。",
-    "zh-hant": "安裝或更新 Aranami Tampermonkey 指令碼後，點擊「用這個方案修改」即可在維基百科填入代碼及摘要，並顯示差異。請核對後再發佈。"
+    "en": "The Aranami Tampermonkey script is required to prefill the edit and open the diff. You can also copy the proposed wikitext and open the editor manually.",
+    "zh-hans": "自动填入修改并显示差异需要 Aranami Tampermonkey 脚本。也可以复制建议的维基代码，再手动打开编辑器。",
+    "zh-hant": "自動填入修改並顯示差異需要 Aranami Tampermonkey 指令碼。也可以複製建議的維基代碼，再手動開啟編輯器。"
   },
   "consistency.userscript_install": {
     "en": "Install / download script",

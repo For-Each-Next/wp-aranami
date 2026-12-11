@@ -211,7 +211,7 @@ _SOCKET_HEARTBEAT_SECONDS = 15
 _SOCKET_SEND_SECONDS = 5
 _WEB_HEARTBEAT_SECONDS = 30
 _LOGGER = logging.getLogger(__name__)
-_LANGUAGES = {"en": "English", "zh-hans": "简体中文", "zh-hant": "繁体中文"}
+_LANGUAGES = {"en": "English", "zh-hans": "简体中文", "zh-hant": "繁體中文"}
 _LANGUAGE_COOKIE = "aranami-language"
 
 
@@ -807,6 +807,29 @@ def _request_locale(request: Request) -> str:
     return selected
 
 
+def _log_view_selection(parameters: dict[str, list[str]]) -> tuple[str, str]:
+    """Consume the document controls before selecting the saved archive.
+
+    Returns:
+        The requested view page and chronological order.
+
+    Raises:
+        ValueError: Either control is repeated or invalid.
+    """
+    parameters.pop("lang", None)
+    pages = parameters.pop("page", ["1"])
+    orders = parameters.pop("order", ["newest"])
+    if (
+        len(pages) != 1
+        or re.fullmatch(r"[1-9][0-9]{0,3}", pages[0]) is None
+        or len(orders) != 1
+        or orders[0] not in {"newest", "oldest"}
+    ):
+        message = "Invalid log view selection."
+        raise ValueError(message)
+    return pages[0], orders[0]
+
+
 def _navigation(request: Request, locale: str) -> dict[str, object]:
     """Build language links retaining the current route and query state.
 
@@ -874,7 +897,10 @@ def _navigation(request: Request, locale: str) -> dict[str, object]:
                 for value in request.query_params.getlist("issue")
             ),
         ]
-        if CHECKS_QUERY_FIELDS & parameters.keys():
+        if (
+            "repair" not in parameters
+            and CHECKS_QUERY_FIELDS & parameters.keys()
+        ):
             fragment = "#consistency_history"
     if path == "/article-list/" and mode == ["html"]:
         mode_parameters.append(("render", "html"))
@@ -2569,17 +2595,23 @@ class _PublicViews:
         locale: str,
         navigation: dict[str, object],
     ) -> Response:
-        """Read one proposal directly from a shortened card excerpt.
+        """Read a prepared proposal and preserve its worklist selection.
 
         Returns:
-            Native HTML comparing the two Article history versions.
+            Native HTML comparing two versions of the target section.
         """
-        selected = parameters["repair"]
+        filters = dict(parameters)
+        selected = filters.pop("repair")
         if (
-            parameters.keys() != {"repair"}
-            or len(selected) != 1
+            len(selected) != 1
             or re.fullmatch(r"[0-9a-f]{64}", selected[0]) is None
         ):
+            return _page_error(
+                "page.not_found", locale, HTTPStatus.BAD_REQUEST
+            )
+        try:
+            history_selection(filters)
+        except ValueError:
             return _page_error(
                 "page.not_found", locale, HTTPStatus.BAD_REQUEST
             )
@@ -2590,6 +2622,7 @@ class _PublicViews:
             locale,
             navigation,
             expired=status == HTTPStatus.GONE,
+            filters=filters,
         )
         return _html(content, locale, status)
 
@@ -3157,10 +3190,13 @@ class _PublicViews:
                 request.scope.get("query_string", b"").decode("ascii"),
                 keep_blank_values=True,
                 errors="strict",
-                max_num_fields=7,
+                max_num_fields=9 if locale is not None else 7,
             )
-            if locale is not None:
-                parameters.pop("lang", None)
+            view_page, view_order = (
+                _log_view_selection(parameters)
+                if locale is not None
+                else ("1", "newest")
+            )
             selection = log_selection(parameters, files)
         except ValueError, UnicodeError:
             return (
@@ -3194,7 +3230,7 @@ class _PublicViews:
                 run_id=selection["run_id"],
                 query=selection["q"],
             )
-            if selection["stream"] == "activity"
+            if selection["stream"] == "activity" or locale is not None
             else {
                 "events": [],
                 "truncated": False,
@@ -3224,6 +3260,8 @@ class _PublicViews:
                 pages.render_logs(
                     value,
                     locale,
+                    view_page=view_page,
+                    view_order=view_order,
                     status=self._status(),
                     config=_configuration(),
                     navigation=_navigation(request, locale),

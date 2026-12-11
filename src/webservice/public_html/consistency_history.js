@@ -134,8 +134,14 @@ function initializeConsistencyHistory() {
             if (signal.aborted) return;
             const replacement = saved.section.cloneNode(true);
             const restoreFocus = document.activeElement === focused && root.contains(focused);
+            const count = root.querySelector(".consistency-count");
+            const nextCount = replacement.querySelector(".consistency-count");
+            if (count && nextCount) nextCount.replaceWith(count);
             if (root.dataset.generation !== replacement.dataset.generation) visited.clear();
             root.replaceChildren(...replacement.childNodes);
+            if (count && nextCount && count.textContent !== nextCount.textContent) {
+                count.textContent = nextCount.textContent;
+            }
             root.dataset.page = replacement.dataset.page;
             root.dataset.generation = replacement.dataset.generation;
             root.dataset.validator = replacement.dataset.validator;
@@ -148,7 +154,7 @@ function initializeConsistencyHistory() {
             displayed = url;
             if (restoreFocus) {
                 const selector = pager ? pagerSelector : "[data-consistency-filters]";
-                const control = [...root.querySelectorAll(`${selector} :is(a, button, select, input[type=number])`)]
+                const control = [...root.querySelectorAll(`${selector} :is(a, button, select, input[type=number], input[type=search])`)]
                     .find(item => !item.disabled && (focusLabel
                         ? item.getAttribute("aria-label") === focusLabel
                         : focusName ? item.name === focusName : item.type === "submit"));
@@ -182,6 +188,7 @@ function initializeConsistencyHistory() {
         void navigate(url, true);
     });
     root.addEventListener("submit", event => {
+        if (event.defaultPrevented) return;
         const form = event.target;
         if (!form.matches(`[data-consistency-filters], ${pagerSelector} form`)) return;
         const url = fragmentURL(form.action, checksPath);

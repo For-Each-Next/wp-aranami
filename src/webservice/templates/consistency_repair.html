@@ -1,20 +1,24 @@
 {% extends "base.html" %}
+{% block scripts %}<script type="module" src="{{ asset_url('components.js') }}"></script>{% endblock %}
 {% block content %}
-<p><a href="{{ checks_url }}">{{ t.nav.checks }}</a></p>
+<p><a href="{{ checks_url }}">{{ t.consistency.repair.back }}</a></p>
 {% if proposal %}
-<h2><bdi lang="zh">{{ proposal.title }}</bdi></h2>
+<h2><a href="{{ proposal.target_url }}"><bdi lang="zh">{{ proposal.title }}</bdi></a></h2>
 <p>{{ t.consistency.repair.complete_description }}</p>
+<p><a href="{{ proposal.target_url }}?oldid={{ proposal.revision }}">{{ t.consistency.repair.checked_revision }}</a></p>
+{% include "includes/consistency_userscript.html" %}
+<p>{{ t.consistency.repair.editor_handoff }}</p>
 <div class="consistency-repair-actions">
   <a href="{{ proposal.action.url }}" target="_blank" rel="noopener" class="ui-button ui-button--fake-button ui-button--fake-button--enabled ui-button--action-progressive ui-button--weight-primary consistency-review-action">{{ proposal.action.label }}</a>
   {% if proposal.manual_url %}<a href="{{ proposal.manual_url }}" target="_blank" rel="noopener" class="ui-button ui-button--fake-button ui-button--fake-button--enabled ui-button--action-default ui-button--weight-normal">{{ t.consistency.repair.edit_manually }}</a>{% endif %}
 </div>
-{% include "includes/consistency_userscript.html" %}
 {% if proposal.versions %}
 <div class="consistency-repair-pair">
   {% for version in proposal.versions %}
   <figure class="consistency-repair-value">
     <figcaption>{{ version.label }}</figcaption>
-    {% if version.code %}<pre dir="ltr"><code>{{ version.code }}</code></pre>{% else %}<p>{{ t.consistency.repair.no_lines }}</p>{% endif %}
+    {% if version.code %}<pre dir="ltr" id="proposal-{{ version.key }}" tabindex="0" data-copy-source><code>{{ version.code }}</code></pre>{% else %}<p>{{ t.consistency.repair.no_lines }}</p>{% endif %}
+    {% if version.key == 'after' %}<div class="consistency-copy-controls"><button type="button" class="ui-button" data-copy-target="proposal-after" data-copy-success="{{ t.consistency.code_copied }}" data-copy-failure="{{ t.newsletter.copy_fallback }}">{{ t.consistency.copy_code }}</button><span data-copy-status role="status"></span></div>{% endif %}
   </figure>
   {% endfor %}
 </div>

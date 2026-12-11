@@ -1,5 +1,20 @@
 # Changelog
 
+## 2026.1211.2
+
+- Preview prepared consistency changes on Aranami before opening the Wikipedia
+  editor. Search the talk-page banner worklist by article title.
+- Show report publication outcomes alongside the data cutoff, last run, and
+  schedule. Name links to the run that supports each summary.
+- Keep log filters and archive downloads reachable at narrow widths. Separate
+  unavailable archives from empty results and preserve the selected run when
+  clearing a search.
+- Put active project work first and keep older reviews and completed activity
+  available from the dashboard.
+- Spell the Traditional Chinese language choice 繁體中文 in each view.
+- Underline the full last-comment phrase and show its source tooltip over the
+  elapsed time as well as the action label.
+
 ## 2026.1211.1
 
 - Refresh the full daily Pageviews history for each report batch so annual and

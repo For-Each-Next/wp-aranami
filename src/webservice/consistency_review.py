@@ -168,5 +168,5 @@ def repair_link(repair: dict | None, interface: Interface) -> dict | None:
             "action": "edit",
             "section": 0,
         }),
-        "label": interface.text("consistency.review_diff"),
+        "label": interface.text("consistency.repair.open_editor"),
     }

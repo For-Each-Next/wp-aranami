@@ -1,0 +1,107 @@
+  <h2 id="log-activity">{{ t.logs.activity }}</h2>
+  <form class="log-filters results-filters" method="get" action="/logs/">
+    <input type="hidden" name="lang" value="{{ language_tag }}">
+    <div class="results-filter-fields">
+      <div class="form-field results-filter-scope">
+        <label class="form-label" for="log-date">{{ t.logs.utc_date }}</label>
+        <div class="ui-text-input">
+          <input class="ui-text-input__input" id="log-date" type="date" name="date" list="log-dates" required value="{{ selected_date }}">
+        </div>
+      </div>
+      <div class="form-field results-filter-search">
+        <label class="form-label" for="log-query">{{ t.logs.query }}</label>
+        <div class="ui-text-input">
+          <input class="ui-text-input__input" id="log-query" type="search" name="q" value="{{ query }}" maxlength="256">
+        </div>
+      </div>
+      <div class="results-filter-actions">
+        <button class="ui-button ui-button--action-progressive ui-button--weight-primary" type="submit">{{ t.logs.apply }}</button>
+        {% if clear_search_url %}<a href="{{ clear_search_url }}">{{ t.logs.clear_search }}</a>{% endif %}
+      </div>
+    </div>
+    <datalist id="log-dates">{% for date in archive_dates %}<option value="{{ date }}"></option>{% endfor %}</datalist>
+    <details class="log-run-filter results-more-filters">
+      <summary>{{ t.logs.more_filters }}</summary>
+      <div class="results-filter-options">
+        <div class="form-field">
+          <label class="form-label" for="log-run-id">{{ t.logs.run_id }}</label>
+          <div class="ui-text-input"><input class="ui-text-input__input" id="log-run-id" name="run_id" value="{{ run_id }}" pattern="[0-9a-f]{32}" maxlength="32" spellcheck="false"></div>
+        </div>
+        <div class="form-field">
+          <label class="form-label" for="log-order">{{ t.logs.order }}</label>
+          <select id="log-order" name="order" class="ui-select">
+            <option value="newest"{% if view_order == 'newest' %} selected{% endif %}>{{ t.logs.newest }}</option>
+            <option value="oldest"{% if view_order == 'oldest' %} selected{% endif %}>{{ t.logs.oldest }}</option>
+          </select>
+        </div>
+      </div>
+    </details>
+    {% if log_scope %}<div class="results-applied-filters"><span>{{ log_scope }}</span> <a href="{{ remove_run_url }}">{{ t.logs.remove_run }}</a></div>{% endif %}
+  </form>
+  {% if log_count %}<p class="results-count" role="status">{{ log_count }}</p>{% endif %}
+  {% if log_message %}
+    <p class="context" role="status">{{ log_message }}</p>
+    {% if retry_url %}<p><a href="{{ retry_url }}">{{ t.logs.try_again }}</a></p>{% endif %}
+    {% if archive_dates and not activity and not query and not run_id %}
+    <p><a href="#log-date">{{ t.logs.choose_date }}</a></p>
+    <p class="context">{{ t.logs.available_dates }} <bdi>{{ archive_dates[-1] }} – {{ archive_dates[0] }}</bdi></p>
+    {% endif %}
+  {% endif %}
+  {% if log_truncated %}<p class="context">{{ t.logs.truncated }}</p>{% endif %}
+</section>
+<section class="section-flat" aria-labelledby="log-archive">
+  <h2 id="log-archive">{{ download_heading }}</h2>
+  {% if files %}
+  <p class="context">{{ t.logs.download_scope }}</p>
+  <ul class="log-downloads" role="list">
+    {% for file in files %}
+    <li>
+      <a href="{{ file.download_url }}" aria-describedby="archive-file-{{ loop.index }}">{{ file.download_label }}</a>
+      <span id="archive-file-{{ loop.index }}" class="operation-note"><a class="filename" href="{{ file.view_url }}">{{ file.name }}</a> · {{ file.size_label }}</span>
+    </li>
+    {% endfor %}
+  </ul>
+  {% else %}<p class="context">{{ t.logs.no_files_for_date if archive_dates else t.logs.empty }}</p>{% endif %}
+</section>
+{% if activity %}
+<section class="section-flat" id="log-results" aria-label="{{ t.logs.activity }}">
+  {% if log_previous or log_next %}
+  <nav class="log-pagination" aria-label="{{ t.logs.activity }}">
+    {% if log_previous %}<a href="{{ log_previous }}" rel="prev">{{ t.backlog.previous }}</a>{% endif %}
+    <span>{{ log_page_status }}</span>
+    {% if log_next %}<a href="{{ log_next }}" rel="next">{{ t.backlog.next }}</a>{% endif %}
+  </nav>
+  {% endif %}
+  <ol class="log-events" role="list">
+    {% for event in activity %}
+    <li class="log-event">
+      <div>
+        <strong{% if event.target_language %} lang="{{ event.target_language }}"{% endif %}>{{ event.target or event.label }}</strong>
+        {% if event.target %}<span class="operation-note">{{ event.label }}</span>{% endif %}
+        {% for note in event.notes %}<span class="operation-note">{{ note }}</span>{% endfor %}
+      </div>
+      <div class="log-event-meta">
+        <span>{% with time=event.time %}{% include "includes/time.html" %}{% endwith %} UTC</span>
+        <span>{{ event.level }}</span>
+      </div>
+      <details class="log-event-details">
+        <summary aria-describedby="log-event-{{ loop.index }}">{{ t.logs.details }}</summary>
+        <span class="visually-hidden" id="log-event-{{ loop.index }}">{{ event.target or event.label }} · {{ event.time.label }} UTC</span>
+        <dl>
+          {% for field, value in [('run_id', event.run_id), ('event_id', event.id)] if value %}
+          {% set source_id = 'log-' ~ field ~ '-' ~ event.id %}
+          <div>
+            <dt>{{ t.logs[field] }}</dt>
+            <dd><code tabindex="0" id="{{ source_id }}" data-copy-source>{{ value }}</code>
+              <span class="log-copy-controls"><button class="ui-button" type="button" data-copy-target="{{ source_id }}" data-copy-success="{{ t.logs.id_copied }}" data-copy-failure="{{ t.newsletter.copy_fallback }}">{{ t.logs.copy_id }}</button> <span data-copy-status role="status"></span></span>
+            </dd>
+          </div>
+          {% endfor %}
+        </dl>
+        {% if event.run_url %}<a href="{{ event.run_url }}">{{ t.logs.view_run }}</a>{% endif %}
+      </details>
+    </li>
+    {% endfor %}
+  </ol>
+</section>
+{% endif %}

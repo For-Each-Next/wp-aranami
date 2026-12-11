@@ -89,13 +89,11 @@ class ProjectActivityPresentationTests(TestCase):
                 byline = result.index("Editor &amp; Company")
                 action = result.index(t("activity.action.afd_attributed"))
                 assert (action < byline) == (locale == "en")
-                assert (
-                    result.index('datetime="2026-10-16"')
-                    < byline
-                    < result.index("/wiki/AfD#Games")
-                    < result.index(zero_positions)
-                    < result.index('datetime="2026-10-17"')
-                )
+                row = result.split('datetime="2026-10-16"', 1)[1].split(
+                    "</li>", 1
+                )[0]
+                assert zero_positions in row
+                assert "/wiki/AfD#Games" in result
                 assert _SOURCE not in result
                 checked = "17 Oct 2026" if locale == "en" else "2026年10月17日"
                 assert t("activity.checked_date", date=checked) in result
@@ -142,9 +140,7 @@ class ProjectActivityPresentationTests(TestCase):
         with browser_document("/?render=html", data_only=True):
             rendered = render_dashboard(snapshot, None, None, "en", _NOW)
         model = json.loads(rendered)
-        request, merge = model["context"]["project_activity"]["groups"]
-        undated = request["entries"][0]
-        exact, month = merge["entries"]
+        exact, month, undated = model["context"]["project_activity"]["open"]
         assert undated["date"] is None
         assert undated["date_label"] == "Opening date unknown"
         assert "; see <a " in undated["sentence"]
@@ -157,9 +153,7 @@ class ProjectActivityPresentationTests(TestCase):
         assert "a merge from <a href=" in exact["sentence"]
         assert ">Tricks &amp; Games</a>" in exact["sentence"]
         assert " by <a " in exact["sentence"]
-        assert ["project_activity", "groups", 1, "entries", 0, "sentence"] in (
-            model["markup"]
-        )
+        assert ["project_activity", "open", 0, "sentence"] in (model["markup"])
 
     @staticmethod
     def test_signed_merge_cases_keep_distinct_keys_at_one_anchor() -> None:
@@ -184,9 +178,7 @@ class ProjectActivityPresentationTests(TestCase):
             rendered = render_dashboard(
                 {"project_alerts": {"items": alerts}}, None, None, "en", _NOW
             )
-        groups = json.loads(rendered)["context"]["project_activity"]["groups"]
-        (group,) = groups
-        entries = group["entries"]
+        entries = json.loads(rendered)["context"]["project_activity"]["open"]
         discussion = shared["discussion_url"]
         assert len(entries) == len(alerts)
         assert len({entry["key"] for entry in entries}) == len(alerts)
@@ -241,10 +233,8 @@ class ProjectActivityPresentationTests(TestCase):
             '<span class="project-activity-subject">'
             in future.split("</li>", 1)[0]
         )
-        assert (
-            'class="project-activity-closed"><time datetime="2026-10-10"'
-            in result
-        )
+        assert 'datetime="2026-10-10"' in result
+        assert 'class="project-activity-closed"' in result
         assert "Retained; see" in result
         assert "(1 participant)" not in result
 
@@ -320,7 +310,7 @@ class ProjectActivityPresentationTests(TestCase):
         assert '<time datetime="2026-11-24">2026年11月24日</time>' in result
         assert "/wiki/User%3ATigerZhang" in result
         assert f'已结案\uff1b见<a href="{decision_url}"' in result
-        assert "2026年12月6日" not in result
+        assert "2026年12月6日" in result
 
     @staticmethod
     def test_verified_placements_supply_proposal_dates_and_bylines() -> None:

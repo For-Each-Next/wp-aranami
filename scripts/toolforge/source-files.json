@@ -451,6 +451,7 @@
     "src/webservice/templates/includes/execution_duration.html",
     "src/webservice/templates/includes/global_navigation.html",
     "src/webservice/templates/includes/highlights.html",
+    "src/webservice/templates/includes/logs_content.html",
     "src/webservice/templates/includes/maintenance_pagination.html",
     "src/webservice/templates/includes/newsletter_draft.html",
     "src/webservice/templates/includes/popup_dialog.html",

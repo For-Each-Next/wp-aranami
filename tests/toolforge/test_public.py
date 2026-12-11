@@ -626,6 +626,7 @@ class PublicWebsiteTests(unittest.TestCase):  # ruff: ignore[too-many-public-met
     def test_live_status_bypasses_page_cache_and_never_collects(self) -> None:
         """Share live snapshots without source or dataset reads."""
         value = status_snapshot()
+        value["publications"].clear()
         record = next(iter(value["executions"].values()))
         record.update(
             outcome="running",
@@ -657,7 +658,7 @@ class PublicWebsiteTests(unittest.TestCase):  # ruff: ignore[too-many-public-met
             assert first["type"] == "status"
             assert len(first["instance"]) == 32
             assert first["store_id"]
-            assert "Running" in first["html"]
+            assert "Run in progress" in first["html"]
             assert 'id="live-uptime"' in first["html"]
             assert headers["Cache-Control"] == "no-store"
             assert first["updates"] == {}
@@ -685,8 +686,8 @@ class PublicWebsiteTests(unittest.TestCase):  # ruff: ignore[too-many-public-met
             assert second["instance"] == first["instance"]
             assert second["sequence"] > first["sequence"]
             assert second["revision"] > first["revision"]
-            assert "Confirmed for October 17, 2026" in second["html"]
-            assert "No edits" in second["html"]
+            assert "October 17, 2026 (UTC)" in second["html"]
+            assert "No confirmed edits" in second["html"]
             translated = json.loads(
                 self.request("/api/live", language="zh-TW")[2],
             )
