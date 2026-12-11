@@ -162,6 +162,7 @@ PROJECT_ALERT_TYPES = frozenset({
     "gtc",
     "ftrc",
 })
+PROJECT_ALERT_TAG_PLACEMENT_KINDS = frozenset({"split", "merge", "move"})
 
 
 class ProjectAlertTarget(TypedDict):
@@ -170,6 +171,14 @@ class ProjectAlertTarget(TypedDict):
     title: str
     url: str
     direction: Literal["to", "from", "with"]
+
+
+class ProjectAlertTagPlacement(TypedDict):
+    """The verified edit introducing a proposal's active tag."""
+
+    timestamp: str
+    editor: str | None
+    revision_id: int
 
 
 class ProjectAlert(TypedDict):
@@ -189,6 +198,7 @@ class ProjectAlert(TypedDict):
     started_at: NotRequired[str | None]
     started_on: NotRequired[str | None]
     nominator: NotRequired[str | None]
+    tag_placement: NotRequired[ProjectAlertTagPlacement]
     source_url: NotRequired[str | None]
     source_revision_id: NotRequired[int | None]
     targets: NotRequired[list[ProjectAlertTarget] | None]
@@ -895,6 +905,29 @@ def _valid_alert_counts(row: dict[str, object]) -> bool:
     )
 
 
+def _valid_alert_tag_placement(row: dict[str, object]) -> bool:
+    """Check the optional timestamp, account and revision of a tag edit.
+
+    Returns:
+        Whether a placement is absent or has usable provenance.
+    """
+    if "tag_placement" not in row:
+        return True
+    tag = row["tag_placement"]
+    return (
+        row["kind"] in PROJECT_ALERT_TAG_PLACEMENT_KINDS
+        and isinstance(tag, dict)
+        and read_timestamp(tag.get("timestamp")) is not None
+        and "editor" in tag
+        and (
+            tag["editor"] is None
+            or _alert_text(tag["editor"], _ACCOUNT_MAX_BYTES)
+        )
+        and type(tag.get("revision_id")) is int
+        and tag["revision_id"] > 0
+    )
+
+
 def _valid_alert_details(row: dict[str, object]) -> bool:
     """Check additive evidence fields on a saved maintenance alert.
 
@@ -904,6 +937,7 @@ def _valid_alert_details(row: dict[str, object]) -> bool:
     return (
         _valid_alert_opening(row)
         and _valid_alert_links(row)
+        and _valid_alert_tag_placement(row)
         and _valid_alert_targets(row.get("targets"))
         and _valid_alert_counts(row)
         and all(

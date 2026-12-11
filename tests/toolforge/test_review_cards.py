@@ -77,12 +77,12 @@ def _times(section: str) -> list[tuple[str, str, str]]:
         section,
     ):
         time = re.search(
-            r'<time\b[^>]* datetime="([^"]+)"[^>]*>([^<]+)</time>', indicator
+            r'<time\b[^>]* datetime="([^"]+)"[^>]*>(.*?)</time>', indicator
         )
         title = re.search(r' title="([^"]+)"', indicator)
         assert time is not None
         assert title is not None
-        times.append((time[1], title[1], time[2]))
+        times.append((time[1], title[1], re.sub(r"<[^>]+>", "", time[2])))
     return times
 
 
@@ -128,6 +128,11 @@ class ReviewCardTests(TestCase):
                 assert utc_time(_OPENED) in times[1][1]
                 assert utc_time(_OPENED, seconds=True) not in times[1][1]
                 interface = Interface(locale)
+                label = interface.text("reviews.replied_age", age="").strip()
+                assert re.search(
+                    rf'<a href="{re.escape(_LATEST_URL)}"[^>]*>{label}</a>',
+                    section,
+                )
                 person = interface.text(
                     "reviews.participant_count_one", count=1
                 )

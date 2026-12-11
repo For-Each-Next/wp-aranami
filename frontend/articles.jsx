@@ -38,15 +38,21 @@ function ReviewMetadata({ card, sizeClass }) {
             {card.review_link ? <li class="review-source">{display(card.review_link)}</li> : null}
             {dates.map((date) => {
                 const title = attribute(date.label);
+                const value = attribute(date.value);
                 const phrase = date.prefix + date.elapsed + date.suffix;
+                const commentLink = date.url ? (
+                    <a href={attribute(date.url)} title={title} data-wiki-time={title}
+                        class="review-timestamp review-date" aria-label={title}>{date.event_label}</a>
+                ) : null;
                 return (
                     <li key={date.event} data-review-event={date.event}>
-                        {date.url ? (
-                            <a href={attribute(date.url)} title={title} data-wiki-time={title}
-                                class="review-timestamp review-date" aria-label={title}>
-                                <time datetime={attribute(date.value)}>{phrase}</time>
-                            </a>
-                        ) : <time class="review-date" datetime={attribute(date.value)} title={title}>{phrase}</time>}
+                        {commentLink ? (
+                            <time datetime={value}>
+                                {date.prefix ? commentLink : null}{date.prefix.replace(date.event_label, "")}
+                                {date.elapsed}
+                                {date.suffix.replace(date.event_label, "")}{date.suffix ? commentLink : null}
+                            </time>
+                        ) : <time class="review-date" datetime={value} title={title}>{phrase}</time>}
                     </li>
                 );
             })}

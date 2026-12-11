@@ -50,14 +50,19 @@
     "zh-hant": "專題看板"
   },
   "page.welcome": {
-    "en": "Welcome to Aranami",
-    "zh-hans": "欢迎莅临Aranami",
-    "zh-hant": "歡迎蒞臨Aranami"
+    "en": "Welcome to Aranami,",
+    "zh-hans": "欢迎莅临Aranami，",
+    "zh-hant": "歡迎蒞臨Aranami，"
   },
   "page.tagline": {
-    "en": "WikiProject Video games on the Chinese Wikipedia",
-    "zh-hans": "中文维基百科之电子游戏专题",
-    "zh-hant": "中文維基百科之電子遊戲專題"
+    "en": "a tool for {project} on the Chinese Wikipedia",
+    "zh-hans": "中文维基百科{project}之辅助工具",
+    "zh-hant": "中文維基百科{project}之輔助工具"
+  },
+  "page.project_name": {
+    "en": "WikiProject Video games",
+    "zh-hans": "电子游戏专题",
+    "zh-hant": "電子遊戲專題"
   },
   "page.updated": {
     "en": "Updated",
@@ -189,11 +194,6 @@
     "zh-hans": "{date}查阅",
     "zh-hant": "{date}查閱"
   },
-  "activity.observed_closure_date": {
-    "en": "Closure confirmed {date}",
-    "zh-hans": "{date}确认结案",
-    "zh-hant": "{date}確認結案"
-  },
   "activity.tagged_date": {
     "en": "Tagged {date}",
     "zh-hans": "{date}加上标记",
@@ -226,11 +226,6 @@
   },
   "activity.merge_attributed": {
     "en": "{article} {proposal} {action}{byline}",
-    "zh-hans": "{article} {byline}{proposal}{action}",
-    "zh-hant": "{article} {byline}{proposal}{action}"
-  },
-  "activity.merge_tag_attributed": {
-    "en": "{article} {proposal} {action} (tag added{byline})",
     "zh-hans": "{article} {byline}{proposal}{action}",
     "zh-hant": "{article} {byline}{proposal}{action}"
   },
@@ -409,6 +404,11 @@
     "zh-hans": "有移至{targets}的请求",
     "zh-hant": "有移至{targets}的請求"
   },
+  "activity.target.move_proposal.to": {
+    "en": "is proposed for a move to {targets}",
+    "zh-hans": "提议移至{targets}",
+    "zh-hant": "提議移至{targets}"
+  },
   "activity.target.merge.to": {
     "en": "is proposed for merging into {targets}",
     "zh-hans": "有提议并至{targets}",
@@ -563,6 +563,11 @@
     "en": "is flagged for notability concerns",
     "zh-hans": "被标记为可能不符合收录标准",
     "zh-hant": "被標記為可能不符合收錄標準"
+  },
+  "activity.action.notability_attributed": {
+    "en": "is flagged for notability concerns",
+    "zh-hans": "标记为可能不符合收录标准",
+    "zh-hant": "標記為可能不符合收錄標準"
   },
   "activity.action.substub": {
     "en": "is tagged as a substub",
@@ -728,6 +733,11 @@
     "en": "has a move request",
     "zh-hans": "有移动请求",
     "zh-hant": "有移動請求"
+  },
+  "activity.action.move_proposal": {
+    "en": "is proposed for a move",
+    "zh-hans": "提议移动",
+    "zh-hant": "提議移動"
   },
   "activity.action.merge": {
     "en": "is proposed for merging",

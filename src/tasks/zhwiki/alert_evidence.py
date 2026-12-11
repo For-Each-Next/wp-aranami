@@ -102,6 +102,7 @@ _TEMPLATES = {
     "split": ("Split", "拆分", "分拆", "分割"),
     "split section": ("Split section", "Splitsection", "分割段落"),
     "split dab": ("Split dab",),
+    "notability": ("Notability", "收錄標準", "收录标准"),
     "speedy": (
         "Delete",
         "D",
@@ -823,7 +824,7 @@ def _tag(
         years = (_text(params, key) or "" for key in ("year", "month", "day"))
         time = "-".join(years)
     instant, day = (None, None)
-    if kind in _MERGE_OR_SPLIT or template == "requested move":
+    if kind in _MERGE_OR_SPLIT or template in {"requested move", "notability"}:
         instant, day = _date(time if template != "split dab" else "")
         if instant is None and day is None and kind != "move":
             instant, day = _date(date)

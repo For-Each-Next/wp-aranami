@@ -2471,7 +2471,7 @@ async function checkInterface(assetRoot) {
                     await checkHomeIntroduction();
                     const metadata = await evaluate(`(() => ({
                         reviewAges: [...document.querySelectorAll('.reader-metadata [data-review-event] time')].map(time => ({
-                            text: time.textContent.trim(), value: time.dateTime, title: time.closest('.review-date').title,
+                            text: time.textContent.trim(), value: time.dateTime, title: (time.querySelector('.review-date') ?? time).title,
                             event: time.closest('li').dataset.reviewEvent,
                             eventLabel: time.closest('li').textContent.trim(),
                         })),
@@ -2515,6 +2515,7 @@ async function checkInterface(assetRoot) {
                             sizeTooltip: footer.querySelector('.discussion-size').hasAttribute('title'),
                             lastFact: footer.lastElementChild.className,
                             latestUrl: footer.querySelector('[data-review-event="replied"] a').href,
+                            latestLabel: footer.querySelector('[data-review-event="replied"] a').textContent,
                         };
                     })()`);
                     assert.equal(discussion.tag, 'ARTICLE', 'discussion must use a semantic article');
@@ -2523,6 +2524,8 @@ async function checkInterface(assetRoot) {
                     assert.ok(discussion.subjectUrl.endsWith('/WikiProject:%E7%94%B5%E5%AD%90%E6%B8%B8%E6%88%8F'), 'discussion subject must link to its article');
                     assert.ok(discussion.topicUrl.endsWith('#Sources'), 'discussion topic must link to its exact talk section');
                     assert.ok(discussion.latestUrl.includes('#c-'), 'the latest comment links to the observed anchor');
+                    assert.equal(discussion.latestLabel, interfaceMessages['reviews.replied_age'][locale].replace('{age}', '').trim(),
+                        'only the last-comment label links to the comment');
                     assert.equal(discussion.title, locale === 'zh-hant' ? 'WikiProject:電子遊戲' : 'WikiProject:电子游戏');
                     assert.ok(discussion.topic.includes('LongUnbrokenDiscussionTopicIdentifier'), 'discussion topic needs its own linked row');
                     assert.ok(discussion.blueSubject && discussion.blueTopic, 'discussion subject and topic must use the normal link color');
@@ -2578,8 +2581,9 @@ async function checkInterface(assetRoot) {
                         const times = [...card.querySelectorAll('time')];
                         const article = card.querySelector('h3 a');
                         const review = card.querySelector('.reader-metadata > li:first-child a');
-                        return {times: times.map(time => time.dateTime), latest: times.at(-1).closest('a').title,
-                            latestUrl: times.at(-1).closest('a').href,
+                        const latest = times.at(-1).querySelector('a');
+                        return {times: times.map(time => time.dateTime), latest: latest.title,
+                            latestUrl: latest.href, latestLabel: latest.textContent,
                             articleUrl: article.href, reviewUrl: review.href, reviewLabel: review.textContent,
                             status: card.querySelector('.cdx-info-chip__text')?.textContent ?? null,
                             participants: card.querySelector('.review-participants').textContent.trim(),
@@ -2596,6 +2600,7 @@ async function checkInterface(assetRoot) {
                     assert.ok(soloReview.latest.includes('OpeningEditor') && soloReview.latest.includes(interfaceMessages['reviews.replied_action'][locale]), 'latest comment tooltip must identify the actual author and action');
                     assert.ok(soloReview.latest.startsWith('w:zh:Talk:Game#c-Solo\n'));
                     assert.ok(soloReview.latestUrl.endsWith('#c-Solo'), 'latest comment needs its independently observed anchor');
+                    assert.equal(soloReview.latestLabel, interfaceMessages['reviews.replied_age'][locale].replace('{age}', '').trim());
                     assert.equal(soloReview.participants, interfaceMessages['reviews.participant_count_one'][locale].replace('{count}', '1'));
                     assert.equal(soloReview.comments, interfaceMessages['reviews.comments_one'][locale].replace('{count}', '1'));
                     assert.equal(soloReview.size, '35\u00a0kB');
@@ -2690,6 +2695,7 @@ async function checkInterface(assetRoot) {
                             welcome: welcome.querySelector('strong').textContent,
                             tagline: welcome.querySelector('span').textContent,
                             project: welcome.querySelector('span a').href,
+                            projectName: welcome.querySelector('span a').textContent,
                             projectReference: welcome.querySelector('span a').title,
                             counts: counts.textContent,
                             countLinks: [...counts.querySelectorAll('a')].map(link => ({
@@ -2754,9 +2760,10 @@ async function checkInterface(assetRoot) {
                     })()`);
                     assert.ok(welcome.ordered, 'the welcome precedes the reading columns and project activity follows them');
                     assert.equal(welcome.welcome, interfaceMessages['page.welcome'][locale]);
-                    assert.equal(welcome.tagline, interfaceMessages['page.tagline'][locale]);
-                    assert.equal(welcome.project, 'https://zh.wikipedia.org/wiki/PJ:VG');
-                    assert.equal(welcome.projectReference, 'w:zh:PJ:VG');
+                    assert.equal(welcome.tagline, interfaceMessages['page.tagline'][locale].replace('{project}', welcome.projectName));
+                    assert.equal(welcome.projectName, interfaceMessages['page.project_name'][locale]);
+                    assert.equal(decodeURI(welcome.project.replace('%3A', ':')), 'https://zh.wikipedia.org/wiki/WikiProject:电子游戏');
+                    assert.equal(welcome.projectReference, 'w:zh:WikiProject:电子游戏');
                     assert.equal(welcome.counts, interfaceMessages['page.article_counts'][locale].replace('{total}', '17\u2009820').replace('{high_quality}', '1\u2009093'));
                     assert.deepEqual(welcome.countLinks, [
                         {number: '17\u2009820', path: '/article-list/', language: locale},
@@ -2796,8 +2803,8 @@ async function checkInterface(assetRoot) {
                     assert.ok(featuredReview.text.endsWith({en: '; see discussion', 'zh-hans': '；见讨论', 'zh-hant': '；見討論'}[locale]),
                         'featured article reviews end with the original discussion');
                     const deletions = alertsFor('activity.afd');
-                    assert.deepEqual(deletions.map(item => item.date), ['2026-10-16', '2026-10-08', '2026-10-16'],
-                        'open AfD entries use newest opening dates first and precede closed entries');
+                    assert.deepEqual(deletions.map(item => item.date), ['2026-10-16', '2026-10-08', '2026-10-08'],
+                        'open and closed AfD entries display their original opening dates');
                     const [nominationOnly, withReplies, closed] = deletions;
                     assert.deepEqual(deletions.map(item => item.closed), [false, false, true]);
                     assert.notEqual(closed.dateColor, withReplies.dateColor, 'closed dates use the subtle text color');
@@ -2852,7 +2859,7 @@ async function checkInterface(assetRoot) {
                     assert.ok(merge.tooltipTriggers && !merge.text.includes(merge.reason), 'a merge reason is available from the proposal verb');
                     assert.equal(tagged.date, '2026-08-11');
                     assert.ok(tagged.text.includes({
-                        en: 'Draft:阿神 (talk · edit · hist) is proposed for merging into 阿神 (tag added by 張阿瓜',
+                        en: 'Draft:阿神 (talk · edit · hist) is proposed for merging into 阿神 by 張阿瓜',
                         'zh-hans': 'Draft:阿神（议·纂·志） 由張阿瓜（议·勋）提议并至阿神',
                         'zh-hant': 'Draft:阿神（議·纂·誌） 由張阿瓜（議·勛）提議併至阿神',
                     }[locale]), 'the tagged merge uses the localized proposal sentence');

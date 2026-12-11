@@ -15,7 +15,11 @@ from pywikibot import Page
 from pywikibot.page import BaseLink
 from pywikibot.site import Namespace
 
-from data.website import read_timestamp, recent_project_closure
+from data.website import (
+    PROJECT_ALERT_TAG_PLACEMENT_KINDS,
+    read_timestamp,
+    recent_project_closure,
+)
 from shared.sources.quarry.projects import (
     category_members,
     category_observations,
@@ -290,22 +294,6 @@ def _deletion_kind(
     return _DELETION_NAMESPACES.get(subject.namespace, "mfd")
 
 
-def _category_flags(
-    marks: pl.DataFrame, subjects: Mapping[int, _Subject]
-) -> list[_Marked]:
-    """Keep article-only flag observations at category precision.
-
-    Returns:
-        Current flagged articles without inferred template evidence.
-    """
-    return [
-        _Marked(subject, kind, None)
-        for page_id, kind in marks.select("page_id", "kind").iter_rows()
-        if (subject := subjects[page_id]).namespace == Namespace.MAIN
-        and not subject.redirect
-    ]
-
-
 def _read_marked(
     site: BaseSite,
     marks: pl.DataFrame,
@@ -317,15 +305,32 @@ def _read_marked(
         Alert candidates and current readable source pages by title.
     """
     by_id = {item.page_id: item for item in subjects}
-    article_flag = pl.col("kind").is_in(list(_ARTICLE_FLAGS))
-    candidates = _category_flags(marks.filter(article_flag), by_id)
-    marks = marks.filter(~article_flag)
-    identifiers = [
-        identifier
-        for page_id in marks["page_id"].unique()
-        for identifier in (page_id, by_id[page_id].talk_id)
-        if identifier is not None
+    marks = marks.filter(
+        ~pl.col("kind").is_in(list(_ARTICLE_FLAGS))
+        | pl.col("page_id").is_in([
+            item.page_id
+            for item in by_id.values()
+            if item.namespace == Namespace.MAIN and not item.redirect
+        ])
+    )
+    substub = pl.col("kind") == "substub"
+    candidates = [
+        _Marked(by_id[page_id], "substub", None)
+        for page_id in marks.filter(substub)["page_id"]
     ]
+    marks = marks.filter(~substub)
+    identifiers = list(
+        dict.fromkeys([
+            *marks["marked_page_id"],
+            *(
+                by_id[page_id].talk_id
+                for page_id in marks.filter(
+                    pl.col("kind").is_in(list(_LOCAL_DISCUSSION_KINDS))
+                )["page_id"]
+                if by_id[page_id].talk_id is not None
+            ),
+        ])
+    )
     loaded = read_current_page_ids(site, identifiers) if identifiers else []
     content = {
         item.revision.page_id: item.revision
@@ -1144,6 +1149,8 @@ def _tag_opening(
         Current template fields with coherent verified opening evidence.
     """
     evidence = tag.evidence
+    if evidence.kind == "notability":
+        evidence = replace(evidence, started_at=None, started_on=None)
     if edit is None:
         return _Discussion(evidence, tag.current.revision_id)
     same_instant = evidence.started_at is None or (
@@ -1294,17 +1301,37 @@ def _tag_rows(
         for index, item in enumerate(marked)
         if item.tag is not None
         and item.kind != "afc"
-        and (item.subject.page_id, item.kind) not in complete_central
-        and not (item.tag.evidence.started_at and item.tag.evidence.nominator)
+        and (
+            item.kind in PROJECT_ALERT_TAG_PLACEMENT_KINDS
+            or (
+                (item.subject.page_id, item.kind) not in complete_central
+                and not (
+                    item.tag.evidence.started_at
+                    and item.tag.evidence.nominator
+                )
+            )
+        )
     }
     history = find_tag_openings(site, list(pending.values()), _parse_tag)
     edits = {
-        index: history.get(position) for position, index in enumerate(pending)
+        index: history[position]
+        for position, index in enumerate(pending)
+        if position in history
     }
-    return [
+    rows = [
         _tag_row(site, item, discussions.get(index), edits.get(index))
         for index, item in enumerate(marked)
     ]
+    for index, edit in edits.items():
+        if marked[index].kind in PROJECT_ALERT_TAG_PLACEMENT_KINDS:
+            rows[index]["tag_placement"] = {
+                "timestamp": edit.timestamp.astimezone(dt.UTC).isoformat(
+                    timespec="seconds"
+                ),
+                "editor": edit.author,
+                "revision_id": edit.revision_id,
+            }
+    return rows
 
 
 def _target_titles(row: ProjectAlert) -> set[tuple[str, str]]:
@@ -1351,10 +1378,44 @@ def _agree(primary: ProjectAlert, other: ProjectAlert) -> bool:
     )
 
 
+def _retain_tag_placement(primary: ProjectAlert, donor: ProjectAlert) -> None:
+    """Keep the earliest verified placement for a matched proposal."""
+    if placement := donor.get("tag_placement"):
+        previous = primary.get("tag_placement")
+        if previous is None or placement["timestamp"] < previous["timestamp"]:
+            primary["tag_placement"] = placement
+
+
+def _attach_matching_tag(
+    row: ProjectAlert, candidates: list[ProjectAlert]
+) -> None:
+    """Match a verified tag to one proposal by venue and targets."""
+    if "tag_placement" not in row:
+        return
+    targets = _target_titles(row)
+    matches = []
+    for candidate in candidates:
+        other_targets = _target_titles(candidate)
+        same_section = (
+            row.get("discussion_kind")
+            == candidate.get("discussion_kind")
+            == "discussion"
+            and row["discussion_url"] == candidate["discussion_url"]
+        )
+        if (targets and targets == other_targets) or (
+            same_section and not (targets and other_targets)
+        ):
+            matches.append(candidate)
+    if len(matches) == 1:
+        _retain_tag_placement(matches[0], row)
+
+
 def _supplement(primary: ProjectAlert, donor: ProjectAlert) -> None:
     """Fill missing fields from compatible evidence."""
     if not _agree(primary, donor):
+        _attach_matching_tag(donor, [primary])
         return
+    _retain_tag_placement(primary, donor)
     if not primary.get("targets") and donor.get("targets"):
         primary["targets"] = donor["targets"]
     if not primary.get("reason") and donor.get("reason"):
@@ -1390,27 +1451,36 @@ def _add_local_case(bucket: list[ProjectAlert], row: ProjectAlert) -> None:
         for item in bucket
         if item["discussion_url"] == row["discussion_url"]
     ]
-    if exact:
-        compatible = [item for item in exact if _agree(item, row)]
-        if len(compatible) == 1:
-            _supplement(compatible[0], row)
-        return
     verified = row.get("discussion_kind") == "discussion"
-    if len(bucket) == 1 and bucket[0].get("discussion_kind") != "discussion":
+    if (
+        not exact
+        and len(bucket) == 1
+        and bucket[0].get("discussion_kind") != "discussion"
+    ):
         if verified:
             _supplement(row, bucket[0])
             bucket[0] = row
         else:
             _supplement(bucket[0], row)
         return
-    compatible = [item for item in bucket if _agree(item, row)]
-    if not verified and len(compatible) == 1:
+    candidates = exact or bucket
+    comparable_venues = bool(exact) or not verified
+    compatible = [item for item in candidates if _agree(item, row)]
+    if not comparable_venues:
+        compatible = [
+            item
+            for item in compatible
+            if row["kind"] == "merge"
+            and _opening_date(item)
+            and _opening_date(row)
+        ]
+    if len(compatible) == 1:
         _supplement(compatible[0], row)
-    elif verified and not any(
-        row["kind"] == "merge" and _opening_date(item) and _opening_date(row)
-        for item in compatible
-    ):
-        bucket.append(row)
+    elif not compatible:
+        if comparable_venues:
+            _attach_matching_tag(row, candidates)
+        else:
+            bucket.append(row)
 
 
 def _coalesce(
@@ -1476,6 +1546,11 @@ def _recent_alert_results(
     """
     current = {_board_case_key(row) for row in items}
     observed = {_board_case_key(row): row for row in results}
+    for row in previous.get("items", []):
+        if row.get("tag_placement") and (
+            result := observed.get(_board_case_key(row))
+        ):
+            _retain_tag_placement(result, row)
     for row in previous.get("closed_items", []):
         if row["kind"] not in _DELETION_KINDS:
             key = _board_case_key(row)

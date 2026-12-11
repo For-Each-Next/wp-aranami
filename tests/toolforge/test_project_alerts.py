@@ -334,17 +334,49 @@ class TestAlertSources(TestCase):
             "* [[Old game]] → [[Different game]]\uff1a主題。"
             "--[[User:Two]] 2026年11月14日 11:20 (UTC)\n",
         )
-        self._sources([board], _marks())
-        data = project_alerts.collect_alerts(
-            offline_site(),
-            _cohort("Old game"),
-            now=_NOW,
+        tag = _source("Old game", 1, 510, "{{Merge to|New game}}")
+        edit = PageRevision(
+            1,
+            510,
+            0,
+            _NOW,
+            100,
+            text_visible=True,
+            author="Tagger",
+            comment="",
         )
+        self._sources(
+            [board, tag], _marks((1, "全部需要合併的條目頁面", _NOW))
+        )
+        with patch.object(
+            alert_history,
+            "bounded_page_revisions",
+            side_effect=lambda _site, windows, **_opts: {
+                window: [edit] for window in windows
+            },
+        ):
+            data = project_alerts.collect_alerts(
+                offline_site(),
+                _cohort("Old game"),
+                now=_NOW,
+            )
         assert valid_report_data("project_alerts", data, 1)
         first, second = data["items"]
         assert {first["nominator"], second["nominator"]} == {"One", "Two"}
         assert first["case_id"] != second["case_id"]
         assert first["discussion_url"] == second["discussion_url"]
+        tagged = {
+            row["nominator"]: row.get("tag_placement")
+            for row in (first, second)
+        }
+        assert tagged == {
+            "One": {
+                "timestamp": _NOW.isoformat(),
+                "editor": "Tagger",
+                "revision_id": 510,
+            },
+            "Two": None,
+        }
 
     def test_preserves_original_split_day_and_month(self) -> None:
         """Retain date precision when history is unavailable."""
@@ -381,10 +413,10 @@ class TestAlertSources(TestCase):
         dated, *_recent = history.call_args_list
         assert {window.page_id for window in dated.args[1]} == {1, 2}
 
-    def test_earlier_linked_split_proposal_takes_precedence_over_tagger(
+    def test_split_keeps_the_signed_proposal_and_tag_placement(
         self,
     ) -> None:
-        """Use the signed proposal when another editor adds the tag."""
+        """Retain the signed proposal and the introducing edit."""
         subject = _source(
             "Game",
             1,
@@ -447,6 +479,89 @@ class TestAlertSources(TestCase):
                     == discussion.revision.revision_id
                 )
                 assert "opening_kind" not in row
+                if edits:
+                    assert row["tag_placement"] == {
+                        "timestamp": _NOW.isoformat(),
+                        "editor": "Tagger",
+                        "revision_id": 510,
+                    }
+                else:
+                    assert "tag_placement" not in row
+
+    def test_notability_uses_the_introducing_revision(self) -> None:
+        """Find the tag editor after a template date correction."""
+        introduced = _NOW - dt.timedelta(days=4)
+        history = [
+            PageRevision(
+                1,
+                522,
+                521,
+                _NOW,
+                100,
+                text_visible=True,
+                author="Later",
+                comment="",
+            ),
+            PageRevision(
+                1,
+                521,
+                520,
+                introduced,
+                100,
+                text_visible=True,
+                author="Tagger",
+                comment="",
+            ),
+        ]
+        head = _source(
+            "Game", 1, 522, "{{Notability|time=2026-11-29}}", parent_id=521
+        )
+        prior = _source(
+            "Game",
+            1,
+            521,
+            "{{Multiple issues|{{收录标准|time=2026-11-24}}}}",
+            stamp=introduced,
+            parent_id=520,
+        )
+        before = _source(
+            "Game", 1, 520, "Game", stamp=introduced - dt.timedelta(days=1)
+        )
+        unchecked = _source(
+            "Other game", 2, 523, "{{Notability|time=2026-11-24}}"
+        )
+        category = "所有主題不滿足收錄標準的條目"
+        self._sources(
+            [head, unchecked], _marks((1, category, _NOW), (2, category, _NOW))
+        )
+        contents = {521: prior.revision, 520: before.revision}
+        with (
+            patch.object(
+                alert_history,
+                "bounded_page_revisions",
+                side_effect=lambda _site, windows, **_opts: {
+                    window: [
+                        row
+                        for row in history
+                        if row.page_id == window.page_id
+                        and row.timestamp <= window.end
+                    ]
+                    for window in windows
+                },
+            ),
+            patch.object(
+                alert_history, "read_revision_contents", return_value=contents
+            ),
+        ):
+            data = project_alerts.collect_alerts(
+                offline_site(), _cohort("Game", "Other game"), now=_NOW
+            )
+        assert valid_report_data("project_alerts", data, 1)
+        tagged, unknown = data["items"]
+        assert tagged["started_at"] == introduced.isoformat()
+        assert tagged["nominator"] == "Tagger"
+        assert tagged["source_revision_id"] == prior.revision.revision_id
+        assert not {"started_at", "started_on", "nominator"} & unknown.keys()
 
     def test_old_split_uses_adjacent_tag_revision_despite_category_update(
         self,

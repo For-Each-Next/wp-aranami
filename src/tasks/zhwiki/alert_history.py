@@ -98,14 +98,16 @@ def _same_tag(mark: AlertEvidence, candidate: AlertEvidence) -> bool:
         A match on type, participants in the proposal and containing
         section.
     """
-    return (
-        mark.identity[:3] == candidate.identity[:3]
-        and (
-            mark.topic_id == candidate.topic_id
-            if mark.topic_id and candidate.topic_id
-            else mark.section == candidate.section
-        )
-        and (
+    same_location = (
+        mark.topic_id == candidate.topic_id
+        if mark.topic_id and candidate.topic_id
+        else mark.section == candidate.section
+    )
+    if mark.identity[:3] != candidate.identity[:3] or not same_location:
+        return False
+    # A notability date can change while the tag stays active.
+    return mark.kind == "notability" or (
+        (
             mark.started_on is None
             or candidate.started_on is None
             or mark.started_on == candidate.started_on

@@ -188,7 +188,16 @@ class DiscussionGroupTests(TestCase):
                             f"reviews.{event}_age", age=short
                         )
                         assert f'datetime="{row[field]}"' in indicator
-                        assert f">{phrase}</time>" in indicator
+                        time = re.search(
+                            r"<time\b[^>]*>(.*?)</time>", indicator
+                        )
+                        assert time is not None
+                        assert re.sub(r"<[^>]+>", "", time[1]) == phrase
+                        if event == "replied":
+                            label = interface.text(
+                                "reviews.replied_age", age=""
+                            ).strip()
+                            assert f">{label}</a>" in time[1]
                     assert 'class="review-timestamp review-date"' in card
                     assert "tabindex=" not in card
                     assert f'href="{row["replied_url"]}"' in card

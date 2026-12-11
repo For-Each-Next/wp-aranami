@@ -29,7 +29,7 @@ identify comparable workflows.
 | AfD, CfD, TfD, RfD, MfD | One set of dated page-deletion logs handles articles, categories, templates, redirects and miscellaneous pages. Match the subject in the log, including individual headings in a bundled nomination. The namespace and the deletion tag identify the applicable group. A relist can change the log date while the original nomination remains visible. [Filing instructions][afd] · [Example day][afd-example] |
 | FfD | Local files have a separate set of dated deletion logs and a backlog. Match the project's local file to its heading. [File discussions][ffd] |
 | PROD | The operational local procedure concerns suspected AI-generated content. Read its submission record and active deletion tag. Keep the five-day review period separate from the nomination date. [Chinese procedure][prod] |
-| Notability | Match article membership in the all-dates notability maintenance category. [Category][notability] |
+| Notability | Match article membership in the all-dates notability maintenance category. Verify the revision that added the current `Notability` template for the date and editor. [Category][notability] · [Template][notability-template] |
 | Substub | Match article membership in the substub category or one of its monthly subcategories. [Chinese guideline][substub] |
 | FAC, FLC, GAN | Use the featured article, featured list and good article boards' nomination subpages. The signed header, voting window and section are attached to that case. [FA board][fac] · [FL board][flc] · [GA board][gan] |
 | FAR, FLRC, GAR | Reassessments share the corresponding selection board. The subject's current designation and a matching reassessment notice can distinguish a removal review. A negative opinion alone does not establish the type or outcome. [FA procedure][fac] · [FL procedure][flc] · [GA procedure][gan] |
@@ -37,15 +37,15 @@ identify comparable workflows.
 | FTC, GTC, FTRC | The Video games project accepts its own topic nominations and reassessments on the project talk page. Topic subpages and their status templates can corroborate a case. The sitewide topic selection page describes a proposed workflow. [Project rules][topics] · [Example nomination][topic-case] · [Sitewide proposal][fg] |
 | RfC | The request is discussed in the signed section carrying the RfC template. The central list indexes those sections. An opening can include a timestamp without a username. [Filing instructions][rfc] |
 | PR | The community peer review board hosts the discussion on its proposal subpage. The project also accepts its own peer reviews on subject talk pages. [Community board][pr] · [Project assessment][assessment] |
-| RM | The move-request page indexes local discussions. The subject's banner can specify a different host and fragment. Use the matching request on the actual discussion page. [Move requests][rm] |
-| MRG | The central merge list contains signed proposals, including batched proposals and links to individual discussions. Subject templates can supply either end of a merge and an explicit discussion. [Merge requests][merge] |
-| SPL | The split template identifies the subject and optional destinations, including sections. Look for the proposal on the specified discussion page. Some tags supply only the month or omit the date. [Split procedure][split] |
+| RM | The move-request page indexes local discussions. Use the verified placement of a matching template for the date and keep the actual discussion link. The subject's banner can specify a different host and fragment. [Move requests][rm] |
+| MRG | The central merge list contains signed proposals, including batched proposals and links to individual discussions. When a subject template matches a proposal, use the verified placement for its date. [Merge requests][merge] |
+| SPL | The split template identifies the subject and optional destinations, including sections. Use its verified placement for the date and look for the proposal on the specified discussion page. Some tags supply only the month or omit the date. [Split procedure][split] |
 | AFC | The pending draft review category and the active `AFC submission` on the draft identify the case. The submitter can differ from the author. The project permits drafts in user space as well as the draft namespace. [AfC reviewers' handbook][afc] |
 
 Aranami also retains Chinese Wikipedia's speedy deletion, suspected
 copyright violation, protected-page edit request and local assessment
-workflows. Notability and substub observations establish a current flag.
-The dashboard shows the successful source check date for these flags. The
+workflows. The dashboard shows the source check date for substubs and for
+notability flags whose template placement remains unverified. The
 [saved website contract](../architecture.md#saved-website-and-consistency-checks)
 defines provenance, date precision and the distinction between observed
 participation and missing evidence.
@@ -59,6 +59,7 @@ participation and missing evidence.
 [ffd]: https://zh.wikipedia.org/wiki/Wikipedia:檔案存廢討論
 [prod]: https://zh.wikipedia.org/wiki/Wikipedia:人工智能生成內容的推定移除
 [notability]: https://zh.wikipedia.org/wiki/Category:所有主題不滿足收錄標準的條目
+[notability-template]: https://zh.wikipedia.org/wiki/Template:Notability/doc
 [substub]: https://zh.wikipedia.org/wiki/Wikipedia:小小作品
 [banner]: https://zh.wikipedia.org/wiki/Template:WikiProject_Video_games
 [fac]: https://zh.wikipedia.org/wiki/Wikipedia:典范条目评选

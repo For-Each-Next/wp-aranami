@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026.1211.0
+
+- Show the original nomination date on closed project activity entries.
+- Show the verified template placement date and editor for notability flags
+  and for split, merge and move proposals.
+- Link only the last-comment label in review and discussion cards, and identify
+  Aranami as a tool for the Chinese Wikipedia Video games project.
+
 ## 2026.1210.2
 
 - Refresh the project dashboard with section update times, readable review

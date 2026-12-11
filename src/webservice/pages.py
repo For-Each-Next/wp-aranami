@@ -28,6 +28,7 @@ from markupsafe import Markup, escape
 from data.parquet_preview import PAGE_SIZE, PAGE_SIZES
 from data.website import (
     APPEARANCE_SECTIONS,
+    PROJECT_ALERT_TAG_PLACEMENT_KINDS,
     REVIEW_RESULTS,
     REVIEW_TYPES,
     recent_project_closure,
@@ -1130,7 +1131,7 @@ class _Page:
                 "value": value,
                 "label": label,
                 "event": event,
-                # Older compatibility views use the standalone label.
+                # The comment link uses the action without its age.
                 "event_label": (prefix + suffix).strip(),
                 "prefix": prefix,
                 "suffix": suffix,
@@ -1422,30 +1423,28 @@ class _Page:
         action_key = f"activity.action.{kind}"
         target_kind = kind
         review = bool(item.get("review_url"))
+        placement = item.get("tag_placement")
         key = "activity.review_unattributed" if review else "activity.entry"
         fields = {"article": self._activity_article(item, recent=recent)}
-        if name := item.get("nominator"):
+        name = placement["editor"] if placement else item.get("nominator")
+        if name:
             fields["byline"] = self._activity_byline(name)
             if review:
                 key = "activity.attributed"
                 if kind in _LOCALLY_OPENED_REVIEWS:
                     action_key += "_opened"
-            elif kind == "split":
+            elif kind in {"split", "move"}:
                 key = "activity.attributed"
-                action_key = "activity.action.split_proposal"
-                target_kind = "split_proposal"
+                target_kind = f"{kind}_proposal"
+                action_key = f"activity.action.{target_kind}"
             elif kind == "merge":
-                key = (
-                    "activity.merge_tag_attributed"
-                    if item.get("opening_kind") == "tag"
-                    else "activity.merge_attributed"
-                )
+                key = "activity.merge_attributed"
                 action_key = "activity.action.merge_proposal"
                 target_kind = "merge_proposal"
                 fields["proposal"] = escape(
                     self.text("activity.merge_proposal")
                 )
-            elif item.get("opening_kind") == "tag":
+            elif item.get("opening_kind") == "tag" and kind != "notability":
                 key = "activity.tag_attributed"
             elif (active := f"{action_key}_attributed") in catalog():
                 key = "activity.attributed"
@@ -1493,7 +1492,10 @@ class _Page:
             )
         tag_only = (
             not review_url
-            and item.get("opening_kind") == "tag"
+            and not status
+            and (
+                item.get("opening_kind") == "tag" or item.get("tag_placement")
+            )
             and item.get("discussion_kind") != "discussion"
         )
         outcome_url = item.get("source_url") if status else None
@@ -1527,7 +1529,6 @@ class _Page:
         checked: str | None = None,
         *,
         tagged: bool = False,
-        observed_closure: bool = False,
     ) -> Record:
         """Preserve the precision and provenance of the displayed date.
 
@@ -1545,9 +1546,7 @@ class _Page:
             if self.interface.locale == "en" and not month_only
             else self.interface.date(day, month_only=month_only)
         )
-        if observed_closure:
-            label = self.text("activity.observed_closure_date", date=label)
-        elif not period:
+        if not period:
             label = self.text("activity.checked_date", date=label)
         elif tagged:
             label = self.text("activity.tagged_date", date=label)
@@ -1567,15 +1566,15 @@ class _Page:
             if started and started > now:
                 continue
             kind = item.get("activity_kind") or item["review_type"]
-            closed, observed_closure, status = None, False, None
+            closed, status = None, None
             if _review_status_key(item, now):
                 result = item.get("result") or "voting_ended"
                 if item.get("result"):
-                    actual = item.get("closed_at")
                     closed = (
-                        actual or item.get("closed_observed_at") or observed
+                        item.get("closed_at")
+                        or item.get("closed_observed_at")
+                        or observed
                     )
-                    observed_closure = actual is None
                 else:
                     closed = item.get("ends_at")
                 if not recent_project_closure(closed, now):
@@ -1585,18 +1584,19 @@ class _Page:
                         result, result
                     )
                 status = f"activity.outcome.{result}"
+            opening = started.isoformat() if started is not None else ""
             ordered.append((
                 closed is None,
-                closed or item.get("started_at") or "",
+                closed or opening,
+                opening,
                 kind,
                 item,
                 status,
-                observed_closure,
             ))
-        for opened, value, kind, item, status, observed_closure in sorted(
+        for opened, value, opening, kind, item, status in sorted(
             ordered, key=itemgetter(0, 1), reverse=True
         ):
-            day = value[:10] or None
+            day = opening[:10] or None
             key = item["review_url"]
             if not opened:
                 key = json.dumps((key, item.get("started_at"), value))
@@ -1605,9 +1605,7 @@ class _Page:
                 {
                     "key": key,
                     "closed": not opened,
-                    **self._activity_date(
-                        day, checked, observed_closure=observed_closure
-                    ),
+                    **self._activity_date(day, checked if opened else None),
                     "sentence": self._activity_sentence(
                         kind,
                         item,
@@ -1624,20 +1622,24 @@ class _Page:
         openings = []
         today = now.date().isoformat()
         for item in items:
-            if closed := item.get("closed_at") or item.get(
-                "closed_observed_at"
-            ):
-                if recent_project_closure(closed, now):
-                    openings.append((False, closed, item))
-                continue
-            started = timestamp(item.get("started_at"))
+            tag = item.get("tag_placement")
+            started = timestamp(
+                tag["timestamp"] if tag else item.get("started_at")
+            )
             period = item.get("started_on") or ""
             if started and started <= now:
                 period = started.isoformat()
             elif period > today:
                 period = ""
-            openings.append((True, period, item))
-        for opened, period, item in sorted(
+            closed = item.get("closed_at") or item.get("closed_observed_at")
+            if closed is None or recent_project_closure(closed, now):
+                openings.append((
+                    closed is None,
+                    closed or period,
+                    period,
+                    item,
+                ))
+        for opened, value, period, item in sorted(
             openings, key=itemgetter(0, 1), reverse=True
         ):
             day = period[:10] or None
@@ -1651,7 +1653,7 @@ class _Page:
             if case_id := item.get("case_id"):
                 key = json.dumps((kind, item["page_id"], discussion, case_id))
             if not opened:
-                key = json.dumps((key, item.get("started_at"), period))
+                key = json.dumps((key, item.get("started_at"), value))
             tooltip_id = None
             if kind in _DELETION_ACTIVITY or (
                 kind == "merge"
@@ -1667,10 +1669,11 @@ class _Page:
                     "closed": not opened,
                     **self._activity_date(
                         day,
-                        checked,
-                        tagged=opened and item.get("opening_kind") == "tag",
-                        observed_closure=not opened
-                        and item.get("closed_at") is None,
+                        checked if opened else None,
+                        tagged=opened
+                        and item.get("opening_kind") == "tag"
+                        and kind not in PROJECT_ALERT_TAG_PLACEMENT_KINDS
+                        and kind != "notability",
                     ),
                     "sentence": self._activity_sentence(
                         kind,
@@ -2120,8 +2123,11 @@ def _dashboard_content(
     if not discussions["cards"] and not discussions["empty"]:
         discussions["empty"] = page.text("empty.period")
     return {
-        "tagline": wiki_link(
-            "https://zh.wikipedia.org/wiki/PJ:VG", page.text("page.tagline")
+        "tagline": escape(page.text("page.tagline")).format(
+            project=wiki_link(
+                title_url("WikiProject:电子游戏"),
+                page.text("page.project_name"),
+            )
         ),
         "notice": page.text("notice.preparing")
         if snapshot is None

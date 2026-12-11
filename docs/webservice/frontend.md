@@ -216,8 +216,9 @@ their own observed dates. API and HTML renderers read prepared facts through
 saved-data interfaces. Confirmed empty and unknown are distinct states. A
 failed refresh retains the last healthy result.
 
-A two-line welcome introduces Aranami and links the full project name to the
-Chinese Wikipedia WikiProject Video games shortcut. The saved article and high-quality counts
+A two-line welcome introduces Aranami as a tool for the Chinese Wikipedia
+Video games project and links its name to the project page. The saved article
+and high-quality counts
 link to Project articles and the quality history using the current interface
 locale. The dashboard puts article reviews and active discussions
 in one pale green panel, with popular articles and main-page highlights in a pale blue panel.
@@ -269,9 +270,11 @@ an explicit unknown latest time remains unknown. Keep every known start,
 latest comment, participant/comment count and full section source length
 visible, including a single participant and a single comment. Counts and size
 remain available without known timestamps. The review source and indicators
-share a metadata line that wraps as needed. The entire opening or last-comment
-phrase has a dotted underline and a tooltip with the source time and any known
-author. Linked timestamps retain their verified comment destinations. Chinese
+share a metadata line that wraps as needed. The opening phrase has a dotted
+underline and a tooltip with the source time and any known author. Where a
+verified comment destination exists, only the last-comment action is linked
+and carries the underline and tooltip. The relative time remains plain text.
+Without a comment link, the tooltip applies to the whole phrase. Chinese
 time labels put the age before the action and use 個月 or 个月 for relative
 months. Sizes round up to whole decimal kilobytes.
 
@@ -334,11 +337,11 @@ openings and dated maintenance proposals are newest first. Ongoing reviews
 can have an older or unknown opening date. Closed entries follow open entries
 in their group and are ordered by closing date. They remain visible on the
 closure day and the next six UTC dates, following [AAlertBot's retention
-window][article-alerts-archiving]. Show the closing date in gray and use
-the recorded result in the sentence. If a result has an observation date
-only, label it as such. An elapsed vote deadline can show that voting ended
-while an outcome is pending. Each bullet uses the compact subject, action,
-byline and discussion phrasing of [Military history Article Alerts][military-alerts].
+window][article-alerts-archiving]. Show the original opening date in gray and
+use the recorded result in the sentence. Use the unknown opening date label
+when the original date is unavailable. An elapsed vote deadline can show that
+voting ended while an outcome is pending. Each bullet uses the compact subject,
+action, byline and discussion phrasing of [Military history Article Alerts][military-alerts].
 Link the subject, its talk page, edit form and history. Shortcut labels
 follow the interface's Chinese script. Review sentences give the observed
 nominator with links to their talk page and contributions, and point to
@@ -351,10 +354,12 @@ Scheduled appearances use their display dates and link to their blurbs.
 Review activity ends with the available discussion reference. Maintenance
 activity can also show observed participation.
 Maintenance entries identify the discussion opener or the editor who added
-the tag according to the available evidence. Merge entries state the direction
-with linked destinations. In Chinese, put the subject and the signed proposer
-or verified merge tag editor before the proposal verb. The verb reveals any
-saved reason for a signed proposal. Discussion links point to the saved source.
+the tag according to the available evidence. Display the plain date and verified
+tag editor for notability and for split, merge and move proposals with a verified
+template placement. Merge entries state the direction with linked destinations.
+In Chinese, put the subject and byline before the proposal verb. The verb reveals
+any saved reason for a signed merge proposal. Discussion links point to the
+saved source.
 When a tag placement has only a talk-page fallback, link the word “discussion”
 within the localized “no discussion” label. Split proposals use the same
 wording for an identified discussion opener or tag editor. Link the

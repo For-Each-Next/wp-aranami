@@ -374,7 +374,8 @@ optional `closed_items` keeps recent review results after they leave their
 boards and keeps verified maintenance closures outside the active alert list.
 Keep a link to the revision that records the decision. An ended or archived
 case requires evidence from its own source. A missing tag, absent board entry
-or failed collection supplies no result.
+or failed collection supplies no result. The opening date remains the activity
+date when the dashboard shows a result.
 
 Page and local file deletion use separate `記錄/YYYY/MM/DD` logs. Read the
 current UTC day and the seven preceding days, exact daily log members of
@@ -385,17 +386,20 @@ The `文件删除候选` category supplies a current file nomination marker.
 [Page deletion backlog][alert-page-backlog] ·
 [File deletion backlog][alert-file-backlog] · [File nomination tag][alert-ifd]
 
-Prefer the signed opening in the matched discussion for the UTC date and
-initiator. Use an explicit template date at its recorded day or month
-precision and a verified revision introducing the active tag where available.
-Credit the editor of an introducing revision as the person who added the
-tag. A later reply can identify the discussion without identifying the
-original proposer. A category timestamp is a search hint. Unresolved openings retain the
-report's separately labelled observation date. Keep the actual section
-fragment, canonical subject and target links, and the source revision for
-parsed evidence. The saved subject URL includes the observed section when
-a split tag is on that subject. Merge direction is relative to the
-displayed subject.
+Use the matched signed opening for the discussion date and initiator. A later
+reply can identify the discussion without identifying the original proposer.
+Split, merge and move proposals can additionally carry `tag_placement` with
+the UTC timestamp, public editor and revision ID of the edit introducing the
+active local template. Project activity uses that edit for the date and byline
+when available. The signed opening still identifies the discussion, including
+separate merge requests that share a section. Where the introducing edit is
+unavailable, use the supported discussion or template date at its recorded
+precision. A category timestamp serves as a history search hint. Unresolved
+openings on active rows retain the report's separately labelled check date.
+Keep the actual section fragment, canonical subject and target links, and the
+source revision for parsed evidence. The saved subject URL includes the
+observed section when a split tag is on that subject. Merge direction is
+relative to the displayed subject.
 Deletion participation counts distinct signed respondents after the
 nomination. The delete and keep counts describe explicit recorded positions.
 Preserve an observed zero independently of missing or ambiguous evidence.
@@ -410,10 +414,12 @@ use `需要拆分的条目` and its direct dated subcategories. Merge proposals 
 `全部需要合併的條目頁面` and `需要合併的非條目頁面`. Talk-page categories
 include `維基百科徵求意見`, `維基百科編輯被保護頁面請求`, `討論中的移動請求`,
 and `待处理的移动请求`.
-The notability and substub alert kinds record current article membership in
-their [maintenance categories](tasks/project-activity.md). These observations
-carry the report's check time without an inferred nomination, opening, or
-source revision.
+The notability and substub alert kinds use their [maintenance categories](tasks/project-activity.md)
+to discover marked articles. For notability, verify the introduction of the
+active `Notability` template against its parent revision. Use that edit's UTC
+timestamp and public editor. The template date can guide the history search.
+When the placement cannot be verified, record the current flag at check-date
+precision. Substub observations record the current flag and check time.
 [Alertlivebot configuration][alertlivebot] · [Split][alert-split] ·
 [Split category handling][alert-message-box] · [Merge][alert-merge] ·
 [Move categories][alert-move] · [RfC][alert-rfc] · [Edit requests][alert-ep]

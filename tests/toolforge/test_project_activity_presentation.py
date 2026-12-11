@@ -151,12 +151,12 @@ class ProjectActivityPresentationTests(TestCase):
         assert ">discussion</a>" in undated["sentence"]
         assert exact["key"] != month["key"]
         assert (exact["date"], month["date"]) == ("2026-10-15", "2026-10")
-        assert exact["date_label"] == "Tagged 15 Oct 2026"
+        assert exact["date_label"] == "15 Oct 2026"
         assert month["date_label"] == "October 2026"
         assert ">discussion</a>" in exact["sentence"]
         assert "a merge from <a href=" in exact["sentence"]
         assert ">Tricks &amp; Games</a>" in exact["sentence"]
-        assert "(tag added by <a " in exact["sentence"]
+        assert " by <a " in exact["sentence"]
         assert ["project_activity", "groups", 1, "entries", 0, "sentence"] in (
             model["markup"]
         )
@@ -242,15 +242,17 @@ class ProjectActivityPresentationTests(TestCase):
             in future.split("</li>", 1)[0]
         )
         assert (
-            'class="project-activity-closed"><time datetime="2026-10-17"'
+            'class="project-activity-closed"><time datetime="2026-10-10"'
             in result
         )
         assert "Retained; see" in result
         assert "(1 participant)" not in result
 
     @staticmethod
-    def test_closure_window_uses_result_date_instead_of_opening() -> None:
-        """Keep cases through the sixth day after closing."""
+    def test_review_results_display_opening_through_the_closure_window() -> (
+        None
+    ):
+        """Show the opening date for a recently closed review."""
         review = {
             **_ARTICLE,
             "review_type": "flc",
@@ -266,7 +268,11 @@ class ProjectActivityPresentationTests(TestCase):
                     {**review, "closed_at": "2026-10-12T00:01:00Z"},
                     {**review, "closed_at": "2026-10-11T23:59:00Z"},
                     {**review, "closed_at": "2026-10-18T12:01:00Z"},
-                    {**review, "closed_observed_at": "2026-10-17T00:01:00Z"},
+                    {
+                        **review,
+                        "started_at": "2026-07-01T00:00:00Z",
+                        "closed_observed_at": "2026-10-17T00:01:00Z",
+                    },
                 ],
             },
             "project_alerts": {"items": []},
@@ -278,11 +284,77 @@ class ProjectActivityPresentationTests(TestCase):
                 render_dashboard(snapshot, None, None, locale, _NOW)
             )
             assert rendered.count(closed_marker) == closed_count
-            assert rendered.index('datetime="2026-10-17"') < rendered.index(
-                'datetime="2026-10-12"'
+            assert rendered.index('datetime="2026-07-01"') < rendered.index(
+                'datetime="2026-08-01"'
             )
             t = Interface(locale).text
             assert t("activity.outcome.failed") in rendered
             assert (
                 f'href="{_SOURCE}">{t("activity.discussion")}</a>' in rendered
             )
+
+    @staticmethod
+    def test_observed_deletion_result_uses_the_nomination_date() -> None:
+        """Keep the nomination date and the decision link."""
+        title = "维亚切斯拉夫·巴兰尼科夫"
+        decision_url = "https://zh.wikipedia.org/w/index.php?oldid=96052928"
+        alert = {
+            **_ARTICLE,
+            "title": title,
+            "page_id": 1,
+            "kind": "afd",
+            "started_at": "2026-11-24T05:12:00Z",
+            "nominator": "TigerZhang",
+            "discussion_url": "https://zh.wikipedia.org/wiki/WP:AfD#Games",
+            "discussion_kind": "discussion",
+            "closed_observed_at": "2026-12-06T00:00:00Z",
+            "result": "ended",
+            "source_url": decision_url,
+            "source_revision_id": 96052928,
+        }
+        now = dt.datetime(2026, 12, 12, 12, tzinfo=dt.UTC)
+        snapshot = {"project_alerts": {"items": [], "closed_items": [alert]}}
+        result = _activity(
+            render_dashboard(snapshot, None, None, "zh-hans", now)
+        )
+        assert '<time datetime="2026-11-24">2026年11月24日</time>' in result
+        assert "/wiki/User%3ATigerZhang" in result
+        assert f'已结案\uff1b见<a href="{decision_url}"' in result
+        assert "2026年12月6日" not in result
+
+    @staticmethod
+    def test_verified_placements_supply_proposal_dates_and_bylines() -> None:
+        """Show the tag edit and link the signed discussion."""
+        talk = "https://zh.wikipedia.org/wiki/Talk:Games#Proposal"
+        alerts = [
+            {
+                **_ARTICLE,
+                "page_id": 1,
+                "kind": kind,
+                "started_at": "2026-10-13T12:00:00Z",
+                "nominator": "Proposer",
+                "discussion_url": talk,
+                "discussion_kind": "discussion",
+                "tag_placement": {
+                    "timestamp": "2026-10-15T03:00:00Z",
+                    "editor": "TagEditor",
+                    "revision_id": 456,
+                },
+            }
+            for kind in ("split", "merge", "move")
+        ]
+        snapshot = {"project_alerts": {"items": alerts}}
+        for locale in ("en", "zh-hans", "zh-hant"):
+            t = Interface(locale).text
+            result = _activity(
+                render_dashboard(snapshot, None, None, locale, _NOW)
+            )
+            label = "15 Oct 2026" if locale == "en" else "2026年10月15日"
+            assert result.count(
+                f'<time datetime="2026-10-15">{label}</time>'
+            ) == len(alerts)
+            assert result.count(">TagEditor</a>") == len(alerts)
+            assert result.count(
+                f'href="{talk}">{t("activity.discussion")}</a>'
+            ) == len(alerts)
+            assert "Proposer" not in result

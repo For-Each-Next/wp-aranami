@@ -3,7 +3,14 @@
 {% set phrase = date.prefix ~ date.elapsed ~ date.suffix %}
 <li data-review-event="{{ date.event }}">
   {%- if date.url -%}
-    <a href="{{ date.url }}" title="{{ date.label }}" data-wiki-time="{{ date.label }}" class="review-timestamp review-date" aria-label="{{ date.label }}"><time datetime="{{ date.value }}">{{ phrase }}</time></a>
+    {%- set comment_link -%}
+      <a href="{{ date.url }}" title="{{ date.label }}" data-wiki-time="{{ date.label }}" class="review-timestamp review-date" aria-label="{{ date.label }}">{{ date.event_label }}</a>
+    {%- endset -%}
+    <time datetime="{{ date.value }}">
+      {%- if date.prefix %}{{ comment_link }}{{ date.prefix.removeprefix(date.event_label) }}{% endif -%}
+      {{ date.elapsed }}
+      {%- if date.suffix %}{{ date.suffix.removesuffix(date.event_label) }}{{ comment_link }}{% endif -%}
+    </time>
   {%- else -%}
     <time class="review-date" datetime="{{ date.value }}" title="{{ date.label }}">{{ phrase }}</time>
   {%- endif -%}
