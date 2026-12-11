@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026.1211.1
+
+- Refresh the full daily Pageviews history for each report batch so annual and
+  other rankings include Wikimedia's corrections to earlier dates.
+
 ## 2026.1211.0
 
 - Show the original nomination date on closed project activity entries.

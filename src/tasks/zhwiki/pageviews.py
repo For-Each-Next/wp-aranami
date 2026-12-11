@@ -532,29 +532,6 @@ def _retained_histories(
     return histories
 
 
-def _history_cache(
-    site: BaseSite,
-    titles: Sequence[str],
-    retained: dict[tuple[str], pl.DataFrame],
-    *,
-    dry: bool = False,
-) -> PageviewsCache:
-    """Stage traffic without retaining a second complete history copy.
-
-    Returns:
-        Cache containing only articles absent from durable observations;
-        accepted reused or renewed rows are staged as they are consumed.
-    """
-    options = {}
-    if retained:
-        options["titles"] = [
-            title for title in titles if (title,) not in retained
-        ]
-    if dry:
-        options["dry"] = True
-    return PageviewsCache.load(site.hostname(), **options)
-
-
 def _continuous_prefix(
     frame: pl.DataFrame | None,
     start: dt.date,
@@ -659,9 +636,9 @@ def _article_observations(  # ruff: ignore[too-many-arguments]
     title: str,
     period: tuple[dt.date, dt.date],
     *,
-    cache: PageviewsCache | None,
-    history_days: int,
-    prefetch_stop: dt.date | None,
+    cache: PageviewsCache | None = None,
+    history_days: int = HISTORY_DAYS,
+    prefetch_stop: dt.date | None = None,
     retained: dict[tuple[str], pl.DataFrame] | None = None,
 ) -> pl.DataFrame | None:
     """Select observed history and fetch only its missing tail.
@@ -721,8 +698,8 @@ def prepare_downloads(  # ruff: ignore[too-many-arguments]
     Verify the site's daily total, top list, and leading articles before
     full downloads, then try an earlier date if the day is unpublished.
     Individual missing records do not impose a percentage cutoff.
-    Each attempt validates daily continuity. A healthy batch stays
-    in memory for chronological reports, which count historical gaps
+    A healthy full-window download stays in memory for chronological
+    reports through the same endpoint. Reports count historical gaps
     as provisional zeroes. This never writes a snapshot or a report.
 
     Args:
@@ -774,8 +751,10 @@ def prepare_downloads(  # ruff: ignore[too-many-arguments]
         *(begin for begin, _ in _calendar_year_periods(first_stop)),
     ))
     candidate = target_date
-    while True:
+    target_stop = target_date + dt.timedelta(days=1)
+    if batch.accepted is None or batch.accepted.stop != target_stop:
         batch.articles.clear()
+    while True:
         batch.accepted = None
         try:
             _require_day_ready(site, candidate)
@@ -785,7 +764,6 @@ def prepare_downloads(  # ruff: ignore[too-many-arguments]
                 start,
                 candidate,
                 missing_percent,
-                project=settings.project,
             )
         except PageviewsDeferredError:
             batch.articles.clear()
@@ -963,16 +941,14 @@ def _require_day_ready(site: BaseSite, data_date: dt.date) -> None:
     )
 
 
-def _download_candidate(  # ruff: ignore[too-many-arguments]
+def _download_candidate(
     site: BaseSite,
     titles: Sequence[str],
     start: dt.date,
     data_date: dt.date,
     missing_percent: int,
-    *,
-    project: str | None = None,
 ) -> None:
-    """Download histories after overall day availability is verified.
+    """Refresh complete histories for a verified day.
 
     Args:
         site: Source wiki identity.
@@ -980,7 +956,6 @@ def _download_candidate(  # ruff: ignore[too-many-arguments]
         start: Earliest history needed by the first unpublished report.
         data_date: Inclusive candidate download end date.
         missing_percent: Legacy direct-preparation setting.
-        project: Project whose durable observations can seed requests.
 
     Raises:
         PageviewsUnavailableError: No article has a daily record.
@@ -990,8 +965,7 @@ def _download_candidate(  # ruff: ignore[too-many-arguments]
     missing = 0
     _require_daily_count(data_date, missing, total, missing_percent)
     stop = data_date + dt.timedelta(days=1)
-    retained = _retained_histories(site, project)
-    cache = _history_cache(site, titles, retained)
+    start = min(start, stop - dt.timedelta(days=HISTORY_DAYS))
     logger.info(
         "Preparing Pageviews histories for %d articles through %s",
         total,
@@ -1007,10 +981,6 @@ def _download_candidate(  # ruff: ignore[too-many-arguments]
                 site,
                 title,
                 (start, stop),
-                cache=cache,
-                history_days=HISTORY_DAYS,
-                prefetch_stop=None,
-                retained=retained,
             )
             if (
                 observations is None
@@ -1488,12 +1458,8 @@ def _report_observations(  # ruff: ignore[too-many-arguments]
     )
     titles = articles.get_column("title").to_list()
     data_date = stop - dt.timedelta(days=1)
-    cache = _history_cache(
-        site,
-        titles,
-        _retained_histories(site, settings.project),
-        dry=dry,
-    )
+    # Wikimedia can revise counts even when saved coverage has no gaps.
+    cache = PageviewsCache.load(site.hostname(), titles=(), dry=dry)
     configurations = (
         (*settings.periods, settings.task_force_period)
         if settings.task_forces
@@ -1532,7 +1498,6 @@ def _report_observations(  # ruff: ignore[too-many-arguments]
         prefetch_stop=prefetch_stop,
         missing_percent=None if zero_missing else missing_percent,
         zero_missing=zero_missing,
-        project=settings.project,
     )
     if not zero_missing:
         require_daily_observations(
@@ -1850,9 +1815,9 @@ def prepare_report(  # ruff: ignore[too-many-arguments]
 ) -> PageviewData:
     """Collect complete project rankings and cache only healthy inputs.
 
-    Retained consecutive daily rows are reused or extended with a tail;
-    gaps require a full-history request. Articles returning HTTP 504 are
-    omitted from rankings and count as missing target-day records.
+    Use fresh full-history observations from this download batch so
+    historical source corrections reach rankings. Omit articles that
+    return HTTP 504 and count them as missing target-day records.
     A validated batch supplies provisional zeroes for missing daily
     calculations, retaining observation flags and unfilled raw history.
     Normal downloads for later report dates can fill those gaps; the
@@ -1879,8 +1844,7 @@ def prepare_report(  # ruff: ignore[too-many-arguments]
             required top list is unavailable.
         PageviewsUnavailableError: Unvalidated daily observations or
             failed requests exceeded the missing limit. No staged inputs
-            are committed on failure. A retry checks retained continuity
-            before selecting its request range again.
+            are committed on failure.
     """  # ruff: ignore[docstring-extraneous-exception]
     batch = _DOWNLOAD_BATCH.get()
     if batch is None or not batch.active:

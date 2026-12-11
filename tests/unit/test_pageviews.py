@@ -3,6 +3,7 @@
 # These focused unit tests exercise private transport seams.
 # ruff: file-ignore[private-member-access, pytest-unittest-raises-assertion]
 
+import gzip
 import json
 import urllib.error
 from datetime import date
@@ -10,6 +11,7 @@ from email.message import Message
 from io import BytesIO
 from unittest import TestCase
 from unittest.mock import MagicMock, patch
+from urllib.response import addinfourl
 
 import polars as pl
 
@@ -29,6 +31,20 @@ _FRAME_SCHEMA = {
     "date": pl.Date,
     "pageview": pl.Int64,
 }
+
+
+def _daily_response(payload: dict, *, compressed: bool = False) -> addinfourl:
+    """Wrap a fixture body with the headers exposed by urlopen.
+
+    Returns:
+        A readable HTTP response with the selected encoding.
+    """
+    body = json.dumps(payload).encode()
+    headers = Message()
+    if compressed:
+        headers["Content-Encoding"] = "gzip"
+        body = gzip.compress(body)
+    return addinfourl(BytesIO(body), headers, "https://wikimedia.org/")
 
 
 class TestPageviewValues(TestCase):
@@ -88,45 +104,43 @@ class TestPageviewValues(TestCase):
 class TestPageviewTransport(TestCase):
     """Test request construction and Wikimedia response handling."""
 
-    @staticmethod
-    def test_request_encodes_page_bounds_headers_and_response() -> None:
-        """Build the expected request and parse its observations."""
+    def test_request_encodes_page_bounds_headers_and_response(self) -> None:
+        """Decode both encodings with the same request."""
         request = pageviews._build_request(
             "en.wikipedia.org",
             "C++ / %20",
             date(2026, 1, 1),
             date(2026, 1, 3),
         )
-        response = BytesIO(
-            json.dumps(
-                {
-                    "items": [
-                        {"timestamp": "2026010100", "views": 5},
-                        {"timestamp": "2026010200", "views": 8},
-                    ],
-                },
-            ).encode(),
-        )
-
-        with patch(
-            "shared.sources.pageviews.urllib.request.urlopen",
-            return_value=response,
-        ) as urlopen:
-            observations = pageviews._open_request(request)
-
+        payload = {
+            "items": [
+                {"timestamp": "2026010100", "views": 5},
+                {"timestamp": "2026010200", "views": 8},
+            ],
+        }
         assert request.full_url == (
             "https://wikimedia.org/api/rest_v1/metrics/pageviews/"
             "per-article/en.wikipedia.org/all-access/user/"
             "C%2B%2B%20%2F%20%2520/daily/2026010100/2026010200"
         )
         assert request.get_header("Accept") == "application/json"
+        assert request.get_header("Accept-encoding") == "gzip"
         assert request.get_header("User-agent") == USER_AGENT
-        assert observations == [
-            DailyPageviews(date(2026, 1, 1), 5),
-            DailyPageviews(date(2026, 1, 2), 8),
-        ]
-        assert response.closed
-        urlopen.assert_called_once_with(request)
+        for compressed in (False, True):
+            response = _daily_response(payload, compressed=compressed)
+            with (
+                self.subTest(compressed=compressed),
+                patch(
+                    "shared.sources.pageviews.urllib.request.urlopen",
+                    return_value=response,
+                ) as urlopen,
+            ):
+                assert pageviews._open_request(request) == [
+                    DailyPageviews(date(2026, 1, 1), 5),
+                    DailyPageviews(date(2026, 1, 2), 8),
+                ]
+                assert response.closed
+                urlopen.assert_called_once_with(request)
 
     @staticmethod
     def test_not_found_means_no_observations() -> None:
@@ -166,11 +180,9 @@ class TestPageviewTransport(TestCase):
             date(2026, 1, 2),
         )
         for count in (None, False, -1, "0", 0.0):
-            response = BytesIO(
-                json.dumps({
-                    "items": [{"timestamp": "2026010100", "views": count}],
-                }).encode(),
-            )
+            response = _daily_response({
+                "items": [{"timestamp": "2026010100", "views": count}],
+            })
             with (
                 self.subTest(count=count),
                 patch.object(
@@ -186,9 +198,7 @@ class TestPageviewTransport(TestCase):
         with patch.object(
             pageviews.urllib.request,
             "urlopen",
-            return_value=BytesIO(
-                json.dumps({"items": [measurement]}).encode(),
-            ),
+            return_value=_daily_response({"items": [measurement]}),
         ):
             assert pageviews._open_request(request) == [
                 DailyPageviews(date(2026, 1, 1), 0),
@@ -197,9 +207,9 @@ class TestPageviewTransport(TestCase):
             patch.object(
                 pageviews.urllib.request,
                 "urlopen",
-                return_value=BytesIO(
-                    json.dumps({"items": [measurement, measurement]}).encode(),
-                ),
+                return_value=_daily_response({
+                    "items": [measurement, measurement],
+                }),
             ),
             self.assertRaises(ValueError),
         ):

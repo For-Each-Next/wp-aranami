@@ -83,7 +83,7 @@ class TestDownloadFallback(TestCase):
         self.addCleanup(readiness.stop)
 
     @staticmethod
-    def test_sparse_supplement_preserves_absent_observations() -> None:
+    def test_fresh_history_preserves_absent_observations() -> None:
         """Publish healthy batches with sparse refreshed histories."""
         site = _site()
         stop = _TARGET + dt.timedelta(days=1)
@@ -98,13 +98,9 @@ class TestDownloadFallback(TestCase):
             begin: dt.date,
             end: dt.date,
         ) -> pl.DataFrame:
-            """Return one absent tail and one measured target day."""
-            assert end == stop
-            if begin == start:
-                assert title == "A0"
-                return prefix
-            assert begin == _TARGET
-            return _observations(*(() if title == "A0" else (_TARGET,)))
+            """Return one absent and one measured target day."""
+            assert (begin, end) == (start, stop)
+            return prefix if title == "A0" else _observations(_TARGET)
 
         with (
             TemporaryDirectory() as directory,
@@ -129,7 +125,12 @@ class TestDownloadFallback(TestCase):
         ):
             cache = pageviews.PageviewsCache.load(site.hostname())
             for title in ("A0", "A1"):
-                cache.replace(title, start, _TARGET, prefix)
+                cache.replace(
+                    title,
+                    start,
+                    stop,
+                    pl.concat([prefix, _observations(_TARGET)]),
+                )
             cache.save(["A0", "A1"])
             with pageviews.download_batch():
                 pageviews.prepare_downloads(
@@ -153,9 +154,8 @@ class TestDownloadFallback(TestCase):
             stored = pageviews.PageviewsCache.load(site.hostname()).get("A0")
             assert stored.filter(pl.col("date") == _TARGET).is_empty()
             assert requests.call_args_list == [
-                call(site, "A0", _TARGET, stop),
                 call(site, "A0", start, stop),
-                call(site, "A1", _TARGET, stop),
+                call(site, "A1", start, stop),
             ]
 
     def test_shorter_endpoints_are_fresh_and_feed_every_daily_report(
@@ -210,6 +210,16 @@ class TestDownloadFallback(TestCase):
                 )
                 assert fetch.call_args_list == expected
                 for day in days:
+                    if day != _FIRST:
+                        assert (
+                            pageviews.prepare_downloads(
+                                site,
+                                day,
+                                end,
+                                settings=_SETTINGS,
+                            )
+                            == end
+                        )
                     prepared = pageviews.prepare_report(
                         site,
                         day + dt.timedelta(days=1),
@@ -248,8 +258,7 @@ class TestDownloadFallback(TestCase):
             for day in (19, 18, 17)
             for title in ("A0", "A1")
         ]
-        assert load.call_args_list == [call(site.hostname())] * 3
-        load.return_value.save.assert_not_called()
+        load.assert_not_called()
 
     @staticmethod
     def test_sparse_articles_do_not_block_a_verified_day() -> None:

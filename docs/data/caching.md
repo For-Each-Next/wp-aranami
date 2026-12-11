@@ -58,7 +58,7 @@ hostname and template aliases use URL-encoded identities.
 | Taiwan game titles | Exact `NoteTA` game-group and transcluded dependency revisions, checked hourly |
 | Article authorship attempts | Unresolved listing identity and most recent attempt time |
 | Report membership | Destination identity and exact published revision |
-| Pageviews | Actual dated-row continuity, with durable observations taking precedence |
+| Pageviews | Fresh full-window observations for detailed reports |
 
 Hourly membership and category inputs live under `data/raw/`. Their filenames
 identify the completed UTC hour, so the wpvg file written at 01:00 is
@@ -69,11 +69,12 @@ coverage distinguishes complete project-page links from additional site-wide
 assessment-list matches. An uncovered page has unknown category membership.
 
 Source passes reuse validated site-wide top lists for one hour. Retry missing
-or failed observations. Fetch a missing Pageviews tail when the preceding
-dated rows are continuous and request the whole window when history has gaps.
-Coverage markers describe where a request looked for data. Use actual dated
-rows for observations, with explicit zeroes preserved. Preview passes use
-isolated storage.
+or failed observations. Detailed Pageviews report batches stage fresh
+full-window observations, so corrected counts for older dates reach rankings.
+The stored observations remain available to saved-data readers. Coverage
+markers describe where a request looked for data. Use actual dated rows for
+observations, with explicit zeroes preserved. Preview passes use isolated
+storage.
 
 Template alias observations are valid for up to 24 hours. The source adapter
 reads canonical and redirect metadata from Wiki Replicas. Alias expiry follows

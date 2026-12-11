@@ -9,12 +9,14 @@ import json
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import date
+from email.message import Message
 from http import HTTPStatus
 from io import BytesIO
 from typing import TYPE_CHECKING
 from unittest import TestCase
 from unittest.mock import MagicMock, patch
 from urllib.error import HTTPError
+from urllib.response import addinfourl
 
 from shared.sources import pageviews, pageviews_rate
 from shared.sources.cycle import source_cycle
@@ -171,7 +173,7 @@ class TestPageviewsRate(TestCase):
 
         with _paced_clock() as clock:
 
-            def open_request(request: urllib.request.Request) -> BytesIO:
+            def open_request(request: urllib.request.Request) -> addinfourl:
                 """Record a request and return its matching payload.
 
                 Args:
@@ -188,7 +190,11 @@ class TestPageviewsRate(TestCase):
                         _STOP if request.full_url.endswith("/20") else _DAY,
                     )
                 )
-                return BytesIO(json.dumps(payload).encode())
+                return addinfourl(
+                    BytesIO(json.dumps(payload).encode()),
+                    Message(),
+                    request.full_url,
+                )
 
             with (
                 patch.object(
@@ -230,7 +236,7 @@ class TestPageviewsRate(TestCase):
 
         with _paced_clock() as clock:
 
-            def open_request(request: urllib.request.Request) -> BytesIO:
+            def open_request(request: urllib.request.Request) -> addinfourl:
                 """Fail two requests before supplying a measured zero.
 
                 Args:
@@ -252,8 +258,11 @@ class TestPageviewsRate(TestCase):
                         {},
                         BytesIO(b"gateway failure"),
                     )
-                return BytesIO(
-                    b'{"items": [{"timestamp": "2026101900", "views": 0}]}',
+                body = b'{"items": [{"timestamp": "2026101900", "views": 0}]}'
+                return addinfourl(
+                    BytesIO(body),
+                    Message(),
+                    request.full_url,
                 )
 
             with patch.object(

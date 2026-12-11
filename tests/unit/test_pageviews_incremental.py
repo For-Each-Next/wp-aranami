@@ -15,11 +15,11 @@ from dateutil.relativedelta import relativedelta
 
 from data import pageviews as pageview_data
 from data.caching.pageviews import PageviewsCache
-from shared.support.cache import latest_cache_path
 from tasks.zhwiki import pageviews
 
 _START = dt.date(2026, 9, 1)
 _STOP = _START + dt.timedelta(days=5)
+_CORRECTED_YEAR_TOTAL = 324_833
 
 
 def _rows(start: dt.date, stop: dt.date, value: int = 2) -> pl.DataFrame:
@@ -192,18 +192,34 @@ class TestIncrementalPageviews(TestCase):
                 call(site, "A", _START, end),
             ]
 
-    def test_durable_history_precedes_cache_and_renews_after_tail(
-        self,
-    ) -> None:
-        """Supplement and renew durable raw observations."""
+    @staticmethod
+    def test_report_refreshes_full_history_with_corrected_counts() -> None:
+        """Apply an old correction to rankings and saved inputs."""
         site = _site()
-        stop = dt.date(2026, 10, 3)
+        stop = dt.date(2026, 12, 10)
         start = stop - dt.timedelta(days=800)
         previous_stop = stop - dt.timedelta(days=1)
+        title = "英伟达"
+        corrected_day = dt.date(2026, 9, 9)
+        # Synthetic daily rows reproduce the two yearly totals.
+        fresh = _rows(start, stop, value=890).with_columns(
+            pl
+            .when(pl.col("date") == corrected_day)
+            .then(873)
+            .otherwise(pl.col("pageview"))
+            .alias("pageview"),
+        )
+        stale = fresh.filter(pl.col("date") < previous_stop).with_columns(
+            pl
+            .when(pl.col("date") == corrected_day)
+            .then(4621)
+            .otherwise(pl.col("pageview"))
+            .alias("pageview"),
+        )
         members = pl.DataFrame(
             {
                 "page_id": [1],
-                "title": ["A"],
+                "title": [title],
                 "class": ["B"],
                 "importance": ["High"],
                 "taskforces": [[]],
@@ -216,7 +232,7 @@ class TestIncrementalPageviews(TestCase):
                 "taskforces": pl.List(pl.String),
             },
         )
-        period = pageviews.ReportPeriod("daily", relativedelta(days=1))
+        period = pageviews.ReportPeriod("yearly", relativedelta(years=1))
         settings = pageviews.ReportSettings(
             "Games",
             (period,),
@@ -224,25 +240,20 @@ class TestIncrementalPageviews(TestCase):
             period,
             "games",
         )
-        clock = dt.datetime(2026, 10, 2, 18, 59, tzinfo=dt.UTC)
+        clock = dt.datetime(2026, 12, 9, 18, 59, tzinfo=dt.UTC)
         with TemporaryDirectory() as directory, chdir(directory):
             pageview_data.save_snapshot(
                 "zhwiki",
                 "Games",
                 members,
-                {"A": (start, previous_stop, _rows(start, previous_stop))},
+                {title: (start, previous_stop, stale)},
                 started_at=clock,
                 observed_at=clock,
                 hostname=site.hostname(),
             )
             cache = PageviewsCache.load(site.hostname())
-            cache.replace(
-                "A",
-                start,
-                previous_stop,
-                _rows(start, previous_stop, 999),
-            )
-            cache.save(["A"])
+            cache.replace(title, start, previous_stop, stale)
+            cache.save([title])
             with (
                 patch.object(
                     pageviews,
@@ -252,8 +263,9 @@ class TestIncrementalPageviews(TestCase):
                 patch.object(
                     pageviews,
                     "_fetch_article_data",
-                    return_value=_rows(previous_stop, stop, value=7),
+                    return_value=fresh,
                 ) as fetch,
+                patch.object(pageviews, "_require_day_ready"),
                 patch.object(
                     pageviews,
                     "_site_top_ranks",
@@ -266,9 +278,24 @@ class TestIncrementalPageviews(TestCase):
                         },
                     ),
                 ),
+                pageviews.download_batch(),
             ):
-                pageviews.prepare_report(site, stop, settings=settings)
-            fetch.assert_called_once_with(site, "A", previous_stop, stop)
+                pageviews.prepare_downloads(
+                    site,
+                    previous_stop,
+                    previous_stop,
+                    settings=settings,
+                )
+                prepared = pageviews.prepare_report(
+                    site,
+                    stop,
+                    settings=settings,
+                )
+            fetch.assert_called_once_with(site, title, start, stop)
+            assert (
+                prepared.rankings[0].rows.item(0, "views")
+                == _CORRECTED_YEAR_TOTAL
+            )
             saved = pageview_data.read_snapshot("zhwiki", "Games")
             assert saved is not None
             assert (
@@ -276,44 +303,5 @@ class TestIncrementalPageviews(TestCase):
                 .tables["daily"]
                 .select("date", "pageview")
                 .sort("date")
-                .equals(
-                    pl.concat([
-                        _rows(start, previous_stop),
-                        _rows(previous_stop, stop, 7),
-                    ]),
-                )
+                .equals(fresh)
             )
-            generation = saved.manifest["generation"]
-            cache_file = latest_cache_path(cache.path)
-            assert cache_file is not None
-            cache_before = cache_file.read_bytes()
-            with (
-                patch.object(
-                    pageviews,
-                    "_project_articles",
-                    return_value=members,
-                ),
-                patch.object(
-                    pageviews,
-                    "_fetch_article_data",
-                    side_effect=[
-                        _rows(stop, stop + dt.timedelta(days=1)).head(0),
-                        None,
-                    ],
-                ),
-                self.assertRaises(pageviews.PageviewsDeferredError),
-            ):
-                pageviews.prepare_report(
-                    site,
-                    stop + dt.timedelta(days=1),
-                    settings=settings,
-                )
-            assert (
-                pageview_data.read_snapshot(
-                    "zhwiki",
-                    "Games",
-                ).manifest["generation"]
-                == generation
-            )
-            assert latest_cache_path(cache.path) == cache_file
-            assert cache_file.read_bytes() == cache_before

@@ -115,10 +115,9 @@ closing observation for its report date, even on delayed retries. For example,
 November 2 traffic uses `20261102.parquet`, captured at November 3 midnight.
 Missing historical files block the report. Acquisition and calculation require
 source readiness from 19:00 UTC, including catch-up.
-Continuous retained page histories receive only missing
-tails; gapped histories and sparse supplements trigger a full-history fetch.
-Detailed daily observations are saved independently of wiki publication and
-can be reused by other consumers.
+Each report batch fetches the full required daily history so corrections to
+earlier counts reach the rankings. Detailed daily observations are saved
+independently of wiki publication and can be reused by other consumers.
 
 ## Preview selected routines
 

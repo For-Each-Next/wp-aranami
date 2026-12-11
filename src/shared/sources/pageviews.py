@@ -32,6 +32,7 @@ __all__ = (
 )
 
 import datetime as dt
+import gzip
 import json
 import urllib.error
 import urllib.parse
@@ -574,7 +575,7 @@ def _build_request(
 
     Returns:
         A GET request to Wikimedia's daily all-access user endpoint with
-        JSON acceptance and Aranami identification headers.
+        compressed JSON acceptance and Aranami identification headers.
     """
     inclusive_end = stop - dt.timedelta(days=1)
     base = "https://wikimedia.org/api/rest_v1/metrics/pageviews/per-article/"
@@ -592,6 +593,7 @@ def _build_request(
         f"{base}{'/'.join(segments)}",
         headers={
             "Accept": "application/json",
+            "Accept-Encoding": "gzip",
             "User-Agent": USER_AGENT,
         },
     )
@@ -656,13 +658,17 @@ def _open_request(
         pageviews_rate.wait_for_pageviews_request()
         # ruff: ignore[suspicious-url-open-usage]
         with urllib.request.urlopen(request) as response:
-            payload = json.load(response)
+            body = response.read()
+            encoding = response.headers.get("Content-Encoding", "")
     except urllib.error.HTTPError as error:
         if error.code == HTTPStatus.NOT_FOUND:
             error.close()
             return []
         raise
 
+    if encoding.lower() == "gzip":
+        body = gzip.decompress(body)
+    payload = json.loads(body)
     if not isinstance(payload, dict) or not isinstance(
         payload.get("items"),
         list,

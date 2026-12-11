@@ -292,15 +292,17 @@ the November 3 boundary, even when processed later. Each catch-up date has an
 independent source cycle and membership provenance. Publication of each date
 requires its own historical observations.
 
-Keep at least the configured 800-day window, extending for comparisons. Reuse
-a page's continuous dated rows from the required start and download its missing
-tail. Internal gaps, inadequate leading coverage, invalid rows or a successful
-sparse supplement require a full-window fetch. Failed downloads preserve the
-prior selected dataset. Unknown responses remain unknown. Verified full batches
-may use provisional zeroes after the first real observation for ranking. Store
-only measured traffic as observed rows and reject batches without target-day
-observations. Persist detailed `daily`, frozen `members` and `coverage` Parquet
-before publication so newsletters and webservices can reuse them locally.
+Download fresh daily observations for the configured history window (800 days
+by default), extending it for comparisons. Wikimedia can revise counts for
+completed days, so a new report batch reads the whole required range for each
+article. Catch-up dates in the same batch can reuse fresh coverage through the
+accepted endpoint. The article adapter requests gzip for the larger responses.
+Failed downloads preserve the prior selected dataset. Unknown responses remain
+unknown. Verified full batches may use provisional zeroes after the first real
+observation for ranking. Store only measured traffic as observed rows and
+reject batches without target-day observations. Persist detailed `daily`,
+frozen `members` and `coverage` Parquet before publication so newsletters and
+webservices can reuse them locally.
 
 Titles, assessments and taskforce flags come from midnight even when traffic
 arrives much later. Compare ranks against the prior non-overlapping equal-length
