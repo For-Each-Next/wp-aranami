@@ -11,7 +11,10 @@ from WikiWho.utils import iter_rev_tokens
 from WikiWho.wikiwho import Wikiwho
 
 from shared.sources.quarry.revisions import article_replay_history
-from shared.sources.revisions import read_revision_contents
+from shared.sources.revisions import (
+    read_revision_contents,
+    revision_text_cache,
+)
 from shared.sources.wikiwho import TOKEN_SCHEMA
 
 if TYPE_CHECKING:
@@ -53,9 +56,10 @@ def _archive_history(
     Raises:
         ValueError: Some revisions remain pending or changed visibility.
     """
+    known = archive.metadata_many(revision.revision_id for revision in history)
     missing = []
     for revision in history:
-        metadata = archive.metadata(revision.revision_id)
+        metadata = known.get(revision.revision_id)
         if not revision.text_visible:
             if metadata is None or metadata["status"] != "unavailable":
                 archive.unavailable(revision.revision_id)
@@ -83,12 +87,15 @@ def _archive_batch(
     Raises:
         ValueError: The API history differs from the selected history.
     """
-    contents = read_revision_contents(
-        site,
-        [revision.revision_id for revision in revisions],
-        require_availability=True,
-        use_cache=False,
-    )
+    owners = {revision.revision_id: page_id for revision in revisions}
+    mirrored = bool(archive.mirror_targets(owners))
+    with revision_text_cache(None, factory=lambda _wiki: archive):
+        contents = read_revision_contents(
+            site,
+            list(owners),
+            require_availability=True,
+            use_cache=mirrored,
+        )
     for revision in revisions:
         body = contents[revision.revision_id]
         if body is None:
@@ -101,7 +108,8 @@ def _archive_batch(
         ):
             message = "Revision content differs from the selected history."
             raise ValueError(message)
-        archive.put_content(body.store_fields())
+        if not mirrored:
+            archive.put_content(body.store_fields())
 
 
 def _replay_inputs(
@@ -119,31 +127,39 @@ def _replay_inputs(
     Raises:
         ValueError: A saved body cannot be verified or repaired.
     """
-    for revision in history:
-        if not revision.text_visible:
-            continue
+    visible = (revision for revision in history if revision.text_visible)
+    for batch in batched(visible, _BATCH_SIZE, strict=False):
         if budget.should_yield is not None and budget.should_yield():
             message = "Local attribution yielded to other work."
             raise ValueError(message)
-        text = archive.verified_text(revision.revision_id, page_id=page_id)
-        if text is None and budget.admit():
-            _archive_batch(site, archive, page_id, (revision,))
-            text = archive.verified_text(revision.revision_id, page_id=page_id)
-        if text is None:
-            message = "Local attribution could not verify a saved body."
-            raise ValueError(message)
-        yield {
-            "*": text,
-            "revid": revision.revision_id,
-            "timestamp": revision.timestamp.isoformat(),
-            **(
-                {"userid": revision.user_id or 0, "user": revision.user}
-                if revision.user is not None
-                else {}
-            ),
-            **({"minor": ""} if revision.minor else {}),
-            "comment": revision.comment,
-        }
+        packed = archive.mirrored_texts({
+            revision.revision_id: page_id for revision in batch
+        })
+        for revision in batch:
+            identifier = revision.revision_id
+            text = (
+                packed[identifier]
+                if identifier in packed
+                else archive.verified_legacy_text(identifier, page_id=page_id)
+            )
+            if text is None and budget.admit():
+                _archive_batch(site, archive, page_id, (revision,))
+                text = archive.verified_text(identifier, page_id=page_id)
+            if text is None:
+                message = "Local attribution could not verify a saved body."
+                raise ValueError(message)
+            yield {
+                "*": text,
+                "revid": identifier,
+                "timestamp": revision.timestamp.isoformat(),
+                **(
+                    {"userid": revision.user_id or 0, "user": revision.user}
+                    if revision.user is not None
+                    else {}
+                ),
+                **({"minor": ""} if revision.minor else {}),
+                "comment": revision.comment,
+            }
 
 
 def replay(

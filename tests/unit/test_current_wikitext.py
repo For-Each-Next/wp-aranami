@@ -15,10 +15,12 @@ from unittest.mock import Mock, patch
 
 import pywikibot
 from pywikibot.page import Revision
+from sqlalchemy import create_engine
 from wiki_fixtures import OfflineSite
 
+from data.project_revision_archive import ProjectRevisionArchive
 from data.revisions import RevisionStore
-from shared.sources import dyk, wiki
+from shared.sources import dyk, revisions as revision_source, wiki
 from shared.sources.revisions import revision_text_cache
 from shared.support.activity import activity_observer
 
@@ -159,6 +161,60 @@ class CurrentWikitextTests(TestCase):
         id_query.assert_called_once_with(self.site, (42,))
         download_titles.assert_not_called()
         download_ids.assert_not_called()
+
+    def test_project_head_updates_and_reads_committed_source(self) -> None:
+        """Fetch a missing article once and reuse the packed source."""
+        engine = create_engine("sqlite://")
+        self.addCleanup(engine.dispose)
+        archive = ProjectRevisionArchive(
+            engine,
+            "zhwiki",
+            frame_directory=self.store.root / "frames",
+        )
+        archive.initialize()
+        self.store.project_archive = archive
+        selected = _metadata(41, 11, "Game")
+        record = {
+            "page_id": 41,
+            "revision_id": 11,
+            "namespace": 0,
+            "title": "Game",
+            "timestamp": _STAMP.isoformat(),
+            "parent_id": 10,
+            "observed_ns": 100,
+            "status": "available",
+            "slots": {
+                "main": {
+                    "status": "available",
+                    "model": "wikitext",
+                    "format": "text/x-wiki",
+                    "text": "Local source",
+                    "size": 12,
+                },
+            },
+        }
+        with (
+            revision_text_cache(None, factory=lambda _wiki: self.store),
+            patch.object(self.store, "mirror_targets", side_effect=dict),
+            patch.object(
+                wiki,
+                "current_title_revisions",
+                return_value={"Game": selected},
+            ),
+            patch.object(wiki, "read_pages") as live_page,
+            patch.object(
+                revision_source,
+                "read_project_revision_records",
+                return_value={11: record},
+            ) as source,
+        ):
+            for _ in range(2):
+                (page,) = wiki.read_current_pages(self.site, ["Game"])
+                assert page.revision.text == "Local source"
+        source.assert_called_once_with(self.site, {11: 41})
+        live_page.assert_not_called()
+        assert archive.read(11)["slots"]["main"]["text"] == "Local source"
+        assert not self.store.path(11, "json").exists()
 
     def test_id_misses_download_only_selected_pages(self) -> None:
         """Retain live revisions and skip downloading cached bodies."""

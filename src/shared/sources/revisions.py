@@ -24,8 +24,9 @@ from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from http import HTTPStatus
 from http.client import HTTPException
+from itertools import batched
 from time import time_ns
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Protocol, runtime_checkable
 from urllib.parse import urlsplit
 
 import polars as pl
@@ -37,6 +38,9 @@ from shared.sources.quarry.revisions import revision_metadata
 from shared.support.activity import report_activity
 from shared.support.cache import ParquetCache, cache_key
 from shared.support.timestamps import parse_aware_timestamp
+lazy from shared.sources.project_revision_records import (
+    read_project_revision_records,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Iterator, Mapping
@@ -128,6 +132,27 @@ def _text_cache(site: BaseSite) -> RevisionTextCache | None:
     return caches[wiki]
 
 
+@runtime_checkable
+class _ProjectMirror(Protocol):
+    """Support bulk reads and exact updates for the project scope."""
+
+    def mirror_targets(self, owners: Mapping[int, int]) -> dict[int, int]:
+        """Select source owners covered by the project mirror."""
+
+    def mirrored_texts(
+        self, owners: Mapping[int, int]
+    ) -> dict[int, str | None]:
+        """Read saved main slots by their verified owners."""
+
+    def verified_legacy_text(
+        self, revision: int, *, page_id: int
+    ) -> str | None:
+        """Read a legacy body when the mirror has no exact record."""
+
+    def retain_mirrored(self, records: Iterable[dict]) -> dict[int, dict]:
+        """Commit and reopen exact revision records."""
+
+
 def _retained_contents(
     metadata: Mapping[int, dict],
     cache: RevisionTextCache,
@@ -138,12 +163,30 @@ def _retained_contents(
         Cached and explicitly hidden rows with fresh Replica metadata.
     """
     result = {}
+    mirror = cache if isinstance(cache, _ProjectMirror) else None
+    packed = (
+        mirror.mirrored_texts({
+            identifier: row["page_id"]
+            for identifier, row in metadata.items()
+            if row["text_visible"]
+        })
+        if mirror is not None
+        else {}
+    )
     for identifier, row in metadata.items():
         if not row["text_visible"]:
             cache.unavailable(identifier)
             result[identifier] = None
             continue
-        text = cache.verified_text(identifier, page_id=row["page_id"])
+        if identifier in packed:
+            text = packed[identifier]
+        else:
+            read = (
+                mirror.verified_legacy_text
+                if mirror is not None
+                else cache.verified_text
+            )
+            text = read(identifier, page_id=row["page_id"])
         if text is not None:
             result[identifier] = RevisionContent(
                 row["page_id"],
@@ -212,19 +255,80 @@ class RevisionContent:
 def read_retained_revision_contents(
     site: BaseSite,
     metadata: Mapping[int, dict],
+    *,
+    refresh_mirror: bool = False,
 ) -> dict[int, RevisionContent | None]:
     """Read saved bodies selected by fresh replica metadata.
 
     Args:
         site: Wiki that owns the selected revisions.
         metadata: Fresh replica rows keyed by exact revision ID.
+        refresh_mirror: Commit and reread misses in the project scope.
 
     Returns:
         Verified cached bodies and explicit hidden results. Missing or
         damaged cache records are omitted so the caller can fetch them.
     """
     cache = _text_cache(site) if metadata else None
-    return _retained_contents(metadata, cache) if cache is not None else {}
+    result = _retained_contents(metadata, cache) if cache is not None else {}
+    if refresh_mirror and isinstance(cache, _ProjectMirror):
+        result.update(
+            _refresh_mirrored_contents(site, cache, metadata, result)
+        )
+    return result
+
+
+def _refresh_mirrored_contents(
+    site: BaseSite,
+    mirror: _ProjectMirror,
+    metadata: Mapping[int, dict],
+    retained: Mapping[int, RevisionContent | None],
+) -> dict[int, RevisionContent | None]:
+    """Complete project misses through the committed archive.
+
+    Returns:
+        Newly retained text or explicit unavailable outcomes.
+
+    Raises:
+        OSError: The committed owner or exact result changed.
+    """
+    requested = mirror.mirror_targets({
+        revision: row["page_id"]
+        for revision, row in metadata.items()
+        if revision not in retained and row["text_visible"]
+    })
+    if not requested:
+        return {}
+    result = {}
+    for keys in batched(requested, _REVISION_BATCH_SIZE, strict=False):
+        owners = {revision: requested[revision] for revision in keys}
+        incoming = read_project_revision_records(site, owners)
+        saved = mirror.retain_mirrored(incoming.values())
+        for revision, page in owners.items():
+            row = saved.get(revision)
+            if row is None or row["page_id"] != page:
+                message = "The committed project revision identity changed."
+                raise OSError(message)
+            main = row["slots"].get("main", {})
+            text = main.get("text")
+            result[revision] = (
+                RevisionContent(
+                    page,
+                    row["title"],
+                    revision,
+                    _timestamp(row["timestamp"]),
+                    hashlib.sha1(
+                        text.encode(), usedforsecurity=False
+                    ).hexdigest(),
+                    text,
+                    row["parent_id"],
+                    row["observed_ns"],
+                    main.get("reported_sha1"),
+                )
+                if isinstance(text, str)
+                else None
+            )
+    return result
 
 
 def _retain_content(
@@ -535,7 +639,7 @@ def _rest_matches_revision(value: object, content: RevisionContent) -> bool:
     )
 
 
-def _verified_revision_content(
+def verify_revision_content(
     site: BaseSite,
     content: RevisionContent,
 ) -> RevisionContent:
@@ -607,11 +711,14 @@ def read_revision_contents(
         raise ValueError(message)
     identifiers = list(dict.fromkeys(identifiers))
     cache = _text_cache(site) if identifiers and use_cache else None
-    result = (
-        _retained_contents(_replica_metadata(site, identifiers), cache)
-        if cache is not None
-        else {}
+    metadata = (
+        _replica_metadata(site, identifiers) if cache is not None else {}
     )
+    result = _retained_contents(metadata, cache) if cache is not None else {}
+    if isinstance(cache, _ProjectMirror):
+        result.update(
+            _refresh_mirrored_contents(site, cache, metadata, result)
+        )
     pending = [
         identifier for identifier in identifiers if identifier not in result
     ]
@@ -647,7 +754,7 @@ def read_revision_contents(
         for identifier, content in contents.items():
             selected = content
             if selected is not None:
-                selected = _verified_revision_content(site, selected)
+                selected = verify_revision_content(site, selected)
                 selected = replace(selected, read_started_ns=started)
                 if cache is not None:
                     selected = _retain_content(cache, selected)

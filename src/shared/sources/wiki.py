@@ -222,6 +222,7 @@ def _retained_pages[Key](
     contents = read_retained_revision_contents(
         site,
         {row["revision_id"]: row for row in metadata.values()},
+        refresh_mirror=True,
     )
     return {
         key: SourcePage(

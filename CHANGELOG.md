@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026.1212.3
+
+- Retain complete public revision histories for Chinese and English Video
+  Games project articles and their talk pages. Read exact source from the
+  Toolforge mirror and resume history collection from committed checkpoints.
+
 ## 2026.1212.2
 
 - Give the Project articles filters an outline and add an independent option

@@ -49,6 +49,7 @@ stays within one pod. [Toolforge shared storage][storage] [Managing files][files
 | `data/parsed/newsletter--*` | Current and original prepared newsletter facts |
 | `data/parsed/assessments--*`, `backups/report-layout/` | Retained legacy observations and recovery originals |
 | `data/revisions/` | Compressed revision bodies, checksums and talk revision indexes |
+| `data/project-revision-bodies/` | Packed public source frames for project article and talk histories |
 | `data/webservice/` | Prepared Article List view data and linked resources |
 | `state/observability/status.json` | Versioned service, execution, dataset and publication observations |
 | `state/observability/web-status.json` | Independent Web lifecycle heartbeat and start time |
@@ -105,6 +106,28 @@ same command without `--plan-only` to replace the original files and relink
 the midnight aliases. Verify `taskforce-flags-verified.json` in the pause record
 before restoring job admission. The pause record retains the original tables
 for recovery.
+
+## Enable project revision storage
+
+Provision a private ToolsDB database named
+`<credential-user>__aranami_project_revisions` as the tool account. Select
+the deployed source first. The activation command initializes its tables and
+then saves the database name to `state/project-revision-database.json`.
+The existing `.my.cnf` supplies credentials. The maintenance service admits
+history slices in its existing idle windows.
+[ToolsDB](https://wikitech.wikimedia.org/wiki/Help:Toolforge/ToolsDB)
+
+```shell
+database="s51234__aranami_project_revisions"
+sh app/scripts/toolforge/run-job.sh --activate-project-revisions "$database"
+```
+
+Check `state/toolforge-jobs/project-revisions-zhwiki.json` and
+`state/toolforge-jobs/project-revisions-enwiki.json` for persisted progress.
+A complete sweep has finished the heads, history and visibility cursors and
+has an empty pending queue. A verification scan resumes in the next slice.
+See the [revision mirror contract](data/project-revision-mirror.md) for scope
+and sizing.
 
 ## Register Toolforge services
 

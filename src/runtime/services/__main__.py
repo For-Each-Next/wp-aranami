@@ -24,6 +24,7 @@ from shared.toolforge.jobs import (
     save_installed_schedules,
 )
 from shared.toolforge.state import GROUPED_PATH
+lazy from data.project_revision_database import activate
 lazy from runtime.services import (
     hourly,
     hub,
@@ -58,6 +59,11 @@ def _launcher_args(
     )
     mode.add_argument("--manifest", action="store_true")
     mode.add_argument("--record-schedules", action="store_true")
+    mode.add_argument(
+        "--activate-project-revisions",
+        metavar="PRIVATE_DATABASE",
+        help="initialize and select the provisioned project revision database",
+    )
     mode.add_argument(
         "--worker",
         nargs=3,
@@ -119,6 +125,8 @@ def main(argv: Sequence[str] | None = None) -> None:
         print(json.dumps(definitions, indent=2))  # ruff: ignore[print]
     elif args.record_schedules:
         save_installed_schedules(Path.cwd(), json.load(sys.stdin))
+    elif args.activate_project_revisions:
+        activate(Path.cwd(), args.activate_project_revisions)
     elif args.worker:
         workloads.run_workload(*args.worker)
     elif args.name == MAINTENANCE:
