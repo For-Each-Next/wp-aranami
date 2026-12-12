@@ -15,7 +15,7 @@ function fixture(clipboard) {
     class Source extends Element {
         textContent = "{{Article history\n | maindateFA = 2026-11-01\n\n | maindateGA = 2019-02-04\n}}";
         focused = false;
-        matches(selector) { return selector.split(", ").includes("pre[data-wikitext]"); }
+        matches(selector) { return selector === "pre[data-wikitext]"; }
         focus() { this.focused = true; }
     }
     const source = new Source();

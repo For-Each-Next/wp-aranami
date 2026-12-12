@@ -222,7 +222,7 @@ class TestConsistencyRepairSidecar(TestCase):
                 target = "/checks/?lang=en"
                 before = client.get(target, headers=headers)
                 assert before.status_code == HTTPStatus.OK
-                assert f"repair={first['id']}" in before.text
+                assert f"aranami-action-id={first['id']}" in before.text
                 page_id, revision = first["talk_page_id"], first["revision_id"]
                 RevisionStore.for_wiki(
                     runtime,
@@ -245,8 +245,8 @@ class TestConsistencyRepairSidecar(TestCase):
                 assert retired.status_code == HTTPStatus.OK
                 assert retired.headers["ETag"] != before.headers["ETag"]
                 assert "Game 0001" in retired.text
-                assert f"repair={first['id']}" not in retired.text
-                assert f"repair={second['id']}" in retired.text
+                assert f"aranami-action-id={first['id']}" not in retired.text
+                assert f"aranami-action-id={second['id']}" in retired.text
                 assert read_sidecar.call_count == 1
                 prepared["data"]["items"][0]["title"] = "Changed saved finding"
                 consistency_cache.save(sidecar, prepared)
@@ -260,7 +260,7 @@ class TestConsistencyRepairSidecar(TestCase):
                 assert changed.status_code == HTTPStatus.OK
                 assert changed.headers["ETag"] != retired.headers["ETag"]
                 assert "Changed saved finding" in changed.text
-                assert f"repair={first['id']}" not in changed.text
+                assert f"aranami-action-id={first['id']}" not in changed.text
                 assert read_sidecar.call_count == 2
 
     @staticmethod
@@ -285,13 +285,13 @@ class TestConsistencyRepairSidecar(TestCase):
             ):
                 client = TestClient(server.create_app(runtime))
                 before = client.get("/checks/?lang=zh-hant")
-                assert f"repair={first['id']}" in before.text
-                assert f"repair={second['id']}" in before.text
+                assert f"aranami-action-id={first['id']}" in before.text
+                assert f"aranami-action-id={second['id']}" in before.text
                 revisions.record_talk_inventory([owner], observations)
                 updated = client.get("/checks/?lang=zh-hant")
                 assert updated.status_code == HTTPStatus.OK
-                assert f"repair={first['id']}" not in updated.text
-                assert f"repair={second['id']}" in updated.text
+                assert f"aranami-action-id={first['id']}" not in updated.text
+                assert f"aranami-action-id={second['id']}" in updated.text
                 for plan, status in (
                     (first, HTTPStatus.GONE),
                     (second, HTTPStatus.OK),
@@ -352,7 +352,7 @@ class TestConsistencyRepairSidecar(TestCase):
                 server.browser.PAGE_DATA_TYPE,
                 consistency.CHECKS_HISTORY_MEDIA_TYPE,
             )
-            action = f"repair={plan['id']}"
+            action = f"aranami-action-id={plan['id']}"
             for media in media_types:
                 before = client.get(target, headers={"Accept": media})
                 assert before.status_code == HTTPStatus.OK
@@ -453,7 +453,7 @@ class TestConsistencyRepairSidecar(TestCase):
                 }
                 page = client.get("/checks/?page=255&lang=en")
                 assert page.status_code == HTTPStatus.OK
-                assert "repair=" + identity in page.text
+                assert "aranami-action-id=" + identity in page.text
             assert sorted(runtime.rglob("*")) == before
 
     @staticmethod

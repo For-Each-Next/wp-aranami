@@ -71,14 +71,14 @@ export function ReportDetails({ report_detail, t }) {
             <p><a href={return_url}>{t.reports.return_to_monitor}</a></p>
             {event ? (
                 <>
-                    <p class="report-publication-outcome"><strong>{event.publication}</strong></p>
                     <dl class="routine-meta">
-                        <div><dt>{t.logs.started_at}</dt><dd>{Time(event.time)} UTC</dd></div>
-                        {event.finished.known ? <div><dt>{t.reports.last_execution}</dt><dd>{Time(event.finished)} UTC</dd></div> : null}
-                        <div><dt>{event.coverage && event.previous_coverage ? t.reports.data_through_previous : t.reports.data_through}</dt><dd>{event.coverage ? event.coverage + " (UTC)" : t.data.unknown}</dd></div>
+                        <div><dt>{t.logs.started_at}</dt><dd>{Time(event.time)}</dd></div>
                         <div><dt>{t.logs.status}</dt><dd>
                             {event.result}
                             <Notes notes={event.notes} />
+                            {event.report_date ? (
+                                <span class="operation-note">{format(t.reports.updated_daily, {date: event.report_date})}</span>
+                            ) : null}
                         </dd></div>
                         <div><dt>{t.logs.duration_label}</dt><dd><ExecutionDuration event={event} /></dd></div>
                     </dl>
@@ -127,12 +127,11 @@ export function ReportLog({ events, history_pagination, language_tag, t }) {
                                     <tr key={event.run_id} data-key={event.popup_id}>
                                         <td>{Time(event.time, { splitTime: true })}</td>
                                         <td>{event.task}</td>
-                                        <td><strong>{event.result}</strong>
+                                        <td><a id={event.popup_id} class="status-link" href={event.detail_url}>{event.result}</a>
                                             {event.edit_suffix ? <span class="operation-note">{event.edit_suffix}</span> : null}
                                             {event.notes.map((note, index) => (
                                                 <span key={index} class="operation-note">{" " + note}</span>
                                             ))}
-                                            <div><a id={event.popup_id} href={event.detail_url} aria-label={format(t.reports.view_run_named, {report: event.task})}>{t.reports.view_run}</a></div>
                                         </td>
                                     </tr>
                                 ))}
@@ -158,19 +157,21 @@ function RoutineRow({ routine, t }) {
                         {targets.map(target => (
                             <li key={target.title}>
                                 <a href={target.url} title={target.title} aria-label={target.title}>{target.label}</a>
+                                {target.result ? " " + target.result : null}
                             </li>
                         ))}
                     </ul>
-                ) : null}
+                ) : targets[0]?.result ? <span class="operation-note">{targets[0].result}</span> : null}
             </div>
             <p class="routine-status">
-                <strong>{routine.publication}</strong>
-                {routine.status ? <span class="operation-note">{routine.status}</span> : null}
+                <a class="status-link" id={"report-details-" + routine.identifier} href={routine.detail_url}>{routine.status}</a>
                 <Notes notes={routine.notes} />
+                {routine.coverage ? <span class="operation-note routine-coverage">{routine.coverage}</span> : null}
             </p>
             <dl class="routine-meta">
-                <div><dt>{routine.coverage && routine.previous_coverage ? t.reports.data_through_previous : t.reports.data_through}</dt><dd>{routine.coverage ? routine.coverage + " (UTC)" : t.data.unknown}</dd></div>
-                <div><dt>{routine.running ? t.reports.execution_started : t.reports.last_execution}</dt><dd>{routine.observed.known ? <>{Time(routine.observed, { splitTime: true })} UTC</> : t.data.unknown}</dd></div>
+                {routine.observed.known ? (
+                    <div><dt>{routine.running ? t.reports.execution_started : t.reports.last_execution}</dt><dd>{Time(routine.observed)}{" UTC"}</dd></div>
+                ) : null}
                 <div><dt>{t.reports.next_execution}</dt><dd
                     data-observation-expires={routine.schedule.expires ?? undefined}
                     data-stale-text={routine.schedule.expires ? t.ops.schedule_stale : undefined}
@@ -178,7 +179,6 @@ function RoutineRow({ routine, t }) {
                     {routine.schedule.time.known ? <>{Time(routine.schedule.time)}{" UTC"}</> : routine.schedule.label}
                 </dd></div>
             </dl>
-            <a id={"report-details-" + routine.identifier} href={routine.detail_url} aria-label={format(t.reports.view_run_named, {report: routine.name})}>{t.reports.view_run}</a>
         </li>
     );
 }

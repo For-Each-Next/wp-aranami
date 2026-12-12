@@ -147,17 +147,22 @@ Open the `/checks/` finding's **Homepage appearances** or **Sources used in
 this check** to review its sources alongside the current talk page.
 [Wiki repair review skill](../../.agents/skills/aranami-review-wiki-repairs/SKILL.md)
 
-Each repair card identifies the target and links to **View proposed changes**.
-Review the checked and proposed wikitext in Aranami. The proposal keeps
-the target page visible and provides copyable source when available.
-Manual-only findings keep their suggested wikitext and evidence together.
+Each repair card describes which template to edit in the opening section
+of the talk page and displays suggested wikitext when available. **Edit manually**
+opens the source editor as a secondary action. Expand **Source changes** to
+compare the checked and proposed `Article history` source. The comparison
+shows individual changed parameter values when the fields are
+unambiguous, or changed source lines within that template. Both comparisons
+use the card width. The card labels missing parameters and empty values
+separately. Long excerpts are bounded. **View complete Article history
+comparison** opens the full checked and proposed template in Aranami.
+Other template changes and ordering appear in Wikipedia's native diff.
 
-**Open Wikipedia editor** opens section 0 directly. Prefill uses the
-Aranami Tampermonkey script linked on the proposal page. The script reads the
+**Edit with this proposal** opens section 0 directly. Prefill uses the
+Aranami Tampermonkey script linked on `/checks/`. The script reads the
 selected proposal once, verifies the talk revision and the editor's original
 text, fills the complete source and edit summary, and opens Wikipedia's native diff.
-**Open editor manually** opens the same section without prefilling it.
-Review the full diff and choose whether to publish in Wikipedia. The
+Review the full diff before deciding whether to publish in Wikipedia. The
 prepared summary ends with ` [[toolforge:aranami|🌊]]`.
 
 A finding with a newer or restricted source revision waits for a fresh

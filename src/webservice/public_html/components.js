@@ -20,17 +20,6 @@ enhance(document);
 initializeCopyControls();
 initializeDatasets();
 initializeHistory();
-const composedSearches = new WeakSet();
-document.addEventListener("compositionstart", event => {
-    const field = event.target;
-    if (field.matches?.('.results-filters input[type="search"]')) composedSearches.add(field.form);
-});
-document.addEventListener("compositionend", event => {
-    if (event.target.form) composedSearches.delete(event.target.form);
-});
-document.addEventListener("submit", event => {
-    if (composedSearches.has(event.target)) event.preventDefault();
-}, { capture: true });
 if (document.querySelector("[data-quality-authorship-table], [data-quality-edit-activity], [data-quality-detail], .analysis-article-dialog")) {
     await import("./quality_authorship.js").then(({ initializeQualityAuthorship }) => initializeQualityAuthorship()).catch(() => {});
 }

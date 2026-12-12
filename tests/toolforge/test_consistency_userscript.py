@@ -52,9 +52,7 @@ class TestConsistencyUserscript(TestCase):
                 "action": ["edit"],
                 "section": ["0"],
             }
-            assert action["label"] == interface.text(
-                "consistency.repair.open_editor"
-            )
+            assert action["label"] == interface.text("consistency.review_diff")
         assert repair_link(None, Interface("en")) is None
 
     @staticmethod
@@ -72,10 +70,22 @@ class TestConsistencyUserscript(TestCase):
                 output,
             )
             assert 'href="/consistency-repair.user.js?v=' in output
-            assert output.count('class="consistency-proposal-link"') == 1
-            assert interface.text("consistency.repair.view_proposal") in output
-            assert 'href="/checks/?repair=' in output
-            assert "aranami-action-id=" not in output
+            assert output.count(' consistency-review-action"') == 1
+            controls = re.search(
+                r'<div class="consistency-repair-actions">(.*?)</div>',
+                output,
+                flags=re.DOTALL,
+            )
+            assert controls is not None
+            assert "consistency-review-action" in controls[1]
+            assert "ui-button--weight-primary" in controls[1]
+            assert 'target="_blank" rel="noopener"' in controls[1]
+            assert re.search(
+                r'ui-button--weight-normal"[^>]*>'
+                f"{interface.text('consistency.repair.edit_manually')}</a>",
+                controls[1],
+            )
+            assert 'href="#consistency-userscript"' not in controls[1]
             assert re.search(
                 r'<div class="consistency-code">\s*'
                 f"<h5>{interface.text('consistency.repair.manual_code')}</h5>",
@@ -86,6 +96,7 @@ class TestConsistencyUserscript(TestCase):
                 'cdx-accordion--separation-none">' in output
             )
             assert 'data-copy-target="history-code-1"' in output
+            assert "aranami-action-id=" in output
             assert "wpTextbox1=" not in output
             assert "wpPreview" not in output
             assert 'id="consistency-userscript-code"' not in output
@@ -130,11 +141,8 @@ class TestConsistencyUserscript(TestCase):
             flags=re.DOTALL,
         )
         assert fallback is not None
-        assert "consistency-proposal-link" in fallback[1]
-        assert (
-            Interface("en").text("consistency.repair.view_proposal")
-            in fallback[1]
-        )
+        assert "consistency-review-action" in fallback[1]
+        assert Interface("en").text("consistency.review_diff") in fallback[1]
         assert 'data-copy-target="history-code-1"' not in output
         assert 'class="consistency-repair-change"' in output
 

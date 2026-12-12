@@ -463,10 +463,7 @@ class TestConsistencyPresentation(TestCase):
             total = Interface(locale).text(
                 "consistency.article_count", count=13
             )
-            assert (
-                f'<p class="consistency-count" role="status">{total}</p>'
-                in output
-            )
+            assert f'<span class="consistency-count">{total}</span>' in output
             assert '<span class="consistency-ordinal">10.</span>' in output
             assert '<span class="consistency-ordinal">11.</span>' not in output
             assert output.index(">Game 13<") < output.index(">Game 04<")
@@ -490,10 +487,7 @@ class TestConsistencyPresentation(TestCase):
                 parameters={"page": ["2"]},
             )
             assert later.count('<article class="consistency-card"') == 3  # ruff: ignore[magic-value-comparison]
-            assert (
-                f'<p class="consistency-count" role="status">{total}</p>'
-                in later
-            )
+            assert f'<span class="consistency-count">{total}</span>' in later
             assert '<span class="consistency-ordinal">11.</span>' in later
             assert '<span class="consistency-ordinal">13.</span>' in later
             assert later.index(">Game 03<") < later.index(">Game 01<")
@@ -555,7 +549,7 @@ class TestConsistencyPresentation(TestCase):
             {"size": ["10", "20"]},
             {"issue": ["unknown"]},
             {"issue": ["dyk", "dyk"]},
-            {"q": ["Game", "Another"]},
+            {"q": ["Game"]},
         ):
             with (
                 self.subTest(parameters=parameters),
@@ -602,13 +596,10 @@ class TestConsistencyPresentation(TestCase):
             "zh-hant",
             parameters={"issue": ["", "dyk", "banner"], "size": ["20"]},
         )
-        history = output.split("data-consistency-history", 1)[1].split(
-            '<section class="consistency-group"', 1
-        )[0]
-        assert (
-            '<p class="consistency-count" role="status">'
-            "顯示 14 篇條目中的 2 篇</p>" in history
-        )
+        history = output.split("data-consistency-history", 1)[1]
+        pager = history.index("consistency-history-pagination")
+        history = history[: history.index("</section>", pager)]
+        assert '<span class="consistency-count">2篇條目</span>' in history
         assert ">Game 01<" in history
         assert ">Banner only<" in history
         assert ">Game 02<" not in history
@@ -639,21 +630,7 @@ class TestConsistencyPresentation(TestCase):
             "en",
             parameters={"issue": [""]},
         )
-        assert "No articles match these filters." in empty
-        searched = render_consistency_checks(
-            snapshot,
-            None,
-            None,
-            "en",
-            parameters={"issue": ["dyk", "banner"], "q": ["game 01"]},
-        )
-        assert "Showing 1 of 14 articles" in searched
-        assert ">Game 01<" in searched
-        assert ">Banner only<" not in searched
-        assert (
-            '&amp;issue=dyk&amp;issue=banner#consistency_history">Clear search'
-            in searched
-        )
+        assert "No articles match the selected issues." in empty
 
     @staticmethod
     def test_talk_link_sits_once_beside_the_numbered_article_title() -> None:

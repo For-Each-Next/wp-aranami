@@ -80,12 +80,13 @@ during selection, scrolling and open dialogs. A successful refresh keeps
 the reader's position and focus on available links. Native links and the
 complete initial document work without JavaScript.
 
-The dashboard puts current work before reader highlights. It orders open
-reviews by their latest verified comment or nomination time. Older open
-reviews have their own disclosure and retain their source links. Project
-activity puts open entries first and groups completed entries separately.
-The native document, observation fragment and compatibility view use the
-same reading order.
+The dashboard estimates its two wide-screen column content heights when preparing
+the view. It keeps every current review, every discussion with a comment
+within seven elapsed days, and the first four available entries in each
+highlights list. It adds ordered entries to the shorter column to minimize
+the estimated difference. Both panels extend to the taller content height.
+The native document, observation fragment and
+compatibility view render the selected entries in their reading order.
 
 The saved Article List preparation publishes both homepage counts from the
 same catalog generation. The homepage includes the count file in its reader
@@ -134,13 +135,11 @@ finding limit and bounds their input text and metadata to 12 MiB per
 report. The separate prepared cache accepts up to 32 MiB, including the
 findings and complete proposals. The checks page and action API use that
 cache when its check timestamp matches the compact dashboard snapshot.
-The checks worklist filters saved article groups by title and issue type
-before paging and reports both the matching and saved article counts.
-Prepared findings link to `/checks/?repair=<digest>` to review the changes.
-This page reads and checks the selected proposal and renders the verified
-before and after source as escaped native HTML. Each detail request uses
-the action API's revision guards and returns an uncached response. The
-proposal page provides separate prefilled and manual Wikipedia editor links.
+The checks card projects the saved `Article history` template change.
+Shortened previews link to `/checks/?repair=<digest>`, which reads and
+checks the selected proposal and renders the complete before and after
+template as escaped native HTML. Each detail request uses the action API's
+revision guards and returns an uncached response.
 The service matches the action identifier and evidence before returning
 the versioned repair from `/api/consistency-repair`. The browser script
 accepts schema 2 at that HTTP boundary and verifies the active Chinese

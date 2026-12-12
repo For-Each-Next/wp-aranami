@@ -2,13 +2,11 @@
 <div class="report-detail" id="{{ report_detail.identifier }}">
   <p><a href="{{ report_detail.return_url }}">{{ t.reports.return_to_monitor }}</a></p>
   {% if event %}
-  <p class="report-publication-outcome"><strong>{{ event.publication }}</strong></p>
   <dl class="routine-meta">
-    <div><dt>{{ t.logs.started_at }}</dt><dd>{% with time=event.time %}{% include "includes/time.html" %}{% endwith %} UTC</dd></div>
-    {% if event.finished.known %}<div><dt>{{ t.reports.last_execution }}</dt><dd>{% with time=event.finished %}{% include "includes/time.html" %}{% endwith %} UTC</dd></div>{% endif %}
-    <div><dt>{{ t.reports.data_through_previous if event.coverage and event.previous_coverage else t.reports.data_through }}</dt><dd>{% if event.coverage %}{{ event.coverage }} (UTC){% else %}{{ t.data.unknown }}{% endif %}</dd></div>
+    <div><dt>{{ t.logs.started_at }}</dt><dd>{% with time=event.time %}{% include "includes/time.html" %}{% endwith %}</dd></div>
     <div><dt>{{ t.logs.status }}</dt><dd>{{ event.result }}
       {% for note in event.notes %}<span class="operation-note">{{ note }}</span>{% endfor %}
+      {% if event.report_date %}<span class="operation-note">{{ t.reports.updated_daily.format(date=event.report_date) }}</span>{% endif %}
     </dd></div>
     <div><dt>{{ t.logs.duration_label }}</dt><dd>{% include "includes/execution_duration.html" %}</dd></div>
   </dl>

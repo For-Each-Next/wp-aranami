@@ -244,7 +244,7 @@ function observe() {
         location.pathname === path && navigator.onLine !== false;
     const interacting = () => {
         if (pointers.size || performance.now() - lastScroll < scrollIdle ||
-            document.querySelector("dialog[open], [data-reader-disclosure][open]")) return true;
+            document.querySelector("dialog[open]")) return true;
         const focused = document.activeElement;
         if (region(focused) && focused.matches('[aria-busy="true"], input, select, textarea, [contenteditable]')) {
             return true;

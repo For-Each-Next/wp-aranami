@@ -194,7 +194,10 @@ class DiscussionGroupTests(TestCase):
                         assert time is not None
                         assert re.sub(r"<[^>]+>", "", time[1]) == phrase
                         if event == "replied":
-                            assert f">{phrase}</a>" in time[1]
+                            label = interface.text(
+                                "reviews.replied_age", age=""
+                            ).strip()
+                            assert f">{label}</a>" in time[1]
                     assert 'class="review-timestamp review-date"' in card
                     assert "tabindex=" not in card
                     assert f'href="{row["replied_url"]}"' in card
@@ -248,8 +251,8 @@ class DiscussionGroupTests(TestCase):
         assert 'href="/discussions/' in output
 
     @staticmethod
-    def test_dashboard_leaves_older_discussions_in_the_archive() -> None:
-        """Link to the archive from the recent discussion list."""
+    def test_dashboard_fills_short_activity_with_older_discussions() -> None:
+        """Render recent topics and the chosen prefix of older ones."""
         rows = [
             _topic("Recent discussion", days=1),
             *(
@@ -261,13 +264,14 @@ class DiscussionGroupTests(TestCase):
         output = render_reader_observations("/", snapshot, "en", _NOW)
         assert ">Recent discussion</a>" in output
         older = re.findall(r">Older discussion (\d+)</a>", output)
-        assert not older
+        assert 0 < len(older) < 14
+        assert older == list(map(str, range(len(older))))
         minimum = ["1", "2", "3", "4"]
         assert re.findall(r">Popular (\d+)</a>", output) == minimum
         assert re.findall(r">Showcase (\d+)</a>", output) == minimum
 
     @staticmethod
-    def test_dashboard_limits_highlights_and_keeps_all_open_reviews() -> None:
+    def test_dashboard_fills_short_highlights_and_keeps_all_reviews() -> None:
         """Keep all recent activity and add highlights in order."""
         rows = [
             {
@@ -295,7 +299,7 @@ class DiscussionGroupTests(TestCase):
         reviews = output.split('id="reviews"', 1)[1].split("</section>", 1)[0]
         assert len(re.findall(r">Current review \d+</a>", reviews)) == 3
         assert "Older reserve" not in output
-        ranks = ["1", "2", "3", "4"]
+        ranks = list(map(str, range(1, 9)))
         assert re.findall(r">Popular (\d+)</a>", output) == ranks
         assert re.findall(r">Showcase (\d+)</a>", output) == ranks
 

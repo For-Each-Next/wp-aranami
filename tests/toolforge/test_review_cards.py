@@ -128,19 +128,11 @@ class ReviewCardTests(TestCase):
                 assert utc_time(_OPENED) in times[1][1]
                 assert utc_time(_OPENED, seconds=True) not in times[1][1]
                 interface = Interface(locale)
-                phrase = interface.text(
-                    "reviews.replied_age",
-                    age=interface.text("reviews.age_days", count=1),
-                )
-                link = re.search(
-                    rf'<a href="{re.escape(_LATEST_URL)}"([^>]*)>'
-                    rf"{re.escape(phrase)}</a>",
+                label = interface.text("reviews.replied_age", age="").strip()
+                assert re.search(
+                    rf'<a href="{re.escape(_LATEST_URL)}"[^>]*>{label}</a>',
                     section,
                 )
-                assert link is not None
-                assert f'title="{times[1][1]}"' in link[1]
-                assert f'data-wiki-time="{times[1][1]}"' in link[1]
-                assert 'class="review-timestamp review-date"' in link[1]
                 person = interface.text(
                     "reviews.participant_count_one", count=1
                 )

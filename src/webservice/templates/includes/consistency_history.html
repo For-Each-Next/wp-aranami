@@ -1,46 +1,27 @@
 {% from "includes/table_pager.html" import pager with context %}
 {% if history_fragment %}<div data-consistency-fragment>{% endif %}
 <section class="consistency-group" aria-labelledby="{{ section.key }}" tabindex="-1" data-consistency-history data-page="{{ section.pagination.page }}" data-generation="{{ section.generation }}" data-validator="{{ section.validator }}">
-  <header class="consistency-group-heading"><h2 id="{{ section.key }}">{{ section.label }}</h2></header>
-  <form class="results-filters" action="{{ section.action }}" method="get" data-consistency-filters>
+  <header class="consistency-group-heading"><h2 id="{{ section.key }}">{{ section.label }}</h2><span class="consistency-count">{{ section.total_label }}</span></header>
+  <form class="form-layout form-module" action="{{ section.action }}" method="get" data-consistency-filters>
     <input type="hidden" name="lang" value="{{ section.fields.lang }}">
     <input type="hidden" name="size" value="{{ section.pagination.size }}">
     <input type="hidden" name="issue" value="">
-    <div class="results-filter-fields">
-      <div class="form-field results-filter-search">
-        <label class="form-label" for="checks-title">{{ t.consistency.title_search }}</label>
-        <div class="ui-text-input"><input class="ui-text-input__input" type="search" id="checks-title" name="q" maxlength="256" value="{{ section.query }}"></div>
-      </div>
-      <div class="results-filter-actions">
-        <button type="submit" class="cdx-button cdx-button--action-progressive cdx-button--weight-primary">{{ t.quality_analysis.apply_filters }}</button>
-        {% if section.clear_url %}<a href="{{ section.clear_url }}">{{ t.logs.clear_search }}</a>{% endif %}
-      </div>
-    </div>
-    <details class="results-more-filters">
-    <summary>{{ t.consistency.history_issues }}</summary>
     <fieldset class="form-fieldset">
-      <legend class="visually-hidden">{{ t.consistency.history_issues }}</legend>
+      <legend>{{ t.consistency.history_issues }}</legend>
       <div class="form-options">
         {% for issue in section.filters %}
         <label class="cdx-checkbox cdx-checkbox--inline"><span class="cdx-checkbox__wrapper"><input class="cdx-checkbox__input" type="checkbox" name="issue" value="{{ issue.value }}"{% if issue.checked %} checked{% endif %}><span class="cdx-checkbox__icon" aria-hidden="true"></span><span class="cdx-checkbox__label">{{ issue.label }}</span></span></label>
         {% endfor %}
       </div>
     </fieldset>
-    </details>
-    {% if section.reset_url %}
-    <div class="results-applied-filters">
-      <span>{% for issue in section.filters if issue.checked %}{{ issue.label }}{% if not loop.last %} · {% endif %}{% else %}{{ t.consistency.no_issue_selected }}{% endfor %}</span>
-      <a href="{{ section.reset_url }}">{{ t.consistency.reset_issues }}</a>
-    </div>
-    {% endif %}
+    <div class="form-actions"><button type="submit" class="cdx-button cdx-button--action-progressive cdx-button--weight-primary">{{ t.quality_analysis.apply_filters }}</button></div>
   </form>
-  <p class="consistency-count" role="status">{{ section.total_label }}</p>
-  {% set count = section.total_count | grouped_number %}
-  {{ pager(section.pagination, section.action, section.fields, section.label, 'consistency-history-pagination', range_width=t.backlog.range.format(start=count, end=count, count=count)) }}
   <div class="consistency-findings consistency-cards consistency-history-cards">
     {% for finding in section.findings %}{% with finding_ordinal=section.offset + loop.index %}{% include "includes/consistency_finding.html" %}{% endwith %}{% endfor %}
   </div>
   {% if not section.findings %}<p class="context">{{ t.consistency.history_no_matches }}</p>{% endif %}
+  {% set count = section.total_count | grouped_number %}
+  {{ pager(section.pagination, section.action, section.fields, section.label, 'consistency-history-pagination', range_width=t.backlog.range.format(start=count, end=count, count=count)) }}
 </section>
 {% if history_fragment %}
 <div class="language-switcher" hidden>

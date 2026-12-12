@@ -3,23 +3,11 @@
 {% block contents_links %}
   {% if reviews %}<li><a href="#reviews">{{ t.reviews.heading }}</a></li>{% endif %}
   <li><a href="#discussions">{{ t.reviews.discussions }}</a></li>
-  <li><a href="#project-activity">{{ t.page.project_activity }}</a></li>
   {% for section in sections %}<li><a href="#homepage-{{ section.key }}">{{ section.title }}</a></li>{% endfor %}
+  <li><a href="#project-activity">{{ t.page.project_activity }}</a></li>
 {% endblock %}
 {% block content %}
 {% from "includes/reader_components.html" import notice_message, section_updated %}
-{% macro activity_entries(entries) %}
-  <ul class="project-activity-entries" role="list">
-    {% for entry in entries %}
-    <li data-observation-key="{{ entry.key }}"{% if entry.closed %} class="project-activity-closed"{% endif %}>
-      <div class="project-activity-meta"><strong>{{ entry.type }}</strong>
-      {% if entry.date %}<time datetime="{{ entry.date }}">{{ entry.date_label }}</time>{% else %}<span class="project-activity-date">{{ entry.date_label }}</span>{% endif %}
-      {% if entry.closed_date %}<span>{{ t.activity.completed_on }} <time datetime="{{ entry.closed_date.date }}">{{ entry.closed_date.date_label }}</time></span>{% endif %}
-      </div>{{ entry.sentence }}
-    </li>
-    {% endfor %}
-  </ul>
-{% endmacro %}
 <div class="dashboard-welcome">
   <p><strong>{{ t.page.welcome }}</strong><span>{{ tagline }}</span></p>
   {% if article_counts %}<p class="dashboard-article-counts">{{ article_counts }}</p>{% endif %}
@@ -37,8 +25,10 @@
         {% with section=discussions %}{% include "includes/article_cards.html" %}{% endwith %}
       {% endif %}
     </section>
-    <p class="dashboard-discussions-link"><a href="{{ discussions_url }}">{{ t.discussions.heading }}</a></p>
-<section class="reader-section project-activity" id="project-activity" aria-labelledby="project-activity-heading">
+  </div>
+  {% if sections %}<div class="dashboard-highlights reader-panel reader-panel--secondary">{% include "includes/highlights.html" %}</div>{% endif %}
+</div>
+<section class="reader-section reader-panel project-activity" id="project-activity" aria-labelledby="project-activity-heading">
   <header class="reader-section-header">
     <h2 id="project-activity-heading">{{ t.page.project_activity }}</h2>
     {{ section_updated(project_activity.updated, t.page.updated) }}
@@ -47,17 +37,14 @@
   <p class="reader-empty">{{ project_activity.empty }}</p>
   {% else %}
   {% if project_activity.notice %}<p class="reader-empty">{{ project_activity.notice }}</p>{% endif %}
-  <h3>{{ t.activity.open }}</h3>
-  {% if project_activity.open %}{{ activity_entries(project_activity.open) }}{% else %}<p class="reader-empty">{{ t.activity.no_open }}</p>{% endif %}
-  {% if project_activity.completed %}
-  <details class="dashboard-disclosure" data-reader-disclosure><summary>{{ t.activity.completed }}</summary>{{ activity_entries(project_activity.completed) }}</details>
-  {% endif %}
-  {% if project_activity.scheduled %}
-  <details class="dashboard-disclosure" data-reader-disclosure><summary>{{ t.activity.scheduled }}</summary>{{ activity_entries(project_activity.scheduled) }}</details>
-  {% endif %}
+  {% for group in project_activity.groups %}
+  <h3>{{ group.title }}</h3>
+  <ul>
+    {% for entry in group.entries %}
+    <li{% if entry.get('closed') %} class="project-activity-closed"{% endif %}>{% if entry.date %}<time datetime="{{ entry.date }}">{{ entry.date_label }}</time>{% else %}<span class="project-activity-date">{{ entry.date_label }}</span>{% endif %}{{ t.activity.date_separator }}{{ entry.sentence }}</li>
+    {% endfor %}
+  </ul>
+  {% endfor %}
   {% endif %}
 </section>
-  </div>
-  {% if sections %}<div class="dashboard-highlights reader-panel reader-panel--secondary">{% include "includes/highlights.html" %}</div>{% endif %}
-</div>
 {% endblock %}

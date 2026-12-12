@@ -1,9 +1,9 @@
 async function copySource(button) {
     const source = document.getElementById(button.dataset.copyTarget);
     const status = button
-        .closest(".consistency-copy-controls, .log-copy-controls")
+        .closest(".consistency-copy-controls")
         ?.querySelector("[data-copy-status]");
-    if (!source?.matches("pre[data-wikitext], [data-copy-source]") || !status) return;
+    if (!source?.matches("pre[data-wikitext]") || !status) return;
     status.textContent = "";
     button.disabled = true;
     try {

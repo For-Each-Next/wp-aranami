@@ -5,28 +5,28 @@
   {% if report_detail.publications is not none %}<li><a href="#report-publications-heading">{{ t.observability.publications }}</a></li>{% endif %}
   {% if report_detail.event and (report_detail.event.stages or report_detail.event.truncated) %}<li><a href="#report-actions-heading">{{ t.reports.actions }}</a></li>{% endif %}
 {% else %}
+  <li><a href="#server-status-heading">{{ t.server.heading }}</a></li>
   <li><a href="#site-reports-heading">{{ t.reports.heading }}</a>
     <ul>
       <li><a href="#tool-status-heading">{{ t.reports.panel }}</a></li>
       <li><a href="#recent-events">{{ t.reports.log }}</a></li>
     </ul>
   </li>
-  <li><a href="#server-status-heading">{{ t.server.heading }}</a></li>
 {% endif %}
 {% endblock %}
 {% block content %}
 {% if report_detail %}
   {% include "includes/report_details.html" %}
 {% else %}
+<section class="section-flat" aria-labelledby="server-status-heading">
+  {% include "includes/server.html" %}
+</section>
 <section class="section-flat" aria-labelledby="site-reports-heading">
   <h2 id="site-reports-heading">{{ t.reports.heading }}</h2>
   {% include "includes/routines.html" %}
   <div id="report-history" tabindex="-1">
     {% include "includes/report_log.html" %}
   </div>
-</section>
-<section class="section-flat" aria-labelledby="server-status-heading">
-  {% include "includes/server.html" %}
 </section>
 {% endif %}
 {% endblock %}

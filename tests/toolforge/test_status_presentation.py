@@ -410,33 +410,21 @@ class StatusPresentationTests(unittest.TestCase):  # ruff: ignore[too-many-publi
 
     def test_report_preserves_run_and_publication_outcomes(self) -> None:
         """Keep a completed check distinct from a failed wiki save."""
-        attempt = self.status["publications"]["target"]
-        attempt["title"] = routine_configuration()["routines"]["pageviews"][
-            "pages"
-        ]["report"]
-        row = next(
-            row
-            for row in self.report_context()["routines"]
-            if row["identifier"] == "pageviews"
-        )
-        assert row["status"] is None
-        assert row["publication"] == "Published 1 edit"
-        self.status["executions"]["0" * 32]["updated_count"] = 0
-        attempt.update(
+        self.status["publications"]["target"].update(
             outcome="failed",
-            confirmed_edits=0,
             revision_id=None,
             last_confirmed_save_at="2026-10-16T12:00:00Z",
-            failure={"failure_reason": "HTTP503"},
+            title=routine_configuration()["routines"]["pageviews"]["pages"][
+                "report"
+            ],
         )
         row = next(
             row
             for row in self.report_context()["routines"]
             if row["identifier"] == "pageviews"
         )
-        assert row["status"] is None
-        assert row["publication"] == "Not published"
-        assert any("HTTP 503" in note for note in row["notes"])
+        assert row["status"] == "Completed"
+        assert row["targets"][0]["result"] == "Failed"
         assert "2026-10-16T12:00:00Z" in self.render(report="pageviews")
 
     def test_old_report_has_an_action_link(self) -> None:
@@ -508,10 +496,7 @@ class StatusPresentationTests(unittest.TestCase):  # ruff: ignore[too-many-publi
                         'id="routine-new_pages"',
                     )
                     row = routine.split("</li>", 1)[0]
-                    assert (
-                        f"<dt>{Interface(locale).text('reports.next_execution')}</dt>"
-                        in row
-                    )
+                    assert "<dt>下次排期</dt>" in row
                     assert f'datetime="{next_at}"' in row
                     assert 'datetime="2026-11-28T00:03:00Z"' in row
                     assert ("2026年11月27日" in row) == bool(report_date)
@@ -538,14 +523,6 @@ class StatusPresentationTests(unittest.TestCase):  # ruff: ignore[too-many-publi
     def test_daily_no_edit_check_confirms_report_coverage(self) -> None:
         """Confirm daily coverage when no wiki edit was needed."""
         self.status["executions"]["0" * 32]["updated_count"] = 0
-        self.status["publications"]["target"].update(
-            title=routine_configuration()["routines"]["pageviews"]["pages"][
-                "report"
-            ],
-            outcome="unchanged",
-            confirmed_edits=0,
-            revision_id=None,
-        )
         for locale in ("en", "zh-hans", "zh-hant"):
             output = self.render(locale)
             row = next(
@@ -558,27 +535,27 @@ class StatusPresentationTests(unittest.TestCase):  # ruff: ignore[too-many-publi
                 )["routines"]
                 if item["identifier"] == "pageviews"
             )
-            expected = Interface(locale).date("2026-10-17")
-            assert row["coverage"] == expected
-            assert row["publication"] == Interface(locale).text(
-                "reports.outcome.unchanged"
+            expected = Interface(locale).text(
+                "reports.updated_daily",
+                date=Interface(locale).date("2026-10-17"),
             )
+            assert row["coverage"] == expected
+            assert Interface(locale).text("reports.edits_none") in row["notes"]
             assert expected in output
             assert row["observed"]["label"] == "2026-10-18 12:00:00"
 
-    def test_hourly_run_time_does_not_imply_data_coverage(self) -> None:
-        """Distinguish the completed DYK check from the data cutoff."""
+    def test_hourly_no_edit_check_uses_completed_check_hour(self) -> None:
+        """Use the completed DYK check independently of wiki saves."""
         run = self.status["executions"]["0" * 32]
-        run.update(task_id="dyks", updated_count=0, report_date=None)
-        self.status["publications"].clear()
+        run.update(task_id="dyks", updated_count=0)
         row = next(
             item
             for item in self.report_context()["routines"]
             if item["identifier"] == "dyks"
         )
-        assert row["coverage"] is None
-        assert row["observed"]["value"] == run["finished_at"]
-        assert row["publication"] == "No confirmed edits"
+        assert row["coverage"] == "Checked through October 18, 2026, 12:00 UTC"
+        assert "已检查至2026年10月18日12时" in self.render("zh-hans")
+        assert "已檢查至2026年10月18日12時" in self.render("zh-hant")
 
     def test_history_status_links_have_plain_text_details(self) -> None:
         """Keep edit counts and failure reasons outside the links."""
@@ -600,7 +577,7 @@ class StatusPresentationTests(unittest.TestCase):  # ruff: ignore[too-many-publi
                 "Failed",
                 (
                     " (1 edit)",
-                    " (0 confirmed edits)",
+                    " (no edits needed)",
                     " (1\N{THIN SPACE}234 edits)",
                     " Edit count unknown",
                     " External service unavailable (HTTP 503)",
@@ -612,7 +589,7 @@ class StatusPresentationTests(unittest.TestCase):  # ruff: ignore[too-many-publi
                 "失败",
                 (
                     "\uff081笔编辑\uff09",
-                    "\uff08确认 0 次编辑\uff09",
+                    "\uff08无需编辑\uff09",
                     "\uff081\N{THIN SPACE}234笔编辑\uff09",
                     " 编辑次数未知",
                     " 外部服务不可用\uff08HTTP 503\uff09",
@@ -624,7 +601,7 @@ class StatusPresentationTests(unittest.TestCase):  # ruff: ignore[too-many-publi
                 "失敗",
                 (
                     "\uff081筆編輯\uff09",
-                    "\uff08確認 0 次編輯\uff09",
+                    "\uff08無需編輯\uff09",
                     "\uff081\N{THIN SPACE}234筆編輯\uff09",
                     " 編輯次數未知",
                     " 外部服務無法使用\uff08HTTP 503\uff09",
@@ -635,15 +612,10 @@ class StatusPresentationTests(unittest.TestCase):  # ruff: ignore[too-many-publi
             for index, suffix in enumerate(suffixes):
                 run_id = f"{index:032x}"
                 match = re.search(
-                    rf'<tr data-key="job-history-{run_id}">.*?'
-                    r"<td><strong>([^<]+)</strong>"
-                    r'<span class="operation-note">([^<]+)</span>\s*'
-                    rf'<div><a id="job-history-{run_id}" '
-                    rf'href="[^"]*run_id={run_id}[^"]*"[^>]*>'
-                    + Interface(locale).text("reports.view_run")
-                    + "</a>",
+                    rf'<td><a id="job-history-{run_id}" class="status-link" '
+                    rf'href="[^"]*run_id={run_id}[^"]*">([^<]+)</a>'
+                    r'<span class="operation-note">([^<]+)</span>\s*</td>',
                     output,
-                    flags=re.DOTALL,
                 )
                 assert match
                 assert match.groups() == (
@@ -674,10 +646,9 @@ class StatusPresentationTests(unittest.TestCase):  # ruff: ignore[too-many-publi
             for item in self.report_context()["routines"]
             if item["identifier"] == "pageviews"
         )
-        assert row["status"] == "Run in progress"
+        assert row["status"] == "Running"
         assert "Calculating rankings, 2/10" in row["notes"]
-        assert row["coverage"] == "October 17, 2026"
-        assert row["previous_coverage"]
+        assert row["coverage"] == "Confirmed for October 17, 2026"
         assert row["observed"]["label"] == "2026-10-18 12:00:20"
         output = self.render("zh-hans")
         assert "计算排名\uff0c2/10" in output
@@ -703,14 +674,16 @@ class StatusPresentationTests(unittest.TestCase):  # ruff: ignore[too-many-publi
                     if item["identifier"] == "pageviews"
                 )
                 assert row["status"] == Interface("en").text(
-                    f"reports.outcome.{outcome}",
+                    f"observability.execution.{outcome}",
                 )
-                assert row["coverage"] == "October 17, 2026"
-                assert row["previous_coverage"]
+                assert row["coverage"] == "Confirmed for October 17, 2026"
                 output = self.render()
-                assert f">{row['status']}</span>" in output
-                assert "Last confirmed data cutoff" in output
-                assert row["coverage"] + " (UTC)" in output
+                assert f">{row['status']}</a>" in output
+                assert (
+                    '<span class="operation-note routine-coverage">'
+                    + row["coverage"]
+                    + "</span>"
+                ) in output
 
     def test_deferred_report_shows_attempted_date_and_safe_cause(self) -> None:
         """Show the deferred date separately from prior coverage."""
@@ -747,8 +720,10 @@ class StatusPresentationTests(unittest.TestCase):  # ruff: ignore[too-many-publi
                 )
                 assert date_label in row["notes"]
                 assert any("503" in note for note in row["notes"])
-                assert row["coverage"] == interface.date("2026-10-17")
-                assert row["previous_coverage"]
+                assert row["coverage"] == interface.text(
+                    "reports.updated_daily",
+                    date=interface.date("2026-10-17"),
+                )
                 output = self.render(locale)
                 assert date_label in output
                 assert "HTTP 503" in output
@@ -760,7 +735,7 @@ class StatusPresentationTests(unittest.TestCase):  # ruff: ignore[too-many-publi
             for item in self.report_context()["routines"]
             if item["identifier"] == "pageviews"
         )
-        assert row["coverage"] == "October 17, 2026"
+        assert row["coverage"] == "Confirmed for October 18, 2026"
         assert any("October 19, 2026" in note for note in row["notes"])
 
     def test_running_source_details_include_scope(self) -> None:

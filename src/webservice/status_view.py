@@ -19,7 +19,6 @@ from webservice.presentation import (
     catalog,
     duration,
     failure_description,
-    grouped_number,
     local_url,
     observed_time,
     timestamp,
@@ -214,8 +213,6 @@ def _report_schedule(
             state = "idle"
         elif state == "scheduled":
             next_at = schedule.get("next_run_at")
-        elif schedule and state == "missing":
-            state = "unscheduled"
     return {
         "time": observed_time(next_at, seconds=False),
         "label": interface.text(
@@ -231,81 +228,41 @@ def _report_schedule(
 
 def _report_coverage(
     interface: Interface,
+    identifier: str,
     runs: list[Record],
 ) -> str | None:
-    """Describe the confirmed data date independently of run times.
+    """Describe the latest completed check independently of wiki edits.
 
     Args:
         interface: Selected language for report status text.
+        identifier: Configured report routine.
         runs: Retained executions belonging to this routine.
 
     Returns:
-        Confirmed data date, when available. Later failures preserve it.
+        Confirmed daily report date or completed hourly check, when
+        one is available. Later failures do not erase earlier coverage.
     """
-    days = [
-        run["report_date"]
-        for run in runs
-        if run["outcome"] == "succeeded" and run.get("report_date")
-    ]
-    return interface.date(max(days)) if days else None
-
-
-def _publication_outcome(
-    interface: Interface,
-    run: Record,
-    definition: Record,
-    attempts: list[Record],
-) -> str:
-    """Describe publication using only observations for this execution.
-
-    Returns:
-        The confirmed result or an explicit unknown publication outcome.
-    """
-    outcomes = {row["title"]: row["outcome"] for row in attempts}
-    expected = set(definition.get("pages", {}).values())
-    edits = run.get("updated_count") or list(outcomes.values()).count("saved")
-    if edits:
+    completed = [run for run in runs if run["outcome"] == "succeeded"]
+    if identifier == "dyks":
+        finished = (timestamp(run.get("finished_at")) for run in completed)
+        instant = max(
+            (value for value in finished if value is not None),
+            default=None,
+        )
+        if instant is None:
+            return None
         return interface.text(
-            "reports.outcome.saved_one"
-            if edits == 1
-            else "reports.outcome.saved_many",
-            count=grouped_number(edits),
+            "reports.updated_hourly",
+            date=interface.date(instant.date().isoformat()),
+            hour=f"{instant.hour:02d}:00 UTC"
+            if interface.locale == "en"
+            else instant.hour,
         )
-    if outcomes and expected <= outcomes.keys():
-        states = set(outcomes.values())
-        if states == {"unchanged"} and run["outcome"] == "succeeded":
-            return interface.text("reports.outcome.unchanged")
-        if states <= {"unchanged", "failed", "deferred"} and states & {
-            "failed",
-            "deferred",
-        }:
-            return interface.text("reports.outcome.unpublished")
-    return interface.text(
-        "reports.outcome.zero_confirmed"
-        if run.get("updated_count") == 0
-        else "reports.outcome.unknown",
-    )
-
-
-def _report_notes(
-    interface: Interface, run: Record, event: Record, attempts: list[Record]
-) -> list[str]:
-    """Retain explanations that add to the report outcome.
-
-    Returns:
-        Distinct execution and publication notes for the selected run.
-    """
-    edit_count = edit_summary(run.get("updated_count"), interface)
-    reasons = (
-        failure_description(row.get("failure") or {}, interface)
-        for row in attempts
-    )
-    return list(
-        dict.fromkeys(
-            note
-            for note in (*event["notes"], *reasons)
-            if note and note != edit_count
-        )
+    days = [run["report_date"] for run in runs if run.get("report_date")]
+    return (
+        interface.text("reports.updated_daily", date=interface.date(max(days)))
+        if days
+        else None
     )
 
 
@@ -354,13 +311,15 @@ def _run_context(
 
 
 def _report_targets(
+    interface: Interface,
     definition: Record,
     name: str,
+    results: Record,
 ) -> list[Record]:
     """Describe the wiki destinations for a configured report.
 
     Returns:
-        Links to the report's targets.
+        Target links and observed outcomes when available.
     """
     pages = list(definition.get("pages", {}).values())
     targets = pages or definition.get("prefixes", [])
@@ -369,6 +328,11 @@ def _report_targets(
             "url": title_url(title),
             "label": chr(ord("a") + index) if len(targets) > 1 else name,
             "title": title,
+            "result": _state(interface, "publication", results[title])
+            if title in results
+            else interface.text("observability.freshness.unknown")
+            if pages and results
+            else None,
         }
         for index, title in enumerate(targets)
     ]
@@ -400,52 +364,22 @@ def report_detail_context(  # ruff: ignore[too-many-arguments]
         if run is None:
             return None
     identifier = report if report is not None else run["task_id"]
-    publications = {
-        key: value
-        for key, value in status.get("publications", {}).items()
-        if value["task_id"] == identifier
-    }
-    event = (
-        _run_context(interface, status, run, now, details=True)
-        if run
-        else None
-    )
-    if event:
-        attempts = [
-            row
-            for row in publications.values()
-            if row["run_id"] == run["run_id"]
-        ]
-        event["publication"] = _publication_outcome(
-            interface,
-            run,
-            definitions[identifier],
-            attempts,
-        )
-        event["notes"] = _report_notes(interface, run, event, attempts)
-        event["finished"] = observed_time(run.get("finished_at"))
-        event["coverage"] = _report_coverage(
-            interface,
-            [
-                row
-                for row in runs.values()
-                if row["task_id"] == identifier
-                and row["started_at"] <= run["started_at"]
-            ],
-        )
-        event["previous_coverage"] = run[
-            "outcome"
-        ] != "succeeded" or not run.get("report_date")
     return {
         "identifier": f"report-details-{report}"
         if report is not None
         else f"job-history-{run_id}",
         "task": task_name(interface, identifier),
-        "event": event,
+        "event": _run_context(interface, status, run, now, details=True)
+        if run is not None
+        else None,
         "publications": _publications(
             interface,
             {
-                "publications": publications,
+                "publications": {
+                    key: value
+                    for key, value in status.get("publications", {}).items()
+                    if value["task_id"] == identifier
+                }
             },
         )
         if report is not None
@@ -508,40 +442,28 @@ def report_context(  # ruff: ignore[too-many-arguments] - Include native paging 
                     interface, status, run, now, details=False
                 )
         name = task_name(interface, identifier)
-        attempts = [
-            row
+        results = {
+            row["title"]: row["outcome"]
             for row in publications
-            if run
-            and row["task_id"] == identifier
-            and row["run_id"] == run["run_id"]
-        ]
-        outcome = run["outcome"] if run else None
+            if row["task_id"] == identifier
+        }
         rows.append({
             "identifier": identifier,
             "name": name,
-            "targets": _report_targets(definition, name),
-            "coverage": _report_coverage(interface, task_runs),
-            "previous_coverage": outcome != "succeeded"
-            or not run.get("report_date"),
-            "publication": _publication_outcome(
-                interface, run, definition, attempts
-            )
-            if run
-            else interface.text("ops.no_record"),
-            "status": interface.text(f"reports.outcome.{outcome}")
-            if outcome in {"running", "failed", "deferred", "interrupted"}
-            else None,
-            "notes": _report_notes(interface, run, event, attempts)
+            "targets": _report_targets(interface, definition, name, results),
+            "coverage": _report_coverage(interface, identifier, task_runs),
+            "status": event["result"]
             if event
-            else [],
+            else interface.text("ops.no_record"),
+            "notes": event["notes"] if event else [],
             "observed": observed_time(
                 run["started_at"]
-                if outcome == "running"
-                else run.get("finished_at")
+                if run and run["outcome"] == "running"
+                else run.get("finished_at") or run["started_at"]
                 if run
                 else None,
             ),
-            "running": outcome == "running",
+            "running": run is not None and run["outcome"] == "running",
             "schedule": _report_schedule(
                 interface,
                 service,
@@ -555,16 +477,6 @@ def report_context(  # ruff: ignore[too-many-arguments] - Include native paging 
                 "/monitor/",
                 report=identifier,
                 lang=interface.message_locale,
-                **(
-                    {"page": history_page}
-                    if history_page and history_page > 1
-                    else {}
-                ),
-                **(
-                    {"size": history_size}
-                    if history_size != REPORTS_PAGE_SIZE
-                    else {}
-                ),
             ),
         })
     for event in history["events"]:

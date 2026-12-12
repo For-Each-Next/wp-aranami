@@ -12,7 +12,6 @@ from mwparserfromhell.nodes import Template
 
 from data.consistency import VIDEO_GAMES_BANNER
 from webservice.consistency_review import repair_link
-from webservice.presentation import title_url
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Iterator
@@ -288,7 +287,7 @@ def _manual_edit(title: str) -> str | None:
         return None
     return _WIKI_EDITOR + urlencode({
         "title": title.replace(" ", "_"),
-        "action": "edit",
+        "action": "submit",
         "section": 0,
     })
 
@@ -355,9 +354,8 @@ def repair_preview(
         "changes": changes[:_MAX_CHANGES],
         "detail_url": "/checks/?"
         + urlencode({"repair": repair["id"], "lang": interface.locale})
-        if repair
+        if shortened and repair
         else None,
-        "shortened": shortened,
         "manual_url": _manual_edit(selected["checked_title"]),
         "manual_shortened": manual_code != code,
     }
@@ -368,26 +366,27 @@ def complete_repair_view(
     plan: Record,
     interface: Interface,
 ) -> Record:
-    """Show the verified original and proposed source for section zero.
+    """Show the selected proposal's complete Article history comparison.
 
     Returns:
-        Literal section versions and the independent editor links.
+        Literal template versions when different and the editor links.
     """
+    versions = []
+    if templates := _history_templates(repair, plan):
+        before, after = templates
+        old = str(before) if before is not None else ""
+        new = str(after)
+        if old != new:
+            versions = [
+                {
+                    "label": interface.text(f"consistency.repair.{label}"),
+                    "code": code,
+                }
+                for label, code in (("before", old), ("after", new))
+            ]
     return {
         "title": repair["title"],
-        "target_url": title_url(repair["title"]),
-        "revision": plan["revision_id"],
         "action": repair_link(repair, interface),
         "manual_url": _manual_edit(repair["title"]),
-        "versions": [
-            {
-                "key": label,
-                "label": interface.text(f"consistency.repair.{label}"),
-                "code": repair[field],
-            }
-            for label, field in (
-                ("before", "original_text"),
-                ("after", "text"),
-            )
-        ],
+        "versions": versions,
     }

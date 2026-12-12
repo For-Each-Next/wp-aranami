@@ -35,21 +35,23 @@ function ReviewMetadata({ card, sizeClass }) {
     if (!(card.review_link || dates.length || counts || size)) return null;
     return (
         <ul class="reader-metadata" role="list">
-            {card.review_type_label ? <li>{card.review_type_label}</li> : null}
             {card.review_link ? <li class="review-source">{display(card.review_link)}</li> : null}
-            {card.latest_activity?.known ? <li class="review-latest">{card.latest_activity_label}{" "}<time datetime={card.latest_activity.value}>{card.latest_activity.label} UTC</time></li> : null}
             {dates.map((date) => {
                 const title = attribute(date.label);
                 const value = attribute(date.value);
                 const phrase = date.prefix + date.elapsed + date.suffix;
                 const commentLink = date.url ? (
                     <a href={attribute(date.url)} title={title} data-wiki-time={title}
-                        class="review-timestamp review-date" aria-label={title}>{phrase}</a>
+                        class="review-timestamp review-date" aria-label={title}>{date.event_label}</a>
                 ) : null;
                 return (
                     <li key={date.event} data-review-event={date.event}>
                         {commentLink ? (
-                            <time datetime={value}>{commentLink}</time>
+                            <time datetime={value}>
+                                {date.prefix ? commentLink : null}{date.prefix.replace(date.event_label, "")}
+                                {date.elapsed}
+                                {date.suffix.replace(date.event_label, "")}{date.suffix ? commentLink : null}
+                            </time>
                         ) : <time class="review-date" datetime={value} title={title}>{phrase}</time>}
                     </li>
                 );
@@ -164,7 +166,7 @@ export function Highlights(context) {
 }
 
 export function Reviews(context) {
-    const { reviews, older_reviews, t } = context;
+    const { reviews, t } = context;
     if (!reviews) return null;
     return (
         <section class="reader-section" id="reviews" aria-labelledby="reviews-heading">
@@ -173,10 +175,6 @@ export function Reviews(context) {
                 <SectionUpdated updated={reviews.updated} label={t.page.updated} />
             </header>
             <ArticleEntries section={reviews} />
-            {older_reviews ? <details class="dashboard-disclosure" data-reader-disclosure="">
-                <summary>{t.reviews.older_open}</summary>
-                <ArticleEntries section={older_reviews} />
-            </details> : null}
         </section>
     );
 }

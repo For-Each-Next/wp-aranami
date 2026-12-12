@@ -911,12 +911,6 @@ def write_interface_fixtures(
                 "stream": "diagnostics",
                 "size": 1024,
             },
-            {
-                "date": "2026-10-18",
-                "name": "20261018.000.jsonl",
-                "stream": "activity",
-                "size": 2048,
-            },
         ],
         "date": "2026-10-18",
         "events": events,
@@ -1167,9 +1161,6 @@ class ReviewPresentationTests(unittest.TestCase):
                             ).isoformat(),
                             "ends_at": ends,
                             "result": result,
-                            "closed_at": self.now.isoformat()
-                            if result
-                            else None,
                         },
                     ],
                 }
@@ -1189,34 +1180,20 @@ class ReviewPresentationTests(unittest.TestCase):
                         )
                         interface = Interface(locale)
                         label = interface.text(f"reviews.{kind}")
-                        if result:
-                            activity = rendered.split(
-                                'id="project-activity"', 1
-                            )[1]
-                            assert (
-                                interface.text("activity.completed")
-                                in activity
-                            )
-                            assert (
-                                'href="https://zh.wikipedia.org/wiki/Review#Game"'
-                                in activity
-                            )
-                            assert (
-                                interface.text(f"activity.outcome.{result}")
-                                in activity
-                            )
-                            assert "review-source" not in rendered
-                            continue
-                        assert f"<li>{label}</li>" in rendered
-                        assert (
-                            interface.text("reviews.open_discussion") + "</a>"
-                            in rendered
-                        )
                         if expected is None:
+                            assert (
+                                'href="https://zh.wikipedia.org/wiki/Review#Game">'
+                                f"{label}</a>"
+                            ) in rendered
                             assert 'class="cdx-info-chip ' not in rendered
-                        else:
-                            status = interface.text(f"reviews.{expected}")
-                            assert f">{status}</span>" in rendered
+                            continue
+                        status = interface.text(f"reviews.{expected}")
+                        assert f">{status}</span>" in rendered
+                        assert (
+                            'href="https://zh.wikipedia.org/wiki/Review#Game" '
+                            f'title="{label} · {status}" '
+                            f'aria-label="{label} · {status}">{label}</a>'
+                        ) in rendered
 
     def test_times_omit_zone_labels_and_keep_source_instants(self) -> None:
         """Convert offset observations and preserve machine instants."""
@@ -1267,7 +1244,6 @@ class ReviewPresentationTests(unittest.TestCase):
                     assert (
                         "UTC" not in visible
                         or 'id="recent-events"' in document
-                        or 'class="review-latest"' in document
                     )
                     assert all(
                         "UTC" not in title
@@ -1330,11 +1306,8 @@ class ReviewPresentationTests(unittest.TestCase):
                 assert section.count('class="article-card"') == 9
                 assert '<ul class="reader-list" role="list">' in section
                 for index, kind in enumerate(kinds):
-                    heading_id = {0: "reviews-2", 1: "reviews-1"}.get(
-                        index, f"older-reviews-{index - 1}"
-                    )
                     row = section.split(
-                        f'id="article-{heading_id}"',
+                        f'id="article-reviews-{index + 1}"',
                         1,
                     )[1].split("</article>", 1)[0]
                     heading, context = row.split("</h3>", 1)
@@ -1344,8 +1317,7 @@ class ReviewPresentationTests(unittest.TestCase):
                         in context
                     )
                     assert (
-                        f"<li>{interface.text(f'reviews.{kind}')}</li>"
-                        in context
+                        f">{interface.text(f'reviews.{kind}')}</a>" in context
                     )
                 assert section.count('<ul class="reader-metadata"') == len(
                     kinds
@@ -1364,9 +1336,9 @@ class ReviewPresentationTests(unittest.TestCase):
                     r'title="([^"]+)">([^<]+)</time>',
                     section,
                 )
-                assert sorted(
+                assert [
                     (value, elapsed) for value, _, elapsed in review_times
-                ) == sorted([
+                ] == [
                     (
                         "2026-10-07T03:04:00Z",
                         interface.text(
@@ -1395,8 +1367,7 @@ class ReviewPresentationTests(unittest.TestCase):
                             age=interface.text("reviews.age_hours", count=2),
                         ),
                     ),
-                ])
-                assert interface.text("reviews.older_open") in section
+                ]
                 for value, tooltip, _ in review_times:
                     assert utc_time(value) in tooltip
                     assert utc_time(value, seconds=True) not in tooltip
@@ -1442,9 +1413,9 @@ class ReviewPresentationTests(unittest.TestCase):
                         1,
                     )[0]
                     if hours is None or hours < 0:
-                        assert section.count('<time class="review-date"') == 1
+                        assert section.count("<time") == 1
                         continue
-                    assert section.count('<time class="review-date"') == 2
+                    assert section.count("<time") == 2
                     compact = interface.text(
                         "reviews.age_days"
                         if hours >= 24
@@ -1492,7 +1463,7 @@ class ReviewPresentationTests(unittest.TestCase):
                 interface = Interface(locale)
                 output = render_dashboard(snapshot, {}, {}, locale, self.now)
                 label = interface.text("reviews.acc")
-                assert f"<li>{label}</li>" in output
+                assert f">{label}</a>" in output
                 assert interface.text("reviews.age_months", count=8) in output
                 assert interface.text("reviews.age_days", count=1) in output
                 metadata = re.search(
@@ -1507,10 +1478,8 @@ class ReviewPresentationTests(unittest.TestCase):
                     metadata[1],
                     re.DOTALL,
                 )
-                assert len(items) == 7
-                assert "#Review" in items[1]
-                assert "UTC" in items[2]
-                items = [items[1], *items[3:]]
+                assert len(items) == 5
+                assert "#Review" in items[0]
                 assert re.sub(r"<[^>]+>", "", items[1]) == interface.text(
                     "reviews.started_age",
                     age=interface.text("reviews.age_months", count=8),
@@ -2659,8 +2628,10 @@ class PresentationTests(unittest.TestCase):
             assert "file=20261018.000.log&amp;download=1" in output
             assert " download>" not in output
             assert (
-                Interface(locale).text("logs.download_diagnostics") in output
-            )
+                '<caption class="visually-hidden">'
+                + Interface(locale).text("logs.archive")
+                + "</caption>"
+            ) in output
             assert Interface(locale).text("logs.empty") in render_logs(
                 {"files": []},
                 locale,

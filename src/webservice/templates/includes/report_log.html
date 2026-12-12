@@ -13,10 +13,9 @@
           <tr data-key="{{ event.popup_id }}">
             <td>{% with time=event.time, split_time=true %}{% include "includes/time.html" %}{% endwith %}</td>
             <td>{{ event.task }}</td>
-            <td><strong>{{ event.result }}</strong>
+            <td><a id="{{ event.popup_id }}" class="status-link" href="{{ event.detail_url }}">{{ event.result }}</a>
               {%- if event.edit_suffix %}<span class="operation-note">{{ event.edit_suffix }}</span>{% endif %}
               {%- for note in event.notes %}<span class="operation-note"> {{ note }}</span>{% endfor %}
-              <div><a id="{{ event.popup_id }}" href="{{ event.detail_url }}" aria-label="{{ t.reports.view_run_named.format(report=event.task) }}">{{ t.reports.view_run }}</a></div>
             </td>
           </tr>
         {% endfor %}

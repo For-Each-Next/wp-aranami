@@ -2,7 +2,7 @@
 
 <header class="consistency-finding-heading">
 <h3 id="{{ finding.heading_id }}">{% if finding_ordinal is defined %}<span class="consistency-ordinal">{{ finding_ordinal }}.</span> {% endif %}<bdi lang="zh">{{ finding.article }}</bdi></h3>
-<span class="consistency-talk">{{ finding.check_type }} · {{ finding.talk }}</span>
+<span class="consistency-talk">{{ finding.talk }}</span>
 </header>
 <p class="consistency-description">{{ finding.description }}</p>
 {% if finding.appearances and finding.latest_date %}<p class="consistency-appearance-date">{{ t.consistency.latest_appearance }} <time datetime="{{ finding.latest_date }}">{{ finding.latest_date }}</time></p>{% endif %}

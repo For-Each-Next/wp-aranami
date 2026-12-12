@@ -212,7 +212,7 @@ class DiscussionParserTests(TestCase):
         assert 'href="' + row["review_url"] + '"' in section
         assert 'href="' + row["replied_url"] + '"' in section
         assert re.search(
-            r'<a href="[^"]+#c-exact"[^>]*>3日前最後留言</a>',
+            r'<a href="[^"]+#c-exact"[^>]*>最後留言</a>',
             section,
         )
         assert (
@@ -233,6 +233,7 @@ class DiscussionParserTests(TestCase):
         assert 'data-assessment="class"' not in section
         assert 'data-assessment="importance"' not in section
         assert "討論區" not in section
+        assert "最後留言</a></time></li>" in section
 
     @staticmethod
     def test_images_are_removed_but_full_utf8_size_is_retained() -> None:

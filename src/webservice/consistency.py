@@ -55,11 +55,10 @@ _KINDS = {
     "banner_parameters": "banner_parameters",
 }
 _KIND_TASKS = {**_KINDS, "banner_parameters": "history"}
-CHECKS_QUERY_FIELDS = frozenset({"issue", "page", "size", "q"})
+CHECKS_QUERY_FIELDS = frozenset({"issue", "page", "size"})
 CHECKS_HISTORY_MEDIA_TYPE = "application/vnd.aranami.checks-history+html"
 _HISTORY_ACTION = "/checks/#consistency_history"
 _HISTORY_PAGE_SIZES = (10, 20, 50)
-_TITLE_QUERY_LIMIT = 256
 _HISTORY_PREFIXES = {
     "featured": "maindateFA",
     "good": "maindateGA",
@@ -94,13 +93,11 @@ class HistorySelection:
         page: Requested positive page number before clamping.
         size: Number of article cards on each page.
         issues: Selected issue types in display order.
-        query: Literal title search.
     """
 
     page: str
     size: int
     issues: tuple[str, ...]
-    query: str = ""
 
 
 def history_selection(parameters: dict[str, list[str]]) -> HistorySelection:
@@ -114,10 +111,6 @@ def history_selection(parameters: dict[str, list[str]]) -> HistorySelection:
         ValueError: A supplied control is malformed or unsupported.
     """
     issues = parameters.get("issue", list(_HISTORY_ISSUES))
-    query = parameters.get("q", [""])
-    if len(query) != 1 or len(query[0]) > _TITLE_QUERY_LIMIT:
-        message = "Invalid consistency title search."
-        raise ValueError(message)
     if (
         parameters.keys() - CHECKS_QUERY_FIELDS
         or not issues
@@ -135,7 +128,6 @@ def history_selection(parameters: dict[str, list[str]]) -> HistorySelection:
         controls["page"],
         int(controls["limit"]),
         tuple(issue for issue in _HISTORY_ISSUES if issue in issues),
-        query[0].strip(),
     )
 
 
@@ -182,70 +174,23 @@ def history_section(
     if portion is None:
         portion = view.history_page(selection)
     count = portion["count"]
-    saved_count = portion["saved_count"]
     fields = {"lang": interface.locale}
     if selection.issues != _HISTORY_ISSUES:
         fields["issue"] = selection.issues or ("",)
-    if selection.query:
-        fields["q"] = selection.query
     paging_fields = dict(fields)
     if selection.size != _HISTORY_PAGE_SIZES[0]:
         paging_fields["size"] = selection.size
     current, total = portion["page"], portion["pages"]
     first = portion["offset"]
-    findings = list(view.findings(portion["items"], interface))
-    if len(paging_fields) > 1 or current > 1:
-        selected_filters = urlencode(
-            {
-                **{
-                    key: value
-                    for key, value in paging_fields.items()
-                    if key != "lang"
-                },
-                **({"page": current} if current > 1 else {}),
-            },
-            doseq=True,
-        )
-        for finding in findings:
-            if (preview := finding.get("repair_preview")) and preview[
-                "detail_url"
-            ]:
-                preview["detail_url"] += "&" + selected_filters
-    clear_fields = {
-        key: value
-        for key, value in paging_fields.items()
-        if key not in {"page", "q"}
-    }
-    reset_fields = {
-        key: value
-        for key, value in paging_fields.items()
-        if key not in {"page", "issue"}
-    }
     return {
         "key": "consistency_history",
         "label": interface.text("consistency.task.history"),
         "ordered": True,
         "total_count": count,
         "total_label": interface.text(
-            "consistency.filtered_count"
-            if selection.query or selection.issues != _HISTORY_ISSUES
-            else "consistency.article_count_one"
-            if saved_count == 1
-            else "consistency.article_count",
-            count=grouped_number(count),
-            total=grouped_number(saved_count),
+            "consistency.article_count",
+            count=count,
         ),
-        "query": selection.query,
-        "clear_url": "/checks/?"
-        + urlencode(clear_fields, doseq=True)
-        + "#consistency_history"
-        if selection.query
-        else None,
-        "reset_url": "/checks/?"
-        + urlencode(reset_fields, doseq=True)
-        + "#consistency_history"
-        if "issue" in fields
-        else None,
         "offset": first,
         "action": _HISTORY_ACTION,
         "fields": fields,
@@ -284,7 +229,7 @@ def history_section(
                 )
             },
         },
-        "findings": findings,
+        "findings": list(view.findings(portion["items"], interface)),
     }
 
 
@@ -304,7 +249,6 @@ def _history_validator(
             selection.page,
             selection.size,
             selection.issues,
-            selection.query,
             sources,
         ]),
     ).hexdigest()
@@ -375,24 +319,11 @@ class ChecksView:
             Articles and a validator that includes their source inputs.
         """
         items = self.worklists.history_items(selection.issues)
-        if selection.query:
-            query = normalize(
-                "NFKC", display_title(selection.query, "zh-hans")
-            ).casefold()
-            items = [
-                item
-                for item in items
-                if query
-                in normalize(
-                    "NFKC", display_title(item["title"], "zh-hans")
-                ).casefold()
-            ]
         portion = maintenance_page(items, selection.page, selection.size)
         sources = self.source_identities(portion["items"])
         return {
             **portion,
             "count": len(items),
-            "saved_count": len(self.worklists.groups.get("history", [])),
             "sources": sources,
             "validator": _history_validator(
                 self.generation,
@@ -671,11 +602,6 @@ def _finding_detail(finding: Record, interface: Interface) -> Record:
         "heading_id": "consistency-"
         + sha256(finding["id"].encode()).hexdigest()[:16],
         "missing_fields": [],
-        "check_type": interface.text(
-            f"consistency.task.{_KIND_TASKS[finding['kind']]}"
-        )
-        if finding["kind"] != "banner_parameters"
-        else interface.text("consistency.history_issue.banner"),
         "latest_date": finding.get("event_date"),
         "talk": wiki_link(
             finding["talk_url"],

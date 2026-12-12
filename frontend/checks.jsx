@@ -102,8 +102,7 @@ function ConsistencyManualCode({ finding, language_tag, t }) {
             ) : null}
             {!preview.manual_shortened && finding.legacy_dyk_count ? (
                 <p class="consistency-migration">
-                    {finding.legacy_dyk_count === 1 ? t.consistency.remove_dyk_one :
-                        t.consistency.remove_dyk.replace("{count}", String(finding.legacy_dyk_count))}
+                    {t.consistency.remove_dyk.replaceAll("{count}", String(finding.legacy_dyk_count))}
                 </p>
             ) : null}
         </div>
@@ -121,21 +120,28 @@ function ConsistencyEdit(context) {
         <section class="consistency-repair" aria-labelledby={heading}>
             <h4 id={heading}>{display(preview.heading)}</h4>
             <p>{display(preview.description)}</p>
-            {preview.detail_url || preview.manual_url ? (
+            {preview.action || preview.manual_url ? (
                 <div class="consistency-repair-actions">
-                    {preview.detail_url ? (
+                    {preview.action ? (
                         <a
-                            href={attribute(preview.detail_url)}
-                            class="consistency-proposal-link"
-                            aria-describedby={attribute(finding.heading_id)}
-                        >{labels.view_proposal}</a>
-                    ) : preview.manual_url ? (
-                        <a href={attribute(preview.manual_url)} target="_blank" rel="noopener">{labels.edit_manually}</a>
+                            href={attribute(preview.action.url)}
+                            target="_blank"
+                            rel="noopener"
+                            class="ui-button ui-button--fake-button ui-button--fake-button--enabled ui-button--action-progressive ui-button--weight-primary consistency-review-action"
+                        >{display(preview.action.label)}</a>
+                    ) : null}
+                    {preview.manual_url ? (
+                        <a
+                            href={attribute(preview.manual_url)}
+                            target="_blank"
+                            rel="noopener"
+                            class="ui-button ui-button--fake-button ui-button--fake-button--enabled ui-button--action-default ui-button--weight-normal"
+                        >{labels.edit_manually}</a>
                     ) : null}
                 </div>
             ) : null}
             {finding.code ? ConsistencyManualCode(context) : null}
-            {preview.changes.length ? (
+            {preview.changes.length || preview.detail_url ? (
                 <Accordion class="consistency-repair-diff" label={labels.diff} headingLevel="h5">
                     {preview.changes.map((change, index) => (
                         <div class="consistency-repair-change" key={index}>
@@ -152,8 +158,10 @@ function ConsistencyEdit(context) {
                             </div>
                         </div>
                     ))}
-                    {preview.shortened ? (
-                        <p class="consistency-repair-note">{labels.shortened}</p>
+                    {preview.detail_url ? (
+                        <p class="consistency-repair-note">
+                            {labels.shortened}{" "}<a href={attribute(preview.detail_url)}>{labels.complete}</a>
+                        </p>
                     ) : null}
                 </Accordion>
             ) : null}
@@ -177,7 +185,7 @@ export function ConsistencyFinding(context) {
                         ) : null}
                         <bdi lang="zh">{display(finding?.article)}</bdi>
                     </h3>
-                    <span class="consistency-talk">{display(finding?.check_type)} · {display(finding?.talk)}</span>
+                    <span class="consistency-talk">{display(finding?.talk)}</span>
             </header>
             <p class="consistency-description">{display(finding?.description)}</p>
             {hasContent(finding?.appearances) && hasContent(finding?.latest_date) ? (
