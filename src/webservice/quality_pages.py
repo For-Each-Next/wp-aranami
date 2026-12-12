@@ -44,7 +44,7 @@ def prepare_quality_pages(runtime: Path) -> None:
         coverage = data.get("analysis", {}).get("coverage") or {}
         if type(total := coverage.get("total")) is int:
             totals[all_grades] = total
-        query = {"all_grades": "1"} if all_grades else {}
+        query = {} if all_grades else {"all_grades": "0"}
         for locale in _LANGUAGES:
             navigation = {
                 "path": "/article-list/",

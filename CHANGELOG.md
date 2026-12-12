@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026.1212.0
+
+- Put the Project articles filters in one accordion and select all ratings and
+  importance levels by default. Separate alternative titles or contributor
+  names with `|`.
+- Let contributor searches include any public edit. When WikiWho cannot
+  attribute the current revision, save public revision text and calculate
+  attribution locally with WikiWho.
+
 ## 2026.1211.1
 
 - Refresh the full daily Pageviews history for each report batch so annual and

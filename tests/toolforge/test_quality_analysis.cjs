@@ -644,19 +644,22 @@ function queryFixture(parse, locale = "en") {
     }});
     vm.runInNewContext(querySource, context);
     const host = {querySelector: selector => selector === "[data-article-query]" ? panel : null};
+    const summaryCode = new Element("code"), summaryUnset = new Element("span");
+    const summary = {querySelector: selector => selector === "code" ? summaryCode : summaryUnset};
     let changed;
-    const editor = context.initializeArticleQuery(host, {querySelector: () => null}, () => changed());
+    const form = {querySelector: selector => selector === "[data-article-query-summary]" ? summary : null};
+    const editor = context.initializeArticleQuery(host, form, () => changed());
     const descendants = node => [node, ...(node.childNodes ?? []).flatMap(descendants)];
     const nodes = () => descendants(panel);
     const code = nodes().find(node => node.tagName === "textarea");
     const checks = nodes().find(node => node.tagName === "ul");
     const click = label => nodes().find(node => node.tagName === "button" && node.textContent === label).handlers.click[0]();
     const run = () => new Promise(resolve => { changed = resolve; click(labels.run); });
-    return {code, checks, labels, reads, editor, click, nodes, run};
+    return {code, checks, labels, reads, editor, click, nodes, run, summaryCode, summaryUnset};
 }
 
-test("Run reuses Pre-check validation and checks edited syntax without a replica preview", async () => {
-    const {code, checks, labels, reads, editor, click, run} = queryFixture((expression, preview) => {
+test("Set reuses Pre-check validation and shows the code in the filter form", async () => {
+    const {code, checks, labels, reads, editor, click, run, summaryCode, summaryUnset} = queryFixture((expression, preview) => {
         const value = JSON.parse(expression.slice(5, -1));
         const start = 0, end = expression.length;
         const tree = {op: "term", name: "link", value, options: {}, start, end};
@@ -671,6 +674,9 @@ test("Run reuses Pre-check validation and checks edited syntax without a replica
     await run();
     assert.deepEqual(reads, [[code.value, "1"]]);
     assert.equal(editor.options().expression, code.value);
+    assert.equal(summaryCode.textContent, code.value);
+    assert.equal(summaryCode.hidden, false);
+    assert.equal(summaryUnset.hidden, true);
     assert.equal(checks.childNodes[0].dataset.queryStatus, "missing");
 
     code.value = 'link("Edited title")';
@@ -678,6 +684,10 @@ test("Run reuses Pre-check validation and checks edited syntax without a replica
     await run();
     assert.deepEqual(reads, [['link("First title")', "1"], [code.value, "0"]]);
     assert.equal(editor.options().expression, code.value);
+    editor.reset();
+    assert.equal(editor.options().expression, undefined);
+    assert.equal(summaryCode.hidden, true);
+    assert.equal(summaryUnset.hidden, false);
 });
 
 test("parsed metadata expressions restore UTC precision, open bounds, names, roles and localized coverage", async () => {
@@ -807,7 +817,9 @@ test("the remote article directory starts from its prepared page and tracks the 
     const {context, Element} = attributionFixture();
     const requests = [];
     const loadingPage = interfaceMessages["quality_analysis.loading_page"]["zh-hans"];
-    const form = {dataset: {directoryUrl: "/directory", loadingPage, pageFailed: "Failed"}, qualityMetadata: {total: 1}};
+    const form = new Element("form");
+    form.dataset = {directoryUrl: "/directory", loadingPage, pageFailed: "Failed"};
+    form.qualityMetadata = {total: 1};
     const host = new Element("div"), body = new Element("tbody"), table = new Element("table");
     const headings = Array.from({length: 8}, () => new Element("th"));
     const row = new Element("tr");
@@ -821,7 +833,8 @@ test("the remote article directory starts from its prepared page and tracks the 
             .map(name => [`[data-analysis-${name}]`, new Element("div")]));
     const {nav, size} = pagerFixture(Element);
     controls['[data-table-pager="articles"]'] = nav;
-    controls["[data-analysis-search]"].value = "";
+    controls["[data-analysis-search]"].value = "Early draft";
+    form.querySelector = selector => controls[selector] || null;
     host.dataset = {resultCount: "{count} of {total}"};
     host.isConnected = true;
     host.querySelector = selector => selector === "table" ? table : controls[selector] || null;
@@ -842,6 +855,7 @@ test("the remote article directory starts from its prepared page and tracks the 
     assert.match(body.textContent, /Prepared article/);
     assert.equal(requests.length, 0);
     click(1);
+    assert.equal(requests[0].options.search, "");
     assert.equal(result.textContent, "1 of 1");
     assert.ok(headings[1].childNodes[0].hasAttribute("data-quality-page-loading"));
     assert.equal(nav.childNodes[0].textContent, loadingPage);

@@ -20,7 +20,7 @@ page-specific JavaScript modules. The Project articles page displays its frame
 and filter controls first. It reveals the saved figures, guide and first page of
 results from the same document after the initial paint. The viewport reserves
 space for a classic scrollbar from the first paint so the header and filters
-keep their horizontal positions when results appear. Apply filters, change a
+keep their horizontal positions when results appear. Search, change a
 page or open details to request more saved data.
 
 The `render=html` link opens Project articles with results visible
@@ -414,14 +414,14 @@ behavior.
 
 The Article lists menu links to `/article-list/`. The earlier author-directory
 URL redirects here. The page displays current article and list assessments,
-saved measurements, and main contributors in one cohort. Select grade and
-importance cells, then select **Apply filters** to update the figures,
-coverage and article lists together. The in-page status announces the
-update and its outcome. The matrix, distribution summaries and annual
-table show all their rows. The annual chart groups articles and lists by the
-year of their earliest saved edit and their current project assessment.
-Use **Advanced filter** and **Run** to narrow the article directory by
-creation time, last edit time, contributor or wiki relationships.
+saved measurements, and main contributors in one cohort. The Codex Accordion
+groups the title, contributor, assessment matrix and advanced condition.
+Select **Search** to apply the form. Matrix changes update the figures,
+coverage and both directories. The in-page status announces the update and
+its outcome. The annual chart groups articles and lists by the year of their
+earliest saved edit and their current project assessment.
+Use **Set advanced condition** to build a filter for creation time, last edit
+time, contributor or wiki relationships. **Set** returns the code to the form.
 See the [query syntax and examples](quality-analysis.md#advanced-filter).
 Article lists retain paging even when empty.
 The article and contributor tables use Codex small text. Quality, importance,
@@ -438,9 +438,9 @@ wiki titles and contribution URLs remain tied to their saved source evidence.
 Chart dialogs show an indeterminate progress bar while fetching article rows.
 Once rows arrive, table footers show a centered item range, a numeric page size
 selector and a page jump with a grouped page total.
-Plain article search folds Simplified and Traditional characters. Regular
-expressions match titles as written. The [Article Statistics
-reference](quality-analysis.md) describes the retained proofs.
+Article title search folds Simplified and Traditional characters by default.
+Title options control case, script and regular expression matching. The
+[Project articles reference](quality-analysis.md) describes the retained proofs.
 
 The B/BL evidence starts at the first talk revision of the latest continuous
 literal B/BL banner range, including page creation when fully visible.

@@ -284,7 +284,7 @@ def _validate_query(value: object) -> dict:
             len(value.get(key, "")) > _MAX_SEARCH
             for key in ("search", "author")
         )
-        or value.get("role", "main") not in {"main", "significant"}
+        or value.get("role", "main") not in {"main", "significant", "all"}
     ):
         message = "Invalid directory search controls."
         raise ValueError(message)
@@ -391,7 +391,6 @@ def _matcher(
     text: str,
     *,
     regular: bool,
-    whole: bool = False,
     case_sensitive: bool = False,
     script_sensitive: bool = False,
 ) -> Callable[[str], bool]:
@@ -409,10 +408,13 @@ def _matcher(
             case_sensitive=case_sensitive,
             script_sensitive=script_sensitive,
         )
-        needle = fold(text)
-        if whole:
-            return lambda value: fold(value) == needle
-        return lambda value: needle in fold(value)
+        needles = _alternatives(text, fold)
+
+        def literal(value: str) -> bool:
+            folded = fold(value)
+            return not needles or any(needle in folded for needle in needles)
+
+        return literal
     if not script_sensitive:
         text = display_title(text, "zh-hant")
     flags = regex.VERSION0
@@ -441,6 +443,26 @@ def _matcher(
     return matches
 
 
+def _alternatives(text: str, fold: Callable[[str], str]) -> tuple[str, ...]:
+    """Normalize literal alternatives in a text field.
+
+    Returns:
+        The nonempty search terms in input order.
+    """
+    return tuple(
+        filter(None, (fold(term.strip()) for term in text.split("|")))
+    )
+
+
+def _contributor_name(value: str) -> str:
+    """Normalize account name spellings for directory search.
+
+    Returns:
+        A folded name with spaces in place of underscores.
+    """
+    return " ".join(_folded(value).replace("_", " ").split())
+
+
 def _role_names(record: dict, row: dict, interface: Interface) -> dict:
     """Return cached contributor names for the given article."""
     roles = record["roles"]
@@ -448,6 +470,28 @@ def _role_names(record: dict, row: dict, interface: Interface) -> dict:
     if key not in roles:
         roles[key] = contributor_names(row, interface)
     return roles[key]
+
+
+def _search_contributors(
+    record: dict,
+    row: dict,
+    interface: Interface,
+    role: str,
+) -> list[str]:
+    """Select editor names for the active role.
+
+    Returns:
+        The names from public history or retained attribution.
+    """
+    if role == "all":
+        metadata = record["data"].get("article_metadata", {})
+        editors = metadata.get(str(row["page_id"]), {}).get("public_editors")
+        if editors is not None:
+            return editors
+    names = _role_names(record, row, interface)
+    if role == "main":
+        return [*names["main"], *names["labels"]]
+    return names["significant"]
 
 
 def _article_filter(
@@ -470,16 +514,19 @@ def _article_filter(
         "script_sensitive": query.get("script_sensitive", False),
     }
     title_matches = _matcher(search, **matching)
-    name_matches = _matcher(author, whole=True, **matching)
-    suggests = _matcher(author, **{**matching, "regular": False})
+    names_wanted = set(_alternatives(author, _contributor_name))
     suggestions = set()
     filtered = []
     for row in rows:
-        if author:
-            names = _role_names(record, row, interface)
-            labels = names["labels" if role == "main" else "significant"]
-            suggestions.update(name for name in labels if suggests(name))
-            if not any(name_matches(name) for name in [*names[role], *labels]):
+        if names_wanted:
+            candidates = _search_contributors(record, row, interface, role)
+            normalized = {name: _contributor_name(name) for name in candidates}
+            suggestions.update(
+                name
+                for name, key in normalized.items()
+                if any(term in key for term in names_wanted)
+            )
+            if names_wanted.isdisjoint(normalized.values()):
                 continue
         if search and not (
             title_matches(row["title"])

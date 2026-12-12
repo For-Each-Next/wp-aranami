@@ -56,6 +56,23 @@ class ArticleRevisionTimelineTests(TestCase):
             Column("rev_timestamp", LargeBinary),
             Column("rev_deleted", Integer),
             Column("rev_len", Integer),
+            Column("rev_parent_id", Integer, default=0),
+            Column("rev_actor", Integer, default=1),
+            Column("rev_comment_id", Integer, default=1),
+            Column("rev_minor_edit", Integer, default=0),
+        )
+        self.actor = Table(
+            "actor",
+            schema,
+            Column("actor_id", Integer, primary_key=True),
+            Column("actor_user", Integer),
+            Column("actor_name", LargeBinary),
+        )
+        self.comment = Table(
+            "comment",
+            schema,
+            Column("comment_id", Integer, primary_key=True),
+            Column("comment_text", LargeBinary),
         )
         schema.create_all(self.engine)
         with self.engine.begin() as connection:
@@ -110,6 +127,42 @@ class ArticleRevisionTimelineTests(TestCase):
             }),
             runtime=self.runtime,
         )
+
+    def test_editor_history_observes_exact_head_and_public_visibility(
+        self,
+    ) -> None:
+        """Exclude later edits and suppressed editor names."""
+        self._append([
+            (10, 7, b"20260101000000", 0, 100),
+            (11, 7, b"20260101000001", 4, 110),
+            (12, 7, b"20260101000001", 0, 120),
+            (13, 7, b"20260101000001", 0, 130),
+        ])
+        with self.engine.begin() as connection:
+            connection.execute(
+                insert(self.actor),
+                [
+                    {"actor_id": user, "actor_user": user, "actor_name": name}
+                    for user, name in enumerate(
+                        [b"Original", b"Suppressed", b"Recent", b"Future"], 1
+                    )
+                ],
+            )
+            for revision, actor in [(11, 2), (12, 3), (13, 4)]:
+                connection.execute(
+                    update(self.revision)
+                    .where(
+                        self.revision.c.rev_id == revision,
+                    )
+                    .values(rev_actor=actor)
+                )
+        editors = revisions.article_revision_editors(
+            self.site, {7: 12, 39: 10}
+        )
+        assert editors.rows() == [(7, 12, ["Original", "Recent"])]
+        history = revisions.article_replay_history(self.site, 7, 12)
+        assert [row.revision_id for row in history] == [10, 11, 12]
+        assert [row.user for row in history] == ["Original", None, "Recent"]
 
     def test_retains_exact_samples_all_edits_and_incremental_history(
         self,

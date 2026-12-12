@@ -326,7 +326,7 @@ class TestArticleQuery(TestCase):
             "last": 2026,
             "unknown": True,
         }
-        url = "/article-list/resources/en/0/current/" + name
+        url = "/article-list/resources/en/all/current/" + name
         encoded = urlsafe_b64encode(json.dumps(query).encode()).decode()
         response = client.get(url, params={"q": encoded})
         assert response.status_code == HTTPStatus.OK

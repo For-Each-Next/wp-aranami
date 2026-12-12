@@ -627,9 +627,19 @@ class QualityAnalysisHTTPTests(unittest.TestCase):
                 assert response.status_code == HTTPStatus.OK
                 assert 'data-grade="Bplus"' in response.text
                 assert (
-                    response.text.index("data-article-query-open")
+                    response.text.index(
+                        'class="cdx-accordion" open data-analysis-filters'
+                    )
+                    < response.text.index("data-analysis-search")
+                    < response.text.index("data-analysis-author-all")
+                    < response.text.index("data-matrix-cell")
+                    < response.text.index("data-article-query-open")
                     < response.text.index("data-matrix-apply")
                     < response.text.index("data-analysis-reset")
+                )
+                assert all(
+                    " checked" in control.split(">", 1)[0]
+                    for control in response.text.split("data-matrix-cell")[1:]
                 )
                 assert '<dialog id="article-query-dialog"' in response.text
                 assert "data-quality-page-total>1<" in response.text

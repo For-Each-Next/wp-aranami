@@ -23,7 +23,7 @@ from shared.sources import wikiwho
 from tasks.articles.authorship_text import eligible_bytes, score_tokens
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Mapping
     from pathlib import Path
 
     from pywikibot.site import BaseSite
@@ -125,6 +125,8 @@ def revision_contributors(
     scored: pl.DataFrame,
     site: BaseSite,
     total_bytes: int,
+    *,
+    names: Mapping[str, str] | None = None,
 ) -> pl.DataFrame:
     """Aggregate known editors against the full byte denominator.
 
@@ -155,7 +157,8 @@ def revision_contributors(
     if counts["bytes"].sum() == 0:
         message = "Article revision has no attributable content bytes."
         raise ValueError(message)
-    names = wikiwho.usernames(site, counts["editor"].to_list())
+    if names is None:
+        names = wikiwho.usernames(site, counts["editor"].to_list())
     return counts.with_columns(
         pl.col("editor").replace_strict(names, default=None).alias("name"),
         (pl.col("bytes") / total_bytes).alias("share"),

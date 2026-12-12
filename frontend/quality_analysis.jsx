@@ -2,7 +2,7 @@
 import { jsx, iconHref, attribute, display, format, hasContent, OptionalLink } from "./rendering.js";
 import { Fragment } from "@vue/runtime-dom";
 import { tableAssessmentDate } from "../src/webservice/public_html/quality_matrix.js";
-import { LocalTablePager, popup, table_labels } from "./shared.jsx";
+import { Accordion, LocalTablePager, popup, table_labels } from "./shared.jsx";
 
 /** Read the year from the saved cohort basis, including an explicit unknown. */
 function articleCohortYear(article) {
@@ -214,10 +214,13 @@ function AssessmentMatrix(context) {
     const { t, quality_analysis } = context;
     return hasContent(quality_analysis?.matrix) ? (
         <>
+          <Accordion label={t.quality_analysis.filters} headingLevel={2} separation="divider" expanded>
             <form
                 action="/article-list/"
                 method="get"
-                class="analysis-selection form-layout form-module"
+                class="analysis-selection form-layout"
+                role="search"
+                aria-label={t.quality_analysis.filters}
                 data-quality-matrix={""}
                 data-html-pages={quality_analysis.html_pages ? "" : undefined}
                 data-directory-url={quality_analysis.directory_url}
@@ -253,12 +256,24 @@ function AssessmentMatrix(context) {
                         </button>
                     </div>
                 ) : null}
+                <ArticleFilterFields t={t} />
                 <fieldset class="form-fieldset">
                     <legend id="analysis-assessment-filter">
                         {quality_analysis.matrix.importance.length ? t.quality_analysis.assessment_filter : t.quality_authorship.grade}
                     </legend>
                     {MatrixTable(context)}
                 </fieldset>
+                {quality_analysis.directory_url && t.article_query ? (
+                    <fieldset class="form-fieldset" data-analysis-advanced="" hidden>
+                        <legend>{t.article_query.heading}</legend>
+                        <div class="form-options analysis-advanced-options">
+                            <button type="button" class="cdx-button" data-article-query-open="" aria-haspopup="dialog" aria-controls="article-query-dialog">
+                                {t.article_query.set_filter}
+                            </button>
+                            <span data-article-query-summary="" role="status"><code dir="ltr" hidden></code><span>{t.article_query.unset}</span></span>
+                        </div>
+                    </fieldset>
+                ) : null}
                 <div class="analysis-filter-footer">
                     <p class="context" role="status" data-matrix-status=""
                         data-pending={t.quality_analysis.filters_pending}
@@ -268,19 +283,17 @@ function AssessmentMatrix(context) {
                         <span class="quality-detail-loading" data-matrix-spinner="" hidden aria-hidden="true"></span>
                         <span data-matrix-message=""></span>
                     </p>
-                    <div class="form-actions">
-                        {quality_analysis.directory_url && t.article_query ? (
-                            <button type="button" class="cdx-button"
-                                data-article-query-open="" aria-haspopup="dialog" aria-controls="article-query-dialog" hidden>
-                                {t.article_query.heading}
-                            </button>
-                        ) : null}
+                    <div class="form-actions" data-requires-script="">
                         <button type="submit" class="cdx-button cdx-button--action-progressive cdx-button--weight-primary" data-matrix-apply="" disabled>
                             {t.quality_analysis.apply_filters}
+                        </button>
+                        <button type="reset" class="cdx-button cdx-button--action-destructive" data-analysis-reset="" disabled>
+                            {t.quality_analysis.reset}
                         </button>
                     </div>
                 </div>
             </form>
+          </Accordion>
             {quality_analysis.directory_url && t.article_query ? popup(
                 context,
                 <div data-article-query={JSON.stringify(t.article_query)}></div>,
@@ -506,16 +519,15 @@ function QualityOverview(context) {
     );
 }
 
-function DirectoryFilters({ t }) {
+function ArticleFilterFields({ t }) {
     const labels = t.quality_analysis;
     return (
-        <div class="form-layout form-module" role="search" aria-labelledby="analysis-articles-heading" data-analysis-controls="" hidden>
-            <div class="form-fields form-columns">
+        <>
                 <div class="form-fields">
                     <label class="form-field">
                         <span class="form-label">{labels.search}</span>
                         <span class="cdx-text-input">
-                            <input class="cdx-text-input__input" type="search" data-analysis-search="" autocomplete="off" maxlength="200" />
+                            <input class="cdx-text-input__input" type="search" data-analysis-search="" aria-describedby="analysis-regex-error" autocomplete="off" maxlength="200" />
                         </span>
                     </label>
                     <div class="form-options">
@@ -523,6 +535,7 @@ function DirectoryFilters({ t }) {
                         <AnalysisCheckbox label={labels.script_sensitive} input={{"data-analysis-script-sensitive": ""}} />
                         <AnalysisCheckbox label={labels.regex} input={{"data-analysis-regex": ""}} />
                     </div>
+                    <p id="analysis-regex-error" class="context" data-analysis-regex-error="" role="status" hidden>{labels.regex_error}</p>
                 </div>
                 <div class="form-fields">
                     <label class="form-field">
@@ -534,15 +547,10 @@ function DirectoryFilters({ t }) {
                     <datalist id="analysis-author-names"></datalist>
                     <div class="form-options">
                         <AnalysisCheckbox label={labels.include_significant} input={{"data-analysis-author-role": ""}} />
+                        <AnalysisCheckbox label={labels.include_all_articles} input={{"data-analysis-author-all": ""}} />
                     </div>
                 </div>
-            </div>
-            <div class="form-actions">
-                <button type="button" class="cdx-button cdx-button--weight-quiet" data-analysis-reset="">
-                    {labels.reset}
-                </button>
-            </div>
-        </div>
+        </>
     );
 }
 
@@ -920,7 +928,6 @@ function ArticleDirectory(context) {
                         data-sort-caption={attribute(t.quality_authorship.sort_caption)}
                         data-result-count={attribute(t.quality_analysis.result_count)}
                     >
-                        {DirectoryFilters(context)}
                         <p role="status" aria-live="polite" data-analysis-result-count={""}></p>
                         <LocalTablePager name="articles" title={t.quality_analysis.articles}
                             sizes={quality_analysis.page_sizes} t={t} hidden
@@ -988,7 +995,6 @@ function ArticleDirectory(context) {
                                 </table>
                             </div>
                         </div>
-                        <p data-analysis-regex-error={""} role="status" hidden>{t.quality_analysis.regex_error}</p>
                         <p data-analysis-no-matches={""} hidden>
                             {t.quality_analysis.no_matches}
                         </p>

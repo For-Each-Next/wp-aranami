@@ -1086,6 +1086,18 @@ export function initializeQualitySelection(form) {
         edited();
     });
     for (const input of cells) input.addEventListener("change", () => {sync(); edited();});
+    form.addEventListener("input", event => {
+        if (event.target.closest(".form-fields")) edited();
+    });
+    form.addEventListener("quality-filters-edited", edited);
+    form.addEventListener("reset", event => {
+        event.preventDefault();
+        if (form.dataset.qualityChartsLoading) return;
+        for (const input of cells) input.checked = true;
+        sync();
+        form.qualityArticleFilters?.reset();
+        form.requestSubmit();
+    });
     form.addEventListener("submit", event => event.preventDefault());
     sync();
 }
@@ -1105,6 +1117,7 @@ export function initializeQualityMatrix() {
     if (!form || form.hasAttribute("data-matrix-enhanced")) return;
     const data = qualityMetadata(form);
     const apply = form.querySelector("[data-matrix-apply]");
+    const reset = form.querySelector("[data-analysis-reset]");
     if (!data || !apply) return;
     const remote = Boolean(form.dataset.directoryUrl);
     const inputs = [...form.querySelectorAll("[data-matrix-cell]")];
@@ -1267,10 +1280,20 @@ export function initializeQualityMatrix() {
     async function confirm(event) {
         event.preventDefault();
         if (form.dataset.qualityChartsLoading) return;
+        const filters = form.qualityArticleFilters;
+        const applyFilters = filters?.capture();
+        if (filters && !applyFilters) return;
         const chosen = selection(inputs.filter(input => input.checked));
         delete form.dataset.qualitySelectionChanged;
+        const previous = form.qualitySelection.chosen;
+        if (chosen.chosen.size === previous.size && [...chosen.chosen].every(cell => previous.has(cell))) {
+            message.textContent = "";
+            applyFilters?.();
+            return;
+        }
         form.dataset.qualityChartsLoading = "1";
         apply.setAttribute("aria-disabled", "true");
+        if (reset) reset.disabled = true;
         results?.setAttribute("aria-busy", "true");
         spinner.hidden = false;
         message.textContent = status.dataset.working;
@@ -1282,6 +1305,7 @@ export function initializeQualityMatrix() {
                 view: "summary", author_totals: !pagedAuthors,
             }) : null;
             if (!form.isConnected) return;
+            applyFilters?.(false);
             render(chosen, summary);
             message.textContent = form.dataset.qualitySelectionChanged ? status.dataset.pending : status.dataset.applied;
         } catch {
@@ -1289,6 +1313,7 @@ export function initializeQualityMatrix() {
         } finally {
             delete form.dataset.qualityChartsLoading;
             apply.removeAttribute("aria-disabled");
+            if (reset) reset.disabled = false;
             results?.removeAttribute("aria-busy");
             spinner.hidden = true;
         }
@@ -1302,4 +1327,5 @@ export function initializeQualityMatrix() {
     form.addEventListener("submit", event => void confirm(event));
     apply.hidden = false;
     apply.disabled = false;
+    if (reset) reset.disabled = false;
 }

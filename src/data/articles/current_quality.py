@@ -1471,6 +1471,17 @@ def _refresh_locked(runtime: Path) -> bool:
     details = {
         "articles": quality_details.presentation(runtime, articles["page_id"]),
     }
+    for page_id, _, editors in (
+        attribution["editors"]
+        .join(
+            _revision_keys(articles),
+            on=current_authorship.KEY,
+            how="semi",
+        )
+        .iter_rows()
+    ):
+        metadata = details["articles"].setdefault(str(page_id), {})
+        metadata["public_editors"] = editors
     articles = articles.join(
         quality_details.creation_years(runtime, articles, details["articles"]),
         on="page_id",

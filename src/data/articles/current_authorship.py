@@ -32,7 +32,8 @@ KEY = ["page_id", "revision_id"]
 GRADES = ("B", "BL", "C", "CL", "Start", "List", "Stub", "SL", "Unassessed")
 CONTRACT = "wikiwho-zh:current-revision-nonref-bytes-v1"
 FALLBACK_CONTRACT = "wikiwho-zh:current-revision-token-bytes-v1"
-CONTRACTS = (CONTRACT, FALLBACK_CONTRACT)
+LOCAL_CONTRACT = "wikiwho-zh:local-current-revision-nonref-bytes-v1"
+CONTRACTS = (CONTRACT, FALLBACK_CONTRACT, LOCAL_CONTRACT)
 LISTING_KEY = [
     "page_id",
     "talk_page_id",
@@ -76,11 +77,17 @@ TARGET_SCHEMA = {
     key: MEMBER_SCHEMA[key]
     for key in ("page_id", "revision_id", "title", "grade", "observed_at")
 }
+EDITOR_SCHEMA = {
+    "page_id": pl.Int64,
+    "revision_id": pl.Int64,
+    "public_editors": pl.List(pl.String),
+}
 _SCHEMAS = {
     "targets": TARGET_SCHEMA,
     "members": MEMBER_SCHEMA,
     "evidence": EVIDENCE_SCHEMA,
     "attempts": ATTEMPT_SCHEMA,
+    "editors": EDITOR_SCHEMA,
 }
 _KEY = "articles/current-authorship/b-class"
 _FLAT_NAME = "authorship"
@@ -207,7 +214,7 @@ def _validate(tables: dict[str, pl.DataFrame]) -> None:
             corrupt.
     """
     if set(tables) != set(_SCHEMAS):
-        message = "Current authorship requires all three durable tables."
+        message = "Current authorship requires its complete durable tables."
         raise ValueError(message)
     for name, schema in _SCHEMAS.items():
         frame = tables[name]
@@ -220,7 +227,7 @@ def _validate(tables: dict[str, pl.DataFrame]) -> None:
                 pl.col("page_id").is_null()
                 | (
                     pl.col("revision_id").is_null()
-                    if name == "evidence"
+                    if name in {"evidence", "editors"}
                     else pl.lit(value=False)
                 )
                 | (pl.col("page_id") <= 0)
@@ -242,6 +249,21 @@ def _validate(tables: dict[str, pl.DataFrame]) -> None:
         ).height
     ):
         message = "Invalid current-revision attribution targets."
+        raise ValueError(message)
+    if (
+        tables["editors"]
+        .filter(
+            pl.col("public_editors").is_null()
+            | pl
+            .col("public_editors")
+            .list.eval(
+                pl.element().is_null() | pl.element().str.len_bytes().eq(0),
+            )
+            .list.any(),
+        )
+        .height
+    ):
+        message = "Invalid public article editor names."
         raise ValueError(message)
     members, evidence, attempts = (
         tables[name] for name in ("members", "evidence", "attempts")
@@ -360,6 +382,7 @@ def _read(
     bundle = store.read(_KEY, locked=locked)
     tables = dict(bundle.tables) if bundle is not None else empty_tables()
     tables.setdefault("targets", pl.DataFrame(schema=TARGET_SCHEMA))
+    tables.setdefault("editors", pl.DataFrame(schema=EDITOR_SCHEMA))
     tables["evidence"] = restore_contributor_characters(tables["evidence"])
     legacy_evidence = {
         name: dtype
@@ -505,6 +528,30 @@ def compact_storage(runtime: Path, *, restore: bool = False) -> bool:
     return store.copy_selection(_KEY, restore=restore)
 
 
+def _retain_editors(
+    previous: pl.DataFrame,
+    update: pl.DataFrame | None,
+    targets: pl.DataFrame,
+) -> pl.DataFrame:
+    """Keep editor observations for the exact selected heads.
+
+    Returns:
+        The latest editor observations belonging to the current targets.
+    """
+    if update is not None:
+        previous = pl.concat([previous, update]).unique(
+            subset=KEY,
+            keep="last",
+            maintain_order=True,
+        )
+    return previous.join(
+        targets.select(KEY),
+        on=KEY,
+        how="semi",
+        maintain_order="left",
+    )
+
+
 def checkpoint(  # ruff: ignore[too-many-arguments] - Single atomic checkpoint for the cohort and attempts.
     runtime: Path,
     *,
@@ -514,6 +561,7 @@ def checkpoint(  # ruff: ignore[too-many-arguments] - Single atomic checkpoint f
     attempted: dict[str, int | None] | None = None,
     attempts: pl.DataFrame | None = None,
     unavailable_revisions: pl.DataFrame | None = None,
+    editors: pl.DataFrame | None = None,
 ) -> dict[str, pl.DataFrame]:
     """Atomically retain a cohort or batch of attribution results.
 
@@ -529,6 +577,7 @@ def checkpoint(  # ruff: ignore[too-many-arguments] - Single atomic checkpoint f
         attempts: Batched attempt times from a collection pass.
         unavailable_revisions: Exact owner and revision IDs confirmed
             deleted or text-hidden.
+        editors: Public editor names through exact target heads.
 
     Returns:
         The selected tables, including earlier exact revisions. A failed
@@ -596,11 +645,17 @@ def checkpoint(  # ruff: ignore[too-many-arguments] - Single atomic checkpoint f
                 )
                 .sort(
                     pl.col("contract") == CONTRACT,
+                    pl.col("contract") == LOCAL_CONTRACT,
                     "fetched_at",
                     maintain_order=True,
                 )
                 .unique(subset=KEY, keep="last", maintain_order=True)
             )
+        tables["editors"] = _retain_editors(
+            tables["editors"],
+            editors,
+            tables["targets"],
+        )
         if attempted is not None:
             update = pl.DataFrame(
                 [{**attempted, "attempted_at": dt.datetime.now(dt.UTC)}],
@@ -627,6 +682,12 @@ def checkpoint(  # ruff: ignore[too-many-arguments] - Single atomic checkpoint f
                 maintain_order="left",
             )
             tables["attempts"] = tables["attempts"].join(
+                unavailable_revisions.select(KEY),
+                on=KEY,
+                how="anti",
+                maintain_order="left",
+            )
+            tables["editors"] = tables["editors"].join(
                 unavailable_revisions.select(KEY),
                 on=KEY,
                 how="anti",

@@ -201,6 +201,7 @@
     "src/tasks/articles/current_authorship.py",
     "src/tasks/articles/history.py",
     "src/tasks/articles/history_archive.py",
+    "src/tasks/articles/local_authorship.py",
     "src/tasks/articles/milestone_sources.py",
     "src/tasks/articles/milestones.py",
     "src/tasks/articles/article_query.py",

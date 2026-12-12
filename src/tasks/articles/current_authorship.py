@@ -23,15 +23,22 @@ from data.articles import (
     quality_analysis,
     rating_history as assessment_inference,
 )
+from data.revisions import RevisionStore
 from shared.assessment_profiles import assessment_profile
 from shared.sources import wikiwho
 from shared.sources.assessment_history import HistoryBudget
 from shared.sources.quarry.assessment import first_revisions, listing_revisions
+from shared.sources.quarry.revisions import (
+    ARTICLE_TIMELINE_BATCH_SIZE,
+    article_revision_editors,
+)
 from tasks.articles.authorship import (
     attribution_throttled,
     revision_contributors,
     score_revision_content,
 )
+from tasks.articles.authorship_text import eligible_bytes, score_tokens
+from tasks.articles.local_authorship import replay
 from tasks.zhwiki.assessment_banner import CONTRACT as BANNER_CONTRACT
 
 if TYPE_CHECKING:
@@ -39,26 +46,75 @@ if TYPE_CHECKING:
 
     from pywikibot.site import BaseSite
 
+    from shared.sources.quarry.revisions import ArticleRevision
+
 _LOG = logging.getLogger(__name__)
 _UNAVAILABLE_REVISION_HTTP = {400, 404, 410, 413, 422}
 
 
-def collect_revision(member: dict, site: BaseSite) -> pl.DataFrame:
+def collect_revision(
+    member: dict,
+    site: BaseSite,
+    *,
+    archive: RevisionStore | None = None,
+    budget: HistoryBudget | None = None,
+) -> pl.DataFrame:
     """Attribute the exact observed article revision.
 
     Args:
         member: Validated page ID, revision ID and title from the
             cohort.
         site: Existing Chinese Wikipedia source client.
+        archive: Durable revision store for local replay.
+        budget: The collection pass's deadline and yield callback.
 
     Returns:
         Complete current-revision provenance with all token
         contributors.
 
     Raises:
-        ValueError: WikiWho has not processed that exact revision or its
-            token origins and content do not establish complete
-            evidence.
+        ValueError: The exact revision could not be attributed.
+        DeferredError: API throttling with no configured replay store.
+        OSError: A source or the revision archive is unavailable.
+    """
+    try:
+        return _api_evidence(member, site)
+    except (OSError, ValueError, wikiwho.DeferredError) as error:
+        if archive is None:
+            raise
+        attribution_throttled(error)
+        _LOG.info(
+            "Replaying page %s revision %s after a WikiWho failure (%s).",
+            member["page_id"],
+            member["revision_id"],
+            type(error).__name__,
+        )
+    local = replay(site, archive, member, budget or HistoryBudget())
+    scored = score_tokens(
+        local.tokens,
+        local.text,
+        site=site,
+        include_template_values=member.get("grade") in {"FL", "AL", "BL"},
+    )
+    total = eligible_bytes(local.text)
+    return _evidence(
+        member,
+        revision_contributors(scored, site, total, names=local.editors),
+        total=total,
+        contract=store.LOCAL_CONTRACT,
+        revision_timestamp=local.target.timestamp,
+        creation=local.creation,
+    )
+
+
+def _api_evidence(member: dict, site: BaseSite) -> pl.DataFrame:
+    """Score a WikiWho API snapshot for an exact revision.
+
+    Returns:
+        Evidence for the current revision with its scoring contract.
+
+    Raises:
+        ValueError: The API did not supply usable attribution.
     """
     revisions = wikiwho.revisions(member["page_id"]).with_columns(
         pl.col("timestamp").str.to_datetime(time_zone="UTC"),
@@ -101,18 +157,42 @@ def collect_revision(member: dict, site: BaseSite) -> pl.DataFrame:
     if total <= 0:
         message = "The current revision has no attributable content bytes."
         raise ValueError(message)
-    contributors = revision_contributors(scored, site, total)
+    return _evidence(
+        member,
+        revision_contributors(scored, site, total),
+        total=total,
+        contract=store.CONTRACT
+        if contract == authorship_store.CONTRACT
+        else store.FALLBACK_CONTRACT,
+        revision_timestamp=revision_timestamp,
+    )
+
+
+def _evidence(  # ruff: ignore[too-many-arguments] - Shared exact-revision record.
+    member: dict,
+    contributors: pl.DataFrame,
+    *,
+    total: int,
+    contract: str,
+    revision_timestamp: dt.datetime,
+    creation: ArticleRevision | None = None,
+) -> pl.DataFrame:
+    """Bind scored evidence to its exact current revision.
+
+    Returns:
+        One row with contributors, scoring contract and source timing.
+    """
     return pl.DataFrame(
         [
             {
                 **{key: member[key] for key in store.KEY},
-                "contract": store.CONTRACT
-                if contract == authorship_store.CONTRACT
-                else store.FALLBACK_CONTRACT,
+                "contract": contract,
                 "eligible_bytes": total,
                 "revision_timestamp": revision_timestamp,
-                "creation_revision": None,
-                "creation_timestamp": None,
+                "creation_revision": creation.revision_id
+                if creation
+                else None,
+                "creation_timestamp": creation.timestamp if creation else None,
                 "fetched_at": dt.datetime.now(dt.UTC),
                 "contributors": contributors.to_dicts(),
             },
@@ -218,8 +298,8 @@ def _refresh_cutoffs(  # ruff: ignore[too-many-arguments]
 def _collect_pending(
     site: BaseSite,
     pending: pl.DataFrame,
-    deadline: float,
-    should_yield: Callable[[], bool] | None,
+    archive: RevisionStore,
+    budget: HistoryBudget,
 ) -> tuple[pl.DataFrame, list[dict]]:
     """Accumulate bounded token evidence and retry times in memory.
 
@@ -229,12 +309,12 @@ def _collect_pending(
     successes = []
     attempts = []
     for member in pending.iter_rows(named=True):
-        if monotonic() >= deadline or (
-            should_yield is not None and should_yield()
-        ):
+        if not budget.admit():
             break
         try:
-            evidence = collect_revision(member, site)
+            evidence = collect_revision(
+                member, site, archive=archive, budget=budget
+            )
         except Exception as error:  # ruff: ignore[blind-except] - Optional source errors retain durable retry progress.
             _LOG.warning(
                 "Current authorship unavailable for page %s revision %s (%s).",
@@ -421,6 +501,21 @@ def refresh_current_versions(  # ruff: ignore[too-many-arguments]
         )
     if unavailable_revisions is not None:
         members = members.join(unavailable_revisions, on=store.KEY, how="anti")
+    members = members.join(
+        tables["targets"].select(store.KEY), on=store.KEY, how="semi"
+    )
+    budget = HistoryBudget(deadline, should_yield)
+    editor_heads = (
+        members
+        .join(
+            tables["editors"].select(store.KEY),
+            on=store.KEY,
+            how="anti",
+        )
+        .sort("page_id")
+        .head(min(max_requests, ARTICLE_TIMELINE_BATCH_SIZE))
+    )
+    _refresh_public_editors(site, runtime, editor_heads, budget)
     identity = ["page_id", "grade", "talk_page_id", "talk_revision"]
     dates = quality_analysis.load_articles(runtime).select(
         "page_id",
@@ -431,7 +526,6 @@ def refresh_current_versions(  # ruff: ignore[too-many-arguments]
     )
     pending = (
         members
-        .join(tables["targets"].select(store.KEY), on=store.KEY, how="semi")
         .join(
             authorship_store.complete_contributor_evidence(
                 tables["evidence"],
@@ -463,7 +557,7 @@ def refresh_current_versions(  # ruff: ignore[too-many-arguments]
         .head(max_requests)
         .select(list(store.TARGET_SCHEMA))
     )
-    if pending.is_empty() or not HistoryBudget(deadline, should_yield).admit():
+    if pending.is_empty() or not budget.admit():
         return
     selections = dict(pending.select("revision_id", "page_id").iter_rows())
     try:
@@ -480,8 +574,8 @@ def refresh_current_versions(  # ruff: ignore[too-many-arguments]
             evidence, attempts = _collect_pending(
                 site,
                 pending,
-                deadline,
-                should_yield,
+                RevisionStore.for_wiki(runtime, "zhwiki"),
+                budget,
             )
     except OSError, SQLAlchemyError, ValueError:
         _LOG.warning(
@@ -495,3 +589,22 @@ def refresh_current_versions(  # ruff: ignore[too-many-arguments]
         evidence=evidence,
         attempts=pl.DataFrame(attempts, schema=store.ATTEMPT_SCHEMA),
     )
+
+
+def _refresh_public_editors(
+    site: BaseSite,
+    runtime: Path,
+    heads: pl.DataFrame,
+    budget: HistoryBudget,
+) -> None:
+    """Checkpoint public editor names independently of attribution."""
+    if heads.is_empty() or not budget.admit():
+        return
+    try:
+        editors = article_revision_editors(
+            site,
+            dict(heads.select(store.KEY).iter_rows()),
+        )
+        store.checkpoint(runtime, editors=editors)
+    except OSError, SQLAlchemyError, ValueError, pl.exceptions.PolarsError:
+        _LOG.warning("Could not retain public article editors.", exc_info=True)

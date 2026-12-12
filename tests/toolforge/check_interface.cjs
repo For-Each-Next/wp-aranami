@@ -148,15 +148,14 @@ function formSpacingProblems() {
     for (const field of visible('.form-field')) {
         const label = box(field.firstElementChild);
         const control = box(field.lastElementChild);
-        const inline = field.closest('[data-analysis-controls]');
-        const gap = inline ? control.left - label.right : control.top - label.bottom;
-        if (!close(gap, inline ? 12 : mobile ? 8 : 4)) {
+        const gap = control.top - label.bottom;
+        if (!close(gap, mobile ? 8 : 4)) {
             problems.push(`label spacing: ${field.firstElementChild.textContent.trim()}`);
         }
     }
     for (const columns of visible('.form-columns')) {
         const [first, second] = [...columns.children].map(box);
-        const stacked = mobile || columns.closest('[data-analysis-controls]');
+        const stacked = mobile;
         const gap = stacked ? second.top - first.bottom : Math.max(second.left - first.right, first.left - second.right);
         if (!close(first.width, second.width) || !close(gap, stacked ? 16 : 24)) problems.push(`field columns: ${columns.className}`);
     }
@@ -641,7 +640,7 @@ async function checkInterface(assetRoot) {
                 };
                 cells.forEach(input => input.checked = true); cells[0].dispatchEvent(new Event('change')); await apply();
                 const mainPager = host.querySelector('[data-table-pager="articles"]');
-                const size = mainPager.querySelector('select'), search = host.querySelector('[data-analysis-search]');
+                const size = mainPager.querySelector('select'), search = form.querySelector('[data-analysis-search]');
                 const record = (name, pager, start, end, total) => states.push({name, actual: pager.querySelector('.ui-table-pager__center').textContent, expected: expected(start, end, total), rows:document.querySelectorAll(pager === mainPager ? '[data-analysis-row]' : '[data-chart-article]').length, expectedRows:total ? end - start + 1 : 0});
                 const longerTitle = table => {
                     const height = table.getBoundingClientRect().height;
@@ -681,17 +680,21 @@ async function checkInterface(assetRoot) {
                 mainPager.querySelector('[data-page-action="next"]').click(); host.querySelector('thead th:nth-child(2) button').click();
                 record('main sort resets page', mainPager, 1, 20, 48);
                 search.value = 'No matching article for pagination audit'; search.dispatchEvent(new Event('input'));
+                await apply();
                 record('main empty', mainPager, 0, 0, 0);
                 states.at(-1).footer = !mainPager.hidden && [...mainPager.querySelectorAll('button')].every(button => button.disabled);
-                const regex = host.querySelector('[data-analysis-regex]');
+                const regex = form.querySelector('[data-analysis-regex]');
                 regex.checked = true; regex.dispatchEvent(new Event('change'));
                 search.value = '^.*$'; search.dispatchEvent(new Event('input'));
+                await apply();
                 record('regex matches all titles', mainPager, 1, 20, 48);
                 search.value = '['; search.dispatchEvent(new Event('input'));
-                record('invalid regex', mainPager, 0, 0, 0);
+                await apply();
+                record('invalid regex', mainPager, 1, 20, 48);
                 states.at(-1).invalid = search.getAttribute('aria-invalid') === 'true';
                 regex.checked = false; regex.dispatchEvent(new Event('change'));
                 search.value = ''; search.dispatchEvent(new Event('input'));
+                await apply();
                 const oldImportance = host.analysisRows.map(row => row.dataset.importance);
                 const trigger = document.querySelector('[data-chart-group="importance"][data-chart-value="High"]');
                 const dialog = document.getElementById('analysis-chart-articles');
@@ -3125,24 +3128,29 @@ async function checkInterface(assetRoot) {
                     assert.deepEqual(checks, {groups: 2, findings: 2, tables: 0, timestamp: true, navigation: true}, 'the separate check tool groups issue lists and retains its own update time');
                 }
                 if (surface === "quality-analysis") {
+                    if (width === 320 && locale === 'en' && !renderVue) {
+                        await evaluate("document.querySelector('[data-analysis-filters] > summary').focus()");
+                        await press('Enter', 13);
+                        assert.equal(await evaluate("document.querySelector('[data-analysis-filters]').open"), false);
+                        await press('Enter', 13);
+                        assert.equal(await evaluate("document.querySelector('[data-analysis-filters]').open"), true);
+                    }
                     if ([320, 1440].includes(width)) {
                         const groups = await evaluate(`(() => {
-                            const form = document.querySelector('[data-analysis-controls]');
-                            return [...form.querySelectorAll('.form-columns > .form-fields')].map(group =>
+                            const form = document.querySelector('[data-quality-matrix]');
+                            if (!form.closest('.cdx-accordion')) throw Error('The filter form must be in a Codex accordion');
+                            return [...form.querySelectorAll(':scope > .form-fields')].map(group =>
                                 [...group.querySelectorAll('.form-label, input[type="search"], .cdx-checkbox')].map(node =>
                                     node.getBoundingClientRect().toJSON()));
                         })()`);
-                        assert.deepEqual(groups.map(group => group.length), [5, 3]);
+                        assert.deepEqual(groups.map(group => group.length), [5, 4]);
                         assert.ok(Math.max(...groups[0].map(box => box.bottom)) <= groups[1][0].top, 'contributor controls must follow all title options');
                         for (const group of groups) {
                             assert.ok(group.every(box => box.width > 0 && box.left >= 0 && box.right <= width));
-                            if (width === 1440) {
-                                assert.ok(group.every((box, i) => !i || box.left >= group[i - 1].right - 1));
-                                assert.ok(Math.max(...group.map(box => box.top)) < Math.min(...group.map(box => box.bottom)), 'each field and its options must share one row');
-                            }
+                            assert.ok(group[0].bottom <= group[1].top && group[1].bottom <= group[2].top, 'each label, field and option group must follow in order');
                         }
                         if (locale === 'zh-hant') {
-                            await evaluate("document.querySelector('[data-analysis-controls]').scrollIntoView({block:'center'})");
+                            await evaluate("document.querySelector('[data-quality-matrix]').scrollIntoView({block:'start'})");
                             const shot = await call('Page.captureScreenshot', {format: 'png'}, sessionId);
                             fs.writeFileSync(path.join(outputRoot, `${locale}-article-filters-${width}.png`), Buffer.from(shot.data, 'base64'));
                         }
@@ -3150,7 +3158,7 @@ async function checkInterface(assetRoot) {
                     const metrics = await evaluate(`(() => {
                         const host = document.querySelector('[data-quality-analysis]');
                         const matrix = document.querySelector('[data-quality-matrix]');
-                        const reset = host.querySelector('[data-analysis-reset]');
+                        const reset = matrix.querySelector('[data-analysis-reset]');
                         return {rows: host.querySelectorAll('[data-analysis-row]').length,
                             records: host.analysisRows.length, enhanced: host.hasAttribute('data-analysis-enhanced'),
                             retiredControlsRemoved: !document.querySelector('[data-authorship-basis], [data-matrix-from], [data-matrix-to], [data-matrix-unknown]'),
@@ -3160,11 +3168,11 @@ async function checkInterface(assetRoot) {
                             pies: document.querySelectorAll('[data-analysis-pie]').length,
                             footer: Boolean(host.querySelector('.ui-table-pager__start') && host.querySelector('.ui-table-pager__center') && host.querySelector('.ui-table-pager__end')),
                             sizesUnlinked: !host.querySelector('tbody td:last-child a'),
-                            resetAtLeft: reset.getBoundingClientRect().width > 0 &&
-                                Math.abs(reset.getBoundingClientRect().left - reset.parentElement.getBoundingClientRect().left) < 1,
+                            destructiveReset: reset.getBoundingClientRect().width > 0 &&
+                                reset.classList.contains('cdx-button--action-destructive') && reset.previousElementSibling.type === 'submit',
                             fits: document.documentElement.scrollWidth <= innerWidth + 1};
                     })()`);
-                    assert.deepEqual(metrics, {rows: 10, records: 48, enhanced: true, retiredControlsRemoved: true, countsHidden: true, fixedTables: true, chartDataRemoved: true, pies: 2, footer: true, sizesUnlinked: true, resetAtLeft: true, fits: true});
+                    assert.deepEqual(metrics, {rows: 10, records: 48, enhanced: true, retiredControlsRemoved: true, countsHidden: true, fixedTables: true, chartDataRemoved: true, pies: 2, footer: true, sizesUnlinked: true, destructiveReset: true, fits: true});
                     const dateLayout = await evaluate(`(() => {
                         const marker = document.querySelector('[data-quality-analysis] tbody .analysis-date-source');
                         const cell = marker?.closest('td'), date = cell?.querySelector('time');
@@ -3489,20 +3497,28 @@ async function checkInterface(assetRoot) {
                             const sharedChartDetails = shared && dialog.open && document.activeElement === chartInfo;
                             chartSize.value = '10'; chartSize.dispatchEvent(new Event('change'));
                             dialog.close(); host.analysisRows.forEach((row,index) => row.dataset.importance = oldImportance[index]);
-                            const author = host.querySelector('[data-analysis-author]'); author.value = 'Author_B'; author.dispatchEvent(new Event('input'));
-                            const role = host.querySelector('[data-analysis-author-role]');
+                            const author = form.querySelector('[data-analysis-author]');
+                            author.value = 'Unmatched|Author B'; author.dispatchEvent(new Event('input', {bubbles:true}));
+                            const role = form.querySelector('[data-analysis-author-role]');
                             const exactRoles = role.type === 'checkbox';
+                            const existingRows = host.querySelectorAll('[data-analysis-row]').length;
+                            const unchangedUntilSearch = existingRows === 10;
                             role.checked = false; role.dispatchEvent(new Event('change'));
+                            await apply();
                             const secondaryNotMain = host.querySelectorAll('[data-analysis-row]').length === 0;
                             role.checked = true; role.dispatchEvent(new Event('change'));
+                            await apply();
                             const secondarySignificant = host.querySelectorAll('[data-analysis-row]').length > 0;
                             author.value = 'Author_A'; author.dispatchEvent(new Event('input'));
                             role.checked = false; role.dispatchEvent(new Event('change'));
+                            await apply();
                             const primaryMatches = host.querySelectorAll('[data-analysis-row]').length > 0;
                             author.value = 'Boundary_Editor'; author.dispatchEvent(new Event('input'));
                             role.checked = true; role.dispatchEvent(new Event('change'));
-                            const boundaryIncluded = host.querySelectorAll('[data-analysis-row]').length > 0 && [...host.querySelectorAll('#analysis-author-names option')].some(option => option.value === 'Boundary_Editor');
-                            host.querySelector('[data-analysis-reset]').click();
+                            await apply();
+                            const boundaryIncluded = host.querySelectorAll('[data-analysis-row]').length > 0 && [...form.querySelectorAll('#analysis-author-names option')].some(option => option.value === 'Boundary_Editor');
+                            form.querySelector('[data-analysis-reset]').click();
+                            const resetFilters = !author.value && !role.checked && [...form.querySelectorAll('[data-matrix-cell]')].every(input => input.checked);
                             const totalsOnly = [...document.querySelectorAll('[data-matrix-author]')].every(row => row.cells[2].querySelectorAll('a').length === 1);
                             const selectAnnualGrade = async code => {
                                 for (const input of form.querySelectorAll('[data-matrix-cell]')) input.checked = input.dataset.grade === code;
@@ -3532,7 +3548,7 @@ async function checkInterface(assetRoot) {
                             form.querySelector('[data-matrix-cell]').dispatchEvent(new Event('change'));
                             await apply();
                             window.fetch = original;
-                            return {articleDetails,attribution:Boolean(attribution),expanded,unchangedUntilApply,applying,includesUnknown,exact,pagination,rowParity,freshRows,shortHeaders,compactUnits,chartPagination,chartSorting,chartSortReset,sharedChartDetails,roles:exactRoles && secondaryNotMain && secondarySignificant && primaryMatches && boundaryIncluded,totalsOnly,yearSelection,quantileStates,emptySelection,requests};
+                            return {articleDetails,attribution:Boolean(attribution),expanded,unchangedUntilApply,applying,includesUnknown,exact,pagination,rowParity,freshRows,shortHeaders,compactUnits,chartPagination,chartSorting,chartSortReset,sharedChartDetails,roles:exactRoles && unchangedUntilSearch && secondaryNotMain && secondarySignificant && primaryMatches && boundaryIncluded && resetFilters,totalsOnly,yearSelection,quantileStates,emptySelection,requests};
                         })()`, 60000);
                         assert.deepEqual(interaction, {articleDetails:true,attribution:true,expanded:true,unchangedUntilApply:true,applying:true,includesUnknown:true,exact:true,pagination:true,rowParity:true,freshRows:true,shortHeaders:true,compactUnits:true,chartPagination:true,chartSorting:true,chartSortReset:true,sharedChartDetails:true,roles:true,totalsOnly:true,yearSelection:true,quantileStates:true,emptySelection:true,requests:0});
                         await checkQualityPagination(locale);
@@ -4033,7 +4049,7 @@ async function checkInterface(assetRoot) {
                     const host = document.querySelector('[data-quality-analysis]');
                     return {rows: host.querySelectorAll('[data-analysis-row]:not([hidden])').length,
                         catalogInline: form.hasAttribute('data-metadata'),
-                        controlsHidden: host.querySelector('[data-analysis-controls]').hidden,
+                        searchDisabled: form.querySelector('[data-matrix-apply]').disabled,
                         filtersEnabled: [...form.querySelectorAll('input')].every(input => !input.disabled),
                         overview: document.querySelector('[data-matrix-total]').textContent,
                         authorDialogs: [...document.querySelectorAll('[data-quality-detail]')].some(link => document.getElementById(link.dataset.qualityDetail)),
@@ -4043,7 +4059,7 @@ async function checkInterface(assetRoot) {
                 })()`);
                 assert.equal(initial.rows, 10, 'initial page must show its prepared first article page before catalog arrival');
                 assert.equal(initial.pies, 2, 'initial overview must not wait for the catalog');
-                assert.ok(initial.controlsHidden && initial.filtersEnabled && !initial.catalogInline && !initial.authorDialogs);
+                assert.ok(initial.searchDisabled && initial.filtersEnabled && !initial.catalogInline && !initial.authorDialogs);
                 assert.equal(initial.loading, 'loading');
                 await checkQualityDistributions('before catalog', renderVue ? 'browser' : 'prepared');
                 await checkQualityTableLayout(locale);
@@ -4188,9 +4204,9 @@ async function checkInterface(assetRoot) {
                     return {rows: document.querySelectorAll('[data-quality-analysis] [data-analysis-row]:not([hidden])').length,
                         retry: !form.querySelector('[data-quality-retry]').hidden,
                         message: Boolean(form.querySelector('[data-quality-load-status]').textContent),
-                        controlsHidden: document.querySelector('[data-analysis-controls]').hidden};
+                        searchDisabled: form.querySelector('[data-matrix-apply]').disabled};
                 })()`);
-                assert.deepEqual(failed, {rows: 10, retry: true, message: true, controlsHidden: true}, 'failed catalog reads must preserve native evidence and offer retry');
+                assert.deepEqual(failed, {rows: 10, retry: true, message: true, searchDisabled: true}, 'failed catalog reads must preserve native evidence and offer retry');
                 await evaluate("document.querySelector('[data-quality-retry]').click()");
                 await waitForQuality();
                 assert.equal(await evaluate("document.querySelector('[data-quality-analysis]').analysisRows.length"), 48, 'catalog retry must restore the complete saved selection');
@@ -4600,7 +4616,7 @@ async function checkInterface(assetRoot) {
                     const native = await evaluate(`(() => {
                         const host = document.querySelector('[data-quality-analysis]');
                         return {rows: host.querySelectorAll('[data-analysis-row]:not([hidden])').length,
-                            controlsHidden: host.querySelector('[data-analysis-controls]').hidden,
+                            searchDisabled: document.querySelector('[data-matrix-apply]').disabled,
                             bplus: Boolean(host.querySelector('[data-grade="Bplus"]')),
                             pies: document.querySelectorAll('[data-analysis-pie]').length,
                             noMethod: !document.getElementById('analysis-method'),
@@ -4613,7 +4629,7 @@ async function checkInterface(assetRoot) {
                     assert.ok(native.noMethod);
                     assert.ok(native.columns > 0, 'annual bars must render without JavaScript');
                     assert.ok(native.proseGroups > 0, 'length distributions must render without JavaScript');
-                    assert.ok(native.controlsHidden && native.bplus && native.pageFits);
+                    assert.ok(native.searchDisabled && native.bplus && native.pageFits);
                 }
                 if (surface === "quality-analysis") {
                     const fallback = await evaluate(`(() => {

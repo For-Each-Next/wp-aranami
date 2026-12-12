@@ -34,13 +34,22 @@ confirmed missing counterpart and a pending lookup have distinct states.
 Filters apply before pagination and persist when changing interface language.
 Each directory has its own page control.
 
-On `/article-list/`, a leading quality-by-importance checkbox matrix selects
-any current article class, from featured through unassessed. Grade headers
-group their article and list columns, with one column for unassessed pages.
-The default includes FA, FL, A, AL, GA and Bplus. Every chart and both
-directories use the same cohort. Table title, author and contribution
-filters narrow the directory.
-Contributor counts use saved attribution for the exact current revision.
+On `/article-list/`, the expanded Filters accordion contains the article title,
+contributor, rating and importance, and advanced condition controls. **Search**
+applies the form. **Reset** clears the text and advanced condition and searches
+with every rating and importance pair selected, the default on the main page.
+Grade headers group article and list columns, with one column for unassessed
+pages. The matrix sets the cohort for the charts and both directories. Text
+and advanced conditions narrow the article directory before pagination.
+
+Separate alternative titles or contributor names with `|`. Title searches
+match substrings and can distinguish case or Chinese script. In regular
+expression mode, `|` follows regular expression syntax. Contributor names are
+full names, folded across case, Chinese script and space/underscore spelling.
+The default matches main contributors. **Include significant contributions**
+extends this to the 10% threshold. **Include all articles** finds public edits
+through each saved article revision, including edits whose text was removed.
+Contributor shares use saved attribution for the exact current revision.
 
 ## Overview and article directory
 
@@ -259,8 +268,9 @@ data. Each refresh saves six localized view models in
 `data/webservice/quality-page-*.json`. Each preset includes a directory
 catalog and links to individual contributor detail pages. The first Article
 List response includes compact SVG figures and the first table pages.
-Selecting **Apply filters** requests counts and plotted length summaries for
-the confirmed cohort. The pies and annual stacked bars use stored counts.
+Searching with changed rating or importance selections requests counts and
+plotted length summaries for the confirmed cohort. The pies and annual stacked
+bars use stored counts.
 Violin summaries use exact saved length histograms.
 Focused figures accept arrow keys, plus/minus
 and Home for pan, zoom and reset. Figures link to paginated article lists.
@@ -290,12 +300,13 @@ generation, locale and class preset.
 
 ## Advanced filter
 
-Select **Advanced filter** before **Apply filters**. Add conditions in the
+Select **Set advanced condition** in the filter form. Add conditions in the
 scrollable builder or edit the same expression in the highlighted code editor.
 Combine conditions with `~`, `&`, and `|` in that precedence order. Select
-**Pre-check** to inspect named references and **Run** to apply the expression
-with the current grade matrix and directory filters. **Clear query** removes
-the advanced expression. Braces match any value in a set.
+**Pre-check** to inspect named references and **Set** to return the expression
+to the filter form. The form shows the selected code and sends it with the
+other criteria on **Search**. **Clear query** removes the expression from the
+form. Braces match any value in a set.
 
 ```text
 class("B", project="Video games", site="en") & class({"小作品", "小列表"})

@@ -1356,6 +1356,20 @@ def quality_analysis_context(
             "cells": selection["cells"],
             "assessment_comparison": comparison,
             "length_scale_maximum": length_maximum,
+            **(
+                {
+                    "public_editors": {
+                        key: row["public_editors"]
+                        for key, row in data.get(
+                            "article_metadata",
+                            {},
+                        ).items()
+                        if "public_editors" in row
+                    },
+                }
+                if not paged
+                else {}
+            ),
             "extra": []
             if paged
             else [

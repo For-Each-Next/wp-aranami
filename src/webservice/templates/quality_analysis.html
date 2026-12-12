@@ -54,7 +54,10 @@
 {% if quality_analysis.matrix %}
 {% set has_importance = quality_analysis.matrix.importance | length > 0 %}
 {% set matrix_grades = quality_analysis.matrix.grades if has_importance else [] %}
-<form action="/article-list/" method="get" class="analysis-selection form-layout form-module" data-quality-matrix data-authorship-icon="{{ asset_url('assets/icons/report-icons.svg') }}#circle-ellipsis"
+<details class="cdx-accordion" open data-analysis-filters>
+<summary><h2 class="cdx-accordion__header" id="analysis-filters-heading">{{ t.quality_analysis.filters }}</h2></summary>
+<div class="cdx-accordion__content">
+<form action="/article-list/" method="get" class="analysis-selection form-layout" role="search" aria-labelledby="analysis-filters-heading" data-quality-matrix data-authorship-icon="{{ asset_url('assets/icons/report-icons.svg') }}#circle-ellipsis"
   {% if quality_analysis.html_pages %}data-html-pages{% endif %}
   {% if quality_analysis.directory_url %}data-directory-url="{{ quality_analysis.directory_url }}" data-loading-page="{{ t.quality_analysis.loading_page }}" data-page-failed="{{ t.quality_analysis.page_failed }}"{% endif %}
   {% if quality_analysis.metadata_url %}data-metadata-url="{{ quality_analysis.metadata_url }}"
@@ -68,6 +71,29 @@
 </div>
 {% endif %}
 <span id="analysis-matrix-partly-selected" hidden>{{ t.quality_analysis.partly_selected }}</span>
+<div class="form-fields">
+  <label class="form-field">
+    <span class="form-label">{{ t.quality_analysis.search }}</span>
+    <span class="cdx-text-input"><input class="cdx-text-input__input" type="search" data-analysis-search aria-describedby="analysis-regex-error" autocomplete="off" maxlength="200"></span>
+  </label>
+  <div class="form-options">
+    {{ checkbox(t.quality_analysis.case_sensitive, {'data-analysis-case-sensitive': ''}) }}
+    {{ checkbox(t.quality_analysis.script_sensitive, {'data-analysis-script-sensitive': ''}) }}
+    {{ checkbox(t.quality_analysis.regex, {'data-analysis-regex': ''}) }}
+  </div>
+  <p id="analysis-regex-error" class="context" data-analysis-regex-error role="status" hidden>{{ t.quality_analysis.regex_error }}</p>
+</div>
+<div class="form-fields">
+  <label class="form-field">
+    <span class="form-label">{{ t.quality_analysis.author_filter }}</span>
+    <span class="cdx-text-input"><input class="cdx-text-input__input" type="search" data-analysis-author autocomplete="off" maxlength="200" list="analysis-author-names"></span>
+  </label>
+  <datalist id="analysis-author-names"></datalist>
+  <div class="form-options">
+    {{ checkbox(t.quality_analysis.include_significant, {'data-analysis-author-role': ''}) }}
+    {{ checkbox(t.quality_analysis.include_all_articles, {'data-analysis-author-all': ''}) }}
+  </div>
+</div>
 <fieldset class="form-fieldset">
 <legend id="analysis-assessment-filter">{{ t.quality_analysis.assessment_filter if has_importance else t.quality_authorship.grade }}</legend>
 <div class="table-scroll" tabindex="0" role="region" aria-labelledby="analysis-assessment-filter">
@@ -103,16 +129,25 @@
   </table>
 </div>
 </fieldset>
+{% if quality_analysis.directory_url %}
+<fieldset class="form-fieldset" data-analysis-advanced hidden>
+  <legend>{{ t.article_query.heading }}</legend>
+  <div class="form-options analysis-advanced-options">
+    <button type="button" class="cdx-button" data-article-query-open aria-haspopup="dialog" aria-controls="article-query-dialog">{{ t.article_query.set_filter }}</button>
+    <span data-article-query-summary role="status"><code dir="ltr" hidden></code><span>{{ t.article_query.unset }}</span></span>
+  </div>
+</fieldset>
+{% endif %}
 <div class="analysis-filter-footer">
   <p class="context" role="status" data-matrix-status data-pending="{{ t.quality_analysis.filters_pending }}" data-working="{{ t.quality_analysis.filters_working }}" data-applied="{{ t.quality_analysis.filters_applied }}" data-failed="{{ t.quality_analysis.filters_failed }}"><span class="quality-detail-loading" data-matrix-spinner hidden aria-hidden="true"></span><span data-matrix-message></span></p>
-  <div class="form-actions">
-    {% if quality_analysis.directory_url %}
-    <button type="button" class="cdx-button" data-article-query-open aria-haspopup="dialog" aria-controls="article-query-dialog" hidden>{{ t.article_query.heading }}</button>
-    {% endif %}
-    <button type="submit" class="cdx-button cdx-button--action-progressive cdx-button--weight-primary" data-matrix-apply hidden disabled>{{ t.quality_analysis.apply_filters }}</button>
+  <div class="form-actions" data-requires-script>
+    <button type="submit" class="cdx-button cdx-button--action-progressive cdx-button--weight-primary" data-matrix-apply disabled>{{ t.quality_analysis.apply_filters }}</button>
+    <button type="reset" class="cdx-button cdx-button--action-destructive" data-analysis-reset disabled>{{ t.quality_analysis.reset }}</button>
   </div>
 </div>
 </form>
+</div>
+</details>
 {% if quality_analysis.directory_url %}
 {% call popup("article-query-dialog", t.article_query.heading, "#analysis-articles", "article-query") %}
 <div data-article-query='{{ t.article_query | tojson }}'></div>
@@ -177,34 +212,6 @@
 <section id="analysis-articles" aria-labelledby="analysis-articles-heading"><h2 id="analysis-articles-heading">{{ t.quality_analysis.articles }}</h2>
 {% if quality_analysis.available %}
 <div class="analysis-directory" data-quality-analysis data-sort-caption="{{ t.quality_authorship.sort_caption }}" data-result-count="{{ t.quality_analysis.result_count }}">
-<div class="form-layout form-module" role="search" aria-labelledby="analysis-articles-heading" data-analysis-controls hidden>
-  <div class="form-fields form-columns">
-    <div class="form-fields">
-      <label class="form-field">
-        <span class="form-label">{{ t.quality_analysis.search }}</span>
-        <span class="cdx-text-input"><input class="cdx-text-input__input" type="search" data-analysis-search autocomplete="off" maxlength="200"></span>
-      </label>
-      <div class="form-options">
-        {{ checkbox(t.quality_analysis.case_sensitive, {'data-analysis-case-sensitive': ''}) }}
-        {{ checkbox(t.quality_analysis.script_sensitive, {'data-analysis-script-sensitive': ''}) }}
-        {{ checkbox(t.quality_analysis.regex, {'data-analysis-regex': ''}) }}
-      </div>
-    </div>
-    <div class="form-fields">
-      <label class="form-field">
-        <span class="form-label">{{ t.quality_analysis.author_filter }}</span>
-        <span class="cdx-text-input"><input class="cdx-text-input__input" type="search" data-analysis-author autocomplete="off" maxlength="200" list="analysis-author-names"></span>
-      </label>
-      <datalist id="analysis-author-names"></datalist>
-      <div class="form-options">
-        {{ checkbox(t.quality_analysis.include_significant, {'data-analysis-author-role': ''}) }}
-      </div>
-    </div>
-  </div>
-  <div class="form-actions">
-    <button type="button" class="cdx-button cdx-button--weight-quiet" data-analysis-reset>{{ t.quality_analysis.reset }}</button>
-  </div>
-</div>
 <p role="status" aria-live="polite" data-analysis-result-count></p>
 {{ local_pager('articles', t.quality_analysis.articles, quality_analysis.page_sizes, t.quality_analysis.all_rows if not quality_analysis.directory_url else none, hidden=true) }}
 <div class="ui-table"><div class="ui-table__table-wrapper table-scroll" tabindex="0" role="region" aria-label="{{ t.quality_analysis.articles }}"><table class="ui-table__table quality-data-table quality-article-directory">{{ quality_article_header(t.quality_analysis.articles) }}<tbody>
@@ -216,7 +223,7 @@
   {% if article.details.length_status %}data-length-status="{{ article.details.length_status }}"{% endif %}{% endif %}>
 {{ quality_article_cells(article, loop.index) }}
 </tr>{% endfor %}</tbody></table></div></div>
-<p data-analysis-regex-error role="status" hidden>{{ t.quality_analysis.regex_error }}</p><p data-analysis-no-matches hidden>{{ t.quality_analysis.no_matches }}</p>
+<p data-analysis-no-matches hidden>{{ t.quality_analysis.no_matches }}</p>
 </div>
 {% call popup("analysis-chart-articles", t.quality_analysis.articles, "#analysis-overview") %}
 <div class="page-loading" data-chart-loading hidden>

@@ -1,0 +1,196 @@
+"""Replay saved public article revisions with the WikiWho library."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from itertools import batched
+from typing import TYPE_CHECKING
+
+import polars as pl
+from WikiWho.utils import iter_rev_tokens
+from WikiWho.wikiwho import Wikiwho
+
+from shared.sources.quarry.revisions import article_replay_history
+from shared.sources.revisions import read_revision_contents
+from shared.sources.wikiwho import TOKEN_SCHEMA
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
+
+    from pywikibot.site import BaseSite
+
+    from data.revisions import RevisionStore
+    from shared.sources.assessment_history import HistoryBudget
+    from shared.sources.quarry.revisions import ArticleRevision
+
+_BATCH_SIZE = 50
+_MAX_FETCH_BATCHES = 2
+
+
+@dataclass(frozen=True, slots=True)
+class LocalAuthorship:
+    """Retain ordered token origins and exact source boundaries."""
+
+    tokens: pl.DataFrame
+    text: str
+    editors: dict[str, str]
+    creation: ArticleRevision
+    target: ArticleRevision
+
+
+def _archive_history(
+    site: BaseSite,
+    archive: RevisionStore,
+    page_id: int,
+    history: list[ArticleRevision],
+    budget: HistoryBudget,
+) -> None:
+    """Save missing bodies in bounded batches before replay.
+
+    Each body commits independently. A retry skips committed revisions
+    after a yield or failure partway through acquisition.
+
+    Raises:
+        ValueError: Some revisions remain pending or changed visibility.
+    """
+    missing = []
+    for revision in history:
+        metadata = archive.metadata(revision.revision_id)
+        if not revision.text_visible:
+            if metadata is None or metadata["status"] != "unavailable":
+                archive.unavailable(revision.revision_id)
+        elif (
+            metadata is None
+            or metadata["status"] != "available"
+            or metadata.get("page_id") != page_id
+        ):
+            missing.append(revision)
+    for index, batch in enumerate(batched(missing, _BATCH_SIZE, strict=False)):
+        if index >= _MAX_FETCH_BATCHES or not budget.admit():
+            message = "Local attribution is waiting for the revision archive."
+            raise ValueError(message)
+        _archive_batch(site, archive, page_id, batch)
+
+
+def _archive_batch(
+    site: BaseSite,
+    archive: RevisionStore,
+    page_id: int,
+    revisions: tuple[ArticleRevision, ...],
+) -> None:
+    """Verify API bodies against replica identities before saving.
+
+    Raises:
+        ValueError: The API history differs from the selected history.
+    """
+    contents = read_revision_contents(
+        site,
+        [revision.revision_id for revision in revisions],
+        require_availability=True,
+        use_cache=False,
+    )
+    for revision in revisions:
+        body = contents[revision.revision_id]
+        if body is None:
+            archive.unavailable(revision.revision_id)
+        if (
+            body is None
+            or body.page_id != page_id
+            or body.timestamp != revision.timestamp
+            or body.parent_id != revision.parent_id
+        ):
+            message = "Revision content differs from the selected history."
+            raise ValueError(message)
+        archive.put_content(body.store_fields())
+
+
+def _replay_inputs(
+    site: BaseSite,
+    archive: RevisionStore,
+    page_id: int,
+    history: list[ArticleRevision],
+    budget: HistoryBudget,
+) -> Iterator[dict]:
+    """Stream the ordered visible bodies in WikiWho's revision format.
+
+    Yields:
+        Verified original wikitext and its public metadata.
+
+    Raises:
+        ValueError: A saved body cannot be verified or repaired.
+    """
+    for revision in history:
+        if not revision.text_visible:
+            continue
+        if budget.should_yield is not None and budget.should_yield():
+            message = "Local attribution yielded to other work."
+            raise ValueError(message)
+        text = archive.verified_text(revision.revision_id, page_id=page_id)
+        if text is None and budget.admit():
+            _archive_batch(site, archive, page_id, (revision,))
+            text = archive.verified_text(revision.revision_id, page_id=page_id)
+        if text is None:
+            message = "Local attribution could not verify a saved body."
+            raise ValueError(message)
+        yield {
+            "*": text,
+            "revid": revision.revision_id,
+            "timestamp": revision.timestamp.isoformat(),
+            **(
+                {"userid": revision.user_id or 0, "user": revision.user}
+                if revision.user is not None
+                else {}
+            ),
+            **({"minor": ""} if revision.minor else {}),
+            "comment": revision.comment,
+        }
+
+
+def replay(
+    site: BaseSite,
+    archive: RevisionStore,
+    member: dict,
+    budget: HistoryBudget,
+) -> LocalAuthorship:
+    """Run WikiWho through the exact observed revision using saved text.
+
+    Returns:
+        Surviving WikiWho tokens, including tokens with hidden authors.
+
+    Raises:
+        ValueError: Acquisition is incomplete or the exact target lacks
+            usable token provenance.
+    """
+    page_id, revision_id = member["page_id"], member["revision_id"]
+    if not budget.admit():
+        message = "Local attribution is deferred to the next pass."
+        raise ValueError(message)
+    history = article_replay_history(site, page_id, revision_id)
+    _archive_history(site, archive, page_id, history, budget)
+    engine = Wikiwho(member["title"])
+    engine.analyse_article(
+        _replay_inputs(site, archive, page_id, history, budget)
+    )
+    target = engine.revisions.get(revision_id)
+    text = archive.verified_text(revision_id, page_id=page_id)
+    if target is None or text is None:
+        message = "WikiWho did not attribute the exact saved target revision."
+        raise ValueError(message)
+    editors = {
+        str(row.user_id) if row.user_id else f"0|{row.user}": row.user
+        for row in history
+        if row.user
+    }
+    tokens = pl.DataFrame(
+        [
+            (
+                engine.revisions[token.origin_rev_id].editor or None,
+                token.origin_rev_id,
+                token.value,
+            )
+            for token in iter_rev_tokens(target)
+        ],
+        schema=TOKEN_SCHEMA,
+        orient="row",
+    )
+    return LocalAuthorship(tokens, text, editors, history[0], history[-1])

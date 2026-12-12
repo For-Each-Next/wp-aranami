@@ -5,24 +5,26 @@ maintenance and newsletter data. Use this guide to inspect or run it on
 Toolforge. Local development remains offline; account access and service
 replacement are in [Administration](administration.md).
 
-## Article Statistics
+## Project articles
 
-Open **Article Statistics** to explore assessments, listing dates,
-article lengths and contributors. Choose grades and importance levels in the
-matrix, then select **Apply filters**. Select a segment of the creation-year
-chart to open the matching articles. Directories and chart results have
-pagination.
+Open **Project articles** to explore assessments, listing dates, article
+lengths and contributors. Use the **Filters** accordion to enter titles or
+contributor names and choose grades and importance levels. Separate
+alternatives with `|`. Select **Search** to apply the filters or **Reset** to
+clear the form and select all grades and importance levels. Select a segment
+of the creation-year chart to open the matching articles. Directories and
+chart results have pagination.
 
-Open **Advanced filter** to search by creation time, last edit time, or
-contributor. Dates use UTC. Choose a main or significant contributor, combine
-conditions, then select **Run** to update the article list.
+Use **Set advanced condition** to build conditions for creation time, last
+edit time, or contributor. Dates use UTC. Select **Set** to return the
+condition to the form, then **Search** to apply it.
 
 The main contributor directory counts current articles and lists where a
 registered editor supplied over 33% of the eligible content and at least
-500 attributed characters in the current revision. It defaults to high-quality
-grades. Contributor links open the matching articles and the last-active date links
-to the account's contributions. Activity comes from the latest saved public
-Wiki Replica observation, refreshed during the hourly idle authorship pass.
+500 attributed characters in the current revision. Contributor links open the
+matching articles and the last-active date links to the account's
+contributions. Activity comes from the latest saved public Wiki Replica
+observation, refreshed during the hourly idle authorship pass.
 
 Open **Cross-language badges** from the **Article lists** menu. Each row shows a
 Wikidata video game topic with its Chinese assessment icon and article link

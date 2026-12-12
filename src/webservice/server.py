@@ -1648,7 +1648,8 @@ class _PublicViews:
         """
         content = quality_pages.read(preset)
         if content is None or re.search(
-            r"\bdata-(?:authorship-basis|matrix-(?:from|to|unknown))(?=[\s=>])",
+            r"\bdata-(?:analysis-controls|authorship-basis|matrix-(?:from|to|unknown))"
+            r"(?=[\s=>])",
             content,
         ):
             return None
@@ -1676,7 +1677,7 @@ class _PublicViews:
                 locale,
                 navigation,
             )
-        all_grades = parameters.get("all_grades") == ["1"]
+        all_grades = parameters.get("all_grades", ["1"]) == ["1"]
         preset = quality_pages.path_for(
             self.runtime,
             Interface(locale).message_locale,
@@ -2783,8 +2784,8 @@ class _PublicViews:
                     )
                 result["article"]["details"]["history"] = history
             parameters = {"lang": locale}
-            if cohort == "all":
-                parameters["all_grades"] = "1"
+            if cohort == "0":
+                parameters["all_grades"] = "0"
             return _html(
                 pages.render_quality_table_page(
                     result,

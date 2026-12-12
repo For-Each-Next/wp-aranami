@@ -119,7 +119,7 @@ class QualityAuthorshipHTTPTests(TestCase):
             runtime = Path(directory)
             prepare_quality_pages(runtime)
             client = TestClient(create_app(runtime))
-            for query in ("", "?all_grades=1"):
+            for query in ("", "?all_grades=1", "?all_grades=0"):
                 response = client.get("/article-list/" + query)
                 assert response.status_code == HTTPStatus.OK
                 assert 'id="analysis-overview"' in response.text

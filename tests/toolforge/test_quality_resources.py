@@ -49,7 +49,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
 _NOW = dt.datetime(2026, 11, 14, 12, tzinfo=dt.UTC)
-_PREFIX = "/article-list/resources/en/0/current/"
+_PREFIX = "/article-list/resources/en/all/current/"
 
 
 def _catalog_fixture() -> dict:
@@ -342,6 +342,22 @@ def _check_coverage_pages(
     assert both["article"][11]["available"]
     assert category_only["article"][:2] == [101, "Only found in categories"]
     assert category_only["article"][11] is None
+
+
+def _check_contributor_search(
+    client: TestClient,
+    query: Callable[..., str],
+    author: str,
+) -> None:
+    """Search alternatives by attribution or public edit history."""
+    for filters, expected in (
+        ({"author": f"Unknown | {author.replace(' ', '_')}"}, [1, 2]),
+        ({"author": "Past_Editor", "role": "significant"}, []),
+        ({"author": "Unknown | past_editor", "role": "all"}, [100]),
+    ):
+        assert [
+            row[0] for row in client.get(query(**filters)).json()["rows"]
+        ] == expected
 
 
 def _check_directory_html(
@@ -734,7 +750,7 @@ class QualityResourcePresentationTests(unittest.TestCase):
         data = _catalog_fixture()
         for locale in ("en", "zh-hans", "zh-hant"):
             resources = {}
-            prefix = f"/article-list/resources/{locale}/0/current/"
+            prefix = f"/article-list/resources/{locale}/all/current/"
             interface = Interface(locale)
             output = render_quality_analysis(
                 data,
@@ -938,7 +954,7 @@ class QualityResourcePresentationTests(unittest.TestCase):
                 _NOW,
                 resources=resources,
                 resource_prefix=(
-                    f"/article-list/resources/{locale}/0/current/"
+                    f"/article-list/resources/{locale}/all/current/"
                 ),
             )
             assert (
@@ -1587,7 +1603,7 @@ class QualityResourceHTTPTests(unittest.TestCase):
                 None,
                 locale,
                 navigation={},
-                resource_prefix=f"/article-list/resources/{locale}/0/current/",
+                resource_prefix=f"/article-list/resources/{locale}/all/current/",
             )
 
         with TemporaryDirectory() as temporary:
@@ -1925,6 +1941,9 @@ class QualityResourceHTTPTests(unittest.TestCase):
         data = _coverage_fixture()
         selection = data["analysis"]["selection"]
         selection["articles"][-1]["title"] = "超級馬力歐銀河2"
+        data["analysis"].setdefault("article_metadata", {}).setdefault(
+            "100", {}
+        )["public_editors"] = ["Past Editor"]
         selection["cells"] = [
             {
                 "grade": "FA",
@@ -1994,11 +2013,12 @@ class QualityResourceHTTPTests(unittest.TestCase):
                 assert (page["total"], page["page"]) == (100, 2)
                 _check_directory_html(client, query)
                 for search in (
-                    query(search="马力欧"),
-                    query(search="銀河[12]$", regex=True),
+                    query(search="Unknown | 马力欧"),
+                    query(search="^Unknown$|銀河[12]$", regex=True),
                 ):
-                    result = client.get(search).json()
-                    assert [row[0] for row in result["rows"]] == [100]
+                    assert [
+                        row[0] for row in client.get(search).json()["rows"]
+                    ] == [100]
                 assert all(
                     client.get(query(regex=regular, **options)).json()["total"]
                     == 0
@@ -2024,10 +2044,7 @@ class QualityResourceHTTPTests(unittest.TestCase):
                     assert len(result["rows"]) == 10
                 _check_coverage_pages(client, query)
                 author = data["authorship"]["authors"][0]["name"]
-                assert [
-                    row[0]
-                    for row in client.get(query(author=author)).json()["rows"]
-                ] == [1, 2]
+                _check_contributor_search(client, query, author)
                 summary = client.get(query(view="summary")).json()
                 assert "rows" not in summary
                 assert "histogram" not in summary["cells"][0]
@@ -2062,7 +2079,7 @@ class QualityResourceHTTPTests(unittest.TestCase):
             None,
             locale,
             navigation={},
-            resource_prefix=f"/article-list/resources/{locale}/0/current/",
+            resource_prefix=f"/article-list/resources/{locale}/all/current/",
         )
         with TemporaryDirectory() as temporary:
             runtime = Path(temporary)

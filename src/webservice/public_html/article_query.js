@@ -121,6 +121,9 @@ export function initializeArticleQuery(host, form, changed) {
     const dialog = trigger && document.getElementById(trigger.getAttribute("aria-controls"));
     const panel = (dialog ?? host).querySelector("[data-article-query]");
     if (!panel) return null;
+    const summary = form.querySelector("[data-article-query-summary]");
+    const summaryCode = summary?.querySelector("code");
+    const summaryUnset = summary?.querySelector("span");
     const labels = JSON.parse(panel.dataset.articleQuery);
     const workspace = element("div", undefined, "article-query-workspace");
     const builder = element("fieldset", undefined, "form-fields form-fieldset");
@@ -170,7 +173,7 @@ export function initializeArticleQuery(host, form, changed) {
     });
     const run = button(labels.run, () => void apply(), true);
     choices.append(fix.wrapper, redirects.wrapper);
-    actions.append(button(labels.clear, clear), preview, run);
+    actions.append(button(labels.clear, () => clear()), preview, run);
     builder.append(element("legend", labels.blocks, "visually-hidden"), functions, blocks, checks);
     footer.append(field(labels.code, editor), choices, feedback, actions);
     workspace.append(builder, footer);
@@ -185,7 +188,8 @@ export function initializeArticleQuery(host, form, changed) {
             dialog.close();
         });
         dialog.addEventListener("close", () => trigger.focus());
-        trigger.hidden = false;
+        const fieldset = trigger.closest("[data-analysis-advanced]");
+        if (fieldset) fieldset.hidden = false;
     } else {
         workspace.append(observed);
         panel.hidden = false;
@@ -557,17 +561,26 @@ export function initializeArticleQuery(host, form, changed) {
             query_variants: params.variants === "1",
         } : null;
         if (!applied) observed.textContent = "";
+        showSummary();
         if (dialog?.open) dialog.close();
         changed();
     }
 
-    function clear() {
+    function showSummary() {
+        if (!summaryCode || !summaryUnset) return;
+        summaryCode.textContent = applied?.expression ?? "";
+        summaryCode.hidden = !applied;
+        summaryUnset.hidden = Boolean(applied);
+    }
+
+    function clear(notify = true) {
         tree = null;
         applied = null;
         builder.disabled = false;
         observed.textContent = "";
         edited(true);
-        changed();
+        showSummary();
+        if (notify) changed();
     }
 
     code.addEventListener("scroll", syncSourceScroll);
@@ -584,9 +597,19 @@ export function initializeArticleQuery(host, form, changed) {
     renderBlocks();
     return {
         options: () => applied ?? {},
-        updated(result) {
-            if (!applied || !result) return;
-            if (result.generation) applied.query_generation = result.generation;
+        reset() {
+            fix.item.checked = redirects.item.checked = false;
+            clear(false);
+        },
+        updated(result, options) {
+            if (!result) {
+                observed.textContent = "";
+                return;
+            }
+            if (result.generation && applied && applied.expression === options.expression &&
+                    applied.query_redirects === options.query_redirects && applied.query_variants === options.query_variants) {
+                applied.query_generation = result.generation;
+            }
             const locale = document.documentElement.lang;
             const directory = result.source === "directory";
             let message = directory ? labels.directory : labels.unavailable;

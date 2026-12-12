@@ -38,6 +38,8 @@ _MAX_RECENT_TALKS = 10_000
 TALK_REVISION_BATCH_SIZE = 2000
 ARTICLE_TIMELINE_BATCH_SIZE = 32
 _MAX_HISTORY = 5000
+_MAX_ARTICLE_HISTORY = 50_000
+_MAX_ARTICLE_EDITORS = 100_000
 _TIMESTAMP_WIDTH = 14
 _REVISION_WIDTH = 20
 _SIZE_WIDTH = 10
@@ -84,6 +86,20 @@ class PageRevision:
     text_visible: bool
     author: str | None
     comment: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class ArticleRevision:
+    """Carry public revision metadata for an authorship replay."""
+
+    revision_id: int
+    timestamp: dt.datetime
+    parent_id: int
+    text_visible: bool
+    user_id: int | None
+    user: str | None
+    comment: str | None
+    minor: bool
 
 
 def _window_selection(window: RevisionWindow, limit: int) -> Select:
@@ -407,6 +423,160 @@ def _replica(database: str) -> Replica:
         The requested read-only replica adapter.
     """
     return Replica(database)
+
+
+def _article_history_selection(
+    heads: Mapping[int, int], *columns: object
+) -> Select:
+    """Bind each history to its exact page and revision.
+
+    Returns:
+        A selection through each target timestamp and revision ID.
+    """
+    revision = tables.Revision
+    head = revision.__table__.alias("head")
+    return (
+        select(*columns)
+        .select_from(head)
+        .join(
+            revision,
+            (revision.rev_page == head.c.rev_page)
+            & (
+                tuple_(revision.rev_timestamp, revision.rev_id)
+                <= tuple_(head.c.rev_timestamp, head.c.rev_id)
+            ),
+        )
+        .outerjoin(
+            tables.Actor,
+            (revision.rev_actor == tables.Actor.actor_id)
+            & (revision.rev_deleted.bitwise_and(_HIDDEN_USER) == 0),
+        )
+        .where(tuple_(head.c.rev_page, head.c.rev_id).in_(list(heads.items())))
+        .add_columns(head.c.rev_id.label("head"))
+    )
+
+
+def article_revision_editors(
+    site: BaseSite, heads: Mapping[int, int]
+) -> pl.DataFrame:
+    """Read distinct public editor names through the selected heads.
+
+    Returns:
+        Page and revision IDs with a list of public editor names. An
+        absent target revision yields no row.
+
+    Raises:
+        ValueError: The requested batch or its results exceed bounds.
+    """
+    if not 1 <= len(heads) <= ARTICLE_TIMELINE_BATCH_SIZE or any(
+        min(page_id, head) <= 0 for page_id, head in heads.items()
+    ):
+        message = "Editor history requires a bounded batch of exact heads."
+        raise ValueError(message)
+    statement = (
+        _article_history_selection(
+            heads,
+            tables.Revision.rev_page.label("page_id"),
+            tables.Actor.actor_name.label("name"),
+        )
+        .distinct()
+        .limit(_MAX_ARTICLE_EDITORS + 1)
+    )
+    rows = (
+        _replica(site.dbName())
+        .query(
+            statement,
+            schema_overrides={
+                "page_id": pl.Int64,
+                "head": pl.Int64,
+                "name": pl.String,
+            },
+        )
+        .collect()
+    )
+    if rows.height > _MAX_ARTICLE_EDITORS:
+        message = "Public editor history exceeds its batch bound."
+        raise ValueError(message)
+    return (
+        rows
+        .rename({"head": "revision_id"})
+        .group_by("page_id", "revision_id")
+        .agg(pl.col("name").drop_nulls().sort().alias("public_editors"))
+        .sort("page_id")
+    )
+
+
+def article_replay_history(
+    site: BaseSite,
+    page_id: int,
+    revision_id: int,
+) -> list[ArticleRevision]:
+    """Read ordered public history metadata through an exact revision.
+
+    Returns:
+        Chronological revision metadata, with suppressed fields omitted.
+
+    Raises:
+        ValueError: The target history is missing or exceeds its bound.
+    """
+    revision, actor, comment = tables.Revision, tables.Actor, tables.Comment
+    statement = (
+        _article_history_selection(
+            {page_id: revision_id},
+            revision.rev_id.label("revision_id"),
+            revision.rev_parent_id.label("parent_id"),
+            revision.rev_timestamp.label("timestamp"),
+            (revision.rev_deleted.bitwise_and(_HIDDEN_TEXT) == 0).label(
+                "text_visible"
+            ),
+            actor.actor_user.label("user_id"),
+            actor.actor_name.label("user"),
+            comment.comment_text.label("comment"),
+            (revision.rev_minor_edit != 0).label("minor"),
+        )
+        .outerjoin(
+            comment,
+            (revision.rev_comment_id == comment.comment_id)
+            & (revision.rev_deleted.bitwise_and(_HIDDEN_COMMENT) == 0),
+        )
+        .order_by(revision.rev_timestamp, revision.rev_id)
+        .limit(_MAX_ARTICLE_HISTORY + 1)
+    )
+    rows = (
+        _replica(site.dbName())
+        .query(
+            statement,
+            schema_overrides={
+                "revision_id": pl.Int64,
+                "parent_id": pl.Int64,
+                "timestamp": pl.String,
+                "text_visible": pl.Boolean,
+                "user_id": pl.Int64,
+                "user": pl.String,
+                "comment": pl.String,
+                "minor": pl.Boolean,
+                "head": pl.Int64,
+            },
+        )
+        .collect()
+    )
+    if (
+        not 1 <= rows.height <= _MAX_ARTICLE_HISTORY
+        or rows["revision_id"][-1] != revision_id
+    ):
+        message = "The exact article revision history is missing or too large."
+        raise ValueError(message)
+    return [
+        ArticleRevision(**row)
+        for row in rows
+        .drop("head")
+        .with_columns(
+            pl.col("timestamp").str.to_datetime(
+                "%Y%m%d%H%M%S", time_zone="UTC"
+            ),
+        )
+        .iter_rows(named=True)
+    ]
 
 
 def _selection() -> Select:

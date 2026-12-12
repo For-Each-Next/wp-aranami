@@ -102,7 +102,7 @@ data/
 │   ├── talk-page-revids.parquet                Chinese talk revision index
 │   └── enwiki/                               English revisions and index
 └── webservice/                               prepared frontend JSON documents
-    ├── quality-page-zh-hans-0-current.json  default high-quality article list
+    ├── quality-page-zh-hans-0-current.json  high-quality article list preset
     ├── quality-page-zh-hans-all-current.json all article grades
     └── quality-page-<locale>-<mode>-current.json
 ```
@@ -642,6 +642,20 @@ The `current-authorship` report retains a `targets` table with
 `(page_id, revision_id)` evidence and persist fair retry order. Unchanged
 revisions reuse saved attribution. Older reports receive an empty targets
 table until the hourly collector prepares them.
+
+The report also retains public editor names by exact target page and revision.
+The collector reads these from Wiki Replicas independently of token
+attribution. The prepared directory uses them for all-article contributor
+search, including editors whose text is no longer present. Missing history
+coverage stays unknown until a collector pass supplies it.
+
+When the WikiWho API cannot supply current-revision token attribution, the
+collector retains public revision bodies in the existing revision archive
+and replays the article history through that exact revision with the locked
+[WikiWho library](https://pypi.org/project/WikiWho/1.0.3/). Bounded acquisition batches leave saved bodies available to
+later attempts. The existing byte and prose scorer consumes the resulting
+tokens. Local evidence has a separate contract from API evidence and its
+stable-token correction proofs. A rejected or unscorable target stays pending.
 
 ### Background-prepared website presets
 

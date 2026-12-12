@@ -153,7 +153,7 @@ def path_for(
     runtime: Path,
     locale: str,
     *,
-    all_grades: bool = False,
+    all_grades: bool = True,
 ) -> Path:
     """Locate a validated flat presentation preset.
 

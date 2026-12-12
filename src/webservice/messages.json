@@ -4978,9 +4978,19 @@
     "zh-hant": "條目清單"
   },
   "article_query.heading": {
-    "en": "Advanced filter",
-    "zh-hans": "进阶筛选",
-    "zh-hant": "進階篩選"
+    "en": "Advanced condition",
+    "zh-hans": "高级条件",
+    "zh-hant": "進階條件"
+  },
+  "article_query.set_filter": {
+    "en": "Set advanced condition",
+    "zh-hans": "设置高级条件",
+    "zh-hant": "設定進階條件"
+  },
+  "article_query.unset": {
+    "en": "None",
+    "zh-hans": "未设置",
+    "zh-hant": "未設定"
   },
   "article_query.blocks": {
     "en": "Blocks",
@@ -5218,9 +5228,9 @@
     "zh-hant": "預檢"
   },
   "article_query.run": {
-    "en": "Run",
-    "zh-hans": "运行",
-    "zh-hant": "執行"
+    "en": "Set",
+    "zh-hans": "设置",
+    "zh-hant": "設定"
   },
   "article_query.clear": {
     "en": "Clear query",
@@ -5362,15 +5372,20 @@
     "zh-hans": "条目名",
     "zh-hant": "條目名"
   },
+  "quality_analysis.filters": {
+    "en": "Filters",
+    "zh-hans": "筛选条件",
+    "zh-hant": "篩選條件"
+  },
   "quality_analysis.all_rows": {
     "en": "All rows",
     "zh-hans": "全部行",
     "zh-hant": "全部列"
   },
   "quality_analysis.reset": {
-    "en": "Reset filters",
-    "zh-hans": "重置筛选",
-    "zh-hant": "重設篩選"
+    "en": "Reset",
+    "zh-hans": "重设",
+    "zh-hant": "重設"
   },
   "quality_analysis.result_count": {
     "en": "{count} of {total} articles and lists",
@@ -5935,14 +5950,14 @@
     "zh-hant": "貢獻者"
   },
   "quality_analysis.apply_filters": {
-    "en": "Apply filters",
-    "zh-hans": "确认筛选",
-    "zh-hant": "確認篩選"
+    "en": "Search",
+    "zh-hans": "搜寻",
+    "zh-hant": "搜尋"
   },
   "quality_analysis.filters_pending": {
-    "en": "Apply filters to update the figures and tables.",
-    "zh-hans": "确认筛选后将更新图表和表格。",
-    "zh-hant": "確認篩選後將更新圖表和表格。"
+    "en": "Select Search to update the results.",
+    "zh-hans": "选择「搜寻」更新结果。",
+    "zh-hant": "選取「搜尋」更新結果。"
   },
   "quality_analysis.filters_working": {
     "en": "Updating results…",
@@ -5955,9 +5970,9 @@
     "zh-hant": "篩選已完成。"
   },
   "quality_analysis.filters_failed": {
-    "en": "Update failed. Apply the filters again.",
-    "zh-hans": "更新失败，请重新应用筛选。",
-    "zh-hant": "更新失敗，請重新套用篩選。"
+    "en": "Update failed. Search again.",
+    "zh-hans": "更新失败，请重新搜寻。",
+    "zh-hant": "更新失敗，請重新搜尋。"
   },
   "quality_analysis.count_column": {
     "en": "Count",
@@ -6005,9 +6020,14 @@
     "zh-hant": "貢獻者詳情載入失敗，請重試或重新整理。"
   },
   "quality_analysis.include_significant": {
-    "en": "Include other significant contributions",
-    "zh-hans": "也列出「重大贡献」条目",
-    "zh-hant": "也列出「重大貢獻」條目"
+    "en": "Include significant contributions",
+    "zh-hans": "含「重大贡献」条目",
+    "zh-hant": "含「重大貢獻」條目"
+  },
+  "quality_analysis.include_all_articles": {
+    "en": "Include all articles edited",
+    "zh-hans": "含所有条目",
+    "zh-hant": "含所有條目"
   },
   "quality_analysis.significant_contributors": {
     "en": "Significant contributors",

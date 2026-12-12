@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import hashlib
 from contextlib import nullcontext
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -19,8 +20,11 @@ from data.articles import (
     rating_history as assessment_inference,
 )
 from data.reports import ReportResult, ReportStore
+from data.revisions import RevisionStore
 from shared.sources import wikiwho
-from tasks.articles import current_authorship as collector
+from shared.sources.quarry.revisions import ArticleRevision
+from shared.sources.revisions import RevisionContent
+from tasks.articles import current_authorship as collector, local_authorship
 
 _NOW = dt.datetime(2026, 11, 10, 12, tzinfo=dt.UTC)
 
@@ -428,6 +432,20 @@ class CurrentAuthorshipCollectionTests(TestCase):
         )
         self.enterContext(
             patch.object(
+                collector,
+                "article_revision_editors",
+                side_effect=lambda _site, heads: pl.DataFrame(
+                    [
+                        (page, revision, ["Editor"])
+                        for page, revision in heads.items()
+                    ],
+                    schema=store.EDITOR_SCHEMA,
+                    orient="row",
+                ),
+            ),
+        )
+        self.enterContext(
+            patch.object(
                 wikiwho,
                 "preloaded_revision_sources",
                 side_effect=lambda *_args: nullcontext(),
@@ -442,7 +460,7 @@ class CurrentAuthorshipCollectionTests(TestCase):
             patch.object(
                 collector,
                 "collect_revision",
-                side_effect=lambda member, _site: _evidence(
+                side_effect=lambda member, _site, **_options: _evidence(
                     member["page_id"],
                     member["revision_id"],
                 ),
@@ -480,6 +498,96 @@ class CurrentAuthorshipCollectionTests(TestCase):
             )
             assert collect.call_args.args[0]["revision_id"] == 31
             assert store.load(runtime)["evidence"].height == 3
+            assert store.load(runtime)["editors"].select(
+                "page_id",
+                "revision_id",
+            ).sort("page_id").rows() == [(1, 31), (2, 40)]
+
+    def test_unavailable_api_resumes_archive_and_attributes_restored_text(
+        self,
+    ) -> None:
+        """Keep the original author when text is restored."""
+        history = [
+            ArticleRevision(
+                revision,
+                _NOW,
+                revision - 1,
+                text_visible=True,
+                user_id=revision,
+                user=name,
+                comment="",
+                minor=False,
+            )
+            for revision, name in enumerate(
+                ["Original", "Replaced", "Restorer"], 1
+            )
+        ]
+        texts = [
+            "Alpha beta gamma.\n\nDelta epsilon.",
+            "Alpha beta gamma.\n\nReplacement.",
+            "Alpha beta gamma.\n\nDelta epsilon.\n\nNew finale.",
+        ]
+        contents = {
+            row.revision_id: RevisionContent(
+                10,
+                "Replay",
+                row.revision_id,
+                _NOW,
+                hashlib.sha1(text.encode(), usedforsecurity=False).hexdigest(),
+                text,
+                row.parent_id,
+            )
+            for row, text in zip(history, texts, strict=True)
+        }
+        with (
+            TemporaryDirectory() as temporary,
+            patch.object(
+                wikiwho, "revisions", side_effect=wikiwho.DeferredError
+            ),
+            patch.object(
+                local_authorship,
+                "article_replay_history",
+                return_value=history,
+            ),
+            patch.object(local_authorship, "_BATCH_SIZE", 1),
+            patch.object(
+                local_authorship,
+                "read_revision_contents",
+                side_effect=lambda _site, ids, **_options: {
+                    key: contents[key] for key in ids
+                },
+            ) as read,
+        ):
+            runtime = Path(temporary)
+            archive = RevisionStore.for_wiki(runtime, "zhwiki")
+            member = {
+                "page_id": 10,
+                "revision_id": 3,
+                "title": "Replay",
+                "grade": "B",
+            }
+            with self.assertRaisesRegex(
+                ValueError, "waiting for the revision archive"
+            ):
+                collector.collect_revision(member, Mock(), archive=archive)
+            evidence = collector.collect_revision(
+                member, Mock(), archive=archive
+            )
+            assert [call.args[1] for call in read.call_args_list] == [
+                [1],
+                [2],
+                [3],
+            ]
+            assert archive.verified_text(2, page_id=10) == texts[1]
+            assert evidence["contract"].item() == store.LOCAL_CONTRACT
+            assert evidence["creation_revision"].item() == 1
+            contributions = evidence.explode("contributors").unnest(
+                "contributors"
+            )
+            assert contributions["name"].to_list() == ["Original", "Restorer"]
+            assert contributions["tokens"].to_list() == [7, 3]
+            store.checkpoint(runtime, evidence=evidence)
+            assert store.load(runtime)["evidence"].equals(evidence)
 
     @staticmethod
     def test_stale_cohort_does_not_request_superseded_head() -> None:

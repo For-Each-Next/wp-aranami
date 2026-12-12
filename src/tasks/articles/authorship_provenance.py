@@ -18,6 +18,7 @@ import polars as pl
 
 from data.articles import authorship_corrections as store
 from data.articles.authorship_store import CONTRIBUTOR_SCHEMA
+from data.articles.current_authorship import LOCAL_CONTRACT
 from shared.sources import wikiwho
 from tasks.articles.authorship_proof import (
     CleanupProof,
@@ -437,7 +438,10 @@ def refresh_corrections(  # ruff: ignore[too-many-arguments]
         raise ValueError(message)
     pending = (
         selected
-        .filter(pl.col("raw_contract").str.contains("nonref-bytes"))
+        .filter(
+            pl.col("raw_contract").str.contains("nonref-bytes"),
+            pl.col("raw_contract") != LOCAL_CONTRACT,
+        )
         .unique(subset=store.KEY, keep="last")
         .join(
             ledger.select(*store.KEY, "status", "observed_at"),
