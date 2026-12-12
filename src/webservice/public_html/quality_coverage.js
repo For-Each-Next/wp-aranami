@@ -16,7 +16,7 @@ export function articleCoverage(record) {
     };
 }
 
-/** Count only matrix-selected records, independently of directory searching. */
+/** Count evidence for the confirmed article cohort. */
 export function coverageSummary(records) {
     const counts = {total: 0, authorship: 0, dates: 0, length: 0};
     for (const record of records) {
@@ -59,11 +59,7 @@ export function initializeQualityCoverage() {
     const metadata = () => qualityMetadata();
     const comparison = () => metadata()?.assessment_comparison ||
         (host.dataset.coverageComparison ? JSON.parse(host.dataset.coverageComparison) : null);
-    const grades = () => {
-        const form = document.querySelector("[data-quality-matrix]");
-        return new Set(form ? [...form.querySelectorAll("[data-matrix-cell]")]
-            .filter(input => input.checked).map(input => input.dataset.grade) : records().map(row => row.dataset.grade));
-    };
+    const grades = () => form?.qualitySelection?.grades ?? new Set(records().map(row => row.dataset.grade));
     const node = (tag, text) => {
         const element = document.createElement(tag);
         if (text !== undefined) element.textContent = String(text);
@@ -87,8 +83,13 @@ export function initializeQualityCoverage() {
     /** Retain references only to the currently requested missing-page list. */
     function chooseRows() {
         if (remote) return;
-        selected = kind === "total" ? comparisonSelection(comparison(), grades()) : records().filter(record =>
-            record.dataset.cohort !== "0" && !articleCoverage(record)[kind]);
+        if (kind === "total") {
+            selected = comparisonSelection(comparison(), grades());
+            const filters = form?.qualitySelection?.filters;
+            if (filters?.search.trim() || filters?.author.trim()) {
+                selected = selected.filter(row => form.qualitySelectedIds.has(String(row.page_id)));
+            }
+        } else selected = records().filter(record => record.dataset.cohort !== "0" && !articleCoverage(record)[kind]);
         if (kind === "authorship") selected.sort((left, right) =>
             (right.cells[4].dataset.sort || "").localeCompare(left.cells[4].dataset.sort || ""));
         total = selected.length;

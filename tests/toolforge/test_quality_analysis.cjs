@@ -213,6 +213,63 @@ test("native matrix parent and child controls work before the catalog is availab
     assert.ok([...view.cells, ...view.grades, view.all].every(control => !control.disabled));
 });
 
+test("a contributor search commits the overview and both tables together", async () => {
+    const context = loaderContext({requestAnimationFrame: callback => callback()});
+    const {form} = selectionFixture();
+    form.dataset.directoryUrl = "/directory";
+    form.qualityMetadata = {grades: [{value: "FA", checked: true}], importance: [], cells: []};
+    const message = {}, spinner = {}, total = {textContent: "5"};
+    const apply = {setAttribute() {}, removeAttribute() {}};
+    const status = {
+        dataset: {working: "Working", failed: "Failed", applied: "Applied"},
+        querySelector: selector => selector === "[data-matrix-message]" ? message : spinner,
+    };
+    form.querySelector = selector => ({"[data-matrix-apply]": apply, "[data-matrix-status]": status})[selector] || null;
+    context.document.querySelector = selector => ({
+        "[data-quality-matrix]": form, "[data-matrix-total]": total, "[data-author-total]": {},
+    })[selector] || null;
+    context.document.querySelectorAll = () => [];
+    context.document.dispatchEvent = () => {};
+    context.requestQualityPage = async (_form, selection, options) => {
+        assert.equal(options.view, "summary");
+        assert.equal(selection.filters.author, "Past Editor");
+        assert.equal(selection.filters.role, "all");
+        return {cells: [{grade: "FA", importance: "High", year: 2025, pages: 1}],
+            lengths: {grade: {}, importance: {}}, coverage: {total: 1}};
+    };
+    let articleCommits = 0, authorCommits = 0, finishAuthors, rejectAuthors;
+    form.qualityArticleFilters = {
+        capture: () => ({search: "", author: "Past Editor", role: "all"}),
+        prepare: async () => () => articleCommits++,
+    };
+    form.qualityPrepareAuthors = () => new Promise((resolve, reject) => {
+        finishAuthors = () => resolve(() => authorCommits++);
+        rejectAuthors = reject;
+    });
+    context.initializeQualityMatrix();
+    const original = form.qualitySelection;
+    const submit = async () => {
+        form.dispatchEvent(new Event("submit", {cancelable: true}));
+        await new Promise(setImmediate);
+    };
+    await submit();
+    assert.equal(form.qualitySelection, original);
+    assert.equal(total.textContent, "5");
+    rejectAuthors(new Error("Unavailable"));
+    await new Promise(setImmediate);
+    assert.equal(form.qualitySelection, original);
+    assert.equal(message.textContent, "Failed");
+    assert.deepEqual([articleCommits, authorCommits], [0, 0]);
+
+    await submit();
+    finishAuthors();
+    await new Promise(setImmediate);
+    assert.equal(form.qualitySelection.filters.author, "Past Editor");
+    assert.equal(total.textContent, "1");
+    assert.equal(message.textContent, "Applied");
+    assert.deepEqual([articleCommits, authorCommits], [1, 1]);
+});
+
 test("delayed catalog initialization preserves the latest native selection", async () => {
     const frames = [], context = loaderContext({requestAnimationFrame: callback => frames.push(callback)});
     const view = selectionFixture();
@@ -829,13 +886,12 @@ test("the remote article directory starts from its prepared page and tracks the 
         row.append(cell);
     }
     const controls = Object.fromEntries(
-        ["search", "controls", "result-count", "no-matches", "reset"]
+        ["search", "controls", "page-status", "no-matches", "reset"]
             .map(name => [`[data-analysis-${name}]`, new Element("div")]));
     const {nav, size} = pagerFixture(Element);
     controls['[data-table-pager="articles"]'] = nav;
     controls["[data-analysis-search]"].value = "Early draft";
     form.querySelector = selector => controls[selector] || null;
-    host.dataset = {resultCount: "{count} of {total}"};
     host.isConnected = true;
     host.querySelector = selector => selector === "table" ? table : controls[selector] || null;
     host.querySelectorAll = () => [row];
@@ -849,14 +905,14 @@ test("the remote article directory starts from its prepared page and tracks the 
         new Promise((resolve, reject) => requests.push({options, signal, resolve, reject}));
 
     context.initializeQualityAnalysis();
-    const result = controls["[data-analysis-result-count]"];
+    const status = controls["[data-analysis-page-status]"];
     const click = column => headings[column].childNodes[0].handlers.click[0]();
-    assert.equal(result.textContent, "1 of 1");
+    assert.equal(status.textContent, "");
     assert.match(body.textContent, /Prepared article/);
     assert.equal(requests.length, 0);
     click(1);
-    assert.equal(requests[0].options.search, "");
-    assert.equal(result.textContent, "1 of 1");
+    assert.equal(requests[0].options.search, undefined);
+    assert.equal(status.textContent, "");
     assert.ok(headings[1].childNodes[0].hasAttribute("data-quality-page-loading"));
     assert.equal(nav.childNodes[0].textContent, loadingPage);
     assert.equal(table.getAttribute("aria-busy"), "true");
@@ -864,26 +920,26 @@ test("the remote article directory starts from its prepared page and tracks the 
     assert.equal(headings[4].getAttribute("aria-sort"), "descending");
     click(6);
     assert.ok(requests[0].signal.aborted);
-    requests[0].resolve({rows: [], total: 0, cohort: 1, page: 1});
+    requests[0].resolve({rows: [], total: 0, page: 1});
     await new Promise(setImmediate);
     assert.equal(table.getAttribute("aria-busy"), "true");
-    assert.equal(result.textContent, "1 of 1");
+    assert.equal(status.textContent, "");
     assert.ok(!headings[1].childNodes[0].hasAttribute("data-quality-page-loading"));
     assert.ok(headings[6].childNodes[0].hasAttribute("data-quality-page-loading"));
     assert.match(body.textContent, /Prepared article/);
     requests[1].reject(new Error("Unavailable"));
     await new Promise(setImmediate);
     assert.ok(!table.hasAttribute("aria-busy"));
-    assert.equal(result.textContent, "Failed");
+    assert.equal(status.textContent, "Failed");
     assert.equal(headings[4].getAttribute("aria-sort"), "descending");
     click(6);
     assert.equal(requests[2].options.descending, false);
-    requests[2].resolve({rows: [row], total: 1, cohort: 1, page: 1});
+    requests[2].resolve({rows: [row], total: 1, page: 1});
     await new Promise(setImmediate);
     assert.ok(!table.hasAttribute("aria-busy"));
     assert.ok(!headings[6].childNodes[0].hasAttribute("data-quality-page-loading"));
     assert.equal(headings[6].getAttribute("aria-sort"), "ascending");
-    assert.equal(result.textContent, "1 of 1");
+    assert.equal(status.textContent, "");
 
     size.value = "20";
     size.handlers.change[0]();

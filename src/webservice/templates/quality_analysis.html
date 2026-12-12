@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% from "includes/popup_dialog.html" import popup with context %}
 {% from "includes/table_pager.html" import local_pager with context %}
-{% from "includes/quality_authorship_tables.html" import table_labels, quality_article_header, quality_article_cells, article_details_dialog, article_authorship_dialog, author_statistics, author_profile, detail_info, quality_author_row with context %}
+{% from "includes/quality_authorship_tables.html" import table_labels, quality_article_header, quality_article_cells, article_details_dialog, article_authorship_dialog, author_statistics, author_profile, detail_info, quality_author_row, contribution_scope with context %}
 {% set creation_years = quality_analysis.matrix and quality_analysis.matrix.first_year is defined %}
 {% set year_heading = t.quality_analysis.creation_year if creation_years else t.quality_analysis.years %}
 {% block assets %}<link rel="stylesheet" href="{{ asset_url('quality_analysis.css') }}">{% endblock %}
@@ -54,7 +54,7 @@
 {% if quality_analysis.matrix %}
 {% set has_importance = quality_analysis.matrix.importance | length > 0 %}
 {% set matrix_grades = quality_analysis.matrix.grades if has_importance else [] %}
-<details class="cdx-accordion" open data-analysis-filters>
+<details class="cdx-accordion cdx-accordion--separation-divider" open data-analysis-filters>
 <summary><h2 class="cdx-accordion__header" id="analysis-filters-heading">{{ t.quality_analysis.filters }}</h2></summary>
 <div class="cdx-accordion__content">
 <form action="/article-list/" method="get" class="analysis-selection form-layout" role="search" aria-labelledby="analysis-filters-heading" data-quality-matrix data-authorship-icon="{{ asset_url('assets/icons/report-icons.svg') }}#circle-ellipsis"
@@ -89,10 +89,7 @@
     <span class="cdx-text-input"><input class="cdx-text-input__input" type="search" data-analysis-author autocomplete="off" maxlength="200" list="analysis-author-names"></span>
   </label>
   <datalist id="analysis-author-names"></datalist>
-  <div class="form-options">
-    {{ checkbox(t.quality_analysis.include_significant, {'data-analysis-author-role': ''}) }}
-    {{ checkbox(t.quality_analysis.include_all_articles, {'data-analysis-author-all': ''}) }}
-  </div>
+  {{ contribution_scope(t.quality_analysis) }}
 </div>
 <fieldset class="form-fieldset">
 <legend id="analysis-assessment-filter">{{ t.quality_analysis.assessment_filter if has_importance else t.quality_authorship.grade }}</legend>
@@ -178,20 +175,6 @@
 {{ local_pager('coverage', t.quality_analysis.articles, quality_analysis.page_sizes) }}
 <div class="table-scroll" tabindex="0" role="region" aria-labelledby="analysis-coverage-dialog-heading"><table class="analysis-editor-table"><thead><tr><th scope="col">#</th><th scope="col">{{ t.quality_authorship.article }}</th><th scope="col" data-coverage-status-column hidden>{{ t.quality_coverage.lookup_status }}</th><th scope="col" data-coverage-comparison-column>{{ t.quality_coverage.category }}</th><th scope="col" data-coverage-comparison-column>{{ t.quality_coverage.pageassessments }}</th><th scope="col" data-coverage-comparison-column>{{ t.quality_coverage.difference }}</th></tr></thead><tbody data-coverage-rows></tbody></table></div>
 {% endcall %}
-<dl class="article-list-guide" aria-label="{{ t.quality_analysis.guide }}">
-  <div><dt>{{ t.quality_analysis.guide_lengths }}</dt><dd>
-    <p><strong>{{ t.quality_analysis.source_size }}</strong> {{ t.quality_analysis.guide_size }}</p>
-    <p><strong>{{ t.quality_analysis.prose }}</strong> {{ t.quality_analysis.guide_prose }}</p>
-  </dd></div>
-  <div><dt>{{ t.quality_authorship.listed }}</dt><dd>
-    <p>{{ t.quality_analysis.guide_assessment_date }}</p>
-    <p><strong>{{ t.quality_analysis.guide_quality }}</strong> {{ t.quality_analysis.guide_quality_date }}</p>
-  </dd></div>
-  <div><dt>{{ t.quality_analysis.guide_contributors }}</dt><dd>
-    <p><strong>{{ t.quality_analysis.contributors }}</strong> <a href="{{ quality_authorship.wikiwho_url }}">WikiWho</a>{{ t.quality_analysis.guide_main }}</p>
-    <p><strong>{{ t.quality_analysis.significant_contributors }}</strong> {{ t.quality_analysis.guide_significant }}</p>
-  </dd></div>
-</dl>
 <section id="analysis-distribution" aria-labelledby="analysis-distribution-heading"><h3 id="analysis-distribution-heading" data-heading-link>{{ t.quality_analysis.grades }}</h3>
 <div class="analysis-pies">{{ pie_chart(quality_analysis.grades, 'class', t.quality_analysis.grade_pie) }}{% if quality_analysis.importance_available %}{{ pie_chart(quality_analysis.importance_totals, 'importance', t.quality_analysis.importance_pie) }}{% else %}<section><h3>{{ t.quality_analysis.importance_pie }}</h3><p class="notice">{{ t.quality_analysis.importance_pending }}</p></section>{% endif %}</div>
 </section>
@@ -211,8 +194,8 @@
 {% endif %}</section>
 <section id="analysis-articles" aria-labelledby="analysis-articles-heading"><h2 id="analysis-articles-heading">{{ t.quality_analysis.articles }}</h2>
 {% if quality_analysis.available %}
-<div class="analysis-directory" data-quality-analysis data-sort-caption="{{ t.quality_authorship.sort_caption }}" data-result-count="{{ t.quality_analysis.result_count }}">
-<p role="status" aria-live="polite" data-analysis-result-count></p>
+<div class="analysis-directory" data-quality-analysis data-sort-caption="{{ t.quality_authorship.sort_caption }}">
+<p class="quality-page-status" role="status" data-analysis-page-status></p>
 {{ local_pager('articles', t.quality_analysis.articles, quality_analysis.page_sizes, t.quality_analysis.all_rows if not quality_analysis.directory_url else none, hidden=true) }}
 <div class="ui-table"><div class="ui-table__table-wrapper table-scroll" tabindex="0" role="region" aria-label="{{ t.quality_analysis.articles }}"><table class="ui-table__table quality-data-table quality-article-directory">{{ quality_article_header(t.quality_analysis.articles) }}<tbody>
 {% for article in quality_analysis.articles %}<tr data-analysis-row data-page-id="{{ article.page_id }}" data-coverage-authorship="{{ 1 if article.authorship.available else 0 }}"{% if article.main_authors is defined %} data-main-authors='{{ article.main_authors | tojson }}' data-main-author-labels='{{ article.main_author_labels | tojson }}' data-significant-authors='{{ article.significant_authors | tojson }}'{% endif %}{% if quality_analysis.matrix and not article.default_selected %} hidden data-cohort="0"{% endif %} data-grade="{{ article.grade }}" data-importance="{{ article.importance }}" data-title="{{ article.title }}" data-year="{{ article.creation_year | default(article.assessment_year) or '' }}" data-assessment-year="{{ article.assessment_year or '' }}" data-measured="{{ 1 if article.prose_characters is not none else 0 }}"

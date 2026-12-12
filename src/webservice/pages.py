@@ -113,6 +113,7 @@ if TYPE_CHECKING:
 
     from webservice.consistency import HistorySelection
     from webservice.presentation import Record
+    from webservice.quality_history import EventSelection
 
 _CHECKS_PREVIEW_ARTICLES = 10
 _SHOWCASE_TYPES = {
@@ -2321,7 +2322,7 @@ def render_article_badges(
 
 def render_quality_history(
     data: Record | None,
-    filters: dict[str, str],
+    filters: EventSelection,
     locale: str,
     navigation: Record,
 ) -> str:
@@ -2529,11 +2530,23 @@ def refresh_saved_quality_page(
         Saved results with current navigation, filter labels and styles.
     """
     content = re.sub(
-        r'(?<=<link rel="stylesheet" href=")/quality_analysis\.css'
+        r'(?<=")/(quality_analysis\.(?:css|js)|codex\.css)'
         r'(?:\?v=[0-9a-f]{64})?(?=")',
-        _asset_url("quality_analysis.css"),
+        lambda match: _asset_url(match[1]),
+        content,
+    )
+    content = content.replace(
+        '<details class="cdx-accordion" open data-analysis-filters>',
+        '<details class="cdx-accordion cdx-accordion--separation-divider" '
+        "open data-analysis-filters>",
+        1,
+    )
+    content = re.sub(
+        r'<dl class="article-list-guide"[^>]*>.*?</dl>\n?',
+        "",
         content,
         count=1,
+        flags=re.DOTALL,
     )
     template = _templates().get_template("includes/global_navigation.html")
     content = re.sub(
@@ -2543,7 +2556,39 @@ def refresh_saved_quality_page(
         count=1,
         flags=re.DOTALL,
     )
+    if "data-analysis-author-all" in content:
+        content = _refresh_quality_contribution_scope(content, locale)
     return refresh_article_query_labels(content, locale)
+
+
+def _refresh_quality_contribution_scope(content: str, locale: str) -> str:
+    """Refresh contribution controls in a retained HTML-only report.
+
+    Returns:
+        The saved articles and charts with the current search form.
+    """
+    template = _templates().get_template(
+        "includes/quality_authorship_tables.html",
+    )
+    scope = template.module.contribution_scope(
+        _messages(locale)["quality_analysis"],
+    )
+    content = re.sub(
+        r'(<datalist id="analysis-author-names"></datalist>\s*)'
+        r'<div class="form-options">.*?</div>',
+        lambda match: match[1] + scope,
+        content,
+        count=1,
+        flags=re.DOTALL,
+    )
+    return re.sub(
+        r'(<div class="analysis-directory" data-quality-analysis'
+        r' data-sort-caption="[^"]*")[^>]*>\s*<p[^>]*></p>',
+        r'\1>\n<p class="quality-page-status" role="status"'
+        r" data-analysis-page-status></p>",
+        content,
+        count=1,
+    )
 
 
 def refresh_article_query_labels(content: str, locale: str) -> str:
@@ -2897,7 +2942,7 @@ def render_quality_table_page(
                 rows[index] = link_article(row, path)
         context["details"] = {
             key: result[key]
-            for key in ("suggestions", "cohort", "advanced")
+            for key in ("suggestions", "advanced")
             if key in result
         }
     return _render("quality_table_page.html", context)

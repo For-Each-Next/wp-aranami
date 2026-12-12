@@ -85,9 +85,30 @@ def saved_analysis_fixture(
                 b_members,
                 schema=current_authorship.MEMBER_SCHEMA,
             ),
+            targets=(
+                frame.rename({"article_revision_id": "revision_id"}).select(
+                    list(current_authorship.TARGET_SCHEMA)
+                )
+            ),
             evidence=pl.DataFrame(
                 evidence,
                 schema=current_authorship.EVIDENCE_SCHEMA,
+            ),
+            editors=pl.DataFrame(
+                [
+                    {
+                        "page_id": rows[0]["page_id"],
+                        "revision_id": rows[0]["article_revision_id"],
+                        "public_editors": [
+                            "192.0.2.1",
+                            "Author_A",
+                            "Author_B",
+                            "Boundary_Editor",
+                            "Past Editor",
+                        ],
+                    },
+                ],
+                schema=current_authorship.EDITOR_SCHEMA,
             ),
         )
         quality_details.save(

@@ -179,7 +179,7 @@ export function initializeArticleQuery(host, form, changed) {
     workspace.append(builder, footer);
     panel.append(workspace);
     if (dialog && trigger) {
-        host.querySelector("[data-analysis-result-count]").before(observed);
+        host.prepend(observed);
         trigger.addEventListener("click", () => {
             if (!dialog.open) dialog.showModal();
         });
@@ -606,7 +606,7 @@ export function initializeArticleQuery(host, form, changed) {
                 observed.textContent = "";
                 return;
             }
-            if (result.generation && applied && applied.expression === options.expression &&
+            if (result.generation && applied && applied.expression === options?.expression &&
                     applied.query_redirects === options.query_redirects && applied.query_variants === options.query_variants) {
                 applied.query_generation = result.generation;
             }

@@ -167,7 +167,6 @@ def quality_authorship_context(
         })
     return {
         "quality_authorship": {
-            "wikiwho_url": "https://www.mediawiki.org/wiki/WikiWho",
             "available": bool(data.get("available")),
             "authors": authors,
         },

@@ -1,7 +1,7 @@
 """Collect current article attribution and assessment cutoff metadata.
 
-Current attribution uses exact article heads. Assessment cutoff IDs use
-replica metadata and do not trigger an attribution request.
+Current attribution replays public text through the exact article heads.
+Assessment cutoff IDs use replica metadata independently of attribution.
 """
 
 from __future__ import annotations
@@ -25,18 +25,13 @@ from data.articles import (
 )
 from data.revisions import RevisionStore
 from shared.assessment_profiles import assessment_profile
-from shared.sources import wikiwho
 from shared.sources.assessment_history import HistoryBudget
 from shared.sources.quarry.assessment import first_revisions, listing_revisions
 from shared.sources.quarry.revisions import (
     ARTICLE_TIMELINE_BATCH_SIZE,
     article_revision_editors,
 )
-from tasks.articles.authorship import (
-    attribution_throttled,
-    revision_contributors,
-    score_revision_content,
-)
+from tasks.articles.authorship import revision_contributors
 from tasks.articles.authorship_text import eligible_bytes, score_tokens
 from tasks.articles.local_authorship import replay
 from tasks.zhwiki.assessment_banner import CONTRACT as BANNER_CONTRACT
@@ -46,20 +41,19 @@ if TYPE_CHECKING:
 
     from pywikibot.site import BaseSite
 
-    from shared.sources.quarry.revisions import ArticleRevision
-
 _LOG = logging.getLogger(__name__)
 _UNAVAILABLE_REVISION_HTTP = {400, 404, 410, 413, 422}
+_CURRENT_RETRY = dt.timedelta(hours=1)
 
 
 def collect_revision(
     member: dict,
     site: BaseSite,
     *,
-    archive: RevisionStore | None = None,
+    archive: RevisionStore,
     budget: HistoryBudget | None = None,
 ) -> pl.DataFrame:
-    """Attribute the exact observed article revision.
+    """Attribute the exact observed article revision from saved history.
 
     Args:
         member: Validated page ID, revision ID and title from the
@@ -74,21 +68,8 @@ def collect_revision(
 
     Raises:
         ValueError: The exact revision could not be attributed.
-        DeferredError: API throttling with no configured replay store.
         OSError: A source or the revision archive is unavailable.
-    """
-    try:
-        return _api_evidence(member, site)
-    except (OSError, ValueError, wikiwho.DeferredError) as error:
-        if archive is None:
-            raise
-        attribution_throttled(error)
-        _LOG.info(
-            "Replaying page %s revision %s after a WikiWho failure (%s).",
-            member["page_id"],
-            member["revision_id"],
-            type(error).__name__,
-        )
+    """  # ruff: ignore[docstring-extraneous-exception] - Replay and scoring errors propagate.
     local = replay(site, archive, member, budget or HistoryBudget())
     scored = score_tokens(
         local.tokens,
@@ -97,102 +78,18 @@ def collect_revision(
         include_template_values=member.get("grade") in {"FL", "AL", "BL"},
     )
     total = eligible_bytes(local.text)
-    return _evidence(
-        member,
-        revision_contributors(scored, site, total, names=local.editors),
-        total=total,
-        contract=store.LOCAL_CONTRACT,
-        revision_timestamp=local.target.timestamp,
-        creation=local.creation,
+    contributors = revision_contributors(
+        scored, site, total, names=local.editors
     )
-
-
-def _api_evidence(member: dict, site: BaseSite) -> pl.DataFrame:
-    """Score a WikiWho API snapshot for an exact revision.
-
-    Returns:
-        Evidence for the current revision with its scoring contract.
-
-    Raises:
-        ValueError: The API did not supply usable attribution.
-    """
-    revisions = wikiwho.revisions(member["page_id"]).with_columns(
-        pl.col("timestamp").str.to_datetime(time_zone="UTC"),
-    )
-    current = revisions.filter(pl.col("revision_id") == member["revision_id"])
-    if (
-        current.height != 1
-        or revisions["revision_id"].n_unique() != revisions.height
-        or revisions["timestamp"].null_count()
-    ):
-        message = "WikiWho has not processed the exact current revision."
-        raise ValueError(message)
-    revision_timestamp = current["timestamp"].item()
-    tokens = wikiwho.range_tokens(
-        member["title"],
-        member["page_id"],
-        member["revision_id"],
-    ).join(
-        revisions,
-        left_on="origin",
-        right_on="revision_id",
-        how="left",
-        validate="m:1",
-    )
-    if (
-        tokens.is_empty()
-        or tokens.filter(
-            pl.col("timestamp").is_null()
-            | (pl.col("timestamp") > pl.lit(revision_timestamp)),
-        ).height
-    ):
-        message = "WikiWho token origins exceed the exact current revision."
-        raise ValueError(message)
-    scored, total, contract = score_revision_content(
-        tokens,
-        member,
-        site,
-        member["revision_id"],
-    )
-    if total <= 0:
-        message = "The current revision has no attributable content bytes."
-        raise ValueError(message)
-    return _evidence(
-        member,
-        revision_contributors(scored, site, total),
-        total=total,
-        contract=store.CONTRACT
-        if contract == authorship_store.CONTRACT
-        else store.FALLBACK_CONTRACT,
-        revision_timestamp=revision_timestamp,
-    )
-
-
-def _evidence(  # ruff: ignore[too-many-arguments] - Shared exact-revision record.
-    member: dict,
-    contributors: pl.DataFrame,
-    *,
-    total: int,
-    contract: str,
-    revision_timestamp: dt.datetime,
-    creation: ArticleRevision | None = None,
-) -> pl.DataFrame:
-    """Bind scored evidence to its exact current revision.
-
-    Returns:
-        One row with contributors, scoring contract and source timing.
-    """
     return pl.DataFrame(
         [
             {
                 **{key: member[key] for key in store.KEY},
-                "contract": contract,
+                "contract": store.LOCAL_CONTRACT,
                 "eligible_bytes": total,
-                "revision_timestamp": revision_timestamp,
-                "creation_revision": creation.revision_id
-                if creation
-                else None,
-                "creation_timestamp": creation.timestamp if creation else None,
+                "revision_timestamp": local.target.timestamp,
+                "creation_revision": local.creation.revision_id,
+                "creation_timestamp": local.creation.timestamp,
                 "fetched_at": dt.datetime.now(dt.UTC),
                 "contributors": contributors.to_dicts(),
             },
@@ -322,7 +219,9 @@ def _collect_pending(
                 member["revision_id"],
                 type(error).__name__,
             )
-            if attribution_throttled(error) or not (
+            if isinstance(error, HTTPError):
+                error.close()
+            if not (
                 isinstance(error, ValueError)
                 or (
                     isinstance(error, HTTPError)
@@ -430,7 +329,8 @@ def refresh_current_versions(  # ruff: ignore[too-many-arguments]
     """Collect only missing exact current revisions for the hourly view.
 
     First attempts start with the most recent saved assessments.
-    Failed requests keep a fair retry position across process restarts.
+    Recorded failures become eligible after a delay and retain their
+    retry position across process restarts.
 
     Args:
         site: Existing Chinese Wikipedia source client.
@@ -524,6 +424,7 @@ def refresh_current_versions(  # ruff: ignore[too-many-arguments]
         pl.col("talk_revision_id").alias("talk_revision"),
         pl.col("listed_date").cast(pl.Datetime("us", "UTC")),
     )
+    retry_before = dt.datetime.now(dt.UTC) - _CURRENT_RETRY
     pending = (
         members
         .join(
@@ -534,6 +435,10 @@ def refresh_current_versions(  # ruff: ignore[too-many-arguments]
             how="anti",
         )
         .join(tables["attempts"], on=store.KEY, how="left", validate="1:1")
+        .filter(
+            pl.col("attempted_at").is_null()
+            | (pl.col("attempted_at") <= retry_before),
+        )
         .join(dates, on=identity, how="left", validate="1:1")
         .join(
             tables["members"].select(*identity, "listing_timestamp"),
@@ -559,30 +464,12 @@ def refresh_current_versions(  # ruff: ignore[too-many-arguments]
     )
     if pending.is_empty() or not budget.admit():
         return
-    selections = dict(pending.select("revision_id", "page_id").iter_rows())
-    try:
-        with wikiwho.preloaded_revision_sources(site, selections) as contents:
-            if unavailable_revisions is not None:
-                still_visible = [
-                    revision
-                    for revision, content in contents.items()
-                    if content is not None
-                ]
-                pending = pending.filter(
-                    pl.col("revision_id").is_in(still_visible),
-                )
-            evidence, attempts = _collect_pending(
-                site,
-                pending,
-                RevisionStore.for_wiki(runtime, "zhwiki"),
-                budget,
-            )
-    except OSError, SQLAlchemyError, ValueError:
-        _LOG.warning(
-            "Could not verify source text for current attribution.",
-            exc_info=True,
-        )
-        return
+    evidence, attempts = _collect_pending(
+        site,
+        pending,
+        RevisionStore.for_wiki(runtime, "zhwiki"),
+        budget,
+    )
     store.checkpoint(
         runtime,
         targets=targets,

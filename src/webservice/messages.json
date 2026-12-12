@@ -3899,7 +3899,7 @@
   "quality_coverage.date_no_date": {"en": "Checked, no date confirmed", "zh-hans": "已查询，日期未确认", "zh-hant": "已查詢，日期未確認"},
   "quality_coverage.authorship_no_date": {"en": "Assessment date needed", "zh-hans": "缺少评级时间", "zh-hant": "缺少評級時間"},
   "quality_coverage.authorship_unassessed": {"en": "Assessment date needed", "zh-hans": "缺少评级时间", "zh-hant": "缺少評級時間"},
-  "quality_coverage.authorship_diagnostic": {"en": "WikiWho API", "zh-hans": "WikiWho API", "zh-hant": "WikiWho API"},
+  "quality_coverage.authorship_diagnostic": {"en": "Wikipedia source", "zh-hans": "维基百科来源", "zh-hant": "維基百科來源"},
   "quality_coverage.authorship_revision_retry": {"en": "Assessment revision unavailable, retry pending", "zh-hans": "评级版本未找到，待重试", "zh-hant": "找不到評級版本，待重試"},
   "quality_coverage.missing_length": {"en": "Pages without prose lengths", "zh-hans": "尚未获取页面字数的页面", "zh-hant": "尚未取得頁面字數的頁面"},
   "quality_coverage.length_needs_measurement": {"en": "Prose count pending", "zh-hans": "待补正文字数", "zh-hant": "待補正文字數"},
@@ -4797,10 +4797,15 @@
     "zh-hans": "撤销",
     "zh-hant": "撤銷"
   },
-  "quality_history.all": {
-    "en": "All events",
-    "zh-hans": "全部记录",
-    "zh-hant": "全部記錄"
+  "quality_history.filter_grade": {
+    "en": "Grade",
+    "zh-hans": "级别",
+    "zh-hant": "級別"
+  },
+  "quality_history.filter_result": {
+    "en": "Result",
+    "zh-hans": "结果",
+    "zh-hant": "結果"
   },
   "quality_history.year": {
     "en": "Year",
@@ -4811,6 +4816,26 @@
     "en": "All years",
     "zh-hans": "所有年份",
     "zh-hant": "所有年份"
+  },
+  "quality_history.date_from": {
+    "en": "Start date",
+    "zh-hans": "起始日期",
+    "zh-hant": "起始日期"
+  },
+  "quality_history.date_to": {
+    "en": "End date",
+    "zh-hans": "结束日期",
+    "zh-hant": "結束日期"
+  },
+  "quality_history.date_order": {
+    "en": "Choose an end date on or after the start date.",
+    "zh-hans": "结束日期须为起始日期当天或之后。",
+    "zh-hant": "結束日期須為起始日期當天或之後。"
+  },
+  "quality_history.loading": {
+    "en": "Loading event records…",
+    "zh-hans": "正在加载事件记录…",
+    "zh-hant": "正在載入事件記錄…"
   },
   "quality_history.article": {
     "en": "Article",
@@ -4862,55 +4887,10 @@
     "zh-hans": "本页以条目评级为中心列出条目信息。",
     "zh-hant": "本頁以條目評級為中心列出條目資訊。"
   },
-  "quality_analysis.guide": {
-    "en": "How to read the article list",
-    "zh-hans": "条目列表说明",
-    "zh-hant": "條目列表說明"
-  },
-  "quality_analysis.guide_lengths": {
-    "en": "Page length",
-    "zh-hans": "页面长度",
-    "zh-hant": "頁面長度"
-  },
-  "quality_analysis.guide_size": {
-    "en": "Wikitext length in bytes.",
-    "zh-hans": "维基源代码字节数。",
-    "zh-hant": "維基原始碼位元組數。"
-  },
-  "quality_analysis.guide_prose": {
-    "en": "Readable-text count. Each Chinese character counts as one. Each Western word or group of digits counts as two.",
-    "zh-hans": "内文可读字数。每汉字计1字，每西文单词和数字记2字。",
-    "zh-hant": "內文可讀字數。每漢字計1字，每西文單詞和數字記2字。"
-  },
   "quality_analysis.guide_quality": {
     "en": "High-quality articles",
     "zh-hans": "高品质条目",
     "zh-hant": "高品質條目"
-  },
-  "quality_analysis.guide_quality_date": {
-    "en": "An icon after the date shows any different listing date recorded in the article milestones.",
-    "zh-hans": "若条目里程碑登记入选日期不同，则在后方标识。",
-    "zh-hant": "若條目里程碑登記入選日期不同，則在後方標識。"
-  },
-  "quality_analysis.guide_assessment_date": {
-    "en": "Shows the date the WikiProject banner changed to the current grade.",
-    "zh-hans": "显示专题横幅变更为当前评级的日期。",
-    "zh-hant": "顯示專題橫幅變更為目前評級的日期。"
-  },
-  "quality_analysis.guide_contributors": {
-    "en": "Contributors",
-    "zh-hans": "贡献者",
-    "zh-hant": "貢獻者"
-  },
-  "quality_analysis.guide_main": {
-    "en": " credits them with over 33% of eligible bytes and at least 500 prose units.",
-    "zh-hans": "贡献者身份超过33%，且正文归属至少500字。",
-    "zh-hant": "貢獻者身分超過33%，且正文歸屬至少500字。"
-  },
-  "quality_analysis.guide_significant": {
-    "en": "WikiWho credits them with at least 10% of eligible bytes.",
-    "zh-hans": "WikiWho贡献者身份至少10%。",
-    "zh-hant": "WikiWho貢獻者身分至少10%。"
   },
   "quality_analysis.background": {
     "en": "Collected hourly in the background. This page reads saved results.",
@@ -5386,11 +5366,6 @@
     "en": "Reset",
     "zh-hans": "重设",
     "zh-hant": "重設"
-  },
-  "quality_analysis.result_count": {
-    "en": "{count} of {total} articles and lists",
-    "zh-hans": "共{total}条目及列表，符合条件{count}项",
-    "zh-hant": "共{total}條目及列表，符合條件{count}項"
   },
   "quality_analysis.no_matches": {
     "en": "No matching articles.",
@@ -6019,15 +5994,40 @@
     "zh-hans": "贡献者详情加载失败，请重试或刷新。",
     "zh-hant": "貢獻者詳情載入失敗，請重試或重新整理。"
   },
-  "quality_analysis.include_significant": {
-    "en": "Include significant contributions",
-    "zh-hans": "含「重大贡献」条目",
-    "zh-hant": "含「重大貢獻」條目"
+  "quality_analysis.contribution_scope": {
+    "en": "Contribution scope",
+    "zh-hans": "贡献范围",
+    "zh-hant": "貢獻範圍"
   },
-  "quality_analysis.include_all_articles": {
-    "en": "Include all articles edited",
-    "zh-hans": "含所有条目",
-    "zh-hant": "含所有條目"
+  "quality_analysis.contribution_main": {
+    "en": "Main contributions",
+    "zh-hans": "主要贡献条目",
+    "zh-hant": "主要貢獻條目"
+  },
+  "quality_analysis.contribution_main_help": {
+    "en": "The contributor accounts for over 33% of attributed bytes and at least 500 prose units.",
+    "zh-hans": "该贡献者占已归属字节的比例超过33%，且归属正文至少500字。",
+    "zh-hant": "該貢獻者占已歸屬位元組的比例超過33%，且歸屬正文至少500字。"
+  },
+  "quality_analysis.contribution_significant": {
+    "en": "Significant contributions",
+    "zh-hans": "重大贡献条目",
+    "zh-hant": "重大貢獻條目"
+  },
+  "quality_analysis.contribution_significant_help": {
+    "en": "The contributor accounts for at least 10% of attributed bytes.",
+    "zh-hans": "该贡献者占已归属字节的比例至少为10%。",
+    "zh-hant": "該貢獻者占已歸屬位元組的比例至少為10%。"
+  },
+  "quality_analysis.contribution_participated": {
+    "en": "Articles edited",
+    "zh-hans": "参与编辑条目",
+    "zh-hant": "參與編輯條目"
+  },
+  "quality_analysis.contribution_participated_help": {
+    "en": "Every public edit by the contributor counts, including edits whose text was removed.",
+    "zh-hans": "该贡献者的任何公开编辑都算，贡献比重不限，包括内容已被移除的编辑。",
+    "zh-hant": "該貢獻者的任何公開編輯都算，貢獻比重不限，包括內容已被移除的編輯。"
   },
   "quality_analysis.significant_contributors": {
     "en": "Significant contributors",

@@ -331,7 +331,7 @@ class TestArticleQuery(TestCase):
         response = client.get(url, params={"q": encoded})
         assert response.status_code == HTTPStatus.OK
         result = response.json()
-        assert result["cohort"] == 2
+        assert "cohort" not in result
         assert result["total"] == 1
         assert result["rows"][0][0] == 1
         assert result["counterparts"] == {"1": "First_game"}

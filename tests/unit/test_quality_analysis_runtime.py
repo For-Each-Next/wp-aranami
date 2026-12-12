@@ -27,22 +27,29 @@ class AnalysisWorkerTests(TestCase):
     """Keep native allocation pools in the bounded worker process."""
 
     @staticmethod
-    def test_live_cohort_checkpoints_before_slow_metadata() -> None:
-        """Measure the verified cohort before slow chart work."""
+    def test_live_cohort_and_activity_precede_slow_metadata() -> None:
+        """Refresh contributor dates before slow enrichment."""
         stop = Event()
         site, members = Mock(), Mock()
         visibility = Mock()
         observed = dt.datetime(2026, 12, 10, 11, 5, tzinfo=dt.UTC)
+        steps = Mock()
         with (
             patch.object(worker, "observe_heads", return_value=visibility),
             patch.object(worker, "collect") as collect,
             patch.object(
+                worker, "refresh_quality_author_activity"
+            ) as activity,
+            patch.object(
                 worker,
                 "_collect_metadata",
                 side_effect=lambda *_args, **_options: stop.set(),
-            ),
+            ) as metadata,
             patch.object(worker, "refresh_rating_history") as ratings,
         ):
+            steps.attach_mock(collect, "collect")
+            steps.attach_mock(activity, "activity")
+            steps.attach_mock(metadata, "metadata")
             worker.collect_live_metadata(
                 site,
                 members,
@@ -50,10 +57,15 @@ class AnalysisWorkerTests(TestCase):
                 observed_at=observed,
                 should_yield=stop.is_set,
             )
-        collect.assert_called_once()
+        assert [stage for stage, _, _ in steps.mock_calls] == [
+            "collect",
+            "activity",
+            "metadata",
+        ]
         assert collect.call_args.args == (site, members)
         assert collect.call_args.kwargs["visibility"] is visibility
         assert collect.call_args.kwargs["observed_at"] == observed
+        activity.assert_called_once_with(site, runtime=Path())
         ratings.assert_not_called()
 
     def test_saved_report_errors_do_not_prevent_startup_or_worker_progress(
@@ -326,8 +338,8 @@ class AuthorWorkerTests(TestCase):
         )
 
     @staticmethod
-    def test_cached_ranges_leave_time_for_current_credit_and_audit() -> None:
-        """Check current head visibility and leave time for audits."""
+    def test_cached_ranges_leave_time_for_current_credit() -> None:
+        """Give the remaining budget to local authorship analysis."""
         site, members, unavailable = object(), object(), object()
         should_yield = Mock(return_value=False)
         with (
@@ -335,7 +347,6 @@ class AuthorWorkerTests(TestCase):
             patch.object(worker, "refresh_rating_history") as ranges,
             patch.object(worker, "refresh_rating_cutoffs") as cutoffs,
             patch.object(worker, "refresh_current_versions") as versions,
-            patch.object(worker, "refresh_current_corrections") as corrections,
             patch.object(
                 worker,
                 "unavailable_heads",
@@ -375,21 +386,13 @@ class AuthorWorkerTests(TestCase):
                 members,
                 runtime=Path(),
                 max_requests=80,
-                time_budget=210,
+                time_budget=240,
                 should_yield=should_yield,
                 unavailable_revisions=unavailable,
-            )
-            corrections.assert_called_once_with(
-                site,
-                members,
-                runtime=Path(),
-                max_seconds=30,
-                should_yield=should_yield,
             )
             activity.assert_called_once_with(site, runtime=Path())
             activity.reset_mock()
             versions.reset_mock()
-            corrections.reset_mock()
             should_yield.return_value = True
             worker._collect_authorship(
                 site,
@@ -401,13 +404,12 @@ class AuthorWorkerTests(TestCase):
             )
             activity.assert_not_called()
             versions.assert_not_called()
-            corrections.assert_not_called()
 
     @staticmethod
     def test_range_time_reduces_the_remaining_overall_deadline() -> None:
         """Use the remaining slice for current attribution."""
         for clock, expected in (
-            ([100, 130, 150, 180, 230], 130),
+            ([100, 130, 150, 180], 160),
             ([100, 341, 341], None),
         ):
             with (
@@ -419,7 +421,6 @@ class AuthorWorkerTests(TestCase):
                 patch.object(worker, "refresh_rating_history"),
                 patch.object(worker, "refresh_rating_cutoffs"),
                 patch.object(worker, "refresh_current_versions") as versions,
-                patch.object(worker, "refresh_current_corrections"),
                 patch.object(worker, "unavailable_heads"),
                 patch.object(
                     worker,

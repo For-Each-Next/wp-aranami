@@ -396,7 +396,11 @@ class RevisionStore:  # ruff: ignore[too-many-public-methods] - Own bodies and t
             Callers must independently validate source visibility.
         """
         text = self._verified_text(revision, page_id=page_id)
-        if text is None and self.article_cache is not None:
+        if (
+            text is None
+            and self.article_cache is not None
+            and (self.metadata(revision) or {}).get("status") != "unavailable"
+        ):
             return self.article_cache.verified_text(revision, page_id=page_id)
         return text
 
@@ -496,22 +500,53 @@ class RevisionStore:  # ruff: ignore[too-many-public-methods] - Own bodies and t
             message = "Revision visibility changed during source acquisition."
             raise PermissionError(message)
 
-    def put_article_content(self, content: Mapping[str, object]) -> str:
-        """Commit a current body under the shared visibility lock.
+    def reuse_article_body(self, revision: int, page_id: int) -> bool:
+        """Reuse archived or legacy text for a verified public revision.
+
+        The caller verifies the exact source page and revision.
+        Promotion commits the durable body and sidecar before removing
+        its disposable copy.
 
         Returns:
-            Verified text from the disposable article cache.
-
-        Raises:
-            ValueError: This store has no article cache.
+            Whether a verified, durable body is ready for this head.
         """
-        if self.article_cache is None:
-            message = "Current article text requires an owned cache."
-            raise ValueError(message)
-        revision = content["revision_id"]
-        with self._locked(revision):
-            self._check_body_visibility(self.metadata(revision), content)
-            return self.article_cache.put_content(content)
+        if self._verified_text(revision, page_id=page_id) is not None:
+            return True
+        cache = self.article_cache
+        if (
+            cache is None
+            or (self.metadata(revision) or {}).get(
+                "status",
+            )
+            == "unavailable"
+        ):
+            return False
+        try:
+            path = cache._metadata_path(revision)  # ruff: ignore[private-member-access] - Same managed store family.
+            row = cache._read_metadata(path, revision, page_id=page_id)  # ruff: ignore[private-member-access] - Same managed store family.
+            if row is None or row["status"] != "available":
+                return False
+            text = self._verified_payload(path, row).decode()
+        except OSError, ValueError, EOFError, zlib.error:
+            return False
+        self.put_content({
+            **{
+                key: row[key]
+                for key in (
+                    "sha1",
+                    "title",
+                    "timestamp",
+                    "parent_id",
+                    "reported_sha1",
+                )
+                if key in row
+            },
+            "revision_id": revision,
+            "page_id": page_id,
+            "text": text,
+        })
+        cache._discard_cached_revision(revision)  # ruff: ignore[private-member-access] - Same managed store family.
+        return True
 
     def unavailable(self, revision: int) -> None:
         """Record a restriction and clear every managed body copy."""
@@ -569,18 +604,27 @@ class RevisionStore:  # ruff: ignore[too-many-public-methods] - Own bodies and t
         Returns:
             Article page/revision pairs with their saved body coverage.
         """
+        try:
+            return _ARTICLE_HEADS.read_required(self._article_heads_path)
+        except FileNotFoundError:
+            pass
         return _ARTICLE_HEADS.read(
             self.article_cache.root / "heads.parquet"
             if self.article_cache is not None
             else None,
-        )
+        ).with_columns(body_retained=pl.lit(value=False))
+
+    @property
+    def _article_heads_path(self) -> Path:
+        """Locate the wiki's durable current article coverage index."""
+        return storage_path(self.root, "article-heads.parquet")
 
     def select_article_revisions(
         self,
         articles: pl.DataFrame,
         public: pl.Series,
     ) -> pl.DataFrame:
-        """Retire superseded bodies using a complete current membership.
+        """Checkpoint the current membership and exact body coverage.
 
         Args:
             articles: Complete current subject IDs and article heads.
@@ -590,18 +634,14 @@ class RevisionStore:  # ruff: ignore[too-many-public-methods] - Own bodies and t
             Selected heads and their committed body coverage.
 
         Raises:
-            ValueError: The store has no article cache or the selection
-                is malformed.
+            ValueError: The selected article identities are malformed.
         """
-        if (
-            self.article_cache is None
-            or articles.filter(
-                pl.any_horizontal(pl.all().is_null() | (pl.all() <= 0)),
-            ).height
-        ):
-            message = "Current article text requires a valid cache and heads."
+        if articles.filter(
+            pl.any_horizontal(pl.all().is_null() | (pl.all() <= 0)),
+        ).height:
+            message = "Current article text requires valid head identities."
             raise ValueError(message)
-        path = self.article_cache.root / "heads.parquet"
+        path = self._article_heads_path
         previous = self.article_head_revisions()
         selected = articles.join(
             previous,
@@ -611,18 +651,15 @@ class RevisionStore:  # ruff: ignore[too-many-public-methods] - Own bodies and t
             pl.col("body_retained").fill_null(value=False)
             & pl.col("revision_id").is_in(public.implode()),
         )
-        if previous.equals(selected):
+        if path.exists() and previous.equals(selected):
             return selected
-        stale = previous.join(articles, on="revision_id", how="anti")
-        for revision in stale["revision_id"]:
-            self.article_cache._discard_cached_revision(revision)  # ruff: ignore[private-member-access] - Same managed store family.
         _ARTICLE_HEADS.write(path, selected)
         return selected
 
     def record_article_bodies(self, identifiers: list[int]) -> None:
         """Checkpoint verified bodies for selected article heads."""
-        if identifiers and self.article_cache is not None:
-            path = self.article_cache.root / "heads.parquet"
+        if identifiers:
+            path = self._article_heads_path
             previous = _ARTICLE_HEADS.read_required(path)
             _ARTICLE_HEADS.write(
                 path,

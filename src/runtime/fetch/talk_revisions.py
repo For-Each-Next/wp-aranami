@@ -1,4 +1,4 @@
-"""Reconcile WikiProject revision IDs and cache exact source bodies."""
+"""Reconcile WikiProject revision IDs and archive their exact text."""
 
 from __future__ import annotations
 
@@ -354,6 +354,8 @@ def _confirm_absence(
         if (store.metadata(identifier) or {}).get("status") == "available"
         or (cache is not None and cache.metadata(identifier) is not None)
     ]
+    if not known:
+        return {}
     with revision_text_cache(None, factory=lambda _wiki: store):
         return read_revision_contents(site, known, require_availability=True)
 
@@ -688,13 +690,12 @@ def _article_batch(
         "page_id",
         "text_visible",
     ).iter_rows():
-        if (
-            visible
-            and store.verified_text(identifier, page_id=page) is not None
-        ):
+        if visible and store.reuse_article_body(identifier, page):
             verified.append(identifier)
         else:
             missing[identifier] = page
+    if not missing:
+        return verified
     fetched = read_revision_contents(
         site,
         missing,
@@ -704,8 +705,11 @@ def _article_batch(
     for identifier, content in fetched.items():
         if content is None:
             store.unavailable(identifier)
-        elif content.page_id == missing[identifier]:
-            store.put_article_content(content.store_fields())
+        elif (content.page_id, content.revision_id) == (
+            missing[identifier],
+            identifier,
+        ):
+            store.put_content(content.store_fields())
             verified.append(identifier)
     return verified
 
@@ -716,7 +720,7 @@ def _fill_article_bodies(
     store: RevisionStore,
     should_yield: Callable[[], bool] | None,
 ) -> None:
-    """Verify article text availability and retain selected heads."""
+    """Verify article text availability and archive selected heads."""
     articles = (
         members
         .filter(
@@ -724,6 +728,7 @@ def _fill_article_bodies(
             pl.col("page_is_redirect") == 0,
         )
         .select("page_id", pl.col("page_revision").alias("revision_id"))
+        .filter((pl.col("page_id") > 0) & (pl.col("revision_id") > 0))
         .sort("revision_id")
     )
     prior = store.article_head_revisions()
@@ -741,7 +746,11 @@ def _fill_article_bodies(
         store,
         retired.join(visibility, on="revision_id", how="anti")["revision_id"],
     )
-    public = visibility.filter(pl.col("text_visible"))["revision_id"]
+    public = articles.join(
+        visibility.filter(pl.col("text_visible")),
+        on=["page_id", "revision_id"],
+        how="semi",
+    )["revision_id"]
     selected = store.select_article_revisions(articles, public).join(
         visibility,
         on=["page_id", "revision_id"],

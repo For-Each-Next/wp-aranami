@@ -81,7 +81,6 @@ _DISTRIBUTION_GRADES = tuple(
     == group
 )
 _PROSE_LENGTH_LINEAR = 25_000
-_WIKIWHO_API = "https://wikiwho-api.wmcloud.org/zh/api/v1.0.0-beta/"
 
 
 def assessment_color(code: str, dimension: str) -> str:
@@ -437,8 +436,8 @@ def coverage_diagnostic_url(
     """Link public lookup evidence from saved revision or article IDs.
 
     Returns:
-        The failing talk revision's fixed diff, or a WikiWho token or
-        processed-revision query for the contributor lookup.
+        The failing talk revision's fixed diff, the article revision,
+        or the article's public history.
     """
     if kind == "dates":
         revision = saved.get("date_failure_revision")
@@ -447,13 +446,10 @@ def coverage_diagnostic_url(
     if kind == "authorship":
         revision = row.get("article_revision_id")
         if type(revision) is int and revision > 0:
-            return (
-                _WIKIWHO_API
-                + f"rev_content/rev_id/{revision}/?editor=true&o_rev_id=true"
-            )
+            return f"https://zh.wikipedia.org/wiki/Special:PermanentLink/{revision}"
         page = row.get("page_id")
         if type(page) is int and page > 0:
-            return _WIKIWHO_API + f"rev_ids/page_id/{page}/?timestamp=true"
+            return f"https://zh.wikipedia.org/w/index.php?curid={page}&action=history"
     return None
 
 

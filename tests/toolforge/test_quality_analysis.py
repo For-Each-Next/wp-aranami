@@ -569,6 +569,39 @@ class QualityAnalysisHTTPTests(unittest.TestCase):
                     )
 
     @staticmethod
+    def test_retained_html_uses_current_contribution_controls() -> None:
+        """Render current search controls around saved article rows."""
+        saved = (
+            '<details class="cdx-accordion" open data-analysis-filters>'
+            '<datalist id="analysis-author-names"></datalist>\n'
+            '<div class="form-options">'
+            '<input type="checkbox" data-analysis-author-role>'
+            '<input type="checkbox" data-analysis-author-all></div></details>'
+            '<dl class="article-list-guide" aria-label="Old guide">'
+            "\n<div><dt>Page length</dt><dd>Old instructions</dd></div>\n"
+            "</dl>\n"
+            '<div class="analysis-directory" data-quality-analysis '
+            'data-sort-caption="Sort" data-result-count="Obsolete total">'
+            '<p role="status" data-analysis-result-count></p>'
+            "<table><tr><td>Saved article</td></tr></table></div>"
+        )
+        with TemporaryDirectory() as directory:
+            runtime = Path(directory)
+            preset = quality_pages.path_for(runtime, "en")
+            quality_pages.save(preset, saved, ())
+            client = TestClient(create_app(runtime))
+            response = client.get("/article-list/?lang=en")
+        assert response.status_code == HTTPStatus.OK
+        assert "cdx-accordion--separation-divider" in response.text
+        assert "article-list-guide" not in response.text
+        assert "Old instructions" not in response.text
+        assert response.text.count('name="contribution-role"') == 3
+        assert response.text.count("#help-notice") == 3
+        assert "Obsolete total" not in response.text
+        assert "data-analysis-page-status" in response.text
+        assert "Saved article" in response.text
+
+    @staticmethod
     def test_missing_store_does_not_create_runtime_files() -> None:
         """Serve an unpopulated report without triggering collection."""
         with TemporaryDirectory() as directory:
@@ -626,12 +659,11 @@ class QualityAnalysisHTTPTests(unittest.TestCase):
                 response = client.get("/article-list/?lang=en")
                 assert response.status_code == HTTPStatus.OK
                 assert 'data-grade="Bplus"' in response.text
+                assert "article-list-guide" not in response.text
                 assert (
-                    response.text.index(
-                        'class="cdx-accordion" open data-analysis-filters'
-                    )
+                    response.text.index("cdx-accordion--separation-divider")
                     < response.text.index("data-analysis-search")
-                    < response.text.index("data-analysis-author-all")
+                    < response.text.index("data-analysis-author-role")
                     < response.text.index("data-matrix-cell")
                     < response.text.index("data-article-query-open")
                     < response.text.index("data-matrix-apply")

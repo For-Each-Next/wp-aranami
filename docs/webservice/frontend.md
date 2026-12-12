@@ -17,7 +17,7 @@ proxies dynamic requests to `aranami-webservice` inside Toolforge.
 
 Browser navigations receive Jinja HTML with versioned CSS and small
 page-specific JavaScript modules. The Project articles page displays its frame
-and filter controls first. It reveals the saved figures, guide and first page of
+and filter controls first. It reveals the saved figures and first page of
 results from the same document after the initial paint. The viewport reserves
 space for a classic scrollbar from the first paint so the header and filters
 keep their horizontal positions when results appear. Search, change a
@@ -416,8 +416,10 @@ The Article lists menu links to `/article-list/`. The earlier author-directory
 URL redirects here. The page displays current article and list assessments,
 saved measurements, and main contributors in one cohort. The Codex Accordion
 groups the title, contributor, assessment matrix and advanced condition.
-Select **Search** to apply the form. Matrix changes update the figures,
-coverage and both directories. The in-page status announces the update and
+Select **Search** to apply the form. The overview, coverage, both directories
+and their detail lists use the same title, contributor, assessment and advanced
+filters. The contributor field has three mutually exclusive scope options,
+each with keyboard-accessible help. The in-page status announces the update and
 its outcome. The annual chart groups articles and lists by the year of their
 earliest saved edit and their current project assessment.
 Use **Set advanced condition** to build a filter for creation time, last edit

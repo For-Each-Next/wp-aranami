@@ -129,8 +129,12 @@ requests from its latest audit.
 The five-minute article pass shares one fresh membership observation per wiki.
 Current and historical revision inventories use the observed page and revision
 IDs directly. Chinese per-page metadata also resolves canonical subject and
-talk titles from the same rows. The pass reuses visible revision bodies by exact
-ID, prunes superseded current text, and refreshes affected per-page facts.
+talk titles from the same rows. Bounded passes archive the exact public head
+of every observed nonredirect mainspace project page in the wiki's revision
+shards. They reuse verified bodies, promote usable copies from the former
+current-article cache, and download missing heads in batches. New heads
+advance the coverage index while earlier archived revisions remain available
+for validated reuse. The pass refreshes affected per-page facts.
 Historical checks become due at 11:00 and 23:00 UTC and resume from saved
 cursors. A due sweep has its own time within the source pass and can advance
 after a current-source error. A separate worker publishes the web results
@@ -144,8 +148,9 @@ Statistics stream after the hub records the hourly membership and a terminal
 foreground fetch outcome. The next five-minute refresh, :38 audit or :58
 deadline bounds each slice. Maintenance checkpoints before handing off the
 shared writer lease. It defers backfill if the container reports a memory
-limit below 1,280 MiB and stops admitting slices when the coverage receipt
-marks the eligible backlog complete.
+limit below 1,280 MiB. The coverage receipt marks when the initial backlog
+has been checked. Current contributor evidence has a separate hourly
+checkpoint and continues in idle slices after that initial pass.
 The operational status page shows the installed services and independently
 retained workload outcomes.
 

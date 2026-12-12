@@ -134,7 +134,8 @@ function directoryResponse(saved, {view, size}) {
 export async function requestQualityPage(form, selection, options, signal, {
     speculative = false, path = form.dataset.directoryUrl,
 } = {}) {
-    const url = qualityPageURL(path, {...directorySelection(selection), ...options});
+    options = {...directorySelection(selection), ...options};
+    const url = qualityPageURL(path, options);
     const html = form.dataset.htmlPages !== undefined && options.view !== "summary";
     if (signal || options.expression)
         return directoryResponse(await fetchQualityPage(url, options, html, signal, speculative), options);
@@ -166,7 +167,7 @@ export async function requestQualityPage(form, selection, options, signal, {
 }
 
 function directorySelection(selection) {
-    return {cells: [...(selection?.chosen || [])].sort()};
+    return {cells: [...(selection?.chosen || [])].sort(), ...selection?.filters};
 }
 
 /** Copy the native cells and dialogs before the renderer changes their contents. */
@@ -209,9 +210,9 @@ function bufferedDirectoryPage(entry) {
 
 /** Keep nearby saved results for one directory table. */
 export function createQualityPager(form, {detail, controls, available} = {}) {
-    const target = options => ({
+    const target = (options, selection = form?.qualitySelection) => ({
         path: detail?.dataset.path ?? form?.dataset.directoryUrl,
-        selection: form?.qualitySelection,
+        selection,
         options: detail ? {...controls, ...options} : options,
     });
     const load = (entry, signal, speculative) => detail
@@ -244,8 +245,8 @@ export function createQualityPager(form, {detail, controls, available} = {}) {
         seed(options, result) {
             if (result.total > options.size) remember(target(options), copyQualityPage(result));
         },
-        async load(options, signal) {
-            const entry = target(options);
+        async load(options, signal, selection) {
+            const entry = target(options, selection);
             const saved = await cache.read(entry, signal, bufferedDirectoryPage(entry));
             return {
                 response: copyQualityPage(saved),
@@ -294,6 +295,28 @@ function renderAuthorTotals(row, {prose, bytes}, words) {
 /** Use the same confirmed grade and importance in every browse view. */
 export function matchesQualitySelection(selection, grade, importance) {
     return selection.chosen.has(grade + ":" + importance);
+}
+
+/** Count and measure matching articles in a retained inline catalog. */
+function filteredQualityCells(rows) {
+    const cells = new Map();
+    for (const row of rows) {
+        if (row.dataset.cohort === "0") continue;
+        const {grade, importance} = row.dataset;
+        const year = Number(row.dataset.year) || null;
+        const key = `${grade}:${importance}:${year}`;
+        if (!cells.has(key)) cells.set(key, {grade, importance, year, pages: 0, measured: 0, histogram: new Map()});
+        const cell = cells.get(key);
+        cell.pages++;
+        if (row.dataset.measured === "1") {
+            const value = Number(row.cells[6].dataset.sort);
+            cell.measured++;
+            cell.histogram.set(value, (cell.histogram.get(value) || 0) + 1);
+        }
+    }
+    return Array.from(cells.values(), cell => ({
+        ...cell, histogram: Array.from(cell.histogram, ([value, count]) => ({value, count})),
+    }));
 }
 
 /** Recover an exact linear quantile from a saved, counted length histogram. */
@@ -1214,32 +1237,15 @@ export function initializeQualityMatrix() {
     const distributionGrades = [...grades].sort((left, right) =>
         (left.distribution_order ?? left.order) - (right.distribution_order ?? right.order));
     function render(selection, summary, drawFigures = true) {
-        const selected = summary?.cells ?? data.cells.filter(cell =>
-            matchesQualitySelection(selection, cell.grade, cell.importance));
-        const total = selected.reduce((sum, cell) => sum + cell.pages, 0);
-        if (drawFigures) {
-            const gradeEntries = distributionEntries("grade", distributionGrades, selected, summary?.lengths.grade);
-            const importanceEntries = distributionEntries("importance", data.importance, selected, summary?.lengths.importance);
-            const maximumMeasured = Math.max(0, ...[...gradeEntries, ...importanceEntries].map(({summary}) => summary.measured));
-            renderDistribution(gradeHost, "grade", gradeEntries, total, maximumMeasured);
-            renderDistribution(importanceHost, "importance", importanceEntries, total, maximumMeasured);
-            renderYears(selected, grades.filter(grade => selection.grades.has(grade.value)));
-            const undated = summary?.undated ?? data.cells.reduce((count, cell) =>
-                count + (cell.year === null && selection.chosen.has(key(cell.grade, cell.importance)) ? cell.pages : 0), 0);
-            const undatedLabel = document.querySelector("[data-undated-count]");
-            if (undatedLabel) {
-                undatedLabel.hidden = undated === 0;
-                undatedLabel.textContent = undated ? undatedLabel.dataset.label.replace("{count}", format(undated)) : "";
-            }
-        }
-
         const ids = new Set();
         form.qualitySelection = selection;
+        const localFilter = !summary && form.qualityArticleFilters?.matcher(selection.filters);
         if (summary) {
             form.qualityCoverage = summary.coverage;
         } else {
             for (const row of rows) {
-                const keep = matchesQualitySelection(selection, row.dataset.grade, row.dataset.importance);
+                const keep = matchesQualitySelection(selection, row.dataset.grade, row.dataset.importance) &&
+                    (!localFilter || localFilter(row));
                 row.dataset.cohort = keep ? "1" : "0";
                 if (keep) ids.add(row.dataset.pageId);
             }
@@ -1248,6 +1254,25 @@ export function initializeQualityMatrix() {
                 row.dataset.cohort = ids.has(row.dataset.matrixPage) ? "1" : "0";
             }
         }
+        const selected = summary?.cells ?? (localFilter ? filteredQualityCells(rows) : data.cells.filter(cell =>
+            matchesQualitySelection(selection, cell.grade, cell.importance)));
+        const total = selected.reduce((sum, cell) => sum + cell.pages, 0);
+        if (drawFigures) {
+            const gradeEntries = distributionEntries("grade", distributionGrades, selected, summary?.lengths.grade);
+            const importanceEntries = distributionEntries("importance", data.importance, selected, summary?.lengths.importance);
+            const maximumMeasured = Math.max(0, ...[...gradeEntries, ...importanceEntries].map(({summary}) => summary.measured));
+            renderDistribution(gradeHost, "grade", gradeEntries, total, maximumMeasured);
+            renderDistribution(importanceHost, "importance", importanceEntries, total, maximumMeasured);
+            renderYears(selected, grades.filter(grade => selection.grades.has(grade.value)));
+            const undated = summary?.undated ?? selected.reduce((count, cell) =>
+                count + (cell.year === null ? cell.pages : 0), 0);
+            const undatedLabel = document.querySelector("[data-undated-count]");
+            if (undatedLabel) {
+                undatedLabel.hidden = undated === 0;
+                undatedLabel.textContent = undated ? undatedLabel.dataset.label.replace("{count}", format(undated)) : "";
+            }
+        }
+
         for (const {row, link, unit, pages, contributions} of authorRows) {
             const dialog = pages ? null : document.getElementById(link.getAttribute("aria-controls"));
             const name = row.dataset.matrixAuthor;
@@ -1280,17 +1305,13 @@ export function initializeQualityMatrix() {
     async function confirm(event) {
         event.preventDefault();
         if (form.dataset.qualityChartsLoading) return;
-        const filters = form.qualityArticleFilters;
-        const applyFilters = filters?.capture();
-        if (filters && !applyFilters) return;
+        const controls = form.qualityArticleFilters;
+        const filters = controls?.capture();
+        if (controls && !filters) return;
         const chosen = selection(inputs.filter(input => input.checked));
+        chosen.filters = filters;
         delete form.dataset.qualitySelectionChanged;
-        const previous = form.qualitySelection.chosen;
-        if (chosen.chosen.size === previous.size && [...chosen.chosen].every(cell => previous.has(cell))) {
-            message.textContent = "";
-            applyFilters?.();
-            return;
-        }
+        const request = new AbortController();
         form.dataset.qualityChartsLoading = "1";
         apply.setAttribute("aria-disabled", "true");
         if (reset) reset.disabled = true;
@@ -1303,14 +1324,26 @@ export function initializeQualityMatrix() {
             if (!form.isConnected) return;
             const summary = remote ? await requestQualityPage(form, chosen, {
                 view: "summary", author_totals: !pagedAuthors,
-            }) : null;
+            }, request.signal) : null;
             if (!form.isConnected) return;
-            applyFilters?.(false);
+            if (summary?.regex_error || summary?.query_error) {
+                controls?.failed(summary, filters);
+                message.textContent = status.dataset.failed;
+                return;
+            }
+            if (summary?.advanced?.generation && filters) filters.query_generation = summary.advanced.generation;
+            const pages = remote ? await Promise.all([
+                controls?.prepare(chosen, request.signal),
+                form.qualityPrepareAuthors?.(chosen, request.signal),
+            ]) : [];
+            if (!form.isConnected) return;
             render(chosen, summary);
+            for (const showPage of pages) showPage?.();
             message.textContent = form.dataset.qualitySelectionChanged ? status.dataset.pending : status.dataset.applied;
         } catch {
             message.textContent = status.dataset.failed;
         } finally {
+            request.abort();
             delete form.dataset.qualityChartsLoading;
             apply.removeAttribute("aria-disabled");
             if (reset) reset.disabled = false;

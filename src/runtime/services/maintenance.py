@@ -250,7 +250,7 @@ def _run_backfill(stopped: Event) -> None:
             return
         cycle = hour(now)
         if (
-            backfill_complete(runtime)
+            backfill_complete(runtime, cycle)
             or not completed(runtime, f"fetch-{PROJECT_HOURLY}", cycle)
             or fetch_outcome(runtime, cycle) not in {"succeeded", "failed"}
         ):

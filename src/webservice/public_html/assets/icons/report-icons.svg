@@ -4,6 +4,7 @@
     Codex icons by Wikimedia Design, the OOUI team, and other contributors.
     Source: https://gerrit.wikimedia.org/g/design/codex/+/dcd478e318d99a0361723557d7ed135ffb57a682/packages/codex-icons/src/images/
     Revision: dcd478e318d99a0361723557d7ed135ffb57a682 (Codex icons 2.7.0).
+    help-notice source: helpNotice.svg from https://www.npmjs.com/package/@wikimedia/codex-icons/v/2.8.0
     License: https://creativecommons.org/licenses/by/4.0/
     License notice: https://doc.wikimedia.org/codex/latest/style-guide/icons.html
     Adaptation: unchanged SVG geometry grouped into currentColor symbols.
@@ -11,6 +12,10 @@
   </metadata>
   <symbol id="message-notice" viewBox="0 0 20 20" fill="currentColor">
     <path d="M10 1a9 9 0 110 18 9 9 0 010-18M8 9v2h1v2H8v2h4v-2h-1V9zm1-4v2h2V5z"/>
+  </symbol>
+  <symbol id="help-notice" viewBox="0 0 20 20" fill="currentColor">
+    <path d="M11 15.5H9v-2h2zm-1-11c1.015 0 1.787.469 2.283 1.074.473.576.717 1.299.717 1.926 0 .68-.174 1.242-.467 1.706-.283.448-.646.753-.933.969-.136.101-.29.208-.385.276a3 3 0 00-.215.166v.883H9v-1c0-.645.346-1.08.637-1.347a4 4 0 01.414-.327c.139-.1.235-.165.35-.25.212-.16.349-.293.44-.438.083-.13.159-.319.159-.638 0-.152-.076-.43-.264-.658A.9.9 0 0010 6.5c-.282 0-.518.133-.714.375C9.066 7.146 9 7.43 9 7.5H7c0-.611.28-1.327.733-1.886C8.211 5.026 8.975 4.5 10 4.5"/>
+    <path d="M10 1a9 9 0 1 1 0 18 9 9 0 0 1 0-18m0 2a7 7 0 1 0 0 14 7 7 0 0 0 0-14"/>
   </symbol>
   <symbol id="circle-plus" viewBox="0 0 20 20" fill="currentColor">
     <path fill-rule="evenodd" d="M10 1a9 9 0 1 1 0 18 9 9 0 0 1 0-18ZM9 5.5V9H5.5v2H9v3.5h2V11h3.5V9H11V5.5Z"/>

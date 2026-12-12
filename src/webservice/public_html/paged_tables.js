@@ -1,7 +1,7 @@
 /** Page native article and event tables using their canonical GET routes. */
 import {
     applyPageAtCurrentScroll, canLoadPageFragments, createAdjacentPageCache, fragmentURL,
-    loadFragmentPage, showPageFailure, siblingPageNumbers,
+    loadFragmentPage, pageReadSignal, showPageFailure, siblingPageNumbers,
 } from "./page_fragments.js";
 import {groupedNumber} from "./number_format.js";
 import {formatPageRange, pageWindow} from "./table_pager.js";
@@ -10,16 +10,22 @@ const sortFields = ["sort", "order"];
 const sortLink = "thead a.ui-table__table__sort-button";
 
 function formURL(form) {
-    const url = new URL(form.action);
+    const url = new URL(form.action, location.href);
     url.search = new URLSearchParams(new FormData(form));
     return url;
 }
 
 function copyParameters(from, to, names) {
     for (const name of names) {
-        if (from.searchParams.has(name)) to.searchParams.set(name, from.searchParams.get(name));
-        else to.searchParams.delete(name);
+        to.searchParams.delete(name);
+        for (const value of from.searchParams.getAll(name)) to.searchParams.append(name, value);
     }
+}
+
+function linkDestination(event, link, path) {
+    if (!link || event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey ||
+            event.altKey || event.shiftKey || (link.target && link.target !== "_self") || link.hasAttribute("download")) return null;
+    return fragmentURL(link.href, path);
 }
 
 /** Keep draft filters intact and carry the current selection to related links. */
@@ -55,6 +61,40 @@ function hiddenField(form, name, value) {
         form.append(input);
     }
     input.value = value;
+}
+
+/** Keep all checked values in native pager forms and their generated page links. */
+function updatePagerFilters(form, selection, fields) {
+    for (const input of form.querySelectorAll("input[type=hidden]")) {
+        if (fields.includes(input.name)) input.remove();
+    }
+    for (const [name, value] of selection.searchParams) {
+        if (!fields.includes(name)) continue;
+        const input = document.createElement("input");
+        input.type = "hidden";
+        input.name = name;
+        input.value = value;
+        form.append(input);
+    }
+}
+
+/** Restore applied controls on history navigation or reset. Keep drafts during search. */
+function updateSearchControls(form, nextForm, reset, nextReset, fields, restore) {
+    reset.hidden = nextReset.hidden;
+    reset.href = nextReset.getAttribute("href");
+    if (!restore) return;
+
+    const selection = new FormData(nextForm);
+    for (const input of form.querySelectorAll("input:not([type=hidden])")) {
+        if (input.type === "checkbox") input.checked = selection.getAll(input.name).includes(input.value);
+        else input.value = selection.get(input.name) || "";
+    }
+    for (const name of fields) {
+        if (form.elements.namedItem(name)?.type === "hidden" || nextForm.elements.namedItem(name)?.type === "hidden") {
+            hiddenField(form, name, selection.get(name));
+        }
+    }
+    if (!reset.hidden) form.closest("details").open = true;
 }
 
 /** Keep link destinations available to keyboard users, modified clicks and copying. */
@@ -103,11 +143,13 @@ function captureRows(rows, source) {
 }
 
 /** Keep only the rows for this table. Each workspace table has its own page field. */
-function pagedTable(root, fields) {
+function pagedTable(root, fields, filterFields) {
     const nav = root.querySelector(".ui-table-pager");
     const input = nav.querySelector("input[type=number]");
     const select = nav.querySelector("select");
     const body = root.querySelector("tbody");
+    const results = root.querySelector("[data-paged-results]");
+    const empty = root.querySelector("[data-paged-empty]");
     const headings = [...root.querySelectorAll(sortLink)];
     const field = root.dataset.pagedTable;
     const canonical = formURL(input.form);
@@ -156,18 +198,24 @@ function pagedTable(root, fields) {
     return {
         root, field, nav, clear: cache.clear,
         get dialogs() { return visible.flatMap(entry => entry.dialogs); },
-        async read(url, signal, sortedDocument) {
+        async read(url, signal, pageDocument) {
             const count = Number(url.searchParams.get("size") || 10);
             const number = Number(url.searchParams.get(field) || 1);
-            if (sortedDocument) {
-                const next = [...sortedDocument.querySelectorAll(`[data-paged-table="${field}"] ${sortLink}`)];
+            if (pageDocument) {
+                const result = readPage(pageDocument, {page: number, size: count});
+                const region = pageDocument.querySelector(`[data-paged-table="${field}"]`);
+                const next = [...region.querySelectorAll(sortLink)];
                 if (next.length !== headings.length) throw new Error("Invalid sort columns");
                 const columns = next.map(link => {
                     const destination = fragmentURL(link.getAttribute("href"), canonical.pathname);
                     if (!destination) throw new Error("Invalid sort link");
                     return {href: destination.href, order: link.closest("th").getAttribute("aria-sort")};
                 });
-                return {...readPage(sortedDocument, {page: number, size: count}), columns};
+                const selection = filterFields.length
+                    ? fragmentURL(formURL(region.querySelector("form.page-size")), canonical.pathname)
+                    : null;
+                if (filterFields.length && !selection) throw new Error("Invalid table filters");
+                return {...result, columns, selection};
             }
             if (count === size && number === page) return;
             if (![...select.options].some(option => Number(option.value) === count) ||
@@ -181,10 +229,10 @@ function pagedTable(root, fields) {
                 },
             });
         },
-        show(url, result, reordered) {
-            if (reordered) {
+        show(url, result) {
+            if (result?.columns) {
                 cache.clear();
-                copyParameters(url, canonical, sortFields);
+                copyParameters(result.selection || url, canonical, [...sortFields, ...filterFields]);
                 headings.forEach((link, index) => {
                     const {href, order} = result.columns[index];
                     link.href = href;
@@ -202,11 +250,18 @@ function pagedTable(root, fields) {
                 body.replaceChildren(...visible.map(entry => document.importNode(entry.row, true)));
                 root.dataset.total = String(total);
                 remember(result);
+                if (results) {
+                    results.hidden = total === 0;
+                    empty.hidden = total !== 0;
+                }
             }
             nav.dataset.size = select.value = String(size);
             hiddenField(input.form, "size", String(size));
-            for (const peer of [...sortFields, ...fields.filter(name => name !== field)]) {
-                for (const form of nav.querySelectorAll("form")) hiddenField(form, peer, url.searchParams.get(peer));
+            for (const form of nav.querySelectorAll("form")) {
+                for (const peer of [...sortFields, ...fields.filter(name => name !== field)]) {
+                    hiddenField(form, peer, url.searchParams.get(peer));
+                }
+                if (result?.selection) updatePagerFilters(form, result.selection, filterFields);
             }
             input.defaultValue = input.value = String(page);
             input.max = String(range.pages);
@@ -232,30 +287,50 @@ export function initializePagedTables() {
     if (!canLoadPageFragments()) return;
     const roots = [...document.querySelectorAll("[data-paged-table]")].filter(root => root.querySelector(".ui-table-pager"));
     if (!roots.length) return;
+    const search = document.querySelector("form[data-paged-search]");
+    const filterFields = search?.dataset.pagedSearch.split(" ") || [];
+    const progress = document.querySelector("[data-paged-search-progress]");
+    const error = search?.querySelector("[data-paged-search-error]");
+    const reset = search?.querySelector("[data-paged-search-reset]");
     const fields = roots.map(root => root.dataset.pagedTable);
-    const tables = roots.map(root => pagedTable(root, fields));
+    const tables = roots.map(root => pagedTable(root, fields, filterFields));
     const dialogs = document.querySelector("[data-paged-dialogs]");
     const path = new URL(tables[0].nav.querySelector("form").action).pathname;
     let displayed = new URL(location.href);
     let pending;
-    let loading;
-    async function navigate(url, push, nav, control) {
+    let finishLoading;
+    async function navigate(url, push, nav, control, submitSearch = false) {
         pending?.abort();
         const request = new AbortController();
         pending = request;
         const focused = document.activeElement;
-        nav.setAttribute("aria-busy", "true");
-        loading?.removeAttribute("data-quality-page-loading");
-        loading = control || nav.querySelector(".ui-table-pager__center");
-        loading.setAttribute("data-quality-page-loading", "");
+        const filtering = submitSearch || filterFields.some(name =>
+            url.searchParams.getAll(name).join(",") !== displayed.searchParams.getAll(name).join(","));
+        const busy = filtering ? tables[0].root : nav;
+        const loading = filtering ? progress : control || nav.querySelector(".ui-table-pager__center");
+        finishLoading?.();
+        busy.setAttribute("aria-busy", "true");
+        if (filtering) {
+            progress.hidden = false;
+            error.textContent = "";
+        } else loading.setAttribute("data-quality-page-loading", "");
+        finishLoading = () => {
+            busy.removeAttribute("aria-busy");
+            if (filtering) progress.hidden = true;
+            else loading.removeAttribute("data-quality-page-loading");
+        };
         try {
             const reordered = sortFields.some(name => url.searchParams.get(name) !== displayed.searchParams.get(name));
-            const sortedDocument = reordered ? await loadFragmentPage(url, request.signal) : null;
+            const pageDocument = reordered || filtering
+                ? await loadFragmentPage(url, pageReadSignal(request.signal)) : null;
             request.signal.throwIfAborted();
-            const results = await Promise.all(tables.map(table => table.read(url, request.signal, sortedDocument)));
+            const nextSearch = filtering ? pageDocument.querySelector("form[data-paged-search]") : null;
+            const nextReset = nextSearch?.querySelector("[data-paged-search-reset]");
+            if (filtering && !fragmentURL(nextReset?.getAttribute("href"), path)) throw new Error("Invalid search form");
+            const results = await Promise.all(tables.map(table => table.read(url, request.signal, pageDocument)));
             if (request.signal.aborted) return;
-            applyPageAtCurrentScroll(nav, () => {
-                tables.forEach((table, i) => table.show(url, results[i], reordered));
+            applyPageAtCurrentScroll(filtering ? search.closest("details") : nav, () => {
+                tables.forEach((table, i) => table.show(url, results[i]));
                 if (dialogs && results.some(Boolean)) {
                     const needed = new Map(tables.flatMap(table => table.dialogs).map(dialog => [dialog.id, dialog]));
                     for (const current of [...dialogs.children]) {
@@ -264,31 +339,38 @@ export function initializePagedTables() {
                     }
                     for (const dialog of needed.values()) dialogs.append(document.importNode(dialog, true));
                 }
+                if (nextSearch) updateSearchControls(search, nextSearch, reset, nextReset, filterFields, !push || control === reset);
             });
-            updateSelection(url, path, fields);
+            updateSelection(url, path, [...fields, ...filterFields]);
             if (push && url.href !== location.href) history.pushState(null, "", url);
             displayed = url;
-            if (!focused.isConnected && document.activeElement === document.body)
-                nav.querySelector("input[type=number]").focus({preventScroll: true});
+            if (document.activeElement === document.body || document.activeElement === focused) {
+                if (filtering && (!focused.isConnected || focused.closest("[hidden]"))) {
+                    const accordion = search.closest("details");
+                    const target = accordion.open ? search.querySelector("button[type=submit]") : accordion.querySelector("summary");
+                    target.focus({preventScroll: true});
+                } else if (!focused.isConnected) {
+                    nav.querySelector("input[type=number]").focus({preventScroll: true});
+                }
+            }
         } catch {
             if (!request.signal.aborted) {
-                showPageFailure(nav);
+                if (filtering) error.textContent = error.dataset.failed;
+                else showPageFailure(nav);
                 if (!push) history.replaceState(null, "", displayed);
             }
         } finally {
             if (pending === request) {
                 pending = undefined;
-                loading.removeAttribute("data-quality-page-loading");
-                for (const table of tables) table.nav.removeAttribute("aria-busy");
+                finishLoading();
+                finishLoading = undefined;
             }
         }
     }
     for (const {root, nav} of tables) {
         root.addEventListener("click", event => {
             const link = event.target.closest(`.ui-table-pager a[href], ${sortLink}`);
-            if (!link || event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey ||
-                    event.altKey || event.shiftKey || (link.target && link.target !== "_self") || link.hasAttribute("download")) return;
-            const url = fragmentURL(link.href, path);
+            const url = linkDestination(event, link, path);
             if (!url) return;
             event.preventDefault();
             void navigate(url, true, nav, link);
@@ -298,6 +380,21 @@ export function initializePagedTables() {
             void navigate(formURL(event.target), true, nav);
         });
     }
+    search?.addEventListener("submit", event => {
+        if (event.defaultPrevented) return;
+        event.preventDefault();
+        const url = formURL(search);
+        for (const field of filterFields) {
+            if (url.searchParams.get(field) === "") url.searchParams.delete(field);
+        }
+        void navigate(url, true, tables[0].nav, event.submitter, true);
+    });
+    reset?.addEventListener("click", event => {
+        const url = linkDestination(event, reset, path);
+        if (!url) return;
+        event.preventDefault();
+        void navigate(url, true, tables[0].nav, reset, true);
+    });
     window.addEventListener("popstate", () => {
         const url = fragmentURL(location.href, path);
         if (url && url.search !== displayed.search) {

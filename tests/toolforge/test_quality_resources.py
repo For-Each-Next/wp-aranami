@@ -306,6 +306,22 @@ def _check_contributor_detail(
     assert f'id="{dialog}-quality-article-10-details"' not in next_page.text
 
 
+def _check_filtered_contributors(client: TestClient, url: str) -> None:
+    """Verify a filtered directory and the linked contributor detail."""
+    leaderboard = client.get(url)
+    assert leaderboard.status_code == HTTPStatus.OK
+    assert set(
+        findall(r'<tr data-matrix-author="([^"]+)"', leaderboard.text)
+    ) == {"Paged Editor 01", "Paged Editor 02"}
+    [detail_url] = findall(
+        r'href="([^"]+)" data-quality-detail="quality-author-user-1"',
+        leaderboard.text,
+    )
+    detail = client.get(unescape(detail_url))
+    assert detail.status_code == HTTPStatus.OK
+    assert findall(r'<tr data-matrix-page="(\d+)"', detail.text) == ["2"]
+
+
 def _check_coverage_pages(
     client: TestClient,
     query: Callable[..., str],
@@ -319,10 +335,10 @@ def _check_coverage_pages(
         ]
     authorship = client.get(query(view="coverage", value="authorship")).json()
     assert authorship["rows"][0]["diagnostic_url"].endswith(
-        "/rev_content/rev_id/303/?editor=true&o_rev_id=true",
+        "/wiki/Special:PermanentLink/303",
     )
     assert authorship["rows"][1]["diagnostic_url"].endswith(
-        "/rev_ids/page_id/4/?timestamp=true",
+        "/w/index.php?curid=4&action=history",
     )
     dates_url = query(view="coverage", value="dates")
     dates = client.get(dates_url).json()
@@ -479,14 +495,7 @@ class QualityResourcePresentationTests(unittest.TestCase):
             resources=resources,
         )
         assert "按品质和评级时间筛选条目" not in output
-        assert "<strong>高品质条目</strong>" in output
-        assert "显示专题横幅变更为当前评级的日期。" in output
-        assert (
-            '<a href="https://www.mediawiki.org/wiki/WikiWho">WikiWho</a>'
-            in output
-        )
-        assert "且正文归属至少500字。" in output
-        assert "WikiWho贡献者身份至少10%。" in output
+        assert "article-list-guide" not in output
         assert '<h2 id="quality-authors">贡献者清单</h2>' in output
         assert "可向活跃编者请教" not in output
         assert "人工核查名单见" not in output
@@ -957,14 +966,28 @@ class QualityResourcePresentationTests(unittest.TestCase):
                     f"/article-list/resources/{locale}/all/current/"
                 ),
             )
-            assert (
-                'type="checkbox" class="cdx-checkbox__input"  '
-                'data-analysis-author-role=""' in output
-            )
-            assert (
-                interface.text("quality_analysis.include_significant")
-                in output
-            )
+            choices = [
+                tag
+                for tag in findall(r"<input\b[^>]*>", output)
+                if 'name="contribution-role"' in tag
+            ]
+            assert len(choices) == 3
+            assert all('type="radio"' in tag for tag in choices)
+            assert [findall(r'\bvalue="([^"]+)"', tag) for tag in choices] == [
+                ["main"],
+                ["significant"],
+                ["all"],
+            ]
+            assert [" checked" in tag for tag in choices] == [
+                True,
+                False,
+                False,
+            ]
+            for role in ("main", "significant", "participated"):
+                assert (
+                    interface.text(f"quality_analysis.contribution_{role}")
+                    in output
+                )
             assert "data-main-authors='[\"Main author\"]'" in output
             assert "data-significant-authors" in output
             assert "data-author-ranks" not in output
@@ -1550,7 +1573,120 @@ class QualityResourceHTTPTests(unittest.TestCase):
         page = query('author("Paged Editor 01", role="significant")', page=2)
         assert page["total"] == 12
         assert [row[0] for row in page["rows"]] == [12, 13]
+        summary = query(combined, view="summary")
+        assert summary["advanced"] == query(combined)["advanced"]
+        assert summary["coverage"]["total"] == 1
+        assert sum(cell["pages"] for cell in summary["cells"]) == 1
         worker.assert_not_called()
+
+    def test_filters_select_the_overview_and_both_directories(self) -> None:
+        """Apply title and contributor filters to the full cohort."""
+        data = _contributor_fixture()
+        articles = data["analysis"]["selection"]["articles"]
+        articles[1].update(
+            title="超級馬力歐銀河2",
+            creation_year=2025,
+            prose_characters=4000,
+        )
+        articles[12].update(
+            title="Historical contribution",
+            creation_year=None,
+            prose_characters=None,
+        )
+        data["analysis"]["article_metadata"] = {
+            "2": {
+                "public_editors": [
+                    "Paged Editor 01",
+                    "Paged Editor 02",
+                    "Past Editor",
+                ],
+            },
+            "13": {"public_editors": ["Paged Editor 01", "Past Editor"]},
+        }
+        browser, resources = prepare_quality_view(
+            data, None, None, "en", navigation={}, resource_prefix=_PREFIX
+        )
+        directory = json.loads(browser)["context"]["quality_analysis"][
+            "directory_url"
+        ]
+        runtime = Path(self.enterContext(TemporaryDirectory()))
+        quality_pages.save(
+            quality_pages.path_for(runtime, "en"),
+            None,
+            (),
+            resources=resources,
+            browser=browser,
+        )
+        client = self.enterContext(TestClient(create_app(runtime)))
+
+        def query(view: str, **options: object) -> str:
+            """Apply one view to the requested contributor and title.
+
+            Returns:
+                The directory URL with those filters.
+            """
+            return directory_url(
+                directory,
+                {
+                    "view": view,
+                    "cells": ["FA:High"],
+                    "author": "past_editor",
+                    "role": "all",
+                    **options,
+                },
+            )
+
+        participation = client.get(query("summary")).json()
+        assert participation["coverage"] == {
+            "total": 2,
+            "authorship": 2,
+            "dates": 2,
+            "length": 1,
+        }
+        assert participation["undated"] == 1
+        assert participation["author_counts"]["Paged Editor 01"] == 1
+        coverage = client.get(query("coverage", value="length")).json()
+        assert [row["title"] for row in coverage["rows"]] == [
+            "Historical contribution",
+        ]
+
+        filters = {"search": "马力欧"}
+        summary = client.get(query("summary", **filters)).json()
+        assert summary["cells"] == [
+            {
+                "grade": "FA",
+                "importance": "High",
+                "year": 2025,
+                "pages": 1,
+                "measured": 1,
+            }
+        ]
+        assert summary["lengths"]["grade"]["FA"]["quartiles"] == [4000, 4000]
+        assert summary["author_totals"]["Paged Editor 01"]["prose"] == 600
+        page = client.get(query("articles", **filters)).json()
+        assert [row[0] for row in page["rows"]] == [2]
+        assert "cohort" not in page
+        chart = client.get(
+            query("chart", group="grade", value="FA", year=2025, **filters),
+        ).json()
+        assert [row[0] for row in chart["rows"]] == [2]
+
+        _check_filtered_contributors(client, query("authors", **filters))
+
+        for role in ("main", "significant"):
+            empty = client.get(query("summary", role=role)).json()
+            assert empty["coverage"]["total"] == 0
+            assert empty["cells"] == []
+
+        major = client.get(
+            query(
+                "summary",
+                author="Paged Editor 01",
+                role="significant",
+                search="Historical contribution",
+            )
+        ).json()
+        assert major["coverage"]["total"] == 1
 
     @staticmethod
     def test_retained_native_html_uses_current_navigation_and_styles() -> None:

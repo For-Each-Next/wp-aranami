@@ -15,8 +15,10 @@ from unittest.mock import Mock, patch
 
 import polars as pl
 
+from data import revisions
 from data.revisions import TALK_INVENTORY_SCHEMA, RevisionStore
 from runtime.fetch import talk_revisions
+from shared.sources.revisions import RevisionContent
 from shared.support.files import atomic_json, read_json_object
 
 
@@ -323,8 +325,10 @@ class RevisionStoreTests(TestCase):
             assert not scan(site, [13], self.store, cursor)
         sql.assert_called_with(site, [13], after=0, limit=1)
 
-    def test_article_pruning_is_owned_and_visibility_clears_both(self) -> None:
-        """Retire stale current text and keep exact evidence."""
+    def test_article_coverage_migrates_cached_bodies_and_clears_restrictions(
+        self,
+    ) -> None:
+        """Keep superseded archive text until a verified restriction."""
         archive = RevisionStore.for_wiki(self.root, "zhwiki")
         cache = archive.article_cache
         assert cache is not None
@@ -336,15 +340,26 @@ class RevisionStoreTests(TestCase):
             "text": body,
         }
         selected = pl.DataFrame({"page_id": [11], "revision_id": [4]})
-        archive.select_article_revisions(selected, selected["revision_id"])
+        revisions._ARTICLE_HEADS.write(  # ruff: ignore[private-member-access] - Seed the former coverage index contract.
+            cache.root / "heads.parquet",
+            selected.with_columns(body_retained=pl.lit(value=True)),
+        )
         cache.put_content(revision)
         assert archive.verified_text(4, page_id=11) == body
-        archive.put_content(revision)
+        assert archive.article_head_revisions()["body_retained"].to_list() == [
+            False,
+        ]
+        archive.select_article_revisions(selected, selected["revision_id"])
+        assert not archive.reuse_article_body(4, 12)
+        assert archive.reuse_article_body(4, 11)
+        archive.record_article_bodies([4])
+        assert archive.article_head_revisions().rows() == [(11, 4, True)]
+        assert archive.path(4, "wikitext.gz").exists()
+        assert cache.verified_text(4) is None
         current = selected.with_columns(
             pl.lit(5, dtype=pl.Int64).alias("revision_id"),
         )
         archive.select_article_revisions(current, current["revision_id"])
-        assert cache.verified_text(4) is None
         assert archive.verified_text(4) == body
 
         cache.put_content(revision)
@@ -355,12 +370,101 @@ class RevisionStoreTests(TestCase):
 
         restricted = archive.metadata(4)["restricted_at_ns"]
         stale = {**revision, "read_started_ns": restricted - 1}
-        for retain in (archive.put_content, archive.put_article_content):
-            with self.assertRaises(PermissionError):
-                retain(stale)
+        with self.assertRaises(PermissionError):
+            archive.put_content(stale)
+        cache.put_content(stale)
+        assert archive.verified_text(4) is None
+        assert not archive.reuse_article_body(4, 11)
         restored = {**revision, "read_started_ns": restricted + 1}
-        assert archive.put_article_content(restored) == body
+        assert archive.put_content(restored) == body
         assert archive.verified_text(4) == body
+
+    def test_current_article_pass_downloads_only_missing_heads(self) -> None:
+        """Archive each readable head and keep earlier revisions."""
+        archive = RevisionStore.for_wiki(self.root, "zhwiki")
+        site = Mock()
+        members = pl.DataFrame({
+            "page_id": [11, 12, 13, 14],
+            "page_revision": [4, 5, None, 6],
+            "page_namespace": [0, 0, 0, 0],
+            "page_is_redirect": [False, False, False, True],
+        })
+        now = dt.datetime.now(dt.UTC)
+
+        def content(
+            page_id: int,
+            revision_id: int,
+            text: str,
+        ) -> RevisionContent:
+            """Build a verified exact API revision for the fixture.
+
+            Returns:
+                The visible article revision with its exact digest.
+            """
+            return RevisionContent(
+                page_id,
+                f"Article {page_id}",
+                revision_id,
+                now,
+                sha1(text.encode(), usedforsecurity=False).hexdigest(),
+                text,
+            )
+
+        assert archive.article_cache is not None
+        archive.article_cache.put_content(content(11, 4, "").store_fields())
+        visible = pl.DataFrame({
+            "page_id": [11, 12, 12],
+            "revision_id": [4, 5, 7],
+            "text_visible": [True, True, True],
+        })
+        edited_page = 12
+        changed = members.with_columns(
+            pl
+            .when(pl.col("page_id") == edited_page)
+            .then(7)
+            .otherwise(pl.col("page_revision"))
+            .alias("page_revision"),
+        )
+        with (
+            patch.object(
+                talk_revisions,
+                "revision_text_visibility",
+                return_value=visible,
+            ),
+            patch.object(
+                talk_revisions,
+                "read_revision_contents",
+                side_effect=[
+                    {5: content(12, 5, "First version")},
+                    {7: content(12, 7, "New version")},
+                ],
+            ) as fetch,
+        ):
+            fill = talk_revisions._fill_article_bodies  # ruff: ignore[private-member-access] - Check the bounded pass with saved state.
+            fill(site, members, archive, None)
+            fetch.assert_called_once_with(
+                site,
+                {5: 12},
+                require_availability=True,
+                use_cache=False,
+            )
+            fill(site, members, archive, None)
+            fetch.assert_called_once()
+            fetch.reset_mock()
+            fill(site, changed, archive, None)
+            fetch.assert_called_once_with(
+                site,
+                {7: 12},
+                require_availability=True,
+                use_cache=False,
+            )
+        assert archive.article_head_revisions().rows() == [
+            (11, 4, True),
+            (12, 7, True),
+        ]
+        assert archive.verified_text(4, page_id=11) == ""  # ruff: ignore[compare-to-empty-string] - A public empty body differs from a miss.
+        assert archive.verified_text(5, page_id=12) == "First version"
+        assert archive.verified_text(7, page_id=12) == "New version"
 
     def test_maintenance_uses_chinese_snapshot_for_assessments(self) -> None:
         """Advance grade history during scheduled maintenance."""

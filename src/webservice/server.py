@@ -144,6 +144,8 @@ from webservice.quality_directory import (
     read_directory,
 )
 from webservice.quality_history import (
+    FILTER_FIELDS as QUALITY_HISTORY_FILTER_FIELDS,
+    MAX_QUERY_FIELDS as QUALITY_HISTORY_QUERY_FIELDS,
     ROUTE as QUALITY_HISTORY_ROUTE,
     selection as quality_history_selection,
 )
@@ -583,6 +585,7 @@ def _validate_request(request: Request) -> Response | None:
             {
                 article_badges.ROUTE: _MAX_BADGE_QUERY_FIELDS,
                 enwiki_articles.ROUTE: _ENWIKI_QUERY_FIELDS,
+                QUALITY_HISTORY_ROUTE: QUALITY_HISTORY_QUERY_FIELDS,
             }.get(target.path, _MAX_QUERY_FIELDS)
         )
     ):
@@ -813,7 +816,7 @@ def _navigation(request: Request, locale: str) -> dict[str, object]:
     Returns:
         Safe local URLs and the active page for shared navigation.
     """
-    parameters = {
+    parameters: dict[str, str | list[str]] = {
         key: value
         for key, value in request.query_params.items()
         if key
@@ -843,10 +846,10 @@ def _navigation(request: Request, locale: str) -> dict[str, object]:
         parameters["repair"] = request.query_params["repair"]
     assessment_fields = {
         enwiki_articles.ROUTE: enwiki_articles.QUERY_FIELDS,
-        QUALITY_HISTORY_ROUTE: ("view", "article", "year", "grade"),
+        QUALITY_HISTORY_ROUTE: QUALITY_HISTORY_FILTER_FIELDS,
     }
     parameters.update({
-        key: request.query_params[key]
+        key: request.query_params.getlist(key)
         for key in assessment_fields.get(path, ())
         if key in request.query_params
     })
@@ -888,7 +891,7 @@ def _navigation(request: Request, locale: str) -> dict[str, object]:
                     language,
                 ),
                 "url": f"{path}?"
-                + urlencode([*mode_parameters, ("lang", language)])
+                + urlencode([*mode_parameters, ("lang", language)], doseq=True)
                 + fragment,
                 "current": language == selected_language
                 or (language == "zh-hans" and locale == "zh"),
@@ -1326,7 +1329,7 @@ class _PublicViews:
                 errors="strict",
                 max_num_fields={
                     "/checks/": _MAX_QUERY_FIELDS,
-                    QUALITY_HISTORY_ROUTE: _MAX_QUERY_FIELDS,
+                    QUALITY_HISTORY_ROUTE: QUALITY_HISTORY_QUERY_FIELDS,
                     enwiki_articles.ROUTE: _ENWIKI_QUERY_FIELDS,
                     article_badges.ROUTE: _MAX_BADGE_QUERY_FIELDS,
                 }.get(path, 5),
@@ -1598,7 +1601,7 @@ class _PublicViews:
             filters = quality_history_selection(parameters)
         except ValueError:
             return _page_error(
-                "page.not_found", locale, HTTPStatus.BAD_REQUEST
+                "page.invalid_request", locale, HTTPStatus.BAD_REQUEST
             )
         data = None
         with suppress(OSError, ValueError):

@@ -146,11 +146,6 @@ function contributorsForRole(roles, role) {
     return [...(roles[role] || []), ...(role === "main" ? roles.mainLabels || [] : [])];
 }
 
-function contributionRole(significant, all) {
-    if (all?.checked) return "all";
-    return significant?.checked ? "significant" : "main";
-}
-
 /** Enhance the native table while preserving its escaped cells and links. */
 export function initializeQualityAnalysis(extraRows = []) {
     const host = document.querySelector("[data-quality-analysis]");
@@ -170,8 +165,6 @@ export function initializeQualityAnalysis(extraRows = []) {
     const scriptSensitive = form?.querySelector("[data-analysis-script-sensitive]");
     const regexError = form?.querySelector("[data-analysis-regex-error]");
     const author = form?.querySelector("[data-analysis-author]");
-    const significant = form?.querySelector("[data-analysis-author-role]");
-    const all = form?.querySelector("[data-analysis-author-all]");
     const editors = remote ? null : qualityMetadata(form)?.public_editors;
     const contributors = new Map(remote ? [] : rows.map(row => [row, {
         ...articleContributorRoles(row), all: editors?.[row.dataset.pageId],
@@ -186,7 +179,7 @@ export function initializeQualityAnalysis(extraRows = []) {
             contributorsForRole(items, role)))].sort());
     }
     const nav = host.querySelector('[data-table-pager="articles"]');
-    const result = host.querySelector("[data-analysis-result-count]");
+    const status = host.querySelector("[data-analysis-page-status]");
     const empty = host.querySelector("[data-analysis-no-matches]");
     const locale = document.documentElement.lang;
     const remotePages = remote ? createQualityPager(form, {available: () => host.isConnected}) : null;
@@ -205,17 +198,12 @@ export function initializeQualityAnalysis(extraRows = []) {
     }) : null;
     const draft = () => ({
         search: search?.value || "", regex: !!regex?.checked, author: author?.value || "",
-        role: contributionRole(significant, all),
+        role: form?.querySelector("[data-analysis-author-role]:checked")?.value || "main",
         case_sensitive: !!caseSensitive?.checked, script_sensitive: !!scriptSensitive?.checked,
         ...advanced?.options(),
     });
-    let active = {
-        search: "", author: "", role: "main", regex: false,
-        case_sensitive: false, script_sensitive: false,
-    };
-    let lastApplied = active;
     const requestOptions = () => ({
-        view: "articles", page, size: Number(size.value), column, descending, ...active,
+        view: "articles", page, size: Number(size.value), column, descending,
     });
 
     function showSearchError(invalid) {
@@ -230,6 +218,14 @@ export function initializeQualityAnalysis(extraRows = []) {
         });
     }
 
+    function failed(response, options) {
+        if (response.regex_error && search?.value === options?.search && regex?.checked) {
+            showSearchError(true);
+            search.focus();
+        }
+        if (response.query_error) advanced?.failed();
+    }
+
     if (form) {
         form.qualityArticleFilters = {
             capture() {
@@ -240,24 +236,46 @@ export function initializeQualityAnalysis(extraRows = []) {
                     search?.focus();
                     return null;
                 }
-                return (refresh = true) => {
-                    active = options;
-                    page = 1;
-                    suggestContributors(active.role);
-                    if (refresh) render();
+                return options;
+            },
+            matcher(options) {
+                if (!options || (!options.search.trim() && !options.author.trim())) return null;
+                const titleMatches = titleMatcher(options);
+                const authorMatches = searchMatcher(options.author, false, locale, true);
+                const matchAuthor = options.author.split("|").some(term => term.replaceAll("_", " ").trim());
+                return row => (!matchAuthor || contributorsForRole(contributors.get(row), options.role).some(authorMatches)) &&
+                    (titleMatches(row.dataset.title || "") || titleMatches(options.script_sensitive
+                        ? (row.dataset.title || "").replaceAll("_", " ") : row.cells[1].dataset.sort || ""));
+            },
+            async prepare(selection, signal) {
+                const options = {...requestOptions(), page: 1};
+                const {response, shown} = await remotePages.load(options, signal, selection);
+                if (response.regex_error || response.query_error) {
+                    failed(response, selection.filters);
+                    throw new Error("Invalid article filter");
+                }
+                return () => {
+                    pending?.abort();
+                    ({column, descending} = options);
+                    size.value = String(options.size);
+                    showResponse(response, options, selection.filters);
+                    shown();
                 };
             },
+            failed,
             reset() {
                 for (const input of [search, author]) if (input) input.value = "";
-                for (const input of [regex, caseSensitive, scriptSensitive, significant, all]) {
+                for (const input of [regex, caseSensitive, scriptSensitive]) {
                     if (input) input.checked = false;
                 }
+                const defaultRole = form.querySelector('[data-analysis-author-role][value="main"]');
+                if (defaultRole) defaultRole.checked = true;
                 advanced?.reset();
                 search?.focus();
             },
         };
     }
-    function showPage(records, count, total, range, html) {
+    function showPage(records, count, range, html) {
         page = range.page;
         visible = {column, descending, page, size: size.value};
         applyPageAtCurrentScroll(nav, () => {
@@ -267,8 +285,7 @@ export function initializeQualityAnalysis(extraRows = []) {
                 row.cells[0].textContent = String(range.start + index + 1);
                 return row;
             }));
-            result.textContent = host.dataset.resultCount
-                .replace("{count}", groupedNumber(count)).replace("{total}", groupedNumber(total));
+            if (status) status.textContent = "";
             empty.hidden = count !== 0;
             nav.hidden = false;
             pager.show(range, records.length, count);
@@ -276,43 +293,36 @@ export function initializeQualityAnalysis(extraRows = []) {
         });
     }
 
+    function showResponse(response, options, filters) {
+        showSuggestions(response.suggestions);
+        const records = response.html ? response.rows :
+            directoryRows(qualityMetadata(form), response.rows, response.counterparts);
+        if (response.html) dialogs?.replaceChildren(...response.dialogs);
+        showPage(records, response.total, pageWindow(response.page, options.size, response.total), response.html);
+        advanced?.updated(response.advanced, filters);
+    }
+
     async function readPage(options, button) {
         const request = new AbortController();
         pending = request;
         table.setAttribute("aria-busy", "true");
         pager.setLoading(true, button);
+        const filters = form.qualitySelection?.filters;
         try {
             const {response, shown} = await remotePages.load(options, request.signal);
             if (request.signal.aborted || !host.isConnected) return;
-            if (response.regex_error) {
-                if (search?.value === options.search && regex?.checked) {
-                    showSearchError(true);
-                    search.focus();
-                }
-                active = lastApplied;
-                ({column, descending, page} = visible);
-                size.value = visible.size;
-                pager.setPage(page);
-                return;
+            if (response.regex_error || response.query_error) {
+                failed(response, filters);
+                throw new Error("Invalid article filter");
             }
-            if (response.query_error) throw new Error(response.query_error);
-            showSuggestions(response.suggestions);
-            const records = response.html ? response.rows :
-                directoryRows(qualityMetadata(form), response.rows, response.counterparts);
-            if (response.html) dialogs?.replaceChildren(...response.dialogs);
-            showPage(records, response.total, response.cohort,
-                pageWindow(response.page, options.size, response.total), response.html);
+            showResponse(response, options, filters);
             shown();
-            if (response.advanced?.generation) active.query_generation = response.advanced.generation;
-            lastApplied = active;
-            advanced?.updated(response.advanced, options);
         } catch {
             if (!request.signal.aborted && host.isConnected) {
-                active = lastApplied;
                 ({column, descending, page} = visible);
                 size.value = visible.size;
                 pager.setPage(page);
-                result.textContent = form.dataset.pageFailed;
+                if (status) status.textContent = form.dataset.pageFailed;
                 advanced?.failed();
             }
         } finally {
@@ -324,7 +334,7 @@ export function initializeQualityAnalysis(extraRows = []) {
         }
     }
 
-    /** Apply filters before ordering and pagination, retaining stable ties. */
+    /** Order and paginate the confirmed article cohort. */
     function render({button} = {}) {
         pending?.abort();
         remotePages?.pause();
@@ -332,19 +342,12 @@ export function initializeQualityAnalysis(extraRows = []) {
             void readPage(requestOptions(), button);
             return;
         }
-        const titleMatches = titleMatcher(active);
-        const authorMatches = searchMatcher(active.author, false, locale, true);
-        const matchAuthor = active.author.split("|").some(term => term.replaceAll("_", " ").trim());
-        const selected = rows.filter((row) =>
-            (row.dataset.cohort !== "0") &&
-            (!matchAuthor || contributorsForRole(contributors.get(row), active.role).some(authorMatches)) &&
-            (titleMatches(row.dataset.title || "") || titleMatches(active.script_sensitive
-                ? (row.dataset.title || "").replaceAll("_", " ") : row.cells[1].dataset.sort || "")));
+        const selected = rows.filter(row => row.dataset.cohort !== "0");
         selected.sort((left, right) =>
             compareAnalysisRows(left, right, column, descending, locale));
         const limit = size.value === "all" ? Math.max(1, selected.length) : Number(size.value);
         const range = pageWindow(page, limit, selected.length);
-        showPage(selected.slice(range.start, range.end), selected.length, rows.length, range);
+        showPage(selected.slice(range.start, range.end), selected.length, range);
     }
     search?.addEventListener("input", () => showSearchError(false));
     regex?.addEventListener("change", () => showSearchError(false));
@@ -354,23 +357,24 @@ export function initializeQualityAnalysis(extraRows = []) {
         page = 1;
         render({button});
     });
-    watchQualityCohort(host, () => {
+    if (!remote) watchQualityCohort(host, () => {
         page = 1;
+        suggestContributors(form?.qualitySelection?.filters?.role ?? "main");
         render();
     });
     initializeChartArticles(rows, form);
     if (remote) {
         const {total} = qualityMetadata(form);
         const limit = Number(size.value);
-        showPage(rows.slice(0, limit), total, total, pageWindow(1, limit, total));
+        showPage(rows.slice(0, limit), total, pageWindow(1, limit, total));
         remotePages.seed(requestOptions(), {
             rows: [...body.rows], dialogs: [...(dialogs?.children || [])], suggestions: [],
-            page, total, cohort: total, html: true,
+            page, total, html: true,
         });
     } else render();
 }
 
-/** Select a chart's saved cohort independently of directory filters. */
+/** Select a chart mark within the applied article cohort. */
 export function chartArticleMatches(row, selection) {
     return row.dataset.cohort !== "0" && row.dataset[selection.chartGroup] === selection.chartValue &&
         (!selection.chartYear || row.dataset.year === selection.chartYear) &&
@@ -527,6 +531,15 @@ function initializeChartArticles(rows, form) {
         results.hidden = true;
     });
     document.addEventListener("click", openChart);
+    watchQualityCohort(dialog, () => {
+        if (!dialog.open) return;
+        if (!remote) {
+            selected = rows.filter(row => chartArticleMatches(row, chart));
+            total = selected.length;
+        }
+        page = 1;
+        void render();
+    });
     const activateChart = event => {
         if (!dialog.isConnected) {
             document.removeEventListener("keydown", activateChart);
@@ -540,10 +553,12 @@ function initializeChartArticles(rows, form) {
     document.addEventListener("keydown", activateChart);
 }
 
-/** Dismiss any visible date tooltip without moving focus or the pointer. */
+const tooltipIcons = ":is(.analysis-date-source, .analysis-contribution-help)";
+
+/** Dismiss a visible tooltip without moving focus or the pointer. */
 function dismissDateTooltips(event) {
     if (event.key !== "Escape") return;
-    const notes = document.querySelectorAll(".analysis-date-source:not([data-tooltip-dismissed]):is(:hover, :focus)");
+    const notes = document.querySelectorAll(`${tooltipIcons}:not([data-tooltip-dismissed]):is(:hover, :focus)`);
     if (!notes.length) return;
     for (const note of notes) note.setAttribute("data-tooltip-dismissed", "");
     event.preventDefault();
@@ -551,7 +566,7 @@ function dismissDateTooltips(event) {
 
 /** Allow the tooltip to appear again when its icon is entered anew. */
 function resetDateTooltip(event) {
-    const note = event.target.closest?.(".analysis-date-source");
+    const note = event.target.closest?.(tooltipIcons);
     if (note && !note.contains(event.relatedTarget)) note.removeAttribute("data-tooltip-dismissed");
 }
 

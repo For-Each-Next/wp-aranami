@@ -138,6 +138,25 @@ function AnalysisCheckbox({ label, input }) {
     );
 }
 
+function ContributionRadio({ role, label, help, icon }) {
+    const id = "analysis-contribution-" + role;
+    return (
+        <div class="cdx-radio cdx-radio--inline analysis-contribution-radio">
+            <div class="cdx-radio__wrapper">
+                <input id={id} class="cdx-radio__input" type="radio" name="contribution-role" value={role}
+                    aria-describedby={id + "-help"} data-analysis-author-role="" checked={role === "main"} />
+                <span class="cdx-radio__icon" aria-hidden="true"></span>
+                <label class="cdx-radio__label" for={id}>{label}</label>
+                <span id={id + "-help"} class="analysis-contribution-help" role="img" tabindex="0" aria-label={help}>
+                    <svg width="16" height="16" viewBox="0 0 20 20" aria-hidden="true" focusable="false">
+                        <use href={icon} />
+                    </svg>
+                </span>
+            </div>
+        </div>
+    );
+}
+
 function MatrixTable({ quality_analysis, t }) {
     const labels = t.quality_analysis;
     // Saved Vue pages created before grouping still have the original grades.
@@ -214,7 +233,7 @@ function AssessmentMatrix(context) {
     const { t, quality_analysis } = context;
     return hasContent(quality_analysis?.matrix) ? (
         <>
-          <Accordion label={t.quality_analysis.filters} headingLevel={2} separation="divider" expanded>
+          <Accordion label={t.quality_analysis.filters} headingLevel="h2" separation="divider" expanded>
             <form
                 action="/article-list/"
                 method="get"
@@ -256,7 +275,7 @@ function AssessmentMatrix(context) {
                         </button>
                     </div>
                 ) : null}
-                <ArticleFilterFields t={t} />
+                {ArticleFilterFields(context)}
                 <fieldset class="form-fieldset">
                     <legend id="analysis-assessment-filter">
                         {quality_analysis.matrix.importance.length ? t.quality_analysis.assessment_filter : t.quality_authorship.grade}
@@ -435,21 +454,6 @@ function QualityOverview(context) {
                         t.quality_coverage.comparison,
                         "#analysis-overview",
                     )}
-                    <dl class="article-list-guide" aria-label={labels.guide}>
-                        <div><dt>{labels.guide_lengths}</dt><dd>
-                            <p><strong>{labels.source_size}</strong>{" "}{labels.guide_size}</p>
-                            <p><strong>{labels.prose}</strong>{" "}{labels.guide_prose}</p>
-                        </dd></div>
-                        <div><dt>{t.quality_authorship.listed}</dt><dd>
-                            <p>{labels.guide_assessment_date}</p>
-                            <p><strong>{labels.guide_quality}</strong>{" "}{labels.guide_quality_date}</p>
-                        </dd></div>
-                        <div><dt>{labels.guide_contributors}</dt><dd>
-                            <p><strong>{labels.contributors}</strong>{" "}
-                                <a href={attribute(quality_authorship?.wikiwho_url)}>WikiWho</a>{labels.guide_main}</p>
-                            <p><strong>{labels.significant_contributors}</strong>{" "}{labels.guide_significant}</p>
-                        </dd></div>
-                    </dl>
                     <section id="analysis-distribution" aria-labelledby="analysis-distribution-heading">
                         <h3 id="analysis-distribution-heading" data-heading-link="">{t.quality_analysis.grades}</h3>
                         <div class="analysis-pies">
@@ -519,8 +523,9 @@ function QualityOverview(context) {
     );
 }
 
-function ArticleFilterFields({ t }) {
-    const labels = t.quality_analysis;
+function ArticleFilterFields(context) {
+    const labels = context.t.quality_analysis;
+    const icon = iconHref(context, "help-notice");
     return (
         <>
                 <div class="form-fields">
@@ -545,10 +550,14 @@ function ArticleFilterFields({ t }) {
                         </span>
                     </label>
                     <datalist id="analysis-author-names"></datalist>
-                    <div class="form-options">
-                        <AnalysisCheckbox label={labels.include_significant} input={{"data-analysis-author-role": ""}} />
-                        <AnalysisCheckbox label={labels.include_all_articles} input={{"data-analysis-author-all": ""}} />
-                    </div>
+                    <fieldset class="form-fieldset">
+                        <legend class="visually-hidden">{labels.contribution_scope}</legend>
+                        <div class="form-options analysis-contribution-options">
+                            <ContributionRadio role="main" label={labels.contribution_main} help={labels.contribution_main_help} icon={icon} />
+                            <ContributionRadio role="significant" label={labels.contribution_significant} help={labels.contribution_significant_help} icon={icon} />
+                            <ContributionRadio role="all" label={labels.contribution_participated} help={labels.contribution_participated_help} icon={icon} />
+                        </div>
+                    </fieldset>
                 </div>
         </>
     );
@@ -926,9 +935,8 @@ function ArticleDirectory(context) {
                         class="analysis-directory"
                         data-quality-analysis={""}
                         data-sort-caption={attribute(t.quality_authorship.sort_caption)}
-                        data-result-count={attribute(t.quality_analysis.result_count)}
                     >
-                        <p role="status" aria-live="polite" data-analysis-result-count={""}></p>
+                        <p class="quality-page-status" role="status" data-analysis-page-status={""}></p>
                         <LocalTablePager name="articles" title={t.quality_analysis.articles}
                             sizes={quality_analysis.page_sizes} t={t} hidden
                             allLabel={quality_analysis.directory_url ? undefined : t.quality_analysis.all_rows} />

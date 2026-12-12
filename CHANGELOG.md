@@ -1,5 +1,16 @@
 # Changelog
 
+## 2026.1212.1
+
+- Filter high-quality event records by multiple grades and results and an
+  inclusive date range. Search updates the table in place with a progress bar.
+  Annual quality charts use a single stroke per line.
+- Use divider separation for Project articles filters and remove the overview
+  guide. Choose main, significant or any public contributions from one group.
+- Archive verified current article text by revision, attribute new Chinese
+  revisions locally with WikiWho, and refresh contributors' latest public edit
+  times hourly.
+
 ## 2026.1212.0
 
 - Put the Project articles filters in one accordion and select all ratings and

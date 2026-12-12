@@ -6,11 +6,14 @@
 from __future__ import annotations
 
 import datetime as dt
+import re
+from html import unescape
 from http import HTTPStatus
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase
 from unittest.mock import patch
+from urllib.parse import parse_qs, urlsplit
 
 import polars as pl
 from starlette.testclient import TestClient
@@ -258,12 +261,27 @@ class QualityHistoryTests(TestCase):
             assert response.status_code == HTTPStatus.OK
             assert 'data-quality-history-chart=""' in response.text
             assert 'data-quality-recognition-chart=""' in response.text
+            assert re.search(
+                r'<polyline\b[^>]* class="quality-history-line"', response.text
+            )
+            assert "quality-history-line-edge" not in response.text
             assert 'data-history-standing="withdrawn"' not in response.text
             assert ">Notes</th>" in response.text
-            assert '<option value="all" selected>' in response.text
+            assert re.findall(
+                r'type="checkbox" name="grade" value="([^"]+)">',
+                response.text,
+            ) == ["FA", "FL", "A", "AL", "GA", "Bplus"]
+            assert re.findall(
+                r'type="checkbox" name="view" value="([^"]+)">',
+                response.text,
+            ) == ["added", "removed"]
+            assert 'type="date" name="date_from" value=""' in response.text
+            assert 'type="date" name="date_to" value=""' in response.text
             assert ">Recognitions</a></td>" in response.text
             assert ">Withdrawals</a></td>" in response.text
-            assert ">Clear filters</a>" not in response.text
+            assert (
+                "data-paged-search-reset hidden>Clear filters" in response.text
+            )
 
             withdrawn = client.get("/quality-history/?lang=en&view=removed")
             assert withdrawn.status_code == HTTPStatus.OK
@@ -271,8 +289,8 @@ class QualityHistoryTests(TestCase):
             assert "Special%3APermanentLink%2F101" in withdrawn.text
             assert ">Recognitions</a></td>" not in withdrawn.text
             assert (
-                'href="/quality-history/?lang=en#quality-history-events">'
-                "Clear filters</a>"
+                'href="/quality-history/?lang=en#quality-history-events" '
+                "data-paged-search-reset>Clear filters</a>"
             ) in withdrawn.text
 
             filtered = client.get(
@@ -284,9 +302,30 @@ class QualityHistoryTests(TestCase):
             assert "Still featured" not in filtered.text
             assert "Special%3APermanentLink%2F101" in filtered.text
             assert "Promoted from" not in filtered.text
+            assert (
+                'type="date" name="date_from" value="2024-01-01"'
+                in filtered.text
+            )
+            assert (
+                'type="date" name="date_to" value="2024-12-31"'
+                in filtered.text
+            )
+            legacy = client.get(
+                "/quality-history/?lang=en&grade=A&view=all&year="
+            )
+            assert legacy.status_code == HTTPStatus.OK
+            assert 'name="grade" value="A" checked' in legacy.text
+            assert 'datetime="2023-05-13"' in legacy.text
             for invalid in (
                 "view=removed&view=all",
+                "view=added&view=added",
                 "grade=List",
+                "grade=FA&grade=FA",
+                "grade=&grade=GA",
+                "date_from=2024-02-30",
+                "date_from=2024-03-01&date_to=2024-02-29",
+                "date_to=2024-02-29&date_to=2024-03-01",
+                "year=2024&date_from=2024-02-29",
                 "sort=title",
                 "size=11",
             ):
@@ -299,6 +338,89 @@ class QualityHistoryTests(TestCase):
                 == HTTPStatus.METHOD_NOT_ALLOWED
             )
             load.assert_not_called()
+
+    @staticmethod
+    def test_search_checks_choices_and_includes_range_endpoints() -> None:
+        """Match multiple choices and date bounds."""
+        with TemporaryDirectory() as directory:
+            runtime = Path(directory)
+            _prepare(runtime)
+            client = TestClient(create_app(runtime))
+            url = "/quality-history/?lang=en"
+            response = client.get(
+                url + "&grade=FA&grade=FL&view=added&view=removed"
+                "&date_from=2020-08-10&date_to=2024-02-13"
+            )
+            assert response.status_code == HTTPStatus.OK
+            assert re.findall(r'<time datetime="([\d-]+)"', response.text) == [
+                "2024-02-13",
+                "2024-02-13",
+                "2022-02-16",
+                "2020-08-10",
+            ]
+            for name, value in (
+                ("grade", "FA"),
+                ("grade", "FL"),
+                ("view", "added"),
+                ("view", "removed"),
+            ):
+                assert (
+                    f'name="{name}" value="{value}" checked' in response.text
+                )
+            assert "Date unknown" not in response.text
+            assert ">Recognitions</a></td>" in response.text
+            assert ">Withdrawals</a></td>" in response.text
+
+            start = client.get(url + "&date_from=2026-04-01&date_to=")
+            assert start.status_code == HTTPStatus.OK
+            assert re.findall(r'<time datetime="([\d-]+)"', start.text) == [
+                "2026-04-01",
+                "2026-04-01",
+            ]
+            end = client.get(url + "&date_from=&date_to=2020-02-01")
+            assert end.status_code == HTTPStatus.OK
+            assert re.findall(r'<time datetime="([\d-]+)"', end.text) == [
+                "2020-02-01",
+                "2020-02-01",
+                "2018-01-07",
+                "1999-01-01",
+            ]
+
+    @staticmethod
+    def test_navigation_keeps_all_checked_values_and_dates() -> None:
+        """Keep repeated fields on paging, sort and language links."""
+        with TemporaryDirectory() as directory:
+            runtime = Path(directory)
+            _prepare(runtime)
+            client = TestClient(create_app(runtime))
+            url = (
+                "/quality-history/?lang=en&size=10&sort=date&order=asc"
+                "&grade=FA&grade=FL&grade=A&grade=AL&grade=GA&grade=Bplus"
+                "&view=added&view=removed&date_from=1999-01-01&date_to=2026-04-01"
+            )
+            response = client.get(url)
+            assert response.status_code == HTTPStatus.OK
+            links = [
+                parse_qs(urlsplit(unescape(href)).query)
+                for href in re.findall(
+                    r'<a\b[^>]* href="([^"]+)"', response.text
+                )
+            ]
+            keys = ("grade", "view", "date_from", "date_to")
+            expected = parse_qs(urlsplit(url).query)
+            for name, value in (
+                ("page", "2"),
+                ("sort", "article"),
+                ("lang", "zh-hans"),
+            ):
+                assert any(
+                    query.get(name) == [value]
+                    and all(query.get(key) == expected[key] for key in keys)
+                    for query in links
+                )
+            second = client.get(url + "&page=2")
+            assert second.status_code == HTTPStatus.OK
+            assert 'datetime="2026-04-01"' in second.text
 
     @staticmethod
     def test_promotion_notes_use_the_full_dated_history() -> None:

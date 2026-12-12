@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import datetime as dt
 import hashlib
-from contextlib import nullcontext
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase
@@ -444,13 +443,6 @@ class CurrentAuthorshipCollectionTests(TestCase):
                 ),
             ),
         )
-        self.enterContext(
-            patch.object(
-                wikiwho,
-                "preloaded_revision_sources",
-                side_effect=lambda *_args: nullcontext(),
-            ),
-        )
 
     @staticmethod
     def test_current_versions_only_collect_missing_exact_revisions() -> None:
@@ -503,10 +495,10 @@ class CurrentAuthorshipCollectionTests(TestCase):
                 "revision_id",
             ).sort("page_id").rows() == [(1, 31), (2, 40)]
 
-    def test_unavailable_api_resumes_archive_and_attributes_restored_text(
+    def test_local_replay_resumes_archive_and_attributes_restored_text(
         self,
     ) -> None:
-        """Keep the original author when text is restored."""
+        """Keep authorship and reuse downloaded bodies."""
         history = [
             ArticleRevision(
                 revision,
@@ -541,9 +533,7 @@ class CurrentAuthorshipCollectionTests(TestCase):
         }
         with (
             TemporaryDirectory() as temporary,
-            patch.object(
-                wikiwho, "revisions", side_effect=wikiwho.DeferredError
-            ),
+            patch.object(wikiwho, "revisions") as api,
             patch.object(
                 local_authorship,
                 "article_replay_history",
@@ -588,6 +578,9 @@ class CurrentAuthorshipCollectionTests(TestCase):
             assert contributions["tokens"].to_list() == [7, 3]
             store.checkpoint(runtime, evidence=evidence)
             assert store.load(runtime)["evidence"].equals(evidence)
+            collector.collect_revision(member, Mock(), archive=archive)
+            assert read.call_count == 3
+            api.assert_not_called()
 
     @staticmethod
     def test_stale_cohort_does_not_request_superseded_head() -> None:
@@ -622,7 +615,7 @@ class CurrentAuthorshipCollectionTests(TestCase):
 
     @staticmethod
     def test_current_failures_rotate_without_retrying_warm_revisions() -> None:
-        """Preserve failures while untouched pages get the next turn."""
+        """Delay failed retries and admit changed heads promptly."""
         with (
             TemporaryDirectory() as temporary,
             patch.object(
@@ -650,6 +643,36 @@ class CurrentAuthorshipCollectionTests(TestCase):
             ] == [1, 2]
             assert store.load(runtime)["attempts"].height == 2
 
+            collector.refresh_current_versions(
+                Mock(), membership, runtime=runtime
+            )
+            assert collect.call_count == 2
+
+            changed = membership.with_columns(
+                pl
+                .when(pl.col("page_id") == 1)
+                .then(31)
+                .otherwise(pl.col("page_revision"))
+                .alias("page_revision"),
+            )
+            collector.refresh_current_versions(
+                Mock(), changed, runtime=runtime
+            )
+            assert collect.call_args.args[0]["revision_id"] == 31
+
+            clock = Mock(UTC=dt.UTC)
+            clock.datetime.now.return_value = dt.datetime.now(
+                dt.UTC,
+            ) + dt.timedelta(hours=1)
+            with patch.object(collector, "dt", clock):
+                collector.refresh_current_versions(
+                    Mock(),
+                    changed,
+                    runtime=runtime,
+                    max_requests=1,
+                )
+            assert collect.call_args.args[0]["revision_id"] == 40
+
     @staticmethod
     def test_hidden_current_revision_discards_cached_credits() -> None:
         """Require readable text before collecting credits again."""
@@ -664,11 +687,6 @@ class CurrentAuthorshipCollectionTests(TestCase):
                 "collect_revision",
                 return_value=_evidence(),
             ) as collect,
-            patch.object(
-                wikiwho,
-                "preloaded_revision_sources",
-                return_value=nullcontext({30: object()}),
-            ),
         ):
             runtime = Path(temporary)
             store.checkpoint(runtime, evidence=_evidence())
@@ -702,7 +720,7 @@ class CurrentAuthorshipCollectionTests(TestCase):
             patch.object(
                 collector,
                 "collect_revision",
-                side_effect=[TimeoutError("WikiWho timed out"), _evidence()],
+                side_effect=[TimeoutError("Lookup timed out"), _evidence()],
             ) as collect,
         ):
             runtime = Path(temporary)
@@ -921,8 +939,8 @@ class CurrentAuthorshipCollectionTests(TestCase):
                     return_value={1: (30, _NOW - dt.timedelta(days=1), False)},
                 ) as lookup,
                 patch.object(
-                    wikiwho,
-                    "preloaded_revision_sources",
+                    local_authorship,
+                    "article_replay_history",
                 ) as contents,
                 patch.object(collector, "collect_revision") as tokens,
             ):
@@ -954,8 +972,8 @@ class CurrentAuthorshipCollectionTests(TestCase):
                     return_value={1: (5, _NOW - dt.timedelta(days=10))},
                 ) as lookup,
                 patch.object(
-                    wikiwho,
-                    "preloaded_revision_sources",
+                    local_authorship,
+                    "article_replay_history",
                 ) as contents,
                 patch.object(collector, "collect_revision") as tokens,
             ):
@@ -977,34 +995,86 @@ class CurrentAuthorshipCollectionTests(TestCase):
             assert evidence["creation_revision"].item() == 5
             assert evidence["fetched_at"].item() == _NOW
 
-    def test_unprocessed_current_revision_never_falls_back_to_older_one(
+    def test_hidden_target_never_falls_back_to_an_older_revision(
         self,
     ) -> None:
-        """Reject older coverage before requesting tokens."""
-        revisions = pl.DataFrame({
-            "revision_id": [21],
-            "timestamp": ["2026-11-09T12:00:00Z"],
-        })
+        """Keep a hidden target pending even with a public parent."""
+        earlier = ArticleRevision(
+            21,
+            _NOW,
+            0,
+            text_visible=True,
+            user_id=1,
+            user="Editor",
+            comment=None,
+            minor=False,
+        )
+        target = ArticleRevision(
+            30,
+            _NOW,
+            21,
+            text_visible=False,
+            user_id=None,
+            user=None,
+            comment=None,
+            minor=False,
+        )
+        text = "Original public text."
+        body = RevisionContent(
+            1,
+            "Game",
+            21,
+            _NOW,
+            hashlib.sha1(text.encode(), usedforsecurity=False).hexdigest(),
+            text,
+            0,
+        )
         with (
-            patch.object(wikiwho, "revisions", return_value=revisions),
-            patch.object(wikiwho, "range_tokens") as tokens,
+            TemporaryDirectory() as temporary,
+            patch.object(
+                local_authorship,
+                "article_replay_history",
+                return_value=[earlier, target],
+            ),
+            patch.object(local_authorship, "read_revision_contents") as read,
         ):
-            with self.assertRaisesRegex(ValueError, "exact current"):
+            archive = RevisionStore.for_wiki(Path(temporary), "zhwiki")
+            archive.put_content(body.store_fields())
+            with self.assertRaisesRegex(ValueError, "exact saved target"):
                 collector.collect_revision(
                     {"page_id": 1, "revision_id": 30, "title": "Game"},
                     Mock(),
+                    archive=archive,
                 )
-            tokens.assert_not_called()
+            read.assert_not_called()
+            assert archive.metadata(30)["status"] == "unavailable"
 
     @staticmethod
     def test_exact_revision_content_is_scored_with_original_source_time() -> (
         None
     ):
         """Preserve revision provenance without assessment dates."""
-        revisions = pl.DataFrame({
-            "revision_id": [21, 30],
-            "timestamp": ["2026-11-09T10:00:00Z", "2026-11-09T12:00:00Z"],
-        })
+        creation = ArticleRevision(
+            21,
+            _NOW,
+            0,
+            text_visible=True,
+            user_id=1,
+            user="First",
+            comment=None,
+            minor=False,
+        )
+        current = _NOW + dt.timedelta(hours=2)
+        target = ArticleRevision(
+            30,
+            current,
+            21,
+            text_visible=True,
+            user_id=2,
+            user="Second",
+            comment=None,
+            minor=False,
+        )
         tokens = pl.DataFrame(
             {
                 "editor": ["1", None, "2"],
@@ -1013,33 +1083,17 @@ class CurrentAuthorshipCollectionTests(TestCase):
             },
             schema=wikiwho.TOKEN_SCHEMA,
         )
-        with (
-            patch.object(wikiwho, "revisions", return_value=revisions),
-            patch.object(
-                wikiwho,
-                "range_tokens",
-                return_value=tokens,
-            ) as fetch,
-            patch.object(wikiwho, "revision_text", return_value="aa甲b"),
-            patch.object(
-                wikiwho,
-                "usernames",
-                return_value={"1": "First", "2": "Second"},
-            ),
-        ):
+        local = local_authorship.LocalAuthorship(
+            tokens, "aa甲b", {"1": "First", "2": "Second"}, creation, target
+        )
+        with patch.object(collector, "replay", return_value=local):
             evidence = collector.collect_revision(
                 {"page_id": 1, "revision_id": 30, "title": "Game"},
                 Mock(),
+                archive=Mock(),
             )
-        fetch.assert_called_once_with("Game", 1, 30)
         assert evidence["revision_id"].to_list() == [30]
-        assert evidence["revision_timestamp"].item() == dt.datetime(
-            2026,
-            11,
-            9,
-            12,
-            tzinfo=dt.UTC,
-        )
+        assert evidence["revision_timestamp"].item() == current
         assert "date" not in evidence.columns
         assert evidence["eligible_bytes"].item() == 6
         assert [

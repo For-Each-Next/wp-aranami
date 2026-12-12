@@ -341,6 +341,7 @@ class ArticleStatisticsSliceTests(TestCase):
             assert saved["cohort_observed_at"] == _NOW.isoformat()
             assert saved["cycle"] == _CYCLE.isoformat()
         assert statistics.backfill_complete(self.runtime)
+        assert statistics.backfill_complete(self.runtime, _CYCLE)
         statistics.advance(self.runtime, _CYCLE)
         assert self.workers.mock_calls == [
             call.collect("quality-analysis"),
@@ -349,6 +350,37 @@ class ArticleStatisticsSliceTests(TestCase):
             call.strips(),
         ]
         assert self.coverage.call_count == len(expected)
+
+    def test_initial_completion_keeps_hourly_authorship_due(self) -> None:
+        """Continue contributor collection after initial completion."""
+        self._save({
+            **_COMPLETE,
+            "done": True,
+            "observed_at": _NOW.isoformat(),
+        })
+        assert statistics.backfill_complete(self.runtime)
+        assert not statistics.backfill_complete(self.runtime, _CYCLE)
+
+        self.workers.collect.side_effect = OSError("source unavailable")
+        with self.assertLogs(statistics.__name__, level="ERROR"):
+            statistics.advance(self.runtime, _CYCLE)
+        assert not statistics.backfill_complete(self.runtime, _CYCLE)
+
+        self.workers.collect.side_effect = None
+        statistics.advance(self.runtime, _CYCLE)
+        assert statistics.backfill_complete(self.runtime, _CYCLE)
+        statistics.advance(self.runtime, _CYCLE)
+
+        following = _CYCLE + dt.timedelta(hours=1)
+        self.clock.datetime.now.return_value = _NOW + dt.timedelta(hours=1)
+        assert not statistics.backfill_complete(self.runtime, following)
+        statistics.advance(self.runtime, following)
+        assert statistics.backfill_complete(self.runtime, following)
+        assert (
+            self.workers.mock_calls == [call.collect("quality-authorship")] * 3
+        )
+        self.coverage.assert_not_called()
+        assert self._read()["observed_at"] == _NOW.isoformat()
 
     def test_stale_cohort_rotates_without_certifying_completion(self) -> None:
         """Keep making progress when saved coverage lags a cycle."""
@@ -414,6 +446,10 @@ class ArticleStatisticsSliceTests(TestCase):
             call.collect("quality-analysis"),
             call.strips(),
         ]
+        assert self._read()["next_group"] == "quality-authorship"
+        self.workers.collect.side_effect = None
+        statistics.advance(self.runtime, _CYCLE)
+        self.workers.collect.assert_called_with("quality-authorship")
         assert self._read()["next_group"] == "quality-analysis"
 
     def test_legacy_completion_without_counts_is_remeasured(self) -> None:

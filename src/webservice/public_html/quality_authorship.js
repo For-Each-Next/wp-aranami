@@ -147,12 +147,12 @@ async function refreshQualityDetail(link, expiredUrl) {
     if (!response.ok || !response.headers.get("content-type")?.startsWith("text/html")) return null;
     if (!link.isConnected) return null;
     const page = new DOMParser().parseFromString(await response.text(), "text/html");
-    if (article) {
+    const previous = new URL(expiredUrl);
+    if (article || previous.searchParams.has("q")) {
         const directory = page.querySelector("[data-quality-matrix]")?.dataset.directoryUrl;
         if (!directory) return null;
         const latest = new URL(directory, reportUrl);
         if (latest.origin !== reportUrl.origin) return null;
-        const previous = new URL(expiredUrl);
         latest.search = previous.search;
         latest.hash = previous.hash;
         if (latest.href === expiredUrl) return null;
@@ -384,6 +384,15 @@ function initializePagedAuthorship(host, table, detail, form) {
         updateQualitySort(headings, column, descending);
     }
 
+    function showResponse(response) {
+        applyPageAtCurrentScroll(nav, () => {
+            body.replaceChildren(...response.rows);
+            detail?.querySelector("[data-quality-dialogs]").replaceChildren(...response.dialogs);
+            ({page, total} = response);
+            showPage();
+        });
+    }
+
     async function render(button) {
         pending?.abort();
         const request = new AbortController();
@@ -394,12 +403,7 @@ function initializePagedAuthorship(host, table, detail, form) {
         try {
             const {response, shown} = await remotePages.load(requestOptions(), request.signal);
             if (request.signal.aborted || !host.isConnected || (dialog && !dialog.open)) return;
-            applyPageAtCurrentScroll(nav, () => {
-                body.replaceChildren(...response.rows);
-                detail?.querySelector("[data-quality-dialogs]").replaceChildren(...response.dialogs);
-                ({page, total} = response);
-                showPage();
-            });
+            showResponse(response);
             shown();
         } catch {
             if (!request.signal.aborted && host.isConnected) {
@@ -422,7 +426,19 @@ function initializePagedAuthorship(host, table, detail, form) {
         page = 1;
         void render(button);
     });
-    if (!detail) watchQualityCohort(host, () => {page = 1; void render();});
+    if (!detail) form.qualityPrepareAuthors = async (selection, signal) => {
+        const options = {...requestOptions(), page: 1};
+        const {response, shown} = await remotePages.load(options, signal, selection);
+        if (response.regex_error || response.query_error) throw new Error("Invalid contributor filter");
+        return () => {
+            pending?.abort();
+            column = columns.indexOf(options.column);
+            descending = options.descending;
+            pager.size.value = String(options.size);
+            showResponse(response);
+            shown();
+        };
+    };
     else dialog?.addEventListener("close", () => {
         if (dialog.open) return;
         pending?.abort();

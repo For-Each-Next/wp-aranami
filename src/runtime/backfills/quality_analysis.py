@@ -44,9 +44,6 @@ lazy from shared.identity import configure_pywikibot
 lazy from shared.sources.quarry.projects import query_pages_by_wikiproject
 lazy from shared.sources.template_aliases import template_alias_cache
 lazy from tasks.articles import assessment_history, revision_timeline
-lazy from tasks.articles.authorship_provenance import (
-    refresh_current_corrections,
-)
 lazy from tasks.articles.current_authorship import (
     refresh_current_versions,
     refresh_rating_cutoffs,
@@ -72,7 +69,6 @@ _AUTHOR_TASK_ID = "quality-authorship"
 _MAX_PAGES = 50
 _TIME_BUDGET = 60
 _LIVE_PROSE_SECONDS = 30
-_CORRECTION_SECONDS = 30
 _WORKER_TIMEOUT = 180
 _TERMINATION_TIMEOUT = 10
 _COVERAGE_SECONDS = 20
@@ -475,6 +471,7 @@ def collect_live_metadata(
         return
     failures = []
     steps = [
+        partial(refresh_quality_author_activity, site, runtime=runtime),
         partial(
             _collect_metadata,
             site,
@@ -580,26 +577,16 @@ def _collect_authorship(  # ruff: ignore[too-many-arguments] - Explicit request 
     if should_yield() or monotonic() >= deadline:
         return
     unavailable = unavailable_heads(site, membership)
-    remaining = max(0, deadline - monotonic())
-    correction_budget = min(_CORRECTION_SECONDS, remaining / 4)
     refresh_current_versions(
         site,
         membership,
         runtime=runtime,
         max_requests=max_pages,
-        time_budget=remaining - correction_budget,
+        time_budget=max(0, deadline - monotonic()),
         should_yield=should_yield,
         unavailable_revisions=unavailable,
         **clock,
     )
-    if not should_yield() and (remaining := deadline - monotonic()) > 0:
-        refresh_current_corrections(
-            site,
-            membership,
-            runtime=runtime,
-            max_seconds=min(_CORRECTION_SECONDS, remaining),
-            should_yield=should_yield,
-        )
 
 
 def main(argv: Sequence[str] | None = None) -> None:

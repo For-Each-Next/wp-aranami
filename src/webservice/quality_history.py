@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from dataclasses import dataclass
 from itertools import groupby
 from operator import itemgetter
 from typing import TYPE_CHECKING
@@ -10,6 +11,7 @@ from typing import TYPE_CHECKING
 from markupsafe import Markup
 
 from data.articles.quality_analysis import QUALITY_GRADES
+from shared.support.dates import parse_iso_date
 from webservice.presentation import (
     assessment_rank,
     display_title,
@@ -40,46 +42,102 @@ if TYPE_CHECKING:
 
 ROUTE = "/quality-history/"
 _EVENTS_URL = f"{ROUTE}#quality-history-events"
-_DEFAULT_VIEW = "all"
-_VIEWS = (_DEFAULT_VIEW, "removed", "added")
+_RESULTS = ("added", "removed")
+_CHOICES = {"grade": QUALITY_GRADES, "view": _RESULTS}
+_LEGACY_ANY = {"grade": "", "view": "all"}
+_DATE_FIELDS = ("date_from", "date_to")
+FILTER_FIELDS = (*_CHOICES, *_DATE_FIELDS, "article", "year")
 _COLUMNS = {
     "article": ("article", "asc"),
     "grade": ("grade", "asc"),
     "action": ("event", "asc"),
     "date": ("date", "desc"),
 }
+_PATTERNS = {
+    "page": r"[1-9][0-9]{0,8}",
+    "size": "|".join(map(str, ARTICLE_PAGE_SIZES)),
+    "sort": "|".join(_COLUMNS),
+    "order": r"asc|desc",
+    "article": r"[1-9][0-9]{0,18}",
+    "year": r"(?!0000)[0-9]{4}|",
+}
+# Allow a field per checked value and one for the interface language.
+MAX_QUERY_FIELDS = (
+    len(_PATTERNS) + len(_DATE_FIELDS) + sum(map(len, _CHOICES.values())) + 1
+)
+_INVALID_SELECTION = "Invalid quality history selection."
+
+type EventQuery = dict[str, str | tuple[str, ...]]
 
 
-def selection(parameters: dict[str, list[str]]) -> dict[str, str]:
-    """Validate the history view, page and optional event filters.
+@dataclass(frozen=True, slots=True)
+class EventSelection:
+    """Hold the validated controls, grades and results."""
+
+    fields: dict[str, str]
+    grades: tuple[str, ...]
+    results: tuple[str, ...]
+
+
+def _checkbox_choices(name: str, values: list[str]) -> tuple[str, ...]:
+    """Read distinct choices and accept the legacy any option.
 
     Returns:
-        One normalized token per supplied control.
+        Checked codes, or an empty tuple for all choices.
 
     Raises:
-        ValueError: A filter is repeated or has an invalid value.
+        ValueError: A choice is invalid or repeated.
     """
-    patterns = {
-        "view": "|".join(_VIEWS),
-        "grade": "|".join((*QUALITY_GRADES, "")),
-        "page": r"[1-9][0-9]{0,8}",
-        "size": "|".join(map(str, ARTICLE_PAGE_SIZES)),
-        "sort": "|".join(_COLUMNS),
-        "order": r"asc|desc",
-        "article": r"[1-9][0-9]{0,18}",
-        "year": r"(?!0000)[0-9]{4}|",
-    }
-    if any(
-        name not in patterns
-        or len(values) != 1
-        or re.fullmatch(patterns[name], values[0]) is None
-        for name, values in parameters.items()
+    if values == [_LEGACY_ANY[name]]:
+        return ()
+    if len(values) != len(set(values)) or not set(values).issubset(
+        _CHOICES[name]
     ):
-        message = "Invalid quality history selection."
-        raise ValueError(message)
-    return {
-        name: values[0] for name, values in parameters.items() if values[0]
-    }
+        raise ValueError(_INVALID_SELECTION)
+    return tuple(values)
+
+
+def _valid_scalar(name: str, value: str) -> bool:
+    """Check one calendar date or scalar query value.
+
+    Returns:
+        Whether the named control accepts the value.
+    """
+    if name in _DATE_FIELDS:
+        return not value or parse_iso_date(value) is not None
+    pattern = _PATTERNS.get(name)
+    return pattern is not None and re.fullmatch(pattern, value) is not None
+
+
+def selection(parameters: dict[str, list[str]]) -> EventSelection:
+    """Validate the history page and normalize legacy year filters.
+
+    Returns:
+        Selected grades and results, with optional inclusive dates.
+
+    Raises:
+        ValueError: Invalid or repeated filters, or reversed dates.
+    """
+    fields = {}
+    choices = {}
+    for name, values in parameters.items():
+        if name in _CHOICES:
+            choices[name] = _checkbox_choices(name, values)
+            continue
+        if len(values) != 1 or not _valid_scalar(name, values[0]):
+            raise ValueError(_INVALID_SELECTION)
+        if values[0]:
+            fields[name] = values[0]
+    if year := fields.pop("year", None):
+        if any(name in fields for name in _DATE_FIELDS):
+            raise ValueError(_INVALID_SELECTION)
+        fields.update(date_from=f"{year}-01-01", date_to=f"{year}-12-31")
+    start, end = (fields.get(name) for name in _DATE_FIELDS)
+    if start and end and start > end:
+        raise ValueError(_INVALID_SELECTION)
+    return EventSelection(
+        fields, choices.get("grade", ()), choices.get("view", ())
+    )
 
 
 def _annual(
@@ -122,14 +180,14 @@ def _annual(
     }
 
 
-def _event_columns(fields: dict[str, str], interface: Interface) -> list[dict]:
+def _event_columns(
+    fields: EventQuery, sort: str, order: str, interface: Interface
+) -> list[dict]:
     """Build sort links that start at page one and keep the filters.
 
     Returns:
         One localized heading and sort direction per table column.
     """
-    sort = fields.get("sort", "date")
-    order = fields.get("order", _COLUMNS[sort][1])
     reversed_order = "asc" if order == "desc" else "desc"
     aria_order = "descending" if order == "desc" else "ascending"
     columns = [
@@ -157,7 +215,7 @@ def _event_pagination(
     page: dict,
     total: int,
     size: int,
-    fields: dict[str, str],
+    fields: EventQuery,
     interface: Interface,
 ) -> dict:
     """Format the selected range for the shared native table pager.
@@ -193,27 +251,30 @@ def _event_pagination(
 
 
 def _select_events(
-    events: list[HistoryEvent], filters: dict[str, str]
+    events: list[HistoryEvent], filters: EventSelection, sort: str, order: str
 ) -> list[HistoryEvent]:
     """Apply the validated filters and sort with unknown dates last.
 
     Returns:
         Literal events in the requested order, ready for pagination.
     """
-    mode = filters.get("view", _DEFAULT_VIEW)
-    article, year, grade = (
-        filters.get(key) for key in ("article", "year", "grade")
-    )
+    article = filters.fields.get("article")
+    start, end = (filters.fields.get(name) for name in _DATE_FIELDS)
     selected = [
         row
         for row in events
-        if (mode == "all" or row["action"] == mode)
-        and (not grade or row["grade"] == grade)
+        if (not filters.results or row["action"] in filters.results)
+        and (not filters.grades or row["grade"] in filters.grades)
         and (not article or str(row["page_id"]) == article)
-        and (not year or (row["date"] or "").startswith(year + "-"))
+        and (
+            not (start or end)
+            or (
+                (day := row["date"]) is not None
+                and (not start or day >= start)
+                and (not end or day <= end)
+            )
+        )
     ]
-    sort = filters.get("sort", "date")
-    order = filters.get("order", _COLUMNS[sort][1])
     if sort == "date" and order == "desc":
         return selected
     sort_keys = {
@@ -271,7 +332,7 @@ def _event_promotions(
 
 def _event_table(
     events: list[HistoryEvent],
-    filters: dict[str, str],
+    filters: EventSelection,
     grades: dict[str, str],
     interface: Interface,
 ) -> dict:
@@ -280,9 +341,12 @@ def _event_table(
     Returns:
         The selected rows, filters, sortable columns and page controls.
     """
-    selected = _select_events(events, filters)
-    size = int(filters.get("size", ARTICLE_PAGE_SIZE))
-    page = maintenance_page(selected, filters.get("page", "1"), size)
+    sort = filters.fields.get("sort", "date")
+    order = filters.fields.get("order", _COLUMNS[sort][1])
+    selected = _select_events(events, filters, sort, order)
+    scalars = filters.fields.copy()
+    size = int(scalars.get("size", ARTICLE_PAGE_SIZE))
+    page = maintenance_page(selected, scalars.pop("page", "1"), size)
     promotions = _event_promotions(
         events,
         {
@@ -291,26 +355,39 @@ def _event_table(
             if row["action"] == "added" and row["date"]
         },
     )
-    fields = {
+    fields: EventQuery = {
         "lang": interface.locale,
-        **{key: value for key, value in filters.items() if key != "page"},
+        **scalars,
+        "grade": filters.grades,
+        "view": filters.results,
     }
     filter_fields = {
         key: value
         for key, value in fields.items()
-        if key not in {"view", "grade", "year"}
+        if key not in {*_CHOICES, *_DATE_FIELDS}
     }
-    mode = filters.get("view", _DEFAULT_VIEW)
     return {
         "event_url": _EVENTS_URL,
-        "event_years": sorted(
-            {row["date"][:4] for row in events if row["date"]}, reverse=True
+        "search_fields": FILTER_FIELDS,
+        "grades": {
+            grade: interface.text(
+                f"quality_history.grade_name.{grade}"
+            ).capitalize()
+            for grade in grades
+        },
+        "results": {
+            result: interface.text(f"quality_history.{result}")
+            for result in _RESULTS
+        },
+        "selected_grades": filters.grades,
+        "selected_results": filters.results,
+        "date_from": filters.fields.get("date_from", ""),
+        "date_to": filters.fields.get("date_to", ""),
+        "filtered": bool(
+            filters.results
+            or filters.grades
+            or ({"article", *_DATE_FIELDS} & filters.fields.keys())
         ),
-        "mode": mode,
-        "modes": _VIEWS,
-        "grade": filters.get("grade"),
-        "grades": grades,
-        "year": filters.get("year"),
         "filter_fields": filter_fields,
         "pager_fields": {
             key: value for key, value in fields.items() if key != "size"
@@ -322,11 +399,8 @@ def _event_table(
                 for key, value in filter_fields.items()
                 if key != "article"
             },
-        )
-        if mode != _DEFAULT_VIEW
-        or {"article", "year", "grade"} & filters.keys()
-        else None,
-        "columns": _event_columns(fields, interface),
+        ),
+        "columns": _event_columns(fields, sort, order, interface),
         "pagination": _event_pagination(
             page, len(selected), size, fields, interface
         ),
@@ -370,7 +444,7 @@ def _event_table(
 
 def history_context(
     data: Directory | None,
-    filters: dict[str, str],
+    filters: EventSelection,
     interface: Interface,
 ) -> dict:
     """Format the selected history page using the saved projection.

@@ -25,11 +25,14 @@ _HISTOGRAM = pl.List(pl.Struct({"value": pl.Int64, "count": pl.Int64}))
 _DENSITY = pl.List(pl.Struct({"position": pl.Float64, "density": pl.Float64}))
 
 
-def cells(articles: pl.DataFrame) -> pl.DataFrame:
+def cells(
+    articles: pl.DataFrame, *, include_density: bool = True
+) -> pl.DataFrame:
     """Calculate complete additive statistics for arbitrary selections.
 
     Returns:
-        Unique nullable-year cells with exact counts and length samples.
+        Unique nullable-year cells with exact counts, length histograms
+        and optional per-cell density samples for the saved report.
     """
     source = articles.rename({"creation_year": "year"})
     counts = source.group_by(KEY).agg(
@@ -48,6 +51,13 @@ def cells(articles: pl.DataFrame) -> pl.DataFrame:
         .group_by(KEY, maintain_order=True)
         .agg(pl.struct("value", "count").alias("histogram"))
     )
+    counts = counts.join(
+        histogram, on=KEY, how="left", nulls_equal=True, validate="1:1"
+    ).with_columns(
+        pl.col("histogram").fill_null(pl.lit([], dtype=_HISTOGRAM)),
+    )
+    if not include_density:
+        return counts.sort(KEY)
     if samples.is_empty():
         density = pl.DataFrame(
             schema={
@@ -95,10 +105,8 @@ def cells(articles: pl.DataFrame) -> pl.DataFrame:
         )
     return (
         counts
-        .join(histogram, on=KEY, how="left", nulls_equal=True, validate="1:1")
         .join(density, on=KEY, how="left", nulls_equal=True, validate="1:1")
         .with_columns(
-            pl.col("histogram").fill_null(pl.lit([], dtype=_HISTOGRAM)),
             pl.col("density").fill_null(pl.lit([], dtype=_DENSITY)),
         )
         .sort(KEY)

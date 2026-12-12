@@ -316,7 +316,7 @@ def _history_line(
     grade: dict[str, str],
     points: list[tuple[float, float]],
 ) -> None:
-    """Draw a class-colored grade line with a contrasting edge."""
+    """Draw a class-colored grade line."""
     series = _mark(
         svg,
         "g",
@@ -324,9 +324,6 @@ def _history_line(
         aria_hidden="true",
     )
     coordinates = " ".join(f"{x},{y}" for x, y in points)
-    _mark(
-        series, "polyline", css="quality-history-line-edge", points=coordinates
-    )
     _mark(
         series,
         "polyline",

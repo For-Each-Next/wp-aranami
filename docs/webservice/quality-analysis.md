@@ -34,27 +34,33 @@ confirmed missing counterpart and a pending lookup have distinct states.
 Filters apply before pagination and persist when changing interface language.
 Each directory has its own page control.
 
-On `/article-list/`, the expanded Filters accordion contains the article title,
-contributor, rating and importance, and advanced condition controls. **Search**
+On `/article-list/`, the expanded Filters accordion uses Codex divider
+separation and contains the article title, contributor, rating and importance,
+and advanced condition controls. **Search**
 applies the form. **Reset** clears the text and advanced condition and searches
 with every rating and importance pair selected, the default on the main page.
 Grade headers group article and list columns, with one column for unassessed
-pages. The matrix sets the cohort for the charts and both directories. Text
-and advanced conditions narrow the article directory before pagination.
+pages. Search applies the title, contributor, matrix and advanced condition
+to the same saved article cohort before counting, charting or paginating.
+The overview, coverage, charts and both directories use that cohort.
 
 Separate alternative titles or contributor names with `|`. Title searches
 match substrings and can distinguish case or Chinese script. In regular
 expression mode, `|` follows regular expression syntax. Contributor names are
 full names, folded across case, Chinese script and space/underscore spelling.
-The default matches main contributors. **Include significant contributions**
-extends this to the 10% threshold. **Include all articles** finds public edits
-through each saved article revision, including edits whose text was removed.
-Contributor shares use saved attribution for the exact current revision.
+The contributor scope is a radio group with **Main contributions** selected
+by default. **Significant contributions** matches editors
+credited with at least 10% of attributable bytes. **Edited articles** matches
+any public edit through the saved article revision, including edits whose text
+was removed and without a minimum share. Exact-revision attribution can still
+confirm that an editor participated when saved public history is unavailable.
+Each option has a help icon describing the criterion.
 
 ## Overview and article directory
 
 The overview cards show total membership and the immutable report generation's
-preparation time. Source observation times remain separate saved metadata.
+preparation time. Source observation times remain separate saved metadata. The
+distribution follows the coverage cards.
 Quality and importance pies include exact counts and percentages. Their colors
 come from the assessment profile; importance colors follow Chinese
 [Template:Importance/colour](https://zh.wikipedia.org/w/index.php?oldid=95173028).
@@ -73,25 +79,23 @@ spaces instead of underscores; original titles and page IDs retain their
 identity. Sort by the data columns. Ordinals follow the displayed order after
 sorting, filtering or pagination. Missing observations sort last.
 Both directories use compact type for their table cells and pagination controls.
-The matrix changes the whole-cohort overview. Table filters narrow the directory.
 The first filter row pairs the article title field with its case, Chinese
 script and regular-expression options. The second pairs the contributor
-field with the option to include other significant contributions. Controls
+field with the contribution scope. Controls
 wrap within their own row on narrow screens. Saved native pages use the
 current directory stylesheet when served.
 Clicking a chart opens the corresponding article list from saved rows. Its
 non-ordinal columns support ascending and descending sorting, keep missing
 values last, and reset pagination when the sort changes. Reopening a chart
-shows the newest table dates first. Annual
-segments select both year and grade, independently of directory filters. No
-source requests occur. The annual data table labels and bolds its total column.
+shows the newest table dates first. Annual segments select both year and grade
+within the applied filters. The annual data table labels and bolds its total column.
 Annual chart tooltips and accessible mark names use `year · grade · count`,
 with the short localized grade label and grouped counts.
 Coverage dialogs list articles whose attribution is still missing, with article
 links and the newest assessment dates first.
 The missing assessment dates list shows the status of the talk-page analysis
 and links the failing revision's diff when its ID is available. Missing
-contributor rows link to the relevant WikiWho query.
+contributor rows link to the saved article revision.
 The date list also explains title-based List assessments when the project
 banner and its effective shell leave the class blank.
 
@@ -114,8 +118,9 @@ recognitions have zero counts.
 
 The annual standings line chart shows grades still held at year end. Both
 charts use the class colors from Project articles and the most recent saved
-observation for the latest year. Featured List and A-Class List use dotted
-lines. Hover over a dot or bar segment for a native tooltip beside the pointer,
+observation for the latest year. The line chart and its legend use one stroke
+per series. Featured List and A-Class List use dotted lines. Hover over a dot
+or bar segment for a native tooltip beside the pointer,
 as on Project articles. Keyboard focus and taps show a hint beside the mark. The
 tooltip, focus hint and accessible mark name share the localized
 `year · grade · count` label. The arrow keys move between marks and Escape
@@ -128,10 +133,24 @@ dated records carry the previous standing forward. Article history supplies
 the recognition and withdrawal dates independently of project assessments
 and membership changes.
 
-Event records open with all grades, actions and years selected. Readers can
-combine filters or clear them to return to all records. Readers can sort by
-article, grade, action or date in both directions. The initial order shows
-newest dates first, and unknown dates sort last in either date order. Notes
+Event records have a Codex Accordion with grade and result checkboxes and
+optional start and end date pickers. A group with no checks includes every
+option. Checked values within a group match any of the selected values. The
+date range includes both endpoints and accepts either bound on its own. A
+date bound requires a dated event. Clear filters returns to all event records.
+
+The `/quality-history/` webservice validates repeated `grade` and `view`
+values and the `date_from` and `date_to` calendar dates. Existing single-grade,
+`view=all` and `year` links still resolve. Search starts at the first page and
+keeps the sort and page size. With JavaScript, the browser shows progress at
+the results while it reads the selected page, updates the event table and pager
+in place, and records the successful search in browser history. A failed read
+keeps the displayed results and the filter inputs so readers can retry. The GET
+form also works without scripts.
+
+Readers can sort by article, grade, action or date in both directions. The
+initial order shows newest dates first, and unknown dates sort last in either
+date order. Notes
 name the lower grade held before a dated promotion when the saved records
 establish it, even when filters hide that earlier event. Where multiple
 events share one date, that date's recognition uses the prior day's standing.
@@ -268,10 +287,10 @@ data. Each refresh saves six localized view models in
 `data/webservice/quality-page-*.json`. Each preset includes a directory
 catalog and links to individual contributor detail pages. The first Article
 List response includes compact SVG figures and the first table pages.
-Searching with changed rating or importance selections requests counts and
-plotted length summaries for the confirmed cohort. The pies and annual stacked
-bars use stored counts.
-Violin summaries use exact saved length histograms.
+Search requests counts and plotted length summaries for the confirmed cohort.
+The pies and annual stacked bars use stored counts when the matrix alone selects
+the cohort. For narrower selections, counts and length histograms come from the
+matching saved article rows. Violin summaries use the exact length histograms.
 Focused figures accept arrow keys, plus/minus
 and Home for pan, zoom and reset. Figures link to paginated article lists.
 
@@ -353,7 +372,7 @@ bytes per process. Each is reusable for up to 60 seconds from the start of
 the worker run.
 Advisory checks reuse the exact expression and title-resolution options.
 Directory requests also require the same saved preset generation and exact
-candidate IDs after the local table filters. Changing the sort or page can
+candidate IDs after the title, contributor and matrix filters. Changing the sort or page can
 reuse the same replica observation. Each page uses the matches, coverage and
 counterparts from one observation. An expired or evicted response requires a
 fresh evaluation. The saved index path still selects a validated current or
@@ -370,7 +389,7 @@ and the figure summaries. The server filters and sorts the saved catalog and
 renders only the requested HTML page. Page sizes are 10, 20, 50 and 100.
 Chart, coverage and contributor dialogs fetch their pages when opened.
 
-Contributor details follow the current matrix selection and work as native
+Contributor details follow the applied filters and work as native
 pages without JavaScript. The article count opens the contributor's articles.
 The prose total opens their significant contributions with counts for each
 article. Author filtering uses either saved main contributors or significant

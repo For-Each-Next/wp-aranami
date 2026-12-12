@@ -1239,6 +1239,7 @@ class TestMaintenance(_ServiceRuntime):
             stop.set()
             _run_backfill(stop)
             assert worker.call_count == len(eligible_minutes)
+            done.assert_called_with(self.runtime, self.cycle)
 
     def test_backfill_skips_an_occupied_worker_slot(self) -> None:
         """Run at most one isolated maintenance worker at a time."""

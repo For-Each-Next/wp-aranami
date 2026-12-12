@@ -1,5 +1,14 @@
 {% extends "base.html" %}
+{% from "includes/reader_components.html" import accordion %}
 {% from "includes/table_pager.html" import pager, pager_fields with context %}
+{% macro checkboxes(name, options, selected) -%}
+{% for value, label in options.items() %}
+<label class="cdx-checkbox cdx-checkbox--inline"><span class="cdx-checkbox__wrapper">
+  <input class="cdx-checkbox__input" type="checkbox" name="{{ name }}" value="{{ value }}"{% if value in selected %} checked{% endif %}>
+  <span class="cdx-checkbox__icon" aria-hidden="true"></span><span class="cdx-checkbox__label">{{ label }}</span>
+</span></label>
+{% endfor %}
+{%- endmacro %}
 {% block assets %}
 <link rel="stylesheet" href="{{ asset_url('quality_analysis.css') }}">
 {% endblock %}
@@ -46,7 +55,7 @@
   {% if history.legend %}
   <ul class="quality-history-legend">
     {% for entry in history.legend %}
-    <li><svg width="26" height="12" viewBox="0 0 26 12" data-history-grade="{{ entry.grade }}" aria-hidden="true"><line class="quality-history-line-edge" x1="3" y1="6" x2="23" y2="6"></line><line class="quality-history-line" x1="3" y1="6" x2="23" y2="6" stroke="{{ entry.color }}"></line><circle class="quality-history-dot" cx="13" cy="6" r="3" fill="{{ entry.color }}"></circle></svg> {{ entry.label }}</li>
+    <li><svg width="26" height="12" viewBox="0 0 26 12" data-history-grade="{{ entry.grade }}" aria-hidden="true"><line class="quality-history-line" x1="3" y1="6" x2="23" y2="6" stroke="{{ entry.color }}"></line><circle class="quality-history-dot" cx="13" cy="6" r="3" fill="{{ entry.color }}"></circle></svg> {{ entry.label }}</li>
     {% endfor %}
   </ul>
   {% endif %}
@@ -54,32 +63,40 @@
 {% endif %}
 <section class="section-flat" aria-labelledby="quality-history-events">
   <h2 id="quality-history-events">{{ t.quality_history.events }}</h2>
-  <form class="quality-history-controls" action="{{ history.event_url }}" method="get">
-    {{ pager_fields(history.filter_fields) }}
-    <label class="form-field"><span class="form-label">{{ t.quality_history.grade }}</span>
-      <select class="ui-select" name="grade">
-        <option value="">{{ t.quality_history.any_grade }}</option>
-        {% for grade, label in history.grades.items() %}<option value="{{ grade }}"{% if history.grade == grade %} selected{% endif %}>{{ label }}</option>{% endfor %}
-      </select>
-    </label>
-    <label class="form-field"><span class="form-label">{{ t.quality_history.event }}</span>
-      <select class="ui-select" name="view">
-        {% for mode in history.modes %}<option value="{{ mode }}"{% if history.mode == mode %} selected{% endif %}>{{ t.quality_history[mode] }}</option>{% endfor %}
-      </select>
-    </label>
-    <label class="form-field"><span class="form-label">{{ t.quality_history.year }}</span>
-      <select class="ui-select" name="year">
-        <option value="">{{ t.quality_history.any_year }}</option>
-        {% for year in history.event_years %}<option value="{{ year }}"{% if history.year == year %} selected{% endif %}>{{ year }}</option>{% endfor %}
-      </select>
-    </label>
-    <div class="quality-history-actions">
-      <button class="cdx-button cdx-button--action-progressive cdx-button--weight-primary" type="submit">{{ t.quality_analysis.apply_filters }}</button>
-      {% if history.reset %}<a href="{{ history.reset }}">{{ t.quality_history.reset }}</a>{% endif %}
-    </div>
-  </form>
+  {% call accordion(t.quality_analysis.filters, 'quality-history-filter', 'h3', 'outline', expanded=history.filtered) %}
+    <form class="quality-history-controls" action="{{ history.event_url }}" method="get" data-paged-search="{{ history.search_fields | join(' ') }}">
+      {{ pager_fields(history.filter_fields) }}
+      <fieldset class="form-fieldset">
+        <legend>{{ t.quality_history.filter_grade }}</legend>
+        <div class="form-options">{{ checkboxes('grade', history.grades, history.selected_grades) }}</div>
+      </fieldset>
+      <fieldset class="form-fieldset">
+        <legend>{{ t.quality_history.filter_result }}</legend>
+        <div class="form-options">{{ checkboxes('view', history.results, history.selected_results) }}</div>
+      </fieldset>
+      <fieldset class="form-fieldset" data-history-date-range>
+        <legend>{{ t.quality_history.year }}</legend>
+        <div class="form-options quality-history-dates">
+          <label class="form-field"><span>{{ t.quality_history.date_from }}</span>
+            <span class="cdx-text-input"><input class="cdx-text-input__input" type="date" name="date_from" value="{{ history.date_from }}" max="9999-12-31"></span>
+          </label>
+          <label class="form-field"><span>{{ t.quality_history.date_to }}</span>
+            <span class="cdx-text-input"><input class="cdx-text-input__input" type="date" name="date_to" value="{{ history.date_to }}" max="9999-12-31" aria-describedby="quality-history-search-error"></span>
+          </label>
+        </div>
+        <p class="quality-history-search-error" id="quality-history-search-error" role="status" data-paged-search-error data-date-order="{{ t.quality_history.date_order }}" data-failed="{{ t.reports.page_failed }}"></p>
+      </fieldset>
+      <div class="form-actions">
+        <button class="cdx-button cdx-button--action-progressive cdx-button--weight-primary" type="submit">{{ t.backlog.search_action }}</button>
+        <a href="{{ history.reset }}" data-paged-search-reset{% if not history.filtered %} hidden{% endif %}>{{ t.quality_history.reset }}</a>
+      </div>
+    </form>
+  {% endcall %}
+  <div class="quality-history-progress">
+    <div class="cdx-progress-bar" role="progressbar" aria-label="{{ t.quality_history.loading }}" data-paged-search-progress hidden><div class="cdx-progress-bar__bar"></div></div>
+  </div>
   <div data-paged-table="page" data-total="{{ history.pagination.total }}">
-  {% if history.events %}
+  <div data-paged-results{% if not history.events %} hidden{% endif %}>
   {{ pager(history.pagination, history.event_url, history.pager_fields, t.quality_history.events) }}
   <div class="table-scroll" tabindex="0" role="region" aria-label="{{ t.quality_history.events }}">
     <table class="ui-table__table quality-history-table" data-no-pagination>
@@ -100,9 +117,8 @@
       </tbody>
     </table>
   </div>
-  {% else %}
-  <p>{{ t.empty.period }}</p>
-  {% endif %}
+  </div>
+  <p data-paged-empty role="status"{% if history.events %} hidden{% endif %}>{{ t.empty.period }}</p>
   </div>
 </section>
 {% endif %}

@@ -99,6 +99,7 @@ data/
 │   ├── 01/01/
 │   │   ├── 257.wikitext.gz
 │   │   └── 257.json
+│   ├── article-heads.parquet                  current subject revision coverage
 │   ├── talk-page-revids.parquet                Chinese talk revision index
 │   └── enwiki/                               English revisions and index
 └── webservice/                               prepared frontend JSON documents
@@ -135,6 +136,16 @@ index rows are retained. Source reads by title or page ID check the current
 revision and visibility in the replicas, then reuse verified local text.
 MediaWiki supplies the missing readable bodies in batches. The reader
 retains each returned revision under its own identity.
+The recurring source pass also fills exact public subject revisions for all
+nonredirect mainspace pages in each configured WikiProject. Each wiki's
+`article-heads.parquet` checkpoints the selected page and revision IDs and
+whether a verified body has been archived. The pass prioritizes recent heads
+and resumes older missing heads in batches of up to fifty. It moves verified
+copies from the former current-article cache into the revision shards after
+checking their ownership and visibility, so those bodies need no download.
+Newly acquired heads use the same immutable archive. Superseding a head leaves
+its archived public body available to readers that confirm its current source
+visibility. Confirmed restrictions still remove the text from both locations.
 The separate English cache in `raw/enwiki-talks.parquet` is pruned daily.
 Preview writes remain under `dry-run/data/` and can reuse production baselines.
 
@@ -244,6 +255,7 @@ Readers also accept older presentation Parquet envelopes during deployment.
 | `raw/<hour>.parquet`, `<project>-<hour>.parquet` | Same page-list schema | Incremental subject/talk collection and current project analyses |
 | `raw/categories-<hour>.parquet` | `page_id`, `page_namespace`, `page_title`, `page_latest`, `article_page_id`, `name`, `categories_complete` | Current review and assessment consistency collection |
 | `revisions/<shard>/<shard>/<rev>.*` | Exact text and metadata | Source collectors and parsers |
+| `revisions/[enwiki/]article-heads.parquet` | `page_id`, `revision_id`, `body_retained` | Durable article head coverage |
 | `revisions/[enwiki/]talk-page-revids.parquet` | `page_id`, `talk_page_rev` | Local talk-revision inventory |
 | `parsed/article-history.parquet` | Talk identity/revision, parser contract and nested parsed history | Newsletter recognition/history and listing dates |
 | `parsed/article-authorship.parquet` | Page/listing date, grade, action, revision ranges, contributors and contract | Quality author statistics and newsletter credits |
@@ -649,13 +661,19 @@ attribution. The prepared directory uses them for all-article contributor
 search, including editors whose text is no longer present. Missing history
 coverage stays unknown until a collector pass supplies it.
 
-When the WikiWho API cannot supply current-revision token attribution, the
-collector retains public revision bodies in the existing revision archive
-and replays the article history through that exact revision with the locked
-[WikiWho library](https://pypi.org/project/WikiWho/1.0.3/). Bounded acquisition batches leave saved bodies available to
-later attempts. The existing byte and prose scorer consumes the resulting
-tokens. Local evidence has a separate contract from API evidence and its
-stable-token correction proofs. A rejected or unscorable target stays pending.
+The Chinese Project articles collector attributes new or missing current
+revisions locally. Replica metadata supplies the public revision history
+through the exact target. The collector reuses verified public bodies from
+the revision archive and downloads missing bodies in bounded batches. The
+locked [WikiWho library](https://pypi.org/project/WikiWho/1.0.3/) replays the
+saved history, and the existing byte and prose scorer consumes its tokens.
+Incomplete acquisition preserves the bodies already saved for the next pass.
+A rejected or unscorable target stays pending. Each recorded failure for an
+exact current revision is eligible for another attempt after one hour. A
+changed article revision has its own retry position. The collector can reuse
+previously accepted API evidence for the same revision. Local evidence has
+its own contract and stable-token corrections remain tied to their saved API
+evidence.
 
 ### Background-prepared website presets
 

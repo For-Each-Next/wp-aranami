@@ -101,7 +101,11 @@ daily project collection owns membership. Each hub article data pass starts
 with a bounded batch of Chinese counterparts, creation dates, English prose
 and contributor measurements. The Chinese directory checks exact revision
 visibility and checkpoints the current cohort before enrichment and the
-general talk revision scan. Unfinished scans resume from saved progress.
+general talk revision scan. The live pass also refreshes registered Chinese
+contributors’ latest public edit times from the replica once per UTC hour
+per account. The next publication includes those observations even when
+article revisions and attribution stay current. Unfinished scans resume
+from saved progress.
 Each completed stage checkpoints independently. The hub reserves the final
 minute of each refresh window for publication from committed evidence. The
 web handler validates the selection before opening the locally saved tables.

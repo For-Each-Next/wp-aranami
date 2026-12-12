@@ -99,6 +99,7 @@ from webservice.quality_directory import (
     encode_directory_query,
     read_directory,
 )
+from webservice.quality_history import selection as history_event_selection
 
 
 def _fixtures() -> dict[str, object]:
@@ -478,7 +479,7 @@ def _badge_documents(locale: str) -> dict[str, str]:
 
 
 def _quality_history_document(
-    locale: str, filters: dict[str, str] | None = None
+    locale: str, filters: dict[str, list[str]] | None = None
 ) -> str:
     """Render annual quality counts with a synthetic promotion.
 
@@ -537,7 +538,7 @@ def _quality_history_document(
     }
     return render_quality_history(
         quality_history,
-        filters or {},
+        history_event_selection(filters or {}),
         locale,
         {
             "path": "/quality-history/",
@@ -1105,7 +1106,24 @@ def write_interface_fixtures(
             documents.update({
                 "quality-history": _quality_history_document(locale),
                 "quality-history-article": _quality_history_document(
-                    locale, {"sort": "article", "order": "asc"}
+                    locale, {"sort": ["article"], "order": ["asc"]}
+                ),
+                "quality-history-filtered": _quality_history_document(
+                    locale,
+                    {
+                        "grade": ["FL", "GA"],
+                        "view": ["added", "removed"],
+                        "date_from": ["2026-01-03"],
+                        "date_to": ["2026-08-13"],
+                    },
+                ),
+                "quality-history-empty": _quality_history_document(
+                    locale,
+                    {
+                        "grade": ["FL", "GA"],
+                        "view": ["added", "removed"],
+                        "date_from": ["2027-01-01"],
+                    },
                 ),
                 **enwiki[locale],
                 **_badge_documents(locale),

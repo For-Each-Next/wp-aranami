@@ -117,7 +117,7 @@ const codexNotice =
     "/*! Wikimedia Codex (GPL-2.0-or-later). See /codex-license.html. */\n";
 const appJs = `${codexNotice}/*! Vue runtime\n${vueLicense.trim()}\n*/\n${bundle.code}\n`;
 
-const components = ["Accordion", "Button", "Card", "Checkbox", "InfoChip", "Message", "ProgressBar", "Select", "TextArea", "TextInput"];
+const components = ["Accordion", "Button", "Card", "Checkbox", "InfoChip", "Message", "ProgressBar", "Radio", "Select", "TextArea", "TextInput"];
 const [tokens, ...styles] = await Promise.all([
     "@wikimedia/codex-design-tokens/theme-wikimedia-ui-root.css",
     ...components.map(name => `@wikimedia/codex/dist/modules/Cdx${name}.css`),

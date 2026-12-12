@@ -1,5 +1,30 @@
 {% from "includes/popup_dialog.html" import popup with context %}
 
+{% macro _contribution_radio(role, label, help) %}
+{% set id = 'analysis-contribution-' ~ role %}
+<div class="cdx-radio cdx-radio--inline analysis-contribution-radio">
+  <div class="cdx-radio__wrapper">
+    <input id="{{ id }}" class="cdx-radio__input" type="radio" name="contribution-role" value="{{ role }}" aria-describedby="{{ id }}-help" data-analysis-author-role{% if role == 'main' %} checked{% endif %}>
+    <span class="cdx-radio__icon" aria-hidden="true"></span>
+    <label class="cdx-radio__label" for="{{ id }}">{{ label }}</label>
+    <span id="{{ id }}-help" class="analysis-contribution-help" role="img" tabindex="0" aria-label="{{ help }}">
+      <svg width="16" height="16" viewBox="0 0 20 20" aria-hidden="true" focusable="false"><use href="{{ asset_url('assets/icons/report-icons.svg') }}#help-notice"></use></svg>
+    </span>
+  </div>
+</div>
+{% endmacro %}
+
+{% macro contribution_scope(labels) %}
+<fieldset class="form-fieldset">
+  <legend class="visually-hidden">{{ labels.contribution_scope }}</legend>
+  <div class="form-options analysis-contribution-options">
+    {{ _contribution_radio('main', labels.contribution_main, labels.contribution_main_help) }}
+    {{ _contribution_radio('significant', labels.contribution_significant, labels.contribution_significant_help) }}
+    {{ _contribution_radio('all', labels.contribution_participated, labels.contribution_participated_help) }}
+  </div>
+</fieldset>
+{% endmacro %}
+
 {% macro table_labels() %}data-quality-authorship-table data-page-number="{{ t.quality_analysis.page_number }}" data-go-to-page="{{ t.quality_analysis.go_to_page }}" data-first="{{ t.reports.first }}" data-last="{{ t.reports.last }}" data-next="{{ t.backlog.next }}" data-previous="{{ t.backlog.previous }}" data-page-size="{{ t.reports.page_size }}" data-page-status="{{ t.reports.page_status }}" data-sort-caption="{{ t.quality_authorship.sort_caption }}"{% endmacro %}
 
 {% macro assessment_date(date, label, milestone) -%}

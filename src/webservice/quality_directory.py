@@ -11,11 +11,12 @@ from operator import itemgetter
 from time import monotonic
 from typing import TYPE_CHECKING
 
+import polars as pl
 import regex
 
 from data.articles import quality_pages, query_index
 from data.articles.article_query import ArticleQuery, QueryOptions
-from data.articles.quality_selection import LEGACY_FIRST_YEAR, quartiles
+from data.articles.quality_selection import LEGACY_FIRST_YEAR, cells, quartiles
 from shared.article_query import (
     METADATA_PREDICATES,
     Truth,
@@ -125,6 +126,19 @@ _AUTHOR_COLUMNS = (
     "last_active",
 )
 _CONTRIBUTORS_COLUMN = _COLUMNS.index("authors")
+_COHORT_FILTERS = (
+    "cells",
+    "search",
+    "author",
+    "role",
+    "regex",
+    "case_sensitive",
+    "script_sensitive",
+    "expression",
+    "query_generation",
+    "query_redirects",
+    "query_variants",
+)
 
 
 class DirectorySearchError(ValueError):
@@ -169,8 +183,8 @@ def link_author(author: dict, path: str, selection: dict) -> dict:
         The contributor row with links retaining the selected cohort.
     """
     options = {
+        **{key: selection[key] for key in _COHORT_FILTERS if key in selection},
         "view": "author",
-        "cells": selection["cells"],
         "value": author["popup_id"],
     }
     return {
@@ -299,9 +313,6 @@ def _validate_query(value: object) -> dict:
         return value
     if "page_id" in value:
         message = "Page IDs apply to article details."
-        raise ValueError(message)
-    if "expression" in value and value["view"] != "articles":
-        message = "Advanced queries apply to the article directory."
         raise ValueError(message)
     view = value["view"]
     default_column = 3 if view == "authors" else 4
@@ -507,6 +518,8 @@ def _article_filter(
     """
     search = query.get("search", "").strip()
     author = query.get("author", "").strip()
+    if not (search or author):
+        return rows, []
     role = query.get("role", "main")
     matching = {
         "regular": query.get("regex", False),
@@ -608,7 +621,7 @@ def _sort_rows(
 
 
 def _chart_articles(rows: list[dict], query: dict, saved: dict) -> list[dict]:
-    """Choose the chart mark independently of directory-local search.
+    """Choose the chart mark within the applied article cohort.
 
     Returns:
         Entries for the selected chart category, year and measurement.
@@ -799,11 +812,19 @@ def _coverage(
     if kind == "total":
         comparison = saved["comparison"] or {}
         grades = {cell.split(":", 1)[0] for cell in chosen}
+        filtered = any(
+            query.get(key, "").strip()
+            for key in ("search", "author", "expression")
+        )
+        ids = {row["page_id"] for row in cohort} if filtered else None
         rows = [
             row
             for row in comparison.get("rows", [])
-            if row["pageassessments_grade"] in grades
-            or grades.intersection(row["category_grades"])
+            if (ids is None or row["page_id"] in ids)
+            and (
+                row["pageassessments_grade"] in grades
+                or grades.intersection(row["category_grades"])
+            )
         ]
         result = _page(rows, query)
         return {
@@ -879,6 +900,35 @@ def _violin_groups(cells: list[dict], saved: dict) -> dict:
     return summary
 
 
+def _filtered_cells(cohort: list[dict]) -> list[dict]:
+    """Rebuild the counted histograms from a narrowed catalog.
+
+    Returns:
+        Grade, importance and year cells for the matching rows.
+    """
+    if not cohort:
+        return []
+    articles = pl.DataFrame(
+        (
+            (
+                row["grade"],
+                _importance(row),
+                cohort_year(row),
+                row.get("prose_characters"),
+            )
+            for row in cohort
+        ),
+        schema={
+            "grade": pl.String,
+            "importance": pl.String,
+            "creation_year": pl.Int64,
+            "prose_characters": pl.Int64,
+        },
+        orient="row",
+    )
+    return cells(articles, include_density=False).to_dicts()
+
+
 def _summary(
     saved: dict,
     cohort: list[dict],
@@ -890,11 +940,13 @@ def _summary(
     Returns:
         Shared graph and coverage figures for the confirmed cohort.
     """
-    cells = [
+    selected = [
         cell
         for cell in saved["cells"]
         if f"{cell['grade']}:{cell['importance']}" in chosen
     ]
+    if len(cohort) != sum(cell["pages"] for cell in selected):
+        selected = _filtered_cells(cohort)
     ids = {row["page_id"] for row in cohort}
     author_data = (
         {
@@ -919,11 +971,11 @@ def _summary(
                 key: cell[key]
                 for key in ("grade", "importance", "year", "pages", "measured")
             }
-            for cell in cells
+            for cell in selected
         ],
-        "lengths": _violin_groups(cells, saved),
+        "lengths": _violin_groups(selected, saved),
         "undated": sum(
-            cell["pages"] for cell in cells if cell["year"] is None
+            cell["pages"] for cell in selected if cell["year"] is None
         ),
         **author_data,
         "coverage": {
@@ -1043,6 +1095,45 @@ def _query_articles(  # ruff: ignore[too-many-arguments] - Saved and live query 
     }
 
 
+def _apply_advanced(  # ruff: ignore[too-many-arguments] - Selection and its saved or live dependencies.
+    cohort: list[dict],
+    query: dict,
+    *,
+    record: dict,
+    interface: Interface,
+    runtime: Path | None,
+    query_results: ArticleQueryResults | None,
+) -> tuple[list[dict], dict, dict]:
+    """Apply advanced conditions to the shared, locally filtered cohort.
+
+    Returns:
+        Matching rows, the observation summary and counterpart names.
+    """
+    expression = parse(query.get("expression", ""))
+    if expression is None:
+        return cohort, {}, {}
+    details = _query_articles(
+        runtime,
+        query,
+        expression,
+        cohort,
+        record=record,
+        interface=interface,
+        query_results=query_results,
+    )
+    matches = set(details.pop("matches"))
+    titles = {
+        int(key): title for key, title in details.pop("counterparts").items()
+    }
+    if details["generation"] is not None:
+        query["query_generation"] = details["generation"]
+    return (
+        [row for row in cohort if row["page_id"] in matches],
+        details,
+        titles,
+    )
+
+
 def _article_detail(record: dict, query: dict, interface: Interface) -> dict:
     """Localize one article's evidence from the requested generation.
 
@@ -1094,59 +1185,44 @@ def read_directory(  # ruff: ignore[too-many-arguments] - Saved resource and res
         return _article_detail(record, query, Interface(locale))
     saved = record["data"]
     cells = _selection(query, saved)
-    cohort = _cohort(saved, cells)
-    if query["view"] == "summary":
-        return _summary(saved, cohort, query, cells)
     interface = Interface(locale)
-    if query["view"] == "coverage":
+    cohort, suggestions = _article_filter(
+        _cohort(saved, cells),
+        record,
+        query,
+        interface,
+    )
+    cohort, advanced, titles = _apply_advanced(
+        cohort,
+        query,
+        record=record,
+        interface=interface,
+        runtime=runtime,
+        query_results=query_results,
+    )
+    result = {"advanced": advanced} if advanced else {}
+    view = query["view"]
+    if view == "summary":
+        return {**result, **_summary(saved, cohort, query, cells)}
+    if view == "coverage":
         result = _coverage(saved, cohort, query, cells, interface)
         return {**result, "controls": query} if html else result
-    if query["view"] == "authors":
+    if view == "authors":
         ids = {row["page_id"] for row in cohort}
         return {
             **_authors_page(saved, query, ids, interface),
             "controls": query,
         }
-    if query["view"] == "author":
+    if view == "author":
         return {
             **_author_page(record, cohort, query, interface),
             "controls": query,
         }
-    if query["view"] == "chart":
-        filtered = _chart_articles(cohort, query, saved)
-        suggestions = []
-    else:
-        filtered, suggestions = _article_filter(
-            cohort,
-            record,
-            query,
-            interface,
-        )
-    result = {}
-    titles = {}
-    if expression := parse(query.get("expression", "")):
-        details = _query_articles(
-            runtime,
-            query,
-            expression,
-            filtered,
-            record=record,
-            interface=interface,
-            query_results=query_results,
-        )
-        matches = set(details["matches"])
-        titles = {
-            int(key): title for key, title in details["counterparts"].items()
-        }
-        result["advanced"] = {
-            key: value
-            for key, value in details.items()
-            if key not in {"matches", "counterparts"}
-        }
-        filtered = [row for row in filtered if row["page_id"] in matches]
-    page = _page(_sort_articles(filtered, record, query, interface), query)
+    if view == "chart":
+        cohort = _chart_articles(cohort, query, saved)
+    page = _page(_sort_articles(cohort, record, query, interface), query)
     metadata = saved.get("article_metadata", {})
-    if result:
+    if advanced:
         result["counterparts"] = {
             row["page_id"]: titles[row["page_id"]]
             for row in page["rows"]
@@ -1156,7 +1232,7 @@ def read_directory(  # ruff: ignore[too-many-arguments] - Saved resource and res
         page["rows"] = article_rows(
             {"articles": page["rows"], "article_metadata": metadata},
             interface,
-            details=query["view"] != "articles",
+            details=view != "articles",
         )
         page["controls"] = query
     else:
@@ -1167,6 +1243,5 @@ def read_directory(  # ruff: ignore[too-many-arguments] - Saved resource and res
     return {
         **result,
         **page,
-        "cohort": len(cohort),
-        "suggestions": suggestions,
+        "suggestions": suggestions if view == "articles" else [],
     }

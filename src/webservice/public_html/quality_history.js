@@ -1,4 +1,20 @@
-/** Keep chart labels available to keyboard and touch users. */
+/** Validate date bounds and keep chart labels available to keyboard and touch users. */
+const dateRange = document.querySelector("[data-history-date-range]");
+if (dateRange) {
+    const [start, end] = dateRange.querySelectorAll("input[type=date]");
+    const feedback = dateRange.querySelector("[data-paged-search-error]");
+    dateRange.addEventListener("input", () => {
+        if (feedback.textContent === feedback.dataset.dateOrder) feedback.textContent = "";
+    });
+    dateRange.closest("form").addEventListener("submit", event => {
+        if (start.value && end.value && start.value > end.value) {
+            event.preventDefault();
+            feedback.textContent = feedback.dataset.dateOrder;
+            end.focus();
+        }
+    }, {capture: true});
+}
+
 const marksSelector = "[data-history-year]";
 
 for (const chart of document.querySelectorAll(

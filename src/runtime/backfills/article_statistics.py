@@ -45,10 +45,11 @@ _RECEIPT = STATE_DIRECTORY / "article-statistics-coverage.json"
 _RECEIPT_BYTES = 2048
 _FIRST_MINUTE = 2
 _DEADLINE_MINUTE = 58
+_AUTHORSHIP = "quality-authorship"
 _WORK = (
     ("quality-analysis", ("prose_unchecked",)),
     (ARTICLE_ASSESSMENT_HISTORY, ("strip_unchecked",)),
-    ("quality-authorship", ("unchecked", "history_unchecked")),
+    (_AUTHORSHIP, ("unchecked", "history_unchecked")),
 )
 _GROUPS = tuple(name for name, _pending in _WORK)
 
@@ -270,22 +271,28 @@ def _receipt_complete(receipt: Mapping[str, object]) -> bool:
     return cycle is not None and _cohort_current(observed, cycle, now)
 
 
-def backfill_complete(runtime: Path) -> bool:
-    """Check saved Article Statistics completion.
+def backfill_complete(runtime: Path, cycle: dt.datetime | None = None) -> bool:
+    """Check whether maintenance has finished the requested work.
 
     Args:
         runtime: Root containing the coverage receipt.
+        cycle: UTC hour of the current contributor refresh, if required.
 
     Returns:
-        Whether a nonempty cohort has completion evidence for all four
-        streams. Older receipts with coverage counts remain valid.
+        Whether the initial backlog and any requested hourly refresh are
+        checked. Older receipts still certify the initial pass.
     """
-    return _receipt_complete(_read_receipt(runtime))
+    receipt = _read_receipt(runtime)
+    return _receipt_complete(receipt) and (
+        cycle is None or receipt.get("authorship_cycle") == cycle.isoformat()
+    )
 
 
 def _next_group(
     coverage: Mapping[str, object],
     previous: object,
+    *,
+    authorship_due: bool = False,
 ) -> str | None:
     """Select pending work in cyclic order after the preceding group.
 
@@ -297,7 +304,8 @@ def _next_group(
         (
             name
             for name, pending in _WORK[offset:] + _WORK[:offset]
-            if not _counts_checked(coverage, pending)
+            if (name == _AUTHORSHIP and authorship_due)
+            or not _counts_checked(coverage, pending)
         ),
         None,
     )
@@ -336,9 +344,10 @@ def _inputs_ready(runtime: Path, cycle: dt.datetime) -> bool:
 def advance(runtime: Path, cycle: dt.datetime) -> None:
     """Advance one Article Statistics group under the caller's lease.
 
-    Use coverage from the current hour to skip checked groups. Each
-    worker checkpoints its own evidence. Measuring afterward keeps the
-    coverage reader's work outside the nested worker's lifetime.
+    Use current coverage to skip checked initial groups. Give current
+    authorship one bounded slice each hour even after initial coverage.
+    Measuring afterward keeps the coverage reader's work outside the
+    nested worker's lifetime.
 
     Args:
         runtime: Runtime root and worker's current directory.
@@ -353,10 +362,23 @@ def advance(runtime: Path, cycle: dt.datetime) -> None:
     ):
         return
     receipt = _read_receipt(runtime)
+    cycle_stamp = cycle.isoformat()
+    authorship_cycle = receipt.get("authorship_cycle")
+    authorship_due = authorship_cycle != cycle_stamp
     if _receipt_complete(receipt):
+        if authorship_due and _collect_group(_AUTHORSHIP):
+            atomic_json(
+                runtime / _RECEIPT,
+                {
+                    **receipt,
+                    "authorship_cycle": cycle_stamp,
+                    "next_group": None,
+                },
+                max_bytes=_RECEIPT_BYTES,
+            )
         return
     observed = parse_utc_timestamp(receipt.get("cohort_observed_at"))
-    current = receipt.get("cycle") == cycle.isoformat() and _cohort_current(
+    current = receipt.get("cycle") == cycle_stamp and _cohort_current(
         observed,
         cycle,
         now,
@@ -364,9 +386,15 @@ def advance(runtime: Path, cycle: dt.datetime) -> None:
     group = (
         None
         if receipt.get("done") is True
-        else _next_group(receipt if current else {}, receipt.get("group"))
+        else _next_group(
+            receipt if current else {},
+            receipt.get("group"),
+            authorship_due=authorship_due,
+        )
     )
     success = group is None or _collect_group(group)
+    if success and group == _AUTHORSHIP:
+        authorship_cycle = cycle_stamp
     coverage, observed = _measure_coverage(runtime)
     now = dt.datetime.now(dt.UTC)
     current = _cohort_current(observed, cycle, now)
@@ -379,11 +407,14 @@ def advance(runtime: Path, cycle: dt.datetime) -> None:
             "done": done,
             "observed_at": now.isoformat(),
             "cohort_observed_at": observed.isoformat() if observed else None,
-            "cycle": cycle.isoformat(),
+            "cycle": cycle_stamp,
+            "authorship_cycle": authorship_cycle,
             "group": group,
-            "next_group": None
-            if done
-            else _next_group(coverage if current else {}, group),
+            "next_group": _next_group(
+                coverage if current else {},
+                group,
+                authorship_due=authorship_cycle != cycle_stamp,
+            ),
         },
         max_bytes=_RECEIPT_BYTES,
     )
