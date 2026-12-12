@@ -252,17 +252,17 @@ def _run_backfill(stopped: Event) -> None:
         ):
             return
         cycle = hour(now)
-        if not completed(
-            runtime, f"fetch-{PROJECT_HOURLY}", cycle
-        ) or fetch_outcome(runtime, cycle) not in {"succeeded", "failed"}:
-            return
         deadline = article_backfill_deadline(now)
-        statistics_complete = backfill_complete(runtime, cycle)
+        statistics_pending = (
+            completed(runtime, f"fetch-{PROJECT_HOURLY}", cycle)
+            and fetch_outcome(runtime, cycle) in {"succeeded", "failed"}
+            and not backfill_complete(runtime, cycle)
+        )
         remaining = (deadline - now).total_seconds()
         if (
             remaining
             >= _REVISION_WORKER_SECONDS
-            + (0 if statistics_complete else _BACKFILL_MIN_SECONDS)
+            + (_BACKFILL_MIN_SECONDS if statistics_pending else 0)
             and database_name(runtime) is not None
         ):
             try:
@@ -274,7 +274,7 @@ def _run_backfill(stopped: Event) -> None:
                 )
             except OSError, subprocess.SubprocessError:
                 _LOGGER.exception("Project revision collection will retry.")
-        if statistics_complete:
+        if not statistics_pending:
             return
         try:
             # Probe here and let the child acquire the writer lease.

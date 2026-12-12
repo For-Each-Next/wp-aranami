@@ -1,6 +1,6 @@
 # Changelog
 
-## 2026.1212.4
+## 2026.1212.5
 
 - Collect article creator evidence early in the scheduled refresh so named
   creator searches can use it even when a later source operation times out.
@@ -8,6 +8,11 @@
   Show incomplete coverage when searching for participating editors.
 - Show full project totals and significant contributions in contributor
   profiles. Main contribution links follow the current selection.
+
+## 2026.1212.4
+
+- Import project revisions from deployed snapshot field names. Keep history
+  collection independent of the shared operational status lock.
 
 ## 2026.1212.3
 
