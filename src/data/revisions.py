@@ -22,6 +22,10 @@ from uuid import uuid4
 import polars as pl
 
 from data.paths import storage_path
+from data.project_revision_database import (
+    for_wiki as project_archive_for_wiki,
+    saved_scope,
+)
 from shared.support.cache import ParquetCache
 from shared.support.files import (
     atomic_writer,
@@ -33,8 +37,10 @@ from shared.support.files import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator, Mapping
+    from collections.abc import Iterable, Iterator, Mapping
     from typing import ClassVar
+
+    from data.project_revision_archive import ProjectRevisionArchive
 
 _MAX_TEXT = 16 * 1024 * 1024
 _MAX_COMPRESSED = _MAX_TEXT + 64 * 1024
@@ -148,11 +154,15 @@ class RevisionStore:  # ruff: ignore[too-many-public-methods] - Own bodies and t
         *,
         wiki: str = "zhwiki",
         article_cache: RevisionStore | None = None,
+        project_archive: ProjectRevisionArchive | None = None,
+        runtime: Path | None = None,
     ) -> None:
         """Select an isolated runtime root without opening any files."""
         self.root = root
         self.wiki = wiki
         self.article_cache = article_cache
+        self.project_archive = project_archive
+        self.runtime = runtime
 
     @classmethod
     def for_wiki(cls, runtime: Path, wiki: str) -> RevisionStore:
@@ -171,6 +181,8 @@ class RevisionStore:  # ruff: ignore[too-many-public-methods] - Own bodies and t
         return cls(
             root if wiki == "zhwiki" else root / wiki,
             wiki=wiki,
+            project_archive=project_archive_for_wiki(runtime, wiki),
+            runtime=runtime,
             article_cache=cls(
                 runtime / "cache/current-article-revisions" / wiki,
                 wiki=wiki,
@@ -327,6 +339,43 @@ class RevisionStore:  # ruff: ignore[too-many-public-methods] - Own bodies and t
         Returns:
             Verified fields, or none for an unavailable record.
         """
+        return self.metadata_many([revision]).get(revision)
+
+    def metadata_many(self, revisions: Iterable[int]) -> dict[int, dict]:
+        """Read packed and legacy metadata without opening frames.
+
+        Returns:
+            Known revisions with verified owners and availability.
+        """
+        keys = list(revisions)
+        packed = (
+            self.project_archive.metadata_many(keys)
+            if self.project_archive is not None
+            else {}
+        )
+        result = {}
+        for revision in keys:
+            if revision in packed:
+                row = packed[revision]
+                result[revision] = {
+                    **row,
+                    "schema": 1,
+                    "wiki": self.wiki,
+                    "sha1": row["slots"].get("main", {}).get("sha1"),
+                    "status": "available"
+                    if row["status"] == "available"
+                    else "unavailable",
+                }
+            elif (metadata := self._legacy_metadata(revision)) is not None:
+                result[revision] = metadata
+        return result
+
+    def _legacy_metadata(self, revision: int) -> dict | None:
+        """Read the legacy file sidecar.
+
+        Returns:
+            Valid legacy metadata, or none when unavailable.
+        """
         try:
             return self._read_metadata(self._metadata_path(revision), revision)
         except OSError:
@@ -338,7 +387,73 @@ class RevisionStore:  # ruff: ignore[too-many-public-methods] - Own bodies and t
         Returns:
             The file identity, or None if metadata has never been saved.
         """
+        if (
+            self.project_archive is not None
+            and (archived := self.project_archive.metadata(revision))
+            is not None
+        ):
+            return (archived["observed_ns"],)
         return file_identity(self._metadata_path(revision))
+
+    @cached_property
+    def _project_scope(self) -> frozenset[int]:
+        """Saved membership for this source pass."""
+        return (
+            saved_scope(self.runtime, self.wiki)
+            if self.runtime is not None and self.project_archive is not None
+            else frozenset()
+        )
+
+    def mirror_targets(self, owners: Mapping[int, int]) -> dict[int, int]:
+        """Select known project pages from exact revision owners.
+
+        Returns:
+            Requested revision and owner pairs covered by the mirror.
+        """
+        return {
+            revision: page
+            for revision, page in owners.items()
+            if page in self._project_scope
+        }
+
+    def mirrored_texts(
+        self, owners: Mapping[int, int]
+    ) -> dict[int, str | None]:
+        """Read packed main-slot text using batched local lookups.
+
+        Returns:
+            Stored results, including explicit unavailable revisions.
+        """
+        if self.project_archive is None or not owners:
+            return {}
+        return {
+            revision: row["slots"].get("main", {}).get("text")
+            if row["page_id"] == owners[revision]
+            else None
+            for revision, row in self.project_archive.read_many(owners).items()
+        }
+
+    def retain_mirrored(self, records: Iterable[dict]) -> dict[int, dict]:
+        """Commit verified records and reopen them in the archive.
+
+        Returns:
+            Exact committed revisions and confirmed unavailable rows.
+
+        Raises:
+            RuntimeError: The project archive has no configuration.
+        """
+        if self.project_archive is None:
+            message = "The project revision mirror is unavailable."
+            raise RuntimeError(message)
+        batch = list(records)
+        self.project_archive.put_batch(batch)
+        saved = self.project_archive.read_many(
+            row["revision_id"] for row in batch
+        )
+        for identifier, row in saved.items():
+            if row["status"] != "available":
+                self.discard_restricted_legacy(identifier)
+        return saved
 
     @staticmethod
     def _read_text(path: Path, *, compressed: bool) -> bytes:
@@ -395,11 +510,34 @@ class RevisionStore:  # ruff: ignore[too-many-public-methods] - Own bodies and t
             Exact source text, or none for an absent or invalid pair.
             Callers must independently validate source visibility.
         """
+        if (
+            self.project_archive is not None
+            and (archived := self.project_archive.read(revision)) is not None
+        ):
+            return (
+                archived["slots"].get("main", {}).get("text")
+                if page_id is None or archived["page_id"] == page_id
+                else None
+            )
+        return self.verified_legacy_text(revision, page_id=page_id)
+
+    def verified_legacy_text(
+        self,
+        revision: int,
+        *,
+        page_id: int | None = None,
+    ) -> str | None:
+        """Read checked text from the legacy store or article cache.
+
+        Returns:
+            Verified legacy text after the caller confirms visibility.
+        """
         text = self._verified_text(revision, page_id=page_id)
         if (
             text is None
             and self.article_cache is not None
-            and (self.metadata(revision) or {}).get("status") != "unavailable"
+            and (self._legacy_metadata(revision) or {}).get("status")
+            != "unavailable"
         ):
             return self.article_cache.verified_text(revision, page_id=page_id)
         return text
@@ -451,7 +589,7 @@ class RevisionStore:  # ruff: ignore[too-many-public-methods] - Own bodies and t
             message = "Revision text violates its source hash or size bound."
             raise ValueError(message)
         with self._locked(revision):
-            previous = self.metadata(revision)
+            previous = self._legacy_metadata(revision)
             self._check_body_visibility(previous, content)
             row = {
                 "schema": 1,
@@ -510,12 +648,20 @@ class RevisionStore:  # ruff: ignore[too-many-public-methods] - Own bodies and t
         Returns:
             Whether a verified, durable body is ready for this head.
         """
+        if (
+            self.project_archive is not None
+            and (archived := self.project_archive.read(revision)) is not None
+        ):
+            return (
+                archived["page_id"] == page_id
+                and archived["status"] == "available"
+            )
         if self._verified_text(revision, page_id=page_id) is not None:
             return True
         cache = self.article_cache
         if (
             cache is None
-            or (self.metadata(revision) or {}).get(
+            or (self._legacy_metadata(revision) or {}).get(
                 "status",
             )
             == "unavailable"
@@ -550,8 +696,22 @@ class RevisionStore:  # ruff: ignore[too-many-public-methods] - Own bodies and t
 
     def unavailable(self, revision: int) -> None:
         """Record a restriction and clear every managed body copy."""
+        if self.project_archive is not None:
+            self.project_archive.unavailable(revision)
+        self.discard_legacy_text(revision)
+
+    def discard_restricted_legacy(self, revision: int) -> None:
+        """Remove file-backed copies of a restricted revision."""
+        if self._legacy_metadata(revision) is not None or (
+            self.article_cache is not None
+            and self.article_cache.metadata(revision) is not None
+        ):
+            self.discard_legacy_text(revision)
+
+    def discard_legacy_text(self, revision: int) -> None:
+        """Record a restriction in the legacy file store and cache."""
         with self._locked(revision):
-            previous = self.metadata(revision) or {}
+            previous = self._legacy_metadata(revision) or {}
             if self.article_cache is not None:
                 self.article_cache._discard_cached_revision(revision)  # ruff: ignore[private-member-access] - Same managed store family.
             self._clear_text(revision)

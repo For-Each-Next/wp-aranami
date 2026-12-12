@@ -14,6 +14,7 @@ from apscheduler.triggers.cron import CronTrigger
 lazy from polars.exceptions import PolarsError
 
 from data.collection_leases import collection_lease
+from data.project_revision_database import database_name
 from data.runtime.logs import open_run_log
 from runtime.services.lifecycle import enabled, run_clock, run_worker
 from shared.config import ARTICLE_REFRESH_MINUTES, PROJECT_DATA_SCOPES
@@ -25,6 +26,7 @@ from shared.toolforge.jobs import (
     MAINTENANCE,
     MAINTENANCE_MEMORY,
     PROJECT_HOURLY,
+    PROJECT_REVISIONS,
     PROJECT_SNAPSHOT,
     REPORT_UPDATE,
     TALK_REVISIONS,
@@ -63,6 +65,7 @@ _AUDIT_BYTES = 16 * 1024
 _ARCHIVE_MINUTE = 8
 _AUDIT_SECONDS = 180
 _BACKFILL_MIN_SECONDS = 60
+_REVISION_WORKER_SECONDS = 55
 _WORKER_LOCK = Lock()
 _ARCHIVE_RECEIPT = f"fetch-{TALK_REVISIONS}"
 _ARCHIVE_LEASE = f"{TALK_REVISIONS}-service"
@@ -249,13 +252,30 @@ def _run_backfill(stopped: Event) -> None:
         ):
             return
         cycle = hour(now)
-        if (
-            backfill_complete(runtime, cycle)
-            or not completed(runtime, f"fetch-{PROJECT_HOURLY}", cycle)
-            or fetch_outcome(runtime, cycle) not in {"succeeded", "failed"}
-        ):
+        if not completed(
+            runtime, f"fetch-{PROJECT_HOURLY}", cycle
+        ) or fetch_outcome(runtime, cycle) not in {"succeeded", "failed"}:
             return
         deadline = article_backfill_deadline(now)
+        statistics_complete = backfill_complete(runtime, cycle)
+        remaining = (deadline - now).total_seconds()
+        if (
+            remaining
+            >= _REVISION_WORKER_SECONDS
+            + (0 if statistics_complete else _BACKFILL_MIN_SECONDS)
+            and database_name(runtime) is not None
+        ):
+            try:
+                run_worker(
+                    "fetch",
+                    PROJECT_REVISIONS,
+                    cycle,
+                    _REVISION_WORKER_SECONDS,
+                )
+            except OSError, subprocess.SubprocessError:
+                _LOGGER.exception("Project revision collection will retry.")
+        if statistics_complete:
+            return
         try:
             # Probe here and let the child acquire the writer lease.
             with collection_lease(

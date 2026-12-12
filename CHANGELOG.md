@@ -1,6 +1,6 @@
 # Changelog
 
-## 2026.1212.3
+## 2026.1212.4
 
 - Collect article creator evidence early in the scheduled refresh so named
   creator searches can use it even when a later source operation times out.
@@ -8,6 +8,12 @@
   Show incomplete coverage when searching for participating editors.
 - Show full project totals and significant contributions in contributor
   profiles. Main contribution links follow the current selection.
+
+## 2026.1212.3
+
+- Retain complete public revision histories for Chinese and English Video
+  Games project articles and their talk pages. Read exact source from the
+  Toolforge mirror and resume history collection from committed checkpoints.
 
 ## 2026.1212.2
 

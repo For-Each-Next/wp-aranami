@@ -148,6 +148,8 @@ its archived public body available to readers that confirm its current source
 visibility. Confirmed restrictions still remove the text from both locations.
 The separate English cache in `raw/enwiki-talks.parquet` is pruned daily.
 Preview writes remain under `dry-run/data/` and can reuse production baselines.
+The [project revision mirror design](project-revision-mirror.md) describes
+complete history for the configured Video Games WikiProjects.
 
 ## Page-list schema
 

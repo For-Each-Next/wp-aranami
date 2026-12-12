@@ -38,6 +38,8 @@ _MAX_RECENT_TALKS = 10_000
 TALK_REVISION_BATCH_SIZE = 2000
 ARTICLE_TIMELINE_BATCH_SIZE = 32
 ARTICLE_CREATOR_BATCH_SIZE = 256
+PROJECT_REVISION_BATCH_SIZE = 50
+PROJECT_HISTORY_PAGE_BATCH_SIZE = 64
 _MAX_HISTORY = 5000
 _MAX_ARTICLE_HISTORY = 50_000
 _MAX_ARTICLE_EDITORS = 100_000
@@ -101,6 +103,23 @@ class ArticleRevision:
     user: str | None
     comment: str | None
     minor: bool
+
+
+@dataclass(frozen=True, slots=True)
+class ProjectRevisionObservation:
+    """Identify a project revision and its public replica visibility.
+
+    The timestamp retains the replica's sortable UTC representation.
+    The title retains its database spelling without a namespace prefix.
+    """
+
+    page_id: int
+    namespace: int
+    title: str
+    revision_id: int
+    timestamp: str
+    hidden_fields: frozenset[str]
+    source_bytes: int | None
 
 
 def _window_selection(window: RevisionWindow, limit: int) -> Select:
@@ -838,6 +857,133 @@ def revision_text_visibility(
             )
         ),
     ])
+
+
+def _project_revision_rows(
+    site: BaseSite,
+    statement: Select,
+) -> list[ProjectRevisionObservation]:
+    """Decode bounded observations without fetching source bodies.
+
+    Returns:
+        Exact identities with text, editor and comment masks.
+    """
+    rows = (
+        _replica(site.dbName())
+        .query(
+            statement.add_columns(tables.Revision.rev_len.label("size")),
+            schema_overrides={**_SCHEMA, "size": pl.Int64},
+        )
+        .collect()
+        .iter_rows(named=True)
+    )
+    return [
+        ProjectRevisionObservation(
+            row["page_id"],
+            row["namespace"],
+            row["title"],
+            row["revision_id"],
+            row["timestamp"],
+            frozenset(
+                field
+                for field, bit in (
+                    ("text", _HIDDEN_TEXT),
+                    ("comment", _HIDDEN_COMMENT),
+                    ("user", _HIDDEN_USER),
+                )
+                if row["hidden"] & bit
+            ),
+            row["size"],
+        )
+        for row in rows
+    ]
+
+
+def project_revision_history(
+    site: BaseSite,
+    page_ids: list[int],
+    *,
+    after: tuple[str, int] | None = None,
+) -> list[ProjectRevisionObservation]:
+    """Enumerate a bounded history slice for sorted, scoped page IDs.
+
+    Args:
+        site: Wiki whose replica owns the selected revisions.
+        page_ids: An ordered, unique slice of positive page IDs.
+        after: Exclusive timestamp and revision key on the first page.
+
+    Returns:
+        Replica rows sorted by page ID, timestamp and revision ID.
+
+    Raises:
+        ValueError: The scoped page batch or keyset cursor is invalid.
+    """
+    if (
+        not 0 < len(page_ids) <= PROJECT_HISTORY_PAGE_BATCH_SIZE
+        or any(type(value) is not int or value <= 0 for value in page_ids)
+        or page_ids != sorted(set(page_ids))
+    ):
+        message = "Project history requires a bounded ordered page batch."
+        raise ValueError(message)
+    revision = tables.Revision
+    statement = _selection().where(revision.rev_page.in_(page_ids))
+    if after is not None:
+        timestamp, identifier = after
+        if (
+            len(timestamp) != _TIMESTAMP_WIDTH
+            or not timestamp.isascii()
+            or not timestamp.isdigit()
+            or type(identifier) is not int
+            or identifier <= 0
+        ):
+            message = "Project history requires a valid replica cursor."
+            raise ValueError(message)
+        statement = statement.where(
+            (revision.rev_page > page_ids[0])
+            | (revision.rev_timestamp > timestamp)
+            | (
+                (revision.rev_timestamp == timestamp)
+                & (revision.rev_id > identifier)
+            ),
+        )
+    return _project_revision_rows(
+        site,
+        statement.order_by(
+            revision.rev_page,
+            revision.rev_timestamp,
+            revision.rev_id,
+        ).limit(PROJECT_REVISION_BATCH_SIZE),
+    )
+
+
+def project_revision_observations(
+    site: BaseSite,
+    revision_ids: Iterable[int],
+) -> dict[int, ProjectRevisionObservation]:
+    """Look up current ownership and visibility for exact known IDs.
+
+    Returns:
+        Rows keyed by revision ID. Absence requires source confirmation
+        before it can retire an existing record.
+
+    Raises:
+        ValueError: The requested exact revision batch is invalid.
+    """
+    identifiers = tuple(dict.fromkeys(revision_ids))
+    if len(identifiers) > PROJECT_REVISION_BATCH_SIZE or any(
+        type(value) is not int or value <= 0 for value in identifiers
+    ):
+        message = "The project revision observation batch is invalid."
+        raise ValueError(message)
+    if not identifiers:
+        return {}
+    return {
+        row.revision_id: row
+        for row in _project_revision_rows(
+            site,
+            _selection().where(tables.Revision.rev_id.in_(identifiers)),
+        )
+    }
 
 
 def source_revision(

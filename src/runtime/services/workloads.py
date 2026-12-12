@@ -9,6 +9,7 @@ from contextlib import contextmanager
 from functools import partial
 from importlib import import_module
 from pathlib import Path
+from time import monotonic
 from typing import TYPE_CHECKING
 
 lazy import pywikibot
@@ -20,7 +21,7 @@ from runtime.observability.execution import (
     execution_outcomes,
     execution_trigger,
 )
-from shared.config import TASK_DEFINITIONS
+from shared.config import PROJECT_DATA_SCOPES, TASK_DEFINITIONS
 from shared.toolforge.jobs import (
     ARTICLE_DATA,
     ARTICLE_HISTORY,
@@ -31,6 +32,7 @@ from shared.toolforge.jobs import (
     MAINTENANCE,
     PAGEVIEWS,
     PROJECT_HOURLY,
+    PROJECT_REVISIONS,
     PROJECT_SNAPSHOT,
     REPORT_WORKLOADS,
     TALK_REVISIONS,
@@ -53,6 +55,7 @@ lazy from data.observations import (
     project_snapshot_references,
 )
 lazy from data.project_data import latest_snapshot
+lazy from data.project_revision_database import for_wiki as project_archive
 lazy from data.revisions import RevisionStore
 lazy from data.runtime.report_inputs import load_inputs, save_inputs
 lazy from runtime.backfills import article_statistics, quality_analysis
@@ -61,6 +64,7 @@ lazy from runtime.fetch import (
     article_query,
     newsletter_history,
     project_data,
+    project_revisions,
     talk_revisions,
     website as sources,
 )
@@ -87,6 +91,7 @@ ARTICLE_OUTPUT = "article-statistics-output"
 _HISTORY_WINDOW = dt.timedelta(seconds=55)
 _ARTICLE_CHECKPOINT = dt.timedelta(seconds=5)
 _LIVE_METADATA_WINDOW = dt.timedelta(seconds=100)
+_PROJECT_REVISION_SLICE = 20
 _LOGGER = logging.getLogger(__name__)
 _WORKLOADS = {
     "fetch": {
@@ -94,6 +99,7 @@ _WORKLOADS = {
         ARTICLE_STATISTICS,
         PROJECT_SNAPSHOT,
         PROJECT_HOURLY,
+        PROJECT_REVISIONS,
         WEB_QUERY,
         TALK_REVISIONS,
         NEWSLETTER,
@@ -306,6 +312,49 @@ def _refresh_article_data(runtime: Path, cycle: dt.datetime) -> None:
         raise ExceptionGroup(message, failures)
 
 
+def _refresh_project_revisions(runtime: Path, cycle: dt.datetime) -> None:
+    """Advance the two project archives independently in one idle slice.
+
+    Raises:
+        ExceptionGroup: One or more project scans failed and will retry.
+    """
+    configure_pywikibot()
+    failures = []
+
+    def should_yield(deadline: float) -> bool:
+        """Return whether the collector should pause before a batch."""
+        return monotonic() >= deadline or not lifecycle.enabled(runtime)
+
+    with collection_run(PROJECT_REVISIONS, trigger="scheduled") as execution:
+        for language, project in PROJECT_DATA_SCOPES:
+            wiki = f"{language}wiki"
+            archive = project_archive(runtime, wiki)
+            if archive is None:
+                return
+            try:
+                snapshot = latest_snapshot(
+                    wiki, project, cycle.date(), runtime=runtime
+                )
+                if snapshot is None:
+                    continue
+                project_revisions.refresh(
+                    archive,
+                    pywikibot.Site(language, "wikipedia"),
+                    snapshot.tables["members"],
+                    runtime=runtime,
+                    should_yield=partial(
+                        should_yield,
+                        monotonic() + _PROJECT_REVISION_SLICE,
+                    ),
+                )
+            except Exception as error:  # ruff: ignore[blind-except] - Finish the other wiki before reporting errors.
+                execution.fail(error)
+                failures.append(error)
+        if failures:
+            message = "Some project revision batches will retry."
+            raise ExceptionGroup(message, failures)
+
+
 def _project_pageviews(cycle: dt.datetime) -> None:
     """Publish accepted pageviews when the saved dashboard is behind.
 
@@ -351,8 +400,12 @@ def _fetch(name: str, cycle: dt.datetime) -> None:
         _refresh_article_data(Path.cwd(), cycle)
     elif name == TALK_REVISIONS:
         maintenance.run(talk_cycle=cycle)
-    elif name == ARTICLE_STATISTICS:
-        article_statistics.advance(Path.cwd(), cycle)
+    elif name in {ARTICLE_STATISTICS, PROJECT_REVISIONS}:
+        callback = {
+            ARTICLE_STATISTICS: article_statistics.advance,
+            PROJECT_REVISIONS: _refresh_project_revisions,
+        }[name]
+        callback(Path.cwd(), cycle)
     elif name == "newsletter-history":
         newsletter_history.run(now=cycle)
     elif name in {
