@@ -3067,6 +3067,7 @@ def _quality_author_resources(
             )
         author.pop("articles")
         author.pop("significant_articles")
+        author.pop("project_totals")
 
 
 def _quality_author_detail(

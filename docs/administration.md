@@ -180,9 +180,12 @@ Maintenance checks prose counts, rating dates, contributor information and the
 assessment histories shown in article details. It resumes from saved article
 and talk revisions across hours. Check
 `state/toolforge-jobs/article-statistics-coverage.json` for successful
-measurements and pending checks. `done: true` means the eligible backlog has
-been checked, including sources whose data could not be recovered. The hourly
-hub publishes the latest saved results.
+measurements and pending checks. For public editor histories, `editors_covered`
+counts exact article heads with saved histories, `editors_unavailable` counts
+checked heads whose histories could not be read, and `editors_unchecked` counts
+the remaining heads. `done: true` means the eligible backlog has been checked,
+including sources whose data could not be recovered. The hourly hub publishes
+the latest saved results.
 
 The completeness check validates seven days of project snapshots, the saved
 dashboard and the inputs behind Article Statistics coverage. It writes its

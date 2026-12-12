@@ -99,16 +99,21 @@ The English project article list at `/article-list-enwiki/` reads the latest
 complete English Video games snapshot through the current UTC date. The
 daily project collection owns membership. Each hub article data pass starts
 with a bounded batch of Chinese counterparts, creation dates, English prose
-and contributor measurements. The Chinese directory checks exact revision
-visibility and checkpoints the current cohort before enrichment and the
-general talk revision scan. The live pass also refreshes registered Chinese
+and contributor measurements for the English directory. After observing the
+Chinese project membership, the live pass uses a short independent replica
+slice to checkpoint creators. It then checks exact revision visibility and
+checkpoints the current cohort before enrichment and the general talk revision
+scan. Live and idle collection read missing public editor histories in
+bounded replica batches before rating history and token attribution. These
+reads keep their own retry state and checkpoint independently of token
+attribution. The live pass also refreshes registered Chinese
 contributors’ latest public edit times from the replica once per UTC hour
 per account. The next publication includes those observations even when
 article revisions and attribution stay current. Unfinished scans resume
 from saved progress.
-Bounded replica batches check creation revision authors for new, changed and
-due article heads before current attribution. The article directory matches
-creators only against saved observations for the selected revision.
+Creator acquisition checks new, changed and due article heads. Idle current
+attribution also fills creator evidence. The article directory matches creators
+only against saved observations for the selected revision.
 Each completed stage checkpoints independently. The hub reserves the final
 minute of each refresh window for publication from committed evidence. The
 web handler validates the selection before opening the locally saved tables.

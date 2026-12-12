@@ -51,10 +51,13 @@ full names, folded across case, Chinese script and space/underscore spelling.
 The contributor scope is a radio group with **Main contributions** selected
 by default. **Significant contributions** matches editors
 credited with at least 10% of attributable bytes. **Edited articles** matches
-any public edit through the saved article revision, including edits whose text
-was removed and without a minimum share. Exact-revision attribution can still
-confirm that an editor participated when saved public history is unavailable.
-Each option has a help icon describing the criterion.
+any public edit through the saved revision of a current project article,
+including minor edits and edits whose text was removed. Exact-revision
+attribution or a verified creator can still confirm that an editor participated
+when saved public history is unavailable. The directory summary reports when
+an article that passes the title and assessment filters has unknown public
+history and no confirmed match. The search status then says that the results
+may be incomplete. Each option has a help icon describing the criterion.
 
 **Only created articles** narrows the selected contribution scope to articles
 whose first revision identifies one of the named contributors as the creator.
@@ -397,11 +400,11 @@ and the figure summaries. The server filters and sorts the saved catalog and
 renders only the requested HTML page. Page sizes are 10, 20, 50 and 100.
 Chart, coverage and contributor dialogs fetch their pages when opened.
 
-Contributor details follow the applied filters and work as native
-pages without JavaScript. The article count opens the contributor's articles.
-The prose total opens their significant contributions with counts for each
-article. Author filtering uses either saved main contributors or significant
-contributors with an attribution share of at least 10%.
+The ellipsis beside a contributor's name opens their project-wide profile
+and significant contributions, with counts for each article. It uses the
+complete saved project catalog independently of the filters. The article
+count opens their main contributions within the applied selection. Both
+links work as native pages without JavaScript.
 
 Resource URLs include the preset and content digest. Presets commit with their
 resources, and matching digests receive immutable caching and an ETag. Older

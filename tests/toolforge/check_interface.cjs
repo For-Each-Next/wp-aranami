@@ -3670,13 +3670,16 @@ async function checkInterface(assetRoot) {
                             const pastEditorOutsideAttribution = noArticles();
                             selectRole('all');
                             await apply();
-                            const participated = oneArticle();
+                            const filterStatus = form.querySelector('[data-matrix-status]');
+                            const filterMessage = filterStatus.querySelector('[data-matrix-message]');
+                            const participated = oneArticle() && filterMessage.textContent === filterStatus.dataset.participationIncomplete;
                             creatorOnly.click();
                             form.querySelector('[data-analysis-reset]').click();
                             await waitForApply();
                             const resetFilters = !author.value && !title.value && !creatorOnly.checked && total() === allArticles &&
                                 form.querySelector('[data-analysis-author-role]:checked').value === 'main' &&
-                                [...form.querySelectorAll('[data-matrix-cell]')].every(input => input.checked);
+                                [...form.querySelectorAll('[data-matrix-cell]')].every(input => input.checked) &&
+                                filterMessage.textContent === filterStatus.dataset.applied;
                             const totalsOnly = [...document.querySelectorAll('[data-matrix-author]')].every(row => row.cells[2].querySelectorAll('a').length === 1);
                             const selectAnnualGrade = async code => {
                                 for (const input of form.querySelectorAll('[data-matrix-cell]')) input.checked = input.dataset.grade === code;
@@ -4330,7 +4333,7 @@ async function checkInterface(assetRoot) {
                 const shot = await call('Page.captureScreenshot', {format: 'png', captureBeyondViewport: false}, sessionId);
                 fs.writeFileSync(path.join(outputRoot, `${locale}-quality-analysis-before-catalog.png`), Buffer.from(shot.data, 'base64'));
                 const earlyDetail = await evaluate(`(() => {
-                    const link = [...document.querySelectorAll('[data-quality-detail]')].find(link => !link.closest('tr').hidden);
+                    const link = [...document.querySelectorAll('[data-significant-detail]')].find(link => !link.closest('tr').hidden);
                     link.click(); return link.dataset.qualityDetail;
                 })()`);
                 await evaluate(`new Promise(resolve => {
@@ -4340,10 +4343,12 @@ async function checkInterface(assetRoot) {
                 const earlyRows = await evaluate(`(() => {
                     const form = document.querySelector('[data-quality-matrix]');
                     const selected = new Set(JSON.parse(form.dataset.selectedPageIds).map(String));
-                    const rows = [...document.getElementById(${JSON.stringify(earlyDetail)}).querySelectorAll('[data-matrix-page]:not([hidden])')];
-                    return {count: rows.length, matches: rows.every(row => selected.has(row.dataset.matrixPage))};
+                    const dialog = document.getElementById(${JSON.stringify(earlyDetail)});
+                    const rows = [...dialog.querySelectorAll('[data-matrix-page]:not([hidden])')];
+                    return {fullProject: Boolean(dialog.querySelector('[data-quality-unfiltered]')),
+                        outsideSelection: rows.some(row => !selected.has(row.dataset.matrixPage))};
                 })()`);
-                assert.ok(earlyRows.count > 0 && earlyRows.matches, 'details opened before catalog arrival must use the prepared default cohort');
+                assert.deepEqual(earlyRows, {fullProject: true, outsideSelection: true}, 'contributor profiles must show project-wide rows even before the catalog arrives');
                 await checkQualityOrdinals();
                 await press('Escape', 27);
                 const pendingSelection = await evaluate(`(() => {

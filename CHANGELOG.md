@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026.1212.3
+
+- Collect article creator evidence early in the scheduled refresh so named
+  creator searches can use it even when a later source operation times out.
+- Track public edit history coverage and retries independently of attribution.
+  Show incomplete coverage when searching for participating editors.
+- Show full project totals and significant contributions in contributor
+  profiles. Main contribution links follow the current selection.
+
 ## 2026.1212.2
 
 - Give the Project articles filters an outline and add an independent option

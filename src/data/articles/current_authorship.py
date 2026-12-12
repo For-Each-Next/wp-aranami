@@ -82,6 +82,7 @@ EDITOR_SCHEMA = {
     "revision_id": pl.Int64,
     "public_editors": pl.List(pl.String),
 }
+EDITOR_ATTEMPT_SCHEMA = {**ATTEMPT_SCHEMA, "unavailable": pl.Boolean}
 CREATOR_SCHEMA = {
     "page_id": pl.Int64,
     "revision_id": pl.Int64,
@@ -99,6 +100,8 @@ _KEY = "articles/current-authorship/b-class"
 _FLAT_NAME = "authorship"
 _CREATOR_KEY = "articles/current-authorship/creators"
 _CREATOR_FLAT_NAME = "article-creators"
+_EDITOR_ATTEMPTS_KEY = "articles/current-authorship/editor-attempts"
+_EDITOR_ATTEMPTS_FLAT_NAME = "article-editor-attempts"
 _MAX_ROWS = 100_000
 _MAX_BYTES = 128 * 1024 * 1024
 _SHARE_TOLERANCE = 1e-9
@@ -378,17 +381,20 @@ def _read(
     store: ReportStore,
     *,
     locked: bool = False,
-) -> dict[str, pl.DataFrame]:
+) -> tuple[dict[str, pl.DataFrame], pl.DataFrame | None]:
     """Read validated state and preserve explicit corruption failures.
 
     Returns:
-        All retained tables, including typed empty first-use tables.
+        Core tables and any embedded editor attempts.
 
     Raises:
         ValueError: A legacy revision identity is invalid.
     """
     bundle = store.read(_KEY, locked=locked)
     tables = dict(bundle.tables) if bundle is not None else empty_tables()
+    editor_attempts = tables.pop("editor_attempts", None)
+    if editor_attempts is not None:
+        _validate_editor_attempts(editor_attempts)
     tables.setdefault("targets", pl.DataFrame(schema=TARGET_SCHEMA))
     tables.setdefault("editors", pl.DataFrame(schema=EDITOR_SCHEMA))
     tables["evidence"] = restore_contributor_characters(tables["evidence"])
@@ -455,7 +461,7 @@ def _read(
             .select(list(MEMBER_SCHEMA))
         )
     _validate(tables)
-    return tables
+    return tables, editor_attempts
 
 
 def empty_tables() -> dict[str, pl.DataFrame]:
@@ -469,19 +475,31 @@ def empty_tables() -> dict[str, pl.DataFrame]:
     }
 
 
-def load(runtime: Path) -> dict[str, pl.DataFrame]:
+def load(
+    runtime: Path, *, include_editor_attempts: bool = False
+) -> dict[str, pl.DataFrame]:
     """Read saved assessment cutoffs and exact-revision evidence.
 
     Args:
         runtime: Toolforge runtime containing the separate current
             store.
+        include_editor_attempts: Include active unresolved editor reads.
 
     Returns:
         Typed current members, retained revision evidence and retry
         times.
         Each table is empty before its first successful collection.
     """
-    tables = _read(ReportStore(runtime / DEFAULT_ROOT, flat_name=_FLAT_NAME))
+    tables, embedded = _read(
+        ReportStore(runtime / DEFAULT_ROOT, flat_name=_FLAT_NAME),
+    )
+    if include_editor_attempts:
+        tables["editor_attempts"] = _current_editor_attempts(
+            load_editor_attempts(runtime),
+            embedded,
+            targets=tables["targets"],
+            editors=tables["editors"],
+        )
     versions = RevisionStore.for_wiki(
         runtime,
         "zhwiki",
@@ -622,6 +640,144 @@ def save_creators(runtime: Path, updates: pl.DataFrame) -> None:
         )
 
 
+def _validate_editor_attempts(frame: pl.DataFrame) -> None:
+    """Check bound, identity and explicit outcome for each attempt.
+
+    Raises:
+        ValueError: An attempt or its identity is malformed.
+    """
+    if (
+        frame.schema != pl.Schema(EDITOR_ATTEMPT_SCHEMA)
+        or frame.height > _MAX_ROWS
+        or frame.estimated_size() > _MAX_BYTES
+        or frame.select(KEY).n_unique() != frame.height
+        or frame.filter(
+            pl.any_horizontal(pl.all().is_null())
+            | pl.any_horizontal(pl.col(KEY) <= 0),
+        ).height
+    ):
+        message = "Invalid public editor history attempt."
+        raise ValueError(message)
+
+
+def _read_editor_attempts(
+    store: ReportStore, *, locked: bool = False
+) -> pl.DataFrame:
+    """Read the optional retry ledger under its own selection.
+
+    Returns:
+        Validated attempts, or an empty frame before the first batch.
+
+    Raises:
+        ValueError: The selected retry report is malformed.
+    """
+    report = store.read(_EDITOR_ATTEMPTS_KEY, locked=locked)
+    if report is None:
+        return pl.DataFrame(schema=EDITOR_ATTEMPT_SCHEMA)
+    if set(report.tables) != {"attempts"}:
+        message = "Public editor retry report requires its attempts table."
+        raise ValueError(message)
+    frame = report.tables["attempts"]
+    _validate_editor_attempts(frame)
+    return frame
+
+
+def load_editor_attempts(runtime: Path) -> pl.DataFrame:
+    """Load unresolved public history retries without changing evidence.
+
+    Returns:
+        Attempts keyed to the exact requested page and revision.
+    """
+    return _read_editor_attempts(
+        ReportStore(
+            runtime / DEFAULT_ROOT, flat_name=_EDITOR_ATTEMPTS_FLAT_NAME
+        ),
+    )
+
+
+def _current_editor_attempts(
+    previous: pl.DataFrame,
+    updates: pl.DataFrame | None,
+    *,
+    targets: pl.DataFrame,
+    editors: pl.DataFrame,
+) -> pl.DataFrame:
+    """Select latest unresolved checks for the exact accepted heads.
+
+    Returns:
+        Pending retry rows with completed histories removed.
+    """
+    if updates is not None:
+        previous = (
+            pl
+            .concat([previous, updates])
+            .sort("attempted_at", maintain_order=True)
+            .unique(subset=KEY, keep="last")
+        )
+    return (
+        previous
+        .join(targets.select(KEY), on=KEY, how="semi")
+        .join(editors.select(KEY), on=KEY, how="anti")
+        .sort("page_id")
+    )
+
+
+def save_editor_attempts(
+    runtime: Path,
+    updates: pl.DataFrame | None,
+    *,
+    targets: pl.DataFrame,
+    editors: pl.DataFrame,
+) -> None:
+    """Advance retries after committing successful histories.
+
+    Args:
+        runtime: Owner of the separate editor attempt ledger.
+        updates: Unresolved heads attempted in the last batch.
+        targets: Last accepted current article targets.
+        editors: Last accepted observed editor histories.
+    """
+    store = ReportStore(
+        runtime / DEFAULT_ROOT, flat_name=_EDITOR_ATTEMPTS_FLAT_NAME
+    )
+    with store.locked(_EDITOR_ATTEMPTS_KEY):
+        previous = _read_editor_attempts(store, locked=True)
+        if updates is not None:
+            _validate_editor_attempts(updates)
+        current = _current_editor_attempts(
+            previous, updates, targets=targets, editors=editors
+        )
+        if current.equals(previous):
+            return
+        _validate_editor_attempts(current)
+        store.write(
+            _EDITOR_ATTEMPTS_KEY,
+            ReportResult(
+                family="article-editor-attempts", tables={"attempts": current}
+            ),
+            "",
+            run_id=uuid4().hex,
+            started_at=dt.datetime.now(dt.UTC),
+            target={"site": "zhwiki"},
+            locked=True,
+        )
+
+
+def _migrate_editor_attempts(
+    runtime: Path,
+    embedded: pl.DataFrame | None,
+    tables: dict[str, pl.DataFrame],
+) -> None:
+    """Save embedded retries before replacing their selected bundle."""
+    if embedded is not None:
+        save_editor_attempts(
+            runtime,
+            embedded,
+            targets=tables["targets"],
+            editors=tables["editors"],
+        )
+
+
 def _retain_editors(
     previous: pl.DataFrame,
     update: pl.DataFrame | None,
@@ -679,7 +835,7 @@ def checkpoint(  # ruff: ignore[too-many-arguments] - Single atomic checkpoint f
     """
     store = ReportStore(runtime / DEFAULT_ROOT, flat_name=_FLAT_NAME)
     with store.locked(_KEY):
-        tables = _read(store, locked=True)
+        tables, embedded = _read(store, locked=True)
         previous_tables = tables.copy()
         if members is not None:
             previous = tables["members"]["observed_at"].max()
@@ -810,12 +966,13 @@ def checkpoint(  # ruff: ignore[too-many-arguments] - Single atomic checkpoint f
                 nulls_equal=True,
             )
         )
-        if all(
+        if embedded is None and all(
             table.equals(previous_tables[name])
             for name, table in tables.items()
         ):
             return tables
         _validate(tables)
+        _migrate_editor_attempts(runtime, embedded, tables)
         store.write(
             _KEY,
             ReportResult(family="current-authorship", tables=tables),

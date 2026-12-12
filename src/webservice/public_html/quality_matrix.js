@@ -1240,17 +1240,19 @@ export function initializeQualityMatrix() {
         const ids = new Set();
         form.qualitySelection = selection;
         const localFilter = !summary && form.qualityArticleFilters?.matcher(selection.filters);
+        let incomplete = summary?.participation_incomplete === true;
         if (summary) {
             form.qualityCoverage = summary.coverage;
         } else {
             for (const row of rows) {
                 const keep = matchesQualitySelection(selection, row.dataset.grade, row.dataset.importance) &&
-                    (!localFilter || localFilter(row));
+                    (localFilter ? localFilter(row) : true);
+                if (keep === null) incomplete = true;
                 row.dataset.cohort = keep ? "1" : "0";
                 if (keep) ids.add(row.dataset.pageId);
             }
             form.qualitySelectedIds = ids;
-            for (const row of document.querySelectorAll("[data-matrix-page]")) {
+            for (const row of document.querySelectorAll("[data-matrix-page]:not([data-quality-unfiltered] *)")) {
                 row.dataset.cohort = ids.has(row.dataset.matrixPage) ? "1" : "0";
             }
         }
@@ -1293,6 +1295,7 @@ export function initializeQualityMatrix() {
         if (totalNode) totalNode.textContent = format(total);
         document.dispatchEvent(new Event("quality-cohort-change"));
         if (drawFigures) document.dispatchEvent(new Event("quality-charts-replaced"));
+        return incomplete;
     }
 
     function selection(checked) {
@@ -1337,9 +1340,10 @@ export function initializeQualityMatrix() {
                 form.qualityPrepareAuthors?.(chosen, request.signal),
             ]) : [];
             if (!form.isConnected) return;
-            render(chosen, summary);
+            const incomplete = render(chosen, summary);
             for (const showPage of pages) showPage?.();
-            message.textContent = form.dataset.qualitySelectionChanged ? status.dataset.pending : status.dataset.applied;
+            const applied = incomplete ? status.dataset.participationIncomplete || status.dataset.applied : status.dataset.applied;
+            message.textContent = form.dataset.qualitySelectionChanged ? status.dataset.pending : applied;
         } catch {
             message.textContent = status.dataset.failed;
         } finally {

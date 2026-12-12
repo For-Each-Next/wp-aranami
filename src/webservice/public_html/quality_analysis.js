@@ -143,7 +143,10 @@ export function searchMatcher(value, regex, locale, whole = false, {caseSensitiv
 
 function contributorsForRole(roles, role, creatorOnly = false, locale) {
     if (creatorOnly && !roles.creator) return [];
-    if (role === "all") return creatorOnly ? [roles.creator] : roles.all ?? roles.significant;
+    if (role === "all") {
+        if (creatorOnly) return [roles.creator];
+        return roles.all ?? (roles.creator ? [...roles.significant, roles.creator] : roles.significant);
+    }
     const names = [...(roles[role] || []), ...(role === "main" ? roles.mainLabels || [] : [])];
     if (!creatorOnly) return names;
     const isCreator = searchMatcher(roles.creator, false, locale, true);
@@ -251,11 +254,15 @@ export function initializeQualityAnalysis(extraRows = []) {
                 const titleMatches = titleMatcher(options);
                 const authorMatches = searchMatcher(options.author, false, locale, true);
                 const matchAuthor = options.author.split("|").some(term => term.replaceAll("_", " ").trim());
-                return row => (!matchAuthor || contributorsForRole(
-                    contributors.get(row), options.role, options.creator_only, locale,
-                ).some(authorMatches)) &&
-                    (titleMatches(row.dataset.title || "") || titleMatches(options.script_sensitive
-                        ? (row.dataset.title || "").replaceAll("_", " ") : row.cells[1].dataset.sort || ""));
+                const checksHistory = options.role === "all" && !options.creator_only;
+                return row => {
+                    const title = row.dataset.title || "";
+                    const displayTitle = options.script_sensitive ? title.replaceAll("_", " ") : row.cells[1].dataset.sort || "";
+                    if (!titleMatches(title) && !titleMatches(displayTitle)) return false;
+                    const roles = contributors.get(row);
+                    if (!matchAuthor || contributorsForRole(roles, options.role, options.creator_only, locale).some(authorMatches)) return true;
+                    return checksHistory && roles.all == null ? null : false;
+                };
             },
             async prepare(selection, signal) {
                 const options = {...requestOptions(), page: 1};

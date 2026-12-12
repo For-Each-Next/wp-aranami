@@ -417,8 +417,10 @@ URL redirects here. The page displays current article and list assessments,
 saved measurements, and main contributors in one cohort. The Codex Accordion
 groups the title, contributor, assessment matrix and advanced condition.
 Select **Search** to apply the form. The overview, coverage, both directories
-and their detail lists use the same title, contributor, assessment and advanced
-filters. The contributor field has three mutually exclusive scope options,
+and their filtered article lists use the same title, contributor, assessment
+and advanced filters. The ellipsis beside a contributor's name opens their
+profile and significant contributions across the complete saved project
+catalog. The contributor field has three mutually exclusive scope options,
 each with keyboard-accessible help. The in-page status announces the update and
 its outcome. The annual chart groups articles and lists by the year of their
 earliest saved edit and their current project assessment.

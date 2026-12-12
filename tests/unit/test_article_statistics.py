@@ -35,6 +35,7 @@ _COMPLETE = {
     "strip_unchecked": 0,
     "unchecked": 0,
     "history_unchecked": 0,
+    "editors_unchecked": 0,
 }
 _ALL_WORKERS = [
     call.collect("quality-analysis"),
@@ -198,7 +199,7 @@ def _save_authorship(runtime: Path, articles: pl.DataFrame) -> None:
         "grade",
         "observed_at",
     )
-    current_authorship.checkpoint(
+    tables = current_authorship.checkpoint(
         runtime,
         members=members,
         targets=targets,
@@ -207,6 +208,21 @@ def _save_authorship(runtime: Path, articles: pl.DataFrame) -> None:
             *current_authorship.KEY,
             pl.col("observed_at").alias("attempted_at"),
         ),
+        editors=pl.DataFrame(
+            [(1, 101, ["Editor"]), (2, 92, ["Stale editor"]), (5, 105, [])],
+            schema=current_authorship.EDITOR_SCHEMA,
+            orient="row",
+        ),
+    )
+    current_authorship.save_editor_attempts(
+        runtime,
+        pl.DataFrame(
+            [(2, 102, _NOW, False), (3, 103, _NOW, True)],
+            schema=current_authorship.EDITOR_ATTEMPT_SCHEMA,
+            orient="row",
+        ),
+        targets=tables["targets"],
+        editors=tables["editors"],
     )
 
 
@@ -248,6 +264,9 @@ class ArticleStatisticsCoverageTests(TestCase):
             "targets": 5,
             "attributed": 2,
             "unchecked": 1,
+            "editors_covered": 2,
+            "editors_unavailable": 1,
+            "editors_unchecked": 2,
             "prose_targets": 5,
             "prose_measured": 2,
             "prose_unchecked": 1,
@@ -453,8 +472,9 @@ class ArticleStatisticsSliceTests(TestCase):
         assert self._read()["next_group"] == "quality-analysis"
 
     def test_legacy_completion_without_counts_is_remeasured(self) -> None:
-        """Confirm all four coverage counts for legacy backlogs."""
-        legacy = {"done": True, "observed_at": _NOW.isoformat()}
+        """Remeasure older receipts without public editor coverage."""
+        legacy = {**_COMPLETE, "done": True, "observed_at": _NOW.isoformat()}
+        legacy.pop("editors_unchecked")
         self._save(legacy)
         assert not statistics.backfill_complete(self.runtime)
         self.coverage.return_value = (_COMPLETE, _NOW)
@@ -478,6 +498,7 @@ class ArticleStatisticsSliceTests(TestCase):
             {"prose_unchecked": 0.0},
             {"unchecked": 1},
             {"history_unchecked": None},
+            {"editors_unchecked": 1},
             {"observed_at": "invalid"},
             {
                 "cohort_observed_at": _PREVIOUS.isoformat(),

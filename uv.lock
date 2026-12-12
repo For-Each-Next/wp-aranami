@@ -46,7 +46,7 @@ wheels = [
 
 [[package]]
 name = "aranami"
-version = "2026.1212.2"
+version = "2026.1212.3"
 source = { virtual = "." }
 dependencies = [
     { name = "apscheduler" },

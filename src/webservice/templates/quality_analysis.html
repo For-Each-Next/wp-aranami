@@ -127,7 +127,7 @@
 </fieldset>
 {% endif %}
 <div class="analysis-filter-footer">
-  <p class="context" role="status" data-matrix-status data-pending="{{ t.quality_analysis.filters_pending }}" data-working="{{ t.quality_analysis.filters_working }}" data-applied="{{ t.quality_analysis.filters_applied }}" data-failed="{{ t.quality_analysis.filters_failed }}"><span class="quality-detail-loading" data-matrix-spinner hidden aria-hidden="true"></span><span data-matrix-message></span></p>
+  <p class="context" role="status" data-matrix-status data-pending="{{ t.quality_analysis.filters_pending }}" data-working="{{ t.quality_analysis.filters_working }}" data-applied="{{ t.quality_analysis.filters_applied }}" data-participation-incomplete="{{ t.quality_analysis.participation_incomplete }}" data-failed="{{ t.quality_analysis.filters_failed }}"><span class="quality-detail-loading" data-matrix-spinner hidden aria-hidden="true"></span><span data-matrix-message></span></p>
   <div class="form-actions" data-requires-script>
     <button type="submit" class="cdx-button cdx-button--action-progressive cdx-button--weight-primary" data-matrix-apply disabled>{{ t.quality_analysis.apply_filters }}</button>
     <button type="reset" class="cdx-button cdx-button--action-destructive" data-analysis-reset disabled>{{ t.quality_analysis.reset }}</button>
@@ -230,7 +230,7 @@
 </section>
 {% for author in quality_authorship.authors %}{% if not author.detail_url %}
 {% call popup(author.popup_id, author.dialog_title, "#quality-authors") %}{{ author_statistics(author.articles, author.dialog_title, author.popup_id) }}{% endcall %}
-{% call popup(author.significant_popup_id, author.info_title, "#quality-authors") %}{{ author_profile(author) }}{{ author_statistics(author.significant_articles, t.quality_authorship.significant_article_list, author.significant_popup_id) }}{% endcall %}
+{% call popup(author.significant_popup_id, author.info_title, "#quality-authors") %}{{ author_profile(author) }}{{ author_statistics(author.significant_articles, t.quality_authorship.significant_article_list, author.significant_popup_id, unfiltered=author.project_totals is defined) }}{% endcall %}
 {% endif %}{% endfor %}
 
 </div>

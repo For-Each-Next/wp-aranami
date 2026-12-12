@@ -5944,6 +5944,11 @@
     "zh-hans": "筛选已完成。",
     "zh-hant": "篩選已完成。"
   },
+  "quality_analysis.participation_incomplete": {
+    "en": "Some public edit histories are unavailable. These results may be incomplete.",
+    "zh-hans": "部分条目的公开编辑历史暂缺，结果可能有遗漏。",
+    "zh-hant": "部分條目的公開編輯歷史暫缺，結果可能有遺漏。"
+  },
   "quality_analysis.filters_failed": {
     "en": "Update failed. Search again.",
     "zh-hans": "更新失败，请重新搜寻。",
@@ -6025,9 +6030,9 @@
     "zh-hant": "參與編輯條目"
   },
   "quality_analysis.contribution_participated_help": {
-    "en": "Every public edit by the contributor counts, including edits whose text was removed.",
-    "zh-hans": "该贡献者的任何公开编辑都算，贡献比重不限，包括内容已被移除的编辑。",
-    "zh-hant": "該貢獻者的任何公開編輯都算，貢獻比重不限，包括內容已被移除的編輯。"
+    "en": "One public edit on a current project article qualifies, including minor edits and edits whose text was removed.",
+    "zh-hans": "当前专题条目只要有该贡献者的一笔公开编辑就会纳入，包括小编辑和内容后来被移除的编辑。",
+    "zh-hant": "目前專題條目只要有該貢獻者的一筆公開編輯就會納入，包括小編輯和內容後來被移除的編輯。"
   },
   "quality_analysis.contribution_creator_only": {
     "en": "Only created articles",

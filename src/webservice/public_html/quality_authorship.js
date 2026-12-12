@@ -27,9 +27,9 @@ function retainQualityDetail(dialog) {
     oldest.remove();
 }
 
-/** Keep delayed details consistent with the currently selected matrix cohort. */
+/** Apply the active cohort to locally filtered details. */
 export function applyQualityDetailCohort(dialog, opener) {
-    if (dialog.querySelector('[data-quality-page="author"]')) return;
+    if (dialog.querySelector('[data-quality-page="author"], [data-quality-unfiltered]')) return;
     const author = opener?.closest("[data-matrix-author]");
     if (author && dialog.querySelector(".quality-author-info")) {
         for (const [name, source] of [
@@ -511,10 +511,12 @@ export function initializeQualityAuthorship(root = document) {
             page = 1;
             render();
         });
-        watchQualityCohort(host, () => {
-            page = 1;
-            render();
-        });
+        if (!host.hasAttribute("data-quality-unfiltered")) {
+            watchQualityCohort(host, () => {
+                page = 1;
+                render();
+            });
+        }
         if (dialog) {
             dialog.addEventListener("quality-detail-open", () => {
                 column = defaultColumn;

@@ -10,14 +10,18 @@ import io
 import subprocess
 from contextlib import nullcontext, redirect_stdout
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from threading import Event
 from unittest import TestCase
 from unittest.mock import Mock, call, patch
 
+import polars as pl
 from apscheduler.triggers.cron import CronTrigger
 
+from data.articles import current_authorship, current_quality, quality_analysis
 from runtime.backfills import quality_analysis as worker
 from shared.config import COLLECTION_DEFINITIONS
+from tasks.articles import current_authorship as authorship_sources
 
 _BOOT = "a" * 32
 _RUN = "b" * 32
@@ -28,15 +32,21 @@ class AnalysisWorkerTests(TestCase):
 
     @staticmethod
     def test_live_cohort_and_activity_precede_slow_metadata() -> None:
-        """Refresh contributor dates before slow enrichment."""
+        """Verify early checkpoints before slow metadata."""
         stop = Event()
         site, members = Mock(), Mock()
         visibility = Mock()
         observed = dt.datetime(2026, 12, 10, 11, 5, tzinfo=dt.UTC)
         steps = Mock()
         with (
-            patch.object(worker, "observe_heads", return_value=visibility),
+            patch.object(worker, "refresh_article_creators") as creators,
+            patch.object(
+                worker, "observe_heads", return_value=visibility
+            ) as heads,
             patch.object(worker, "collect") as collect,
+            patch.object(
+                worker, "refresh_article_editor_histories"
+            ) as editors,
             patch.object(
                 worker, "refresh_quality_author_activity"
             ) as activity,
@@ -47,7 +57,10 @@ class AnalysisWorkerTests(TestCase):
             ) as metadata,
             patch.object(worker, "refresh_rating_history") as ratings,
         ):
+            steps.attach_mock(creators, "creators")
+            steps.attach_mock(heads, "heads")
             steps.attach_mock(collect, "collect")
+            steps.attach_mock(editors, "editors")
             steps.attach_mock(activity, "activity")
             steps.attach_mock(metadata, "metadata")
             worker.collect_live_metadata(
@@ -58,7 +71,10 @@ class AnalysisWorkerTests(TestCase):
                 should_yield=stop.is_set,
             )
         assert [stage for stage, _, _ in steps.mock_calls] == [
+            "creators",
+            "heads",
             "collect",
+            "editors",
             "activity",
             "metadata",
         ]
@@ -67,6 +83,123 @@ class AnalysisWorkerTests(TestCase):
         assert collect.call_args.kwargs["observed_at"] == observed
         activity.assert_called_once_with(site, runtime=Path())
         ratings.assert_not_called()
+
+    def test_later_metadata_timeout_keeps_publishable_creators(self) -> None:
+        """Keep early evidence and avoid rereading creators."""
+        site = Mock()
+        observed = dt.datetime(2026, 12, 12, 6, 45, tzinfo=dt.UTC)
+        members = pl.DataFrame({
+            "page_id": [1],
+            "page_revision": [21],
+            "page_namespace": [0],
+            "page_is_redirect": [0],
+            "pa_class": ["乙"],
+            "full_title": ["Game"],
+        })
+        articles = pl.DataFrame(
+            [
+                {
+                    "page_id": 1,
+                    "title": "Game",
+                    "grade": "B",
+                    "importance": "Mid",
+                    "article_revision_id": 21,
+                    "observed_at": observed,
+                    "measurement_contract": "fixture",
+                }
+            ],
+            schema=quality_analysis.ARTICLE_SCHEMA,
+        )
+        visibility = Mock(
+            unavailable=pl.DataFrame(
+                schema=dict.fromkeys(current_authorship.KEY, pl.Int64)
+            )
+        )
+        with (
+            TemporaryDirectory() as directory,
+            patch.object(
+                authorship_sources,
+                "article_revision_creators",
+                return_value=pl.DataFrame({
+                    "page_id": [1],
+                    "revision_id": [21],
+                    "creator": ["Original"],
+                }),
+            ) as source,
+            patch.object(
+                authorship_sources,
+                "article_revision_editors",
+                return_value=pl.DataFrame(
+                    [(1, 21, ["Minor editor"])],
+                    schema=current_authorship.EDITOR_SCHEMA,
+                    orient="row",
+                ),
+            ) as editors,
+            patch.object(worker, "observe_heads", return_value=visibility),
+            patch.object(worker, "collect", side_effect=TimeoutError("prose")),
+            patch.object(worker, "refresh_quality_author_activity"),
+            patch.object(worker, "_collect_metadata"),
+            patch.object(worker, "refresh_rating_history"),
+            patch.object(worker, "refresh_rating_cutoffs"),
+            patch.object(worker, "refresh_current_versions") as versions,
+        ):
+            runtime = Path(directory)
+            quality_analysis.checkpoint(
+                runtime, members=articles, observed_at=observed
+            )
+            with self.assertRaises(ExceptionGroup) as failure:
+                worker.collect_live_metadata(
+                    site,
+                    members,
+                    runtime=runtime,
+                    observed_at=observed,
+                    should_yield=Event().is_set,
+                )
+            assert [type(error) for error in failure.exception.exceptions] == [
+                TimeoutError,
+            ]
+            source.assert_called_once_with(site, {1: 21})
+            editors.assert_called_once_with(site, {1: 21})
+            assert versions.call_args.kwargs["collect_creators"] is False
+            assert current_authorship.load_creators(runtime)[
+                "creator"
+            ].item() == ("Original")
+            assert current_quality.refresh_saved_quality(runtime)
+            projected = current_quality.read_current_quality(
+                runtime, all_grades=True
+            )["analysis"]["article_metadata"]
+            assert projected["1"]["creator"] == "Original"
+            assert projected["1"]["public_editors"] == ["Minor editor"]
+
+    @staticmethod
+    def test_yield_before_or_after_creators_stops_later_reads() -> None:
+        """Honor the live window before attempting another source."""
+        stop = Event()
+        stop.set()
+        observed = dt.datetime(2026, 12, 12, 6, 45, tzinfo=dt.UTC)
+        with (
+            patch.object(
+                worker,
+                "refresh_article_creators",
+                side_effect=lambda *_args, **_options: stop.set(),
+            ) as creators,
+            patch.object(worker, "observe_heads") as heads,
+            patch.object(
+                worker, "refresh_quality_author_activity"
+            ) as activity,
+        ):
+            for _ in range(2):
+                worker.collect_live_metadata(
+                    Mock(),
+                    Mock(),
+                    runtime=Path(),
+                    observed_at=observed,
+                    should_yield=stop.is_set,
+                )
+                stop.clear()
+        creators.assert_called_once()
+        heads.assert_not_called()
+        activity.assert_not_called()
 
     def test_saved_report_errors_do_not_prevent_startup_or_worker_progress(
         self,
@@ -348,6 +481,9 @@ class AuthorWorkerTests(TestCase):
             patch.object(worker, "refresh_rating_cutoffs") as cutoffs,
             patch.object(worker, "refresh_current_versions") as versions,
             patch.object(
+                worker, "refresh_article_editor_histories"
+            ) as editors,
+            patch.object(
                 worker,
                 "unavailable_heads",
                 return_value=unavailable,
@@ -364,6 +500,14 @@ class AuthorWorkerTests(TestCase):
                 max_pages=80,
                 time_budget=240,
                 should_yield=should_yield,
+            )
+            editors.assert_called_once_with(
+                site,
+                members,
+                runtime=Path(),
+                time_budget=15,
+                should_yield=should_yield,
+                unavailable_revisions=unavailable,
             )
             ranges.assert_called_once_with(
                 site,
@@ -392,6 +536,7 @@ class AuthorWorkerTests(TestCase):
             )
             activity.assert_called_once_with(site, runtime=Path())
             activity.reset_mock()
+            editors.reset_mock()
             versions.reset_mock()
             should_yield.return_value = True
             worker._collect_authorship(
@@ -403,6 +548,7 @@ class AuthorWorkerTests(TestCase):
                 should_yield=should_yield,
             )
             activity.assert_not_called()
+            editors.assert_not_called()
             versions.assert_not_called()
 
     @staticmethod
@@ -421,6 +567,7 @@ class AuthorWorkerTests(TestCase):
                 patch.object(worker, "refresh_rating_history"),
                 patch.object(worker, "refresh_rating_cutoffs"),
                 patch.object(worker, "refresh_current_versions") as versions,
+                patch.object(worker, "refresh_article_editor_histories"),
                 patch.object(worker, "unavailable_heads"),
                 patch.object(
                     worker,

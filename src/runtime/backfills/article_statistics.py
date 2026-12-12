@@ -49,7 +49,7 @@ _AUTHORSHIP = "quality-authorship"
 _WORK = (
     ("quality-analysis", ("prose_unchecked",)),
     (ARTICLE_ASSESSMENT_HISTORY, ("strip_unchecked",)),
-    (_AUTHORSHIP, ("unchecked", "history_unchecked")),
+    (_AUTHORSHIP, ("unchecked", "history_unchecked", "editors_unchecked")),
 )
 _GROUPS = tuple(name for name, _pending in _WORK)
 
@@ -58,10 +58,10 @@ def _contributor_coverage(
     tables: dict[str, pl.DataFrame],
     articles: pl.DataFrame | None = None,
 ) -> dict[str, int]:
-    """Compare saved credit and attempts against current article heads.
+    """Compare saved credit and public history to current heads.
 
     Returns:
-        Counts of eligible, attributed and unchecked revisions.
+        Coverage and pending counts for credit and public history.
     """
     targets = (
         articles.select(
@@ -83,10 +83,32 @@ def _contributor_coverage(
         on=current_authorship.KEY,
         how="anti",
     )
+    editor_targets = (
+        targets
+        if articles is not None
+        else tables["targets"]
+        .filter(pl.col("grade").is_in(quality_analysis.GRADES))
+        .select(current_authorship.KEY)
+    )
+    editor_missing = editor_targets.join(
+        tables["editors"].select(current_authorship.KEY),
+        on=current_authorship.KEY,
+        how="anti",
+    )
+    editor_unavailable = editor_missing.join(
+        tables["editor_attempts"]
+        .filter(pl.col("unavailable"))
+        .select(current_authorship.KEY),
+        on=current_authorship.KEY,
+        how="semi",
+    ).height
     return {
         "targets": targets.height,
         "attributed": targets.height - missing.height,
         "unchecked": unchecked.height,
+        "editors_covered": editor_targets.height - editor_missing.height,
+        "editors_unavailable": editor_unavailable,
+        "editors_unchecked": editor_missing.height - editor_unavailable,
     }
 
 
@@ -113,7 +135,9 @@ def authorship_coverage(runtime: Path) -> dict[str, int]:
         .fill_null(value=False),
     )
     return {
-        **_contributor_coverage(current_authorship.load(runtime)),
+        **_contributor_coverage(
+            current_authorship.load(runtime, include_editor_attempts=True),
+        ),
         "history_targets": histories.height,
         "history_unchecked": pending_history.height,
     }
@@ -130,7 +154,7 @@ def _backfill_coverage(
     """
     articles = quality_analysis.load_articles(runtime)
     observed = articles["observed_at"].max()
-    tables = current_authorship.load(runtime)
+    tables = current_authorship.load(runtime, include_editor_attempts=True)
     dated, _clock, missing_dates = current_quality.project_assessment_dates(
         articles,
         tables["members"],
@@ -221,7 +245,7 @@ def _counts_checked(
 
 
 def _coverage_complete(coverage: Mapping[str, object]) -> bool:
-    """Check all four pending counts for a nonempty article cohort.
+    """Check all pending counts for a nonempty article cohort.
 
     Returns:
         Whether the saved counts qualify as a completed backfill.

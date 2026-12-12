@@ -307,7 +307,7 @@ def _check_contributor_detail(
 
 
 def _check_filtered_contributors(client: TestClient, url: str) -> None:
-    """Verify a filtered directory and the linked contributor detail."""
+    """Check filtered counts and an independent contributor profile."""
     leaderboard = client.get(url)
     assert leaderboard.status_code == HTTPStatus.OK
     assert set(
@@ -320,6 +320,48 @@ def _check_filtered_contributors(client: TestClient, url: str) -> None:
     detail = client.get(unescape(detail_url))
     assert detail.status_code == HTTPStatus.OK
     assert findall(r'<tr data-matrix-page="(\d+)"', detail.text) == ["2"]
+    [profile_url] = findall(
+        r'href="([^"]+)"[^>]*data-quality-detail="quality-author-user-1-significant"',
+        leaderboard.text,
+    )
+    _check_contributor_detail(
+        client, unescape(profile_url), Interface("en"), 13
+    )
+    profile = client.get(unescape(profile_url)).text
+    assert "<dd data-author-main>12<small " in profile
+    assert "<dd data-author-prose>7.3<small " in profile
+
+    legacy = client.get(
+        directory_url(
+            url.partition("?")[0],
+            {
+                "view": "author",
+                "value": "quality-author-user-1",
+                "significant": True,
+                "search": "Unrelated title",
+                "author": "Another editor",
+                "role": "all",
+                "creator_only": True,
+                "cells": ["C:Low"],
+                "expression": 'category("Unrelated group")',
+                "page": 2,
+            },
+        ),
+    )
+    assert legacy.status_code == HTTPStatus.OK
+    assert 'data-page="2" data-total="13" data-size="10"' in legacy.text
+    assert findall(r'<tr data-matrix-page="(\d+)"', legacy.text) == [
+        "11",
+        "12",
+        "13",
+    ]
+    [controls] = findall(r"data-controls='([^']+)'", legacy.text)
+    assert json.loads(unescape(controls)) == {
+        "view": "author",
+        "value": "quality-author-user-1",
+        "significant": True,
+        "page": 2,
+    }
 
 
 def _check_coverage_pages(
@@ -853,6 +895,12 @@ class QualityResourcePresentationTests(unittest.TestCase):
             r'<tr data-matrix-page="(\d+)"[^>]* hidden data-cohort="0">',
             detail,
         ) == ["2"]
+        profile = resources["author-1-significant.html"]
+        assert "data-quality-unfiltered" in profile
+        assert "<dd data-author-main>2<small " in profile
+        assert "<dd data-author-prose>1.1<small " in profile
+        assert 'data-matrix-page="2"' in profile
+        assert 'hidden data-cohort="0"' not in profile
         assert 'data-sort="550"' in output
         assert 'data-sort="800"' in output
 
@@ -1588,6 +1636,8 @@ class QualityResourceHTTPTests(unittest.TestCase):
             creation_year=2025,
             prose_characters=4000,
         )
+        articles[2]["title"] = "Known empty history"
+        articles[3]["title"] = "Known creator"
         articles[12].update(
             title="Historical contribution",
             creation_year=None,
@@ -1601,6 +1651,8 @@ class QualityResourceHTTPTests(unittest.TestCase):
                     "Past Editor",
                 ],
             },
+            "3": {"public_editors": []},
+            "4": {"creator": "Creator without attribution"},
             "13": {"public_editors": ["Paged Editor 01", "Past Editor"]},
         }
         browser, resources = prepare_quality_view(
@@ -1637,6 +1689,7 @@ class QualityResourceHTTPTests(unittest.TestCase):
             )
 
         participation = client.get(query("summary")).json()
+        assert participation["participation_incomplete"] is True
         assert participation["coverage"] == {
             "total": 2,
             "authorship": 2,
@@ -1652,6 +1705,7 @@ class QualityResourceHTTPTests(unittest.TestCase):
 
         filters = {"search": "马力欧"}
         summary = client.get(query("summary", **filters)).json()
+        assert "participation_incomplete" not in summary
         assert summary["cells"] == [
             {
                 "grade": "FA",
@@ -1677,6 +1731,22 @@ class QualityResourceHTTPTests(unittest.TestCase):
             empty = client.get(query("summary", role=role)).json()
             assert empty["coverage"]["total"] == 0
             assert empty["cells"] == []
+            assert "participation_incomplete" not in empty
+
+        summary = client.get(
+            query("summary", search="Known empty history"),
+        ).json()
+        assert summary["coverage"]["total"] == 0
+        assert "participation_incomplete" not in summary
+        summary = client.get(
+            query(
+                "summary",
+                search="Known creator",
+                author="Creator_without_attribution",
+            ),
+        ).json()
+        assert summary["coverage"]["total"] == 1
+        assert "participation_incomplete" not in summary
 
         major = client.get(
             query(

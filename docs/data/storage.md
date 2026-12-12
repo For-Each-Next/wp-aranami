@@ -658,8 +658,16 @@ table until the hourly collector prepares them.
 The report also retains public editor names by exact target page and revision.
 The collector reads these from Wiki Replicas independently of token
 attribution. The prepared directory uses them for all-article contributor
-search, including editors whose text is no longer present. Missing history
-coverage stays unknown until a collector pass supplies it.
+search, including editors whose text is no longer present. A verified history
+can have an empty list of public editors. Missing history coverage stays
+unknown until a collector pass supplies it. A separate `article-editor-attempts`
+report records retry times and whether an exact head was unavailable. The
+collector checks unattempted heads first, then retries previously attempted
+heads after an hour. A changed revision has its own history and retry state.
+The report starts with an empty queue and leaves the current-authorship bundle
+compatible with earlier readers. A transitional bundle with an embedded retry
+table is readable. Its next checkpoint moves that evidence to the separate
+report before selecting a bundle without the embedded table.
 
 The `article-creators` report retains one observation per article with its
 target revision, creator name, and UTC observation time. A bounded Wiki
@@ -669,6 +677,9 @@ parent and its author is public. The collector saves a null name for a checked
 history without a verified creator. The prepared directory uses the result
 only for the matching article revision. New and changed heads enter the
 collection first, and older observations are periodically verified again.
+The live worker saves the available observations immediately after reading the
+Chinese project membership. The checkpoint remains available if later revision
+visibility, prose or history collection fails or runs out of time.
 
 The Chinese Project articles collector attributes new or missing current
 revisions locally. Replica metadata supplies the public revision history

@@ -158,6 +158,7 @@
 {% endmacro %}
 
 {% macro author_profile(author) %}
+{% set totals = author.project_totals | default(author) %}
 <div class="quality-author-info analysis-detail-grid">
   <section>
   <h4>{{ t.quality_authorship.basic_info }}</h4>
@@ -170,17 +171,17 @@
   <section>
   <h4><a href="{{ quality_analysis.project_url }}">{{ t.quality_authorship.video_game_project }}</a></h4>
   <dl class="analysis-detail-fields">
-    <dt>{{ t.quality_authorship.main_article_count }}</dt><dd data-author-main>{{ article_count(author) }}</dd>
-    <dt>{{ t.quality_analysis.prose }}</dt><dd data-author-prose>{{ prose_measurement(author.contributed_prose_label, author.contributed_prose) }}</dd>
-    <dt>{{ t.quality_analysis.source_size }}</dt><dd data-author-size>{{ size_measurement(author.contributed_bytes_label, author.contributed_bytes) }}</dd>
+    <dt>{{ t.quality_authorship.main_article_count }}</dt><dd data-author-main>{{ article_count(totals) }}</dd>
+    <dt>{{ t.quality_analysis.prose }}</dt><dd data-author-prose>{{ prose_measurement(totals.contributed_prose_label, totals.contributed_prose) }}</dd>
+    <dt>{{ t.quality_analysis.source_size }}</dt><dd data-author-size>{{ size_measurement(totals.contributed_bytes_label, totals.contributed_bytes) }}</dd>
   </dl>
   </section>
 </div>
 <h4>{{ t.quality_authorship.significant_article_list }}</h4>
 {% endmacro %}
 
-{% macro author_statistics(articles, title, dialog_id) %}
-<div class="quality-authorship-table" {{ table_labels() }} data-default-sort="column4">
+{% macro author_statistics(articles, title, dialog_id, unfiltered=false) %}
+<div class="quality-authorship-table" {{ table_labels() }} data-default-sort="column4"{% if unfiltered %} data-quality-unfiltered{% endif %}>
   <div class="ui-table"><div class="ui-table__table-wrapper table-scroll" tabindex="0" role="region" aria-label="{{ title }}">
     <table class="ui-table__table quality-data-table quality-article-directory quality-author-article-directory">
       {{ quality_article_header(title, false) }}

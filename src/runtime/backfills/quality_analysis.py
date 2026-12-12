@@ -45,6 +45,8 @@ lazy from shared.sources.quarry.projects import query_pages_by_wikiproject
 lazy from shared.sources.template_aliases import template_alias_cache
 lazy from tasks.articles import assessment_history, revision_timeline
 lazy from tasks.articles.current_authorship import (
+    refresh_article_creators,
+    refresh_article_editor_histories,
     refresh_current_versions,
     refresh_rating_cutoffs,
 )
@@ -68,7 +70,9 @@ _TASK_ID = "quality-analysis"
 _AUTHOR_TASK_ID = "quality-authorship"
 _MAX_PAGES = 50
 _TIME_BUDGET = 60
+_LIVE_CREATOR_SECONDS = 8
 _LIVE_PROSE_SECONDS = 30
+_PUBLIC_EDITOR_SECONDS = 15
 _WORKER_TIMEOUT = 180
 _TERMINATION_TIMEOUT = 10
 _COVERAGE_SECONDS = 20
@@ -455,7 +459,7 @@ def collect_live_metadata(
     observed_at: dt.datetime,
     should_yield: Callable[[], bool],
 ) -> None:
-    """Checkpoint the current cohort before collecting other facts.
+    """Checkpoint creators and the current cohort before enrichment.
 
     Args:
         site: Existing Chinese Wikipedia client in a shared text scope.
@@ -470,6 +474,16 @@ def collect_live_metadata(
     if should_yield():
         return
     failures = []
+    try:
+        refresh_article_creators(
+            site,
+            membership,
+            runtime=runtime,
+            time_budget=_LIVE_CREATOR_SECONDS,
+            should_yield=should_yield,
+        )
+    except (OSError, SQLAlchemyError, ValueError, PolarsError) as error:
+        failures.append(error)
     steps = [
         partial(refresh_quality_author_activity, site, runtime=runtime),
         partial(
@@ -498,36 +512,49 @@ def collect_live_metadata(
             should_yield=should_yield,
         ),
     ]
-    try:
-        visibility = observe_heads(site, membership)
-    except (OSError, SQLAlchemyError, ValueError) as error:
-        failures.append(error)
-    else:
-        options = {
-            "runtime": runtime,
-            "observed_at": observed_at,
-            "should_yield": should_yield,
-        }
-        steps.insert(
-            0,
-            partial(
-                collect,
-                site,
-                membership,
-                visibility=visibility,
-                time_budget=_LIVE_PROSE_SECONDS,
-                **options,
-            ),
-        )
-        steps.append(
-            partial(
-                refresh_current_versions,
-                site,
-                membership,
-                unavailable_revisions=visibility.unavailable,
-                **options,
-            ),
-        )
+    if not should_yield():
+        try:
+            visibility = observe_heads(site, membership)
+        except (OSError, SQLAlchemyError, ValueError) as error:
+            failures.append(error)
+        else:
+            options = {
+                "runtime": runtime,
+                "observed_at": observed_at,
+                "should_yield": should_yield,
+            }
+            steps.insert(
+                0,
+                partial(
+                    collect,
+                    site,
+                    membership,
+                    visibility=visibility,
+                    time_budget=_LIVE_PROSE_SECONDS,
+                    **options,
+                ),
+            )
+            steps.insert(
+                1,
+                partial(
+                    refresh_article_editor_histories,
+                    site,
+                    membership,
+                    unavailable_revisions=visibility.unavailable,
+                    time_budget=_PUBLIC_EDITOR_SECONDS,
+                    **options,
+                ),
+            )
+            steps.append(
+                partial(
+                    refresh_current_versions,
+                    site,
+                    membership,
+                    unavailable_revisions=visibility.unavailable,
+                    collect_creators=False,
+                    **options,
+                ),
+            )
     for refresh in steps:
         if should_yield():
             break
@@ -550,11 +577,27 @@ def _collect_authorship(  # ruff: ignore[too-many-arguments] - Explicit request 
     should_yield: Callable[[], bool],
     observed_at: dt.datetime | None = None,
 ) -> None:
-    """Advance rating metadata and attribute exact article heads."""
+    """Collect public editor histories, rating metadata and credit."""
     deadline = monotonic() + time_budget
     clock = {"observed_at": observed_at} if observed_at is not None else {}
     if should_yield():
         return
+    unavailable = None
+    try:
+        unavailable = unavailable_heads(site, membership)
+        refresh_article_editor_histories(
+            site,
+            membership,
+            runtime=runtime,
+            time_budget=min(_PUBLIC_EDITOR_SECONDS, time_budget / 4),
+            should_yield=should_yield,
+            unavailable_revisions=unavailable,
+            **clock,
+        )
+    except OSError, SQLAlchemyError, ValueError, PolarsError:
+        _LOG.warning(
+            "Could not refresh public editor histories.", exc_info=True
+        )
     refresh_quality_author_activity(site, runtime=runtime)
     refresh_rating_history(
         site,
@@ -574,9 +617,8 @@ def _collect_authorship(  # ruff: ignore[too-many-arguments] - Explicit request 
         should_yield=should_yield,
         **clock,
     )
-    if should_yield() or monotonic() >= deadline:
+    if unavailable is None or should_yield() or monotonic() >= deadline:
         return
-    unavailable = unavailable_heads(site, membership)
     refresh_current_versions(
         site,
         membership,

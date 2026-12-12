@@ -131,7 +131,7 @@ class ArticleRevisionTimelineTests(TestCase):
     def test_editor_history_observes_exact_head_and_public_visibility(
         self,
     ) -> None:
-        """Exclude later edits and suppressed editor names."""
+        """Keep visible minor edits through the exact head."""
         self._append([
             (10, 7, b"20260101000000", 0, 100),
             (11, 7, b"20260101000001", 4, 110),
@@ -154,7 +154,9 @@ class ArticleRevisionTimelineTests(TestCase):
                     .where(
                         self.revision.c.rev_id == revision,
                     )
-                    .values(rev_actor=actor)
+                    .values(
+                        rev_actor=actor, rev_minor_edit=int(revision == 12)
+                    )
                 )
         editors = revisions.article_revision_editors(
             self.site, {7: 12, 39: 10}

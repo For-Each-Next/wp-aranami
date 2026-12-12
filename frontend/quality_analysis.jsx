@@ -298,6 +298,7 @@ function AssessmentMatrix(context) {
                         data-pending={t.quality_analysis.filters_pending}
                         data-working={t.quality_analysis.filters_working}
                         data-applied={t.quality_analysis.filters_applied}
+                        data-participation-incomplete={t.quality_analysis.participation_incomplete}
                         data-failed={t.quality_analysis.filters_failed}>
                         <span class="quality-detail-loading" data-matrix-spinner="" hidden aria-hidden="true"></span>
                         <span data-matrix-message=""></span>
@@ -857,6 +858,7 @@ function AuthorProfile(context, author) {
     const { quality_analysis, t } = context;
     const labels = t.quality_authorship;
     const active = author.last_active;
+    const totals = author.project_totals ?? author;
     return <>
         <div class="quality-author-info analysis-detail-grid">
           <section>
@@ -878,9 +880,9 @@ function AuthorProfile(context, author) {
           <section>
             <h4><a href={attribute(quality_analysis.project_url)}>{display(labels.video_game_project)}</a></h4>
             <dl class="analysis-detail-fields">
-                <dt>{display(labels.main_article_count)}</dt><dd data-author-main="">{AuthorArticleCount(author)}</dd>
-                <dt>{display(t.quality_analysis.prose)}</dt><dd data-author-prose="">{ProseMeasurement(context, author.contributed_prose_label, author.contributed_prose)}</dd>
-                <dt>{display(t.quality_analysis.source_size)}</dt><dd data-author-size="">{SizeMeasurement(author.contributed_bytes_label, author.contributed_bytes)}</dd>
+                <dt>{display(labels.main_article_count)}</dt><dd data-author-main="">{AuthorArticleCount(totals)}</dd>
+                <dt>{display(t.quality_analysis.prose)}</dt><dd data-author-prose="">{ProseMeasurement(context, totals.contributed_prose_label, totals.contributed_prose)}</dd>
+                <dt>{display(t.quality_analysis.source_size)}</dt><dd data-author-size="">{SizeMeasurement(totals.contributed_bytes_label, totals.contributed_bytes)}</dd>
             </dl>
           </section>
         </div>
@@ -893,7 +895,7 @@ function AuthorStatistics(context, articles, id, title, author) {
         context,
         <>
             {author ? AuthorProfile(context, author) : null}
-            <div class="quality-authorship-table" {...table_labels(context)} data-default-sort="column4">
+            <div class="quality-authorship-table" {...table_labels(context)} data-default-sort="column4" data-quality-unfiltered={author?.project_totals ? "" : undefined}>
                 <div class="ui-table">
                     <div class="ui-table__table-wrapper table-scroll" tabindex="0" role="region" aria-label={attribute(title)}>
                         <table class="ui-table__table quality-data-table quality-article-directory quality-author-article-directory">

@@ -42,6 +42,7 @@ from webservice.quality_analysis import (
     article_assessment_date,
     article_edit_times,
     article_rows,
+    author_contribution_measurements,
     author_contribution_totals,
     catalog_article,
     cohort_assessment_date,
@@ -182,16 +183,21 @@ def link_author(author: dict, path: str, selection: dict) -> dict:
     """Attach native links to one contributor's article tables.
 
     Returns:
-        The contributor row with links retaining the selected cohort.
+        The row with links to selected main contributions and the
+        complete project profile.
     """
     options = {
-        **{key: selection[key] for key in _COHORT_FILTERS if key in selection},
         "view": "author",
         "value": author["popup_id"],
     }
+    selected = {
+        key: selection[key] for key in _COHORT_FILTERS if key in selection
+    }
     return {
         **author,
-        "detail_url": directory_url(path, options) + "#" + author["popup_id"],
+        "detail_url": directory_url(path, {**selected, **options})
+        + "#"
+        + author["popup_id"],
         "significant_detail_url": directory_url(
             path,
             {**options, "significant": True},
@@ -496,12 +502,14 @@ def _search_contributors(
     """Normalize names whose evidence supports the active role.
 
     Returns:
-        Raw names and their search keys. A verified creator also has a
+        Raw names and their search keys. A verified creator confirms a
         public edit even when the separate editor list is unavailable.
     """
     metadata = record["data"].get("article_metadata", {})
     evidence = metadata.get(str(row["page_id"]), {})
-    creator = evidence.get("creator") if creator_only else None
+    creator = (
+        evidence.get("creator") if creator_only or role == "all" else None
+    )
     creator_key = (
         _contributor_name(creator) if isinstance(creator, str) else ""
     )
@@ -517,6 +525,8 @@ def _search_contributors(
             if role == "main"
             else names["significant"]
         )
+        if role == "all" and creator_key:
+            candidates = [*candidates, creator]
     normalized = {name: _contributor_name(name) for name in candidates}
     if creator_only:
         return (
@@ -532,16 +542,17 @@ def _article_filter(
     record: dict,
     query: dict,
     interface: Interface,
-) -> tuple[list[dict], list[str]]:
+) -> tuple[list[dict], list[str], bool]:
     """Filter the whole cohort before slicing one directory page.
 
     Returns:
-        Matching articles and at most twenty contributor suggestions.
+        Matching articles, up to twenty contributor suggestions, and
+        whether incomplete public history could hide another match.
     """
     search = query.get("search", "").strip()
     author = query.get("author", "").strip()
     if not (search or author):
-        return rows, []
+        return rows, [], False
     role = query.get("role", "main")
     creator_only = query.get("creator_only", False)
     matching = {
@@ -551,9 +562,13 @@ def _article_filter(
     }
     title_matches = _matcher(search, **matching)
     names_wanted = set(_alternatives(author, _contributor_name))
+    checks_history = role == "all" and not creator_only
+    metadata = record["data"].get("article_metadata", {})
     suggestions = set()
     filtered = []
+    incomplete = False
     for row in rows:
+        matches_author = True
         if names_wanted:
             normalized = _search_contributors(
                 record, row, interface, role, creator_only=creator_only
@@ -563,7 +578,13 @@ def _article_filter(
                 for name, key in normalized.items()
                 if any(term in key for term in names_wanted)
             )
-            if names_wanted.isdisjoint(normalized.values()):
+            matches_author = not names_wanted.isdisjoint(normalized.values())
+            if not matches_author and (
+                incomplete
+                or not checks_history
+                or metadata.get(str(row["page_id"]), {}).get("public_editors")
+                is not None
+            ):
                 continue
         if search and not (
             title_matches(row["title"])
@@ -574,8 +595,11 @@ def _article_filter(
             )
         ):
             continue
-        filtered.append(row)
-    return filtered, sorted(suggestions, key=_folded)[:20]
+        if matches_author:
+            filtered.append(row)
+        else:
+            incomplete = True
+    return filtered, sorted(suggestions, key=_folded)[:20], incomplete
 
 
 def _display_title(row: dict, interface: Interface) -> str:
@@ -696,15 +720,11 @@ def _author_totals(
     """
     name = author["name"]
     credit = len(ids.intersection(saved["authors"][name]))
-    totals = author_contribution_totals(saved["contributions"][name], ids)
     return {
         **author,
         "credit": credit,
         **article_count_label(credit, interface),
-        "contributed_prose": totals["prose"],
-        "contributed_prose_label": prose_thousands(totals["prose"]),
-        "contributed_bytes": totals["bytes"],
-        "contributed_bytes_label": kilobyte_label(totals["bytes"]),
+        **author_contribution_measurements(saved["contributions"][name], ids),
     }
 
 
@@ -1205,12 +1225,51 @@ def read_directory(  # ruff: ignore[too-many-arguments] - Saved resource and res
     """
     query = _decode(encoded)
     record = _snapshot(path, name, quality_pages.identity(path))
-    if query["view"] == "article":
-        return _article_detail(record, query, Interface(locale))
-    saved = record["data"]
-    cells = _selection(query, saved)
     interface = Interface(locale)
-    cohort, suggestions = _article_filter(
+    view = query["view"]
+    if view == "article":
+        return _article_detail(record, query, interface)
+    if view == "author" and query.get("significant"):
+        # Retained profile links can still carry directory filters.
+        controls = {
+            key: value
+            for key, value in query.items()
+            if key not in _COHORT_FILTERS
+        }
+        return {
+            **_author_page(
+                record, record["data"]["articles"], controls, interface
+            ),
+            "controls": controls,
+        }
+    return _read_filtered_directory(
+        record,
+        query,
+        interface,
+        runtime=runtime,
+        query_results=query_results,
+        html=html,
+    )
+
+
+def _read_filtered_directory(  # ruff: ignore[too-many-arguments] - Pass through directory options.
+    record: dict,
+    query: dict,
+    interface: Interface,
+    *,
+    runtime: Path | None,
+    query_results: ArticleQueryResults | None,
+    html: bool,
+) -> dict:
+    """Apply the shared article selection to the requested result view.
+
+    Returns:
+        A filtered summary, article page or contributor page.
+    """
+    saved = record["data"]
+    view = query["view"]
+    cells = _selection(query, saved)
+    cohort, suggestions, incomplete = _article_filter(
         _cohort(saved, cells),
         record,
         query,
@@ -1225,8 +1284,9 @@ def read_directory(  # ruff: ignore[too-many-arguments] - Saved resource and res
         query_results=query_results,
     )
     result = {"advanced": advanced} if advanced else {}
-    view = query["view"]
     if view == "summary":
+        if incomplete:
+            result["participation_incomplete"] = True
         return {**result, **_summary(saved, cohort, query, cells)}
     if view == "coverage":
         result = _coverage(saved, cohort, query, cells, interface)

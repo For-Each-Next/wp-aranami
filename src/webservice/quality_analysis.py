@@ -33,6 +33,7 @@ from webservice.presentation import (
     utc_time,
 )
 from webservice.quality_authorship import (
+    article_count_label,
     grade_label,
     importance_label,
     review_url,
@@ -1058,6 +1059,24 @@ def author_contribution_totals(
     return {"prose": prose, "bytes": size}
 
 
+def author_contribution_measurements(
+    contributions: list[tuple[int, int | None, int | None]],
+    page_ids: set[int] | None,
+) -> dict[str, int | str | None]:
+    """Measure a contributor's selected pages.
+
+    Returns:
+        Attributed prose and byte totals with their display labels.
+    """
+    totals = author_contribution_totals(contributions, page_ids)
+    return {
+        "contributed_prose": totals["prose"],
+        "contributed_prose_label": prose_thousands(totals["prose"]),
+        "contributed_bytes": totals["bytes"],
+        "contributed_bytes_label": kilobyte_label(totals["bytes"]),
+    }
+
+
 def _author_article(article: dict, prefix: str) -> dict:
     """Give each contributor dialog a unique attribution popup.
 
@@ -1084,20 +1103,15 @@ def prepare_author_summaries(
             if author["user_id"]
             else author["popup_id"]
         )
-        totals = author_contribution_totals(
-            author["contributions"],
-            selected_ids,
-        )
         author.update(
             significant_popup_id=f"{prefix}-significant",
             info_title=interface.text(
                 "quality_authorship.author_info",
                 name=name,
             ),
-            contributed_prose=totals["prose"],
-            contributed_prose_label=prose_thousands(totals["prose"]),
-            contributed_bytes=totals["bytes"],
-            contributed_bytes_label=kilobyte_label(totals["bytes"]),
+            **author_contribution_measurements(
+                author["contributions"], selected_ids
+            ),
         )
     authors.sort(
         key=lambda author: (
@@ -1165,9 +1179,14 @@ def prepare_author_articles(
             _author_article(catalog[record["page_id"]], prefix)
             for record in author["articles"]
         ]
+        author["project_totals"] = {
+            **article_count_label(len(author["articles"]), interface),
+            **author_contribution_measurements(author["contributions"], None),
+        }
         author["significant_articles"] = [
             {
                 **_author_article(catalog[page_id], significant_id),
+                "default_selected": True,
                 "prose_characters": prose,
                 "characters_label": prose_thousands(prose),
                 "source_bytes": size,

@@ -619,6 +619,16 @@ test("newly loaded details inherit the current cohort before table enhancement",
     assert.equal(rows[1].dataset.cohort, "1");
 });
 
+test("full contributor profiles retain their saved totals and rows when opened", () => {
+    const context = loaderContext();
+    const profile = {
+        querySelector: selector => selector.includes("[data-quality-unfiltered]") ? {} : null,
+        querySelectorAll() {throw new Error("The profile's rows must not be filtered");},
+    };
+    const opener = {closest() {throw new Error("The filtered row is not a profile total");}};
+    context.applyQualityDetailCohort(profile, opener);
+});
+
 test("details opened before catalog loading use the server-rendered initial selection", () => {
     const rows = [{dataset: {matrixPage: "12"}}, {dataset: {matrixPage: "13"}}];
     const form = {dataset: {selectedPageIds: "[12]"}};

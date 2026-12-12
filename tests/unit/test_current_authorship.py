@@ -194,6 +194,58 @@ class CurrentAuthorshipStoreTests(TestCase):
             assert store.compact_storage(runtime)
             assert store.load(runtime)["members"].equals(tables["members"])
 
+    def test_transitional_editor_attempts_migrate_before_replacement(
+        self,
+    ) -> None:
+        """Keep embedded retries until their ledger is committed."""
+        with TemporaryDirectory() as temporary:
+            runtime = Path(temporary)
+            reports = ReportStore(
+                runtime / "data/parsed", flat_name="authorship"
+            )
+            key = "articles/current-authorship/b-class"
+            tables = store.empty_tables()
+            tables["targets"] = pl.DataFrame(
+                [(1, 31, "Game", "B", _NOW)],
+                schema=store.TARGET_SCHEMA,
+                orient="row",
+            )
+            attempts = pl.DataFrame(
+                [(1, 31, _NOW, True)],
+                schema=store.EDITOR_ATTEMPT_SCHEMA,
+                orient="row",
+            )
+            reports.write(
+                key,
+                ReportResult(
+                    family="current-authorship",
+                    tables={**tables, "editor_attempts": attempts},
+                ),
+                "",
+                run_id="1" * 32,
+                started_at=_NOW,
+                target={"site": "zhwiki"},
+            )
+            assert store.load_editor_attempts(runtime).is_empty()
+            assert store.load(runtime, include_editor_attempts=True)[
+                "editor_attempts"
+            ].equals(attempts)
+            with (
+                patch.object(
+                    store, "save_editor_attempts", side_effect=OSError
+                ),
+                self.assertRaises(OSError),
+            ):
+                store.checkpoint(runtime)
+            assert store.load(runtime, include_editor_attempts=True)[
+                "editor_attempts"
+            ].equals(attempts)
+            store.checkpoint(runtime)
+            assert store.load_editor_attempts(runtime).equals(attempts)
+            report = reports.read(key)
+            assert report is not None
+            assert set(report.tables) == set(tables)
+
     @staticmethod
     def test_only_current_b_articles_and_lists_enter_the_cohort() -> None:
         """Resolve audited B/BL aliases and exclude other classes."""
@@ -447,7 +499,7 @@ class CurrentAuthorshipCollectionTests(TestCase):
                 ),
             ),
         )
-        self.enterContext(
+        self.editor_lookup = self.enterContext(
             patch.object(
                 collector,
                 "article_revision_editors",
@@ -508,10 +560,123 @@ class CurrentAuthorshipCollectionTests(TestCase):
             )
             assert collect.call_args.args[0]["revision_id"] == 31
             assert store.load(runtime)["evidence"].height == 3
+
+    def test_public_editor_batches_keep_unknown_and_empty_distinct(
+        self,
+    ) -> None:
+        """Keep collecting after missing heads."""
+        membership = _membership(
+            tuple((page_id, 30 + page_id, "乙") for page_id in range(1, 6)),
+        ).with_columns(pl.col("page_title").alias("full_title"))
+        unavailable = pl.DataFrame({"page_id": [5], "revision_id": [35]})
+
+        def read(_site: object, heads: dict[int, int]) -> pl.DataFrame:
+            """Simulate a missing head, an empty list and known editors.
+
+            Returns:
+                Verified rows from the requested exact heads.
+            """
+            return pl.DataFrame(
+                [
+                    (
+                        page_id,
+                        revision,
+                        [] if page_id == 4 else ["Minor editor"],
+                    )
+                    for page_id, revision in heads.items()
+                    if page_id != 1
+                ],
+                schema=store.EDITOR_SCHEMA,
+                orient="row",
+            )
+
+        self.editor_lookup.side_effect = read
+        with (
+            TemporaryDirectory() as temporary,
+            patch.object(collector, "ARTICLE_TIMELINE_BATCH_SIZE", 2),
+        ):
+            runtime = Path(temporary)
+            options = {
+                "runtime": runtime,
+                "time_budget": 10,
+                "should_yield": lambda: False,
+                "unavailable_revisions": unavailable,
+            }
+            for _ in range(2):
+                collector.refresh_article_editor_histories(
+                    Mock(), membership, **options
+                )
+            assert [
+                call.args[1] for call in self.editor_lookup.call_args_list
+            ] == [
+                {1: 31, 2: 32},
+                {3: 33, 4: 34},
+            ]
+            tables = store.load(runtime, include_editor_attempts=True)
+            assert tables["editors"].sort("page_id").rows() == [
+                (2, 32, ["Minor editor"]),
+                (3, 33, ["Minor editor"]),
+                (4, 34, []),
+            ]
+            assert tables["editor_attempts"].select(
+                "page_id", "unavailable"
+            ).sort("page_id").rows() == [(1, True), (5, True)]
+            changed = membership.with_columns(
+                pl
+                .when(pl.col("page_id") == 2)
+                .then(42)
+                .otherwise(pl.col("page_revision"))
+                .alias("page_revision"),
+            )
+            collector.refresh_article_editor_histories(
+                Mock(), changed, **options
+            )
+            assert self.editor_lookup.call_args.args[1] == {2: 42}
             assert store.load(runtime)["editors"].select(
-                "page_id",
-                "revision_id",
-            ).sort("page_id").rows() == [(1, 31), (2, 40)]
+                *store.KEY,
+            ).sort("page_id").rows() == [(2, 42), (3, 33), (4, 34)]
+
+    def test_public_editor_retry_does_not_block_later_heads(self) -> None:
+        """Defer a failed read until the backed-off retry is due."""
+        membership = _membership(
+            ((1, 31, "乙"), (2, 32, "乙")),
+        ).with_columns(pl.col("page_title").alias("full_title"))
+        lookup = self.editor_lookup.side_effect
+        clock = Mock(UTC=dt.UTC)
+        clock.datetime.now.return_value = _NOW
+        self.editor_lookup.side_effect = TimeoutError("Replica unavailable")
+        with (
+            TemporaryDirectory() as temporary,
+            patch.object(collector, "ARTICLE_TIMELINE_BATCH_SIZE", 1),
+            patch.object(collector, "dt", clock),
+        ):
+            runtime = Path(temporary)
+            options = {
+                "runtime": runtime,
+                "time_budget": 10,
+                "should_yield": lambda: False,
+                "unavailable_revisions": pl.DataFrame(
+                    schema=dict.fromkeys(store.KEY, pl.Int64)
+                ),
+            }
+            with self.assertLogs(collector.__name__, level="WARNING"):
+                collector.refresh_article_editor_histories(
+                    Mock(), membership, **options
+                )
+            assert store.load_editor_attempts(runtime)[
+                "unavailable"
+            ].to_list() == [False]
+            self.editor_lookup.side_effect = lookup
+            collector.refresh_article_editor_histories(
+                Mock(), membership, **options
+            )
+            assert self.editor_lookup.call_args.args[1] == {2: 32}
+            clock.datetime.now.return_value = _NOW + dt.timedelta(hours=1)
+            collector.refresh_article_editor_histories(
+                Mock(), membership, **options
+            )
+            assert self.editor_lookup.call_args.args[1] == {1: 31}
+            assert store.load_editor_attempts(runtime).is_empty()
 
     def test_creator_checks_prioritize_new_heads_and_revisit_old_checks(
         self,

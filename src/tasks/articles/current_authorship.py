@@ -43,11 +43,14 @@ if TYPE_CHECKING:
 
     from pywikibot.site import BaseSite
 
+    from shared.assessment_profiles import AssessmentProfile
+
 _LOG = logging.getLogger(__name__)
 _UNAVAILABLE_REVISION_HTTP = {400, 404, 410, 413, 422}
 _CURRENT_RETRY = dt.timedelta(hours=1)
 _CREATOR_RECHECK = dt.timedelta(days=1)
 _CREATOR_BATCHES = 4
+_EDITOR_BATCHES = 8
 
 
 def collect_revision(
@@ -319,6 +322,164 @@ def _complete_creation_metadata(
     return pl.DataFrame(updates, schema=store.EVIDENCE_SCHEMA)
 
 
+def _current_articles(
+    membership: pl.DataFrame, profile: AssessmentProfile
+) -> pl.DataFrame:
+    """Select the graded subject pages eligible for current evidence.
+
+    Returns:
+        Mainspace, nonredirect members with canonical article grades.
+    """
+    return membership.with_columns(
+        profile.expression("pa_class", "class", preserve_unknown=False).alias(
+            "grade",
+        ),
+    ).filter(
+        (pl.col("page_namespace") == 0)
+        & (pl.col("page_is_redirect") == 0)
+        & pl.col("grade").is_in([
+            label.code for label in profile.classes if label.is_article
+        ]),
+    )
+
+
+def _current_members(
+    membership: pl.DataFrame,
+    profile: AssessmentProfile,
+    observed_at: dt.datetime,
+) -> pl.DataFrame:
+    """Bind current targets and their optional talk metadata.
+
+    Returns:
+        Exact article heads and the matching assessment identities.
+    """
+    return (
+        _current_articles(membership, profile)
+        .select(
+            "page_id",
+            pl.col("page_revision").alias("revision_id"),
+            pl.col("full_title").alias("title"),
+            "grade",
+            pl.lit(observed_at).alias("observed_at"),
+            *(
+                (pl.col(name) if name in membership.columns else pl.lit(None))
+                .cast(pl.Int64)
+                .alias(name)
+                for name in ("talk_page_id", "talk_revision")
+            ),
+        )
+        .cast(store.TARGET_SCHEMA)
+    )
+
+
+def refresh_article_creators(
+    site: BaseSite,
+    membership: pl.DataFrame,
+    *,
+    runtime: Path,
+    time_budget: float,
+    should_yield: Callable[[], bool],
+) -> None:
+    """Checkpoint public creators directly from observed article heads.
+
+    Args:
+        site: Existing Chinese Wikipedia source client.
+        membership: Current project membership and exact article heads.
+        runtime: Runtime root for the creator observations.
+        time_budget: Seconds admitting bounded creator reads.
+        should_yield: Check for cancellation or higher-priority work.
+    """
+    if time_budget <= 0 or should_yield():
+        return
+    deadline = monotonic() + time_budget
+    heads = (
+        _current_articles(membership, assessment_profile("zhwiki", "电子游戏"))
+        .select("page_id", pl.col("page_revision").alias("revision_id"))
+        .cast({name: store.TARGET_SCHEMA[name] for name in store.KEY})
+        .filter(pl.all_horizontal(pl.col(store.KEY) > 0))
+    )
+    _refresh_creators(
+        site, runtime, heads, HistoryBudget(deadline, should_yield)
+    )
+
+
+def refresh_article_editor_histories(  # ruff: ignore[too-many-arguments] - Bind the exact observations and the caller's budget.
+    site: BaseSite,
+    membership: pl.DataFrame,
+    *,
+    runtime: Path,
+    time_budget: float,
+    should_yield: Callable[[], bool],
+    observed_at: dt.datetime | None = None,
+    unavailable_revisions: pl.DataFrame,
+) -> None:
+    """Collect exact public editor evidence before token credit.
+
+    Args:
+        site: Existing Chinese Wikipedia source client.
+        membership: Current project membership and exact article heads.
+        runtime: Runtime root owning public editor histories.
+        time_budget: Seconds admitting bounded editor batches.
+        should_yield: Check for cancellation or higher-priority work.
+        observed_at: Actual UTC time of the supplied membership.
+        unavailable_revisions: Exact deleted or text-hidden heads.
+    """
+    if time_budget <= 0 or should_yield():
+        return
+    budget = HistoryBudget(monotonic() + time_budget, should_yield)
+    now = dt.datetime.now(dt.UTC)
+    targets = _current_members(
+        membership,
+        assessment_profile("zhwiki", "电子游戏"),
+        observed_at or now,
+    ).select(list(store.TARGET_SCHEMA))
+    tables = store.checkpoint(
+        runtime,
+        targets=targets,
+        unavailable_revisions=unavailable_revisions,
+    )
+    pending = (
+        targets
+        .filter(pl.col("grade").is_in(quality_analysis.GRADES))
+        .select(store.KEY)
+        .join(tables["targets"].select(store.KEY), on=store.KEY, how="semi")
+        .join(tables["editors"].select(store.KEY), on=store.KEY, how="anti")
+        .join(
+            store.load_editor_attempts(runtime),
+            on=store.KEY,
+            how="left",
+            validate="1:1",
+        )
+    )
+    unavailable = unavailable_revisions.select(store.KEY)
+    checked = pending.filter(
+        ~pl.col("unavailable").fill_null(value=False)
+    ).join(unavailable, on=store.KEY, how="semi")
+    eligible = (
+        pending
+        .join(unavailable, on=store.KEY, how="anti")
+        .filter(
+            pl.col("attempted_at").is_null()
+            | (pl.col("attempted_at") <= now - _CURRENT_RETRY),
+        )
+        .sort("attempted_at", "page_id")
+        .head(_EDITOR_BATCHES * ARTICLE_TIMELINE_BATCH_SIZE)
+        .select(store.KEY)
+    )
+    editors, attempts = _collect_public_editors(
+        site, eligible, checked, budget
+    )
+    if editors is not None:
+        tables = store.checkpoint(runtime, editors=editors)
+    if editors is not None or attempts is not None:
+        store.save_editor_attempts(
+            runtime,
+            attempts,
+            targets=tables["targets"],
+            editors=tables["editors"],
+        )
+
+
 def refresh_current_versions(  # ruff: ignore[too-many-arguments]
     site: BaseSite,
     membership: pl.DataFrame,
@@ -329,6 +490,7 @@ def refresh_current_versions(  # ruff: ignore[too-many-arguments]
     should_yield: Callable[[], bool] | None = None,
     observed_at: dt.datetime | None = None,
     unavailable_revisions: pl.DataFrame | None = None,
+    collect_creators: bool = True,
 ) -> None:
     """Collect only missing exact current revisions for the hourly view.
 
@@ -346,40 +508,12 @@ def refresh_current_versions(  # ruff: ignore[too-many-arguments]
         observed_at: Actual UTC observation of the supplied membership.
         unavailable_revisions: Exact deleted or text-hidden revisions.
             When supplied, attribution requires readable source text.
+        collect_creators: Admit creator reads when current attribution
+            owns this pass's creator checkpoint.
     """
     profile = assessment_profile("zhwiki", "电子游戏")
-    members = (
-        membership
-        .with_columns(
-            profile.expression(
-                "pa_class",
-                "class",
-                preserve_unknown=False,
-            ).alias("grade"),
-        )
-        .filter(
-            (pl.col("page_namespace") == 0)
-            & (pl.col("page_is_redirect") == 0)
-            & pl.col("grade").is_in([
-                label.code for label in profile.classes if label.is_article
-            ]),
-        )
-        .select(
-            "page_id",
-            pl.col("page_revision").alias("revision_id"),
-            pl.col("full_title").alias("title"),
-            "grade",
-            pl.lit(observed_at or dt.datetime.now(dt.UTC)).alias(
-                "observed_at",
-            ),
-            *(
-                (pl.col(name) if name in membership.columns else pl.lit(None))
-                .cast(pl.Int64)
-                .alias(name)
-                for name in ("talk_page_id", "talk_revision")
-            ),
-        )
-        .cast(store.TARGET_SCHEMA)
+    members = _current_members(
+        membership, profile, observed_at or dt.datetime.now(dt.UTC)
     )
     targets = members.select(list(store.TARGET_SCHEMA))
     tables = store.checkpoint(
@@ -409,21 +543,11 @@ def refresh_current_versions(  # ruff: ignore[too-many-arguments]
         tables["targets"].select(store.KEY), on=store.KEY, how="semi"
     )
     budget = HistoryBudget(deadline, should_yield)
-    try:
-        _refresh_creators(site, runtime, members.select(store.KEY), budget)
-    except OSError, SQLAlchemyError, ValueError, pl.exceptions.PolarsError:
-        _LOG.warning("Could not retain article creators.", exc_info=True)
-    editor_heads = (
-        members
-        .join(
-            tables["editors"].select(store.KEY),
-            on=store.KEY,
-            how="anti",
-        )
-        .sort("page_id")
-        .head(min(max_requests, ARTICLE_TIMELINE_BATCH_SIZE))
-    )
-    _refresh_public_editors(site, runtime, editor_heads, budget)
+    if collect_creators:
+        try:
+            _refresh_creators(site, runtime, members.select(store.KEY), budget)
+        except OSError, SQLAlchemyError, ValueError, pl.exceptions.PolarsError:
+            _LOG.warning("Could not retain article creators.", exc_info=True)
     identity = ["page_id", "grade", "talk_page_id", "talk_revision"]
     dates = quality_analysis.load_articles(runtime).select(
         "page_id",
@@ -524,20 +648,52 @@ def _refresh_creators(
             store.save_creators(runtime, pl.concat(updates))
 
 
-def _refresh_public_editors(
+def _collect_public_editors(
     site: BaseSite,
-    runtime: Path,
     heads: pl.DataFrame,
+    unavailable: pl.DataFrame,
     budget: HistoryBudget,
-) -> None:
-    """Checkpoint public editor names independently of attribution."""
-    if heads.is_empty() or not budget.admit():
-        return
-    try:
-        editors = article_revision_editors(
-            site,
-            dict(heads.select(store.KEY).iter_rows()),
+) -> tuple[pl.DataFrame | None, pl.DataFrame | None]:
+    """Read bounded public histories and retain unresolved checks.
+
+    Returns:
+        Confirmed editor histories and unresolved attempts.
+    """
+    successes = []
+    attempts = []
+    if unavailable.height:
+        attempts.append(_editor_attempt(unavailable, unavailable=True))
+    for batch in heads.iter_slices(ARTICLE_TIMELINE_BATCH_SIZE):
+        if not budget.admit():
+            break
+        try:
+            editors = article_revision_editors(site, dict(batch.iter_rows()))
+        except OSError, SQLAlchemyError, ValueError, pl.exceptions.PolarsError:
+            _LOG.warning(
+                "Could not read public article editors.", exc_info=True
+            )
+            attempts.append(_editor_attempt(batch, unavailable=False))
+            break
+        successes.append(editors)
+        missing = batch.join(
+            editors.select(store.KEY), on=store.KEY, how="anti"
         )
-        store.checkpoint(runtime, editors=editors)
-    except OSError, SQLAlchemyError, ValueError, pl.exceptions.PolarsError:
-        _LOG.warning("Could not retain public article editors.", exc_info=True)
+        if missing.height:
+            attempts.append(_editor_attempt(missing, unavailable=True))
+    return (
+        pl.concat(successes) if successes else None,
+        pl.concat(attempts) if attempts else None,
+    )
+
+
+def _editor_attempt(heads: pl.DataFrame, *, unavailable: bool) -> pl.DataFrame:
+    """Describe exact heads that still lack a saved public editor list.
+
+    Returns:
+        A timestamped retry for each unresolved public history.
+    """
+    return heads.select(
+        *store.KEY,
+        pl.lit(dt.datetime.now(dt.UTC)).alias("attempted_at"),
+        pl.lit(unavailable).alias("unavailable"),
+    )
