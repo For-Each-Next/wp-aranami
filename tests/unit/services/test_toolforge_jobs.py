@@ -42,6 +42,7 @@ from shared.toolforge.jobs import (
     MAINTENANCE_MEMORY,
     PAGEVIEWS,
     PROJECT_HOURLY,
+    PROJECT_REVISIONS,
     PROJECT_SNAPSHOT,
     REPORT_UPDATE,
     TALK_REVISIONS,
@@ -1202,6 +1203,25 @@ class TestMaintenance(_ServiceRuntime):
             ARTICLE_STATISTICS,
             self.cycle,
             175,
+        )
+
+    def test_revision_backfill_can_use_the_saved_daily_snapshot(self) -> None:
+        """Let the archive advance before the hourly reports."""
+        self.enable()
+        with (
+            mock.patch.object(maintenance, "run_worker") as worker,
+            mock.patch.object(
+                maintenance,
+                "database_name",
+                return_value="s12345__aranami_project_revisions",
+            ),
+        ):
+            _run_backfill(Event())
+        worker.assert_called_once_with(
+            "fetch",
+            PROJECT_REVISIONS,
+            self.cycle,
+            55,
         )
 
     def test_backfill_uses_free_slots_until_complete(self) -> None:

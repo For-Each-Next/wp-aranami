@@ -258,6 +258,21 @@ class ProjectRevisionCollectionTests(TestCase):
         )
         assert [row.revision_id for row in selected] == [21, 22]
 
+    def test_backfill_reads_daily_snapshot_revision_aliases(self) -> None:
+        """Collect full histories from the daily snapshot reader."""
+        self.members = self.members.rename({
+            "page_rev_latest": "rev_id",
+            "talk_page_latest": "talk_page_rev",
+        })
+        assert self._refresh()
+        assert list(self.archive.known_revisions()) == [11, 12, 13, 21, 22]
+        assert (
+            self.archive.read(13)["slots"]["main"]["text"] == "source for 13"
+        )
+        assert (
+            self.archive.read(22)["slots"]["main"]["text"] == "source for 22"
+        )
+
     def test_backfill_reuses_heads_and_retires_restricted_or_deleted_bodies(
         self,
     ) -> None:

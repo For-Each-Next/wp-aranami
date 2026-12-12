@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026.1212.4
+
+- Import project revisions from deployed snapshot field names. Keep history
+  collection independent of the shared operational status lock.
+
 ## 2026.1212.3
 
 - Retain complete public revision histories for Chinese and English Video

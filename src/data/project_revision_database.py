@@ -127,11 +127,12 @@ def project_article_heads(members: pl.DataFrame) -> dict[int, int]:
     Returns:
         An ordered page-to-revision mapping for existing scoped pages.
     """
-    subject, talk = (
-        ("page_revision", "talk_revision")
-        if "page_revision" in members.columns
-        else ("page_rev_latest", "talk_page_latest")
-    )
+    if "page_revision" in members.columns:
+        subject, talk = "page_revision", "talk_revision"
+    elif "rev_id" in members.columns:
+        subject, talk = "rev_id", "talk_page_rev"
+    else:
+        subject, talk = "page_rev_latest", "talk_page_latest"
     articles = members.filter(
         (pl.col("page_namespace") == 0) & (pl.col("page_is_redirect") == 0),
     )

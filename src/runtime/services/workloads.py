@@ -325,34 +325,35 @@ def _refresh_project_revisions(runtime: Path, cycle: dt.datetime) -> None:
         """Return whether the collector should pause before a batch."""
         return monotonic() >= deadline or not lifecycle.enabled(runtime)
 
-    with collection_run(PROJECT_REVISIONS, trigger="scheduled") as execution:
-        for language, project in PROJECT_DATA_SCOPES:
-            wiki = f"{language}wiki"
-            archive = project_archive(runtime, wiki)
-            if archive is None:
-                return
-            try:
-                snapshot = latest_snapshot(
-                    wiki, project, cycle.date(), runtime=runtime
-                )
-                if snapshot is None:
-                    continue
-                project_revisions.refresh(
-                    archive,
-                    pywikibot.Site(language, "wikipedia"),
-                    snapshot.tables["members"],
-                    runtime=runtime,
-                    should_yield=partial(
-                        should_yield,
-                        monotonic() + _PROJECT_REVISION_SLICE,
-                    ),
-                )
-            except Exception as error:  # ruff: ignore[blind-except] - Finish the other wiki before reporting errors.
-                execution.fail(error)
-                failures.append(error)
-        if failures:
-            message = "Some project revision batches will retry."
-            raise ExceptionGroup(message, failures)
+    for language, project in PROJECT_DATA_SCOPES:
+        wiki = f"{language}wiki"
+        archive = project_archive(runtime, wiki)
+        if archive is None:
+            return
+        try:
+            snapshot = latest_snapshot(
+                wiki, project, cycle.date(), runtime=runtime
+            )
+            if snapshot is None:
+                continue
+            complete = project_revisions.refresh(
+                archive,
+                pywikibot.Site(language, "wikipedia"),
+                snapshot.tables["members"],
+                runtime=runtime,
+                should_yield=partial(
+                    should_yield,
+                    monotonic() + _PROJECT_REVISION_SLICE,
+                ),
+            )
+            _LOGGER.info(
+                "%s revision history sweep complete: %s.", wiki, complete
+            )
+        except Exception as error:  # ruff: ignore[blind-except] - Finish the other wiki before reporting errors.
+            failures.append(error)
+    if failures:
+        message = "Some project revision batches will retry."
+        raise ExceptionGroup(message, failures)
 
 
 def _project_pageviews(cycle: dt.datetime) -> None:
