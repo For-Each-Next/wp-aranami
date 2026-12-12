@@ -28,7 +28,9 @@ from shared.assessment_profiles import assessment_profile
 from shared.sources.assessment_history import HistoryBudget
 from shared.sources.quarry.assessment import first_revisions, listing_revisions
 from shared.sources.quarry.revisions import (
+    ARTICLE_CREATOR_BATCH_SIZE,
     ARTICLE_TIMELINE_BATCH_SIZE,
+    article_revision_creators,
     article_revision_editors,
 )
 from tasks.articles.authorship import revision_contributors
@@ -44,6 +46,8 @@ if TYPE_CHECKING:
 _LOG = logging.getLogger(__name__)
 _UNAVAILABLE_REVISION_HTTP = {400, 404, 410, 413, 422}
 _CURRENT_RETRY = dt.timedelta(hours=1)
+_CREATOR_RECHECK = dt.timedelta(days=1)
+_CREATOR_BATCHES = 4
 
 
 def collect_revision(
@@ -405,6 +409,10 @@ def refresh_current_versions(  # ruff: ignore[too-many-arguments]
         tables["targets"].select(store.KEY), on=store.KEY, how="semi"
     )
     budget = HistoryBudget(deadline, should_yield)
+    try:
+        _refresh_creators(site, runtime, members.select(store.KEY), budget)
+    except OSError, SQLAlchemyError, ValueError, pl.exceptions.PolarsError:
+        _LOG.warning("Could not retain article creators.", exc_info=True)
     editor_heads = (
         members
         .join(
@@ -476,6 +484,44 @@ def refresh_current_versions(  # ruff: ignore[too-many-arguments]
         evidence=evidence,
         attempts=pl.DataFrame(attempts, schema=store.ATTEMPT_SCHEMA),
     )
+
+
+def _refresh_creators(
+    site: BaseSite,
+    runtime: Path,
+    heads: pl.DataFrame,
+    budget: HistoryBudget,
+) -> None:
+    """Verify missing and due creator names in indexed head batches."""
+    if heads.is_empty():
+        return
+    checked_at = dt.datetime.now(dt.UTC)
+    checked = store.load_creators(runtime).select(*store.KEY, "observed_at")
+    pending = (
+        heads
+        .join(checked, on=store.KEY, how="left", validate="1:1")
+        .filter(
+            pl.col("observed_at").is_null()
+            | (pl.col("observed_at") <= checked_at - _CREATOR_RECHECK),
+        )
+        .sort("observed_at", "page_id")
+        .head(_CREATOR_BATCHES * ARTICLE_CREATOR_BATCH_SIZE)
+        .select(store.KEY)
+    )
+    updates = []
+    try:
+        for batch in pending.iter_slices(ARTICLE_CREATOR_BATCH_SIZE):
+            if not budget.admit():
+                break
+            names = article_revision_creators(site, dict(batch.iter_rows()))
+            updates.append(
+                batch.join(
+                    names, on=store.KEY, how="left", validate="1:1"
+                ).with_columns(pl.lit(checked_at).alias("observed_at")),
+            )
+    finally:
+        if updates:
+            store.save_creators(runtime, pl.concat(updates))
 
 
 def _refresh_public_editors(

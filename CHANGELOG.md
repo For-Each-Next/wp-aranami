@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026.1212.2
+
+- Give the Project articles filters an outline and add an independent option
+  to limit a named contributor’s results to articles they created.
+- Extend the last-comment tooltip and dotted underline across the relative
+  time and action. The action label links to the comment.
+
 ## 2026.1212.1
 
 - Filter high-quality event records by multiple grades and results and an

@@ -201,6 +201,9 @@ def _quality_documents(
     Returns:
         Quality-analysis pages with production resource links.
     """
+    article_metadata = analysis["analysis"]["article_metadata"]
+    article_metadata["1"]["creator"] = "Author_B"
+    article_metadata["2"]["creator"] = "Author_A"
     documents = {}
     resources = {}
     prefix = f"/article-list/resources/{locale}/0/current/"

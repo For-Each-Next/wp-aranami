@@ -106,6 +106,9 @@ contributors’ latest public edit times from the replica once per UTC hour
 per account. The next publication includes those observations even when
 article revisions and attribution stay current. Unfinished scans resume
 from saved progress.
+Bounded replica batches check creation revision authors for new, changed and
+due article heads before current attribution. The article directory matches
+creators only against saved observations for the selected revision.
 Each completed stage checkpoints independently. The hub reserves the final
 minute of each refresh window for publication from committed evidence. The
 web handler validates the selection before opening the locally saved tables.

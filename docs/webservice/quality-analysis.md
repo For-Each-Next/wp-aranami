@@ -34,8 +34,8 @@ confirmed missing counterpart and a pending lookup have distinct states.
 Filters apply before pagination and persist when changing interface language.
 Each directory has its own page control.
 
-On `/article-list/`, the expanded Filters accordion uses Codex divider
-separation and contains the article title, contributor, rating and importance,
+On `/article-list/`, the expanded Filters accordion uses the Codex outline
+and contains the article title, contributor, rating and importance,
 and advanced condition controls. **Search**
 applies the form. **Reset** clears the text and advanced condition and searches
 with every rating and importance pair selected, the default on the main page.
@@ -55,6 +55,14 @@ any public edit through the saved article revision, including edits whose text
 was removed and without a minimum share. Exact-revision attribution can still
 confirm that an editor participated when saved public history is unavailable.
 Each option has a help icon describing the criterion.
+
+**Only created articles** narrows the selected contribution scope to articles
+whose first revision identifies one of the named contributors as the creator.
+The same contributor must meet the selected scope. The checkbox is optional
+and applies when contributor names are supplied. An unknown or suppressed
+creator cannot satisfy the filter. The saved directory supplies the creator
+from verified revision metadata. Article results, overview counts and both
+directories use the same selection.
 
 ## Overview and article directory
 

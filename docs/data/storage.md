@@ -661,6 +661,15 @@ attribution. The prepared directory uses them for all-article contributor
 search, including editors whose text is no longer present. Missing history
 coverage stays unknown until a collector pass supplies it.
 
+The `article-creators` report retains one observation per article with its
+target revision, creator name, and UTC observation time. A bounded Wiki
+Replica read selects the first surviving revision in chronological order
+through the exact target. The name is available when that revision has no
+parent and its author is public. The collector saves a null name for a checked
+history without a verified creator. The prepared directory uses the result
+only for the matching article revision. New and changed heads enter the
+collection first, and older observations are periodically verified again.
+
 The Chinese Project articles collector attributes new or missing current
 revisions locally. Replica metadata supplies the public revision history
 through the exact target. The collector reuses verified public bodies from

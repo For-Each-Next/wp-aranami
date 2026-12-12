@@ -90,6 +90,7 @@ _FIELD_TYPES = {
             "regex",
             "case_sensitive",
             "script_sensitive",
+            "creator_only",
             "descending",
             "measured",
             "query_redirects",
@@ -131,6 +132,7 @@ _COHORT_FILTERS = (
     "search",
     "author",
     "role",
+    "creator_only",
     "regex",
     "case_sensitive",
     "script_sensitive",
@@ -488,21 +490,41 @@ def _search_contributors(
     row: dict,
     interface: Interface,
     role: str,
-) -> list[str]:
-    """Select editor names for the active role.
+    *,
+    creator_only: bool,
+) -> dict[str, str]:
+    """Normalize names whose evidence supports the active role.
 
     Returns:
-        The names from public history or retained attribution.
+        Raw names and their search keys. A verified creator also has a
+        public edit even when the separate editor list is unavailable.
     """
-    if role == "all":
-        metadata = record["data"].get("article_metadata", {})
-        editors = metadata.get(str(row["page_id"]), {}).get("public_editors")
-        if editors is not None:
-            return editors
-    names = _role_names(record, row, interface)
-    if role == "main":
-        return [*names["main"], *names["labels"]]
-    return names["significant"]
+    metadata = record["data"].get("article_metadata", {})
+    evidence = metadata.get(str(row["page_id"]), {})
+    creator = evidence.get("creator") if creator_only else None
+    creator_key = (
+        _contributor_name(creator) if isinstance(creator, str) else ""
+    )
+    if creator_only and not creator_key:
+        return {}
+    if creator_only and role == "all":
+        return {creator: creator_key}
+    candidates = evidence.get("public_editors") if role == "all" else None
+    if candidates is None:
+        names = _role_names(record, row, interface)
+        candidates = (
+            [*names["main"], *names["labels"]]
+            if role == "main"
+            else names["significant"]
+        )
+    normalized = {name: _contributor_name(name) for name in candidates}
+    if creator_only:
+        return (
+            {creator: creator_key}
+            if creator_key in normalized.values()
+            else {}
+        )
+    return normalized
 
 
 def _article_filter(
@@ -521,6 +543,7 @@ def _article_filter(
     if not (search or author):
         return rows, []
     role = query.get("role", "main")
+    creator_only = query.get("creator_only", False)
     matching = {
         "regular": query.get("regex", False),
         "case_sensitive": query.get("case_sensitive", False),
@@ -532,8 +555,9 @@ def _article_filter(
     filtered = []
     for row in rows:
         if names_wanted:
-            candidates = _search_contributors(record, row, interface, role)
-            normalized = {name: _contributor_name(name) for name in candidates}
+            normalized = _search_contributors(
+                record, row, interface, role, creator_only=creator_only
+            )
             suggestions.update(
                 name
                 for name, key in normalized.items()

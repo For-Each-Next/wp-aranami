@@ -164,6 +164,44 @@ class ArticleRevisionTimelineTests(TestCase):
         assert [row.revision_id for row in history] == [10, 11, 12]
         assert [row.user for row in history] == ["Original", None, "Recent"]
 
+    def test_creator_requires_the_first_public_root_of_the_exact_page(
+        self,
+    ) -> None:
+        """Keep the creator distinct from later and unproved authors."""
+        self._append([
+            (10, 7, b"20260101000000", 0, 100),
+            (11, 7, b"20260101000000", 0, 110),
+            (20, 39, b"20260101000000", 4, 100),
+            (21, 39, b"20260101000001", 0, 110),
+            (30, 42, b"20260101000001", 0, 100),
+        ])
+        with self.engine.begin() as connection:
+            connection.execute(
+                insert(self.actor),
+                [
+                    {
+                        "actor_id": 1,
+                        "actor_user": 1,
+                        "actor_name": b"Original",
+                    },
+                    {"actor_id": 2, "actor_user": 2, "actor_name": b"Later"},
+                ],
+            )
+            for revision, parent in [(11, 10), (21, 20), (30, 25)]:
+                connection.execute(
+                    update(self.revision)
+                    .where(self.revision.c.rev_id == revision)
+                    .values(rev_parent_id=parent, rev_actor=2),
+                )
+        creators = revisions.article_revision_creators(
+            self.site, {7: 11, 39: 21, 42: 30, 45: 10}
+        )
+        assert creators.rows() == [
+            (7, 11, "Original"),
+            (39, 21, None),
+            (42, 30, None),
+        ]
+
     def test_retains_exact_samples_all_edits_and_incremental_history(
         self,
     ) -> None:

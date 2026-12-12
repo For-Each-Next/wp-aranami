@@ -82,6 +82,12 @@ EDITOR_SCHEMA = {
     "revision_id": pl.Int64,
     "public_editors": pl.List(pl.String),
 }
+CREATOR_SCHEMA = {
+    "page_id": pl.Int64,
+    "revision_id": pl.Int64,
+    "creator": pl.String,
+    "observed_at": pl.Datetime("us", "UTC"),
+}
 _SCHEMAS = {
     "targets": TARGET_SCHEMA,
     "members": MEMBER_SCHEMA,
@@ -91,6 +97,8 @@ _SCHEMAS = {
 }
 _KEY = "articles/current-authorship/b-class"
 _FLAT_NAME = "authorship"
+_CREATOR_KEY = "articles/current-authorship/creators"
+_CREATOR_FLAT_NAME = "article-creators"
 _MAX_ROWS = 100_000
 _MAX_BYTES = 128 * 1024 * 1024
 _SHARE_TOLERANCE = 1e-9
@@ -526,6 +534,92 @@ def compact_storage(runtime: Path, *, restore: bool = False) -> bool:
     """
     store = ReportStore(runtime / DEFAULT_ROOT, flat_name=_FLAT_NAME)
     return store.copy_selection(_KEY, restore=restore)
+
+
+def _validate_creators(frame: pl.DataFrame) -> None:
+    """Check the saved observation for each exact article head.
+
+    Raises:
+        ValueError: An observation or identity is malformed.
+    """
+    if (
+        frame.schema != pl.Schema(CREATOR_SCHEMA)
+        or frame.height > _MAX_ROWS
+        or frame.estimated_size() > _MAX_BYTES
+        or frame["page_id"].n_unique() != frame.height
+        or frame.filter(
+            pl.any_horizontal(pl.col(*KEY, "observed_at").is_null())
+            | (pl.col("page_id") <= 0)
+            | (pl.col("revision_id") <= 0)
+            | ~pl.col("creator").str.len_bytes().is_between(1, 1000)
+            | pl.col("creator").str.strip_chars().eq("")
+            | pl.col("creator").str.contains(r"[\x00-\x1f\x7f]"),
+        ).height
+    ):
+        message = "Invalid article creator observations."
+        raise ValueError(message)
+
+
+def _read_creators(
+    store: ReportStore, *, locked: bool = False
+) -> pl.DataFrame:
+    """Read the selected creator observations from the owning store.
+
+    Returns:
+        Checked creator observations or a typed empty first-use table.
+
+    Raises:
+        ValueError: A saved creator table violates its contract.
+    """
+    report = store.read(_CREATOR_KEY, locked=locked)
+    if report is None:
+        return pl.DataFrame(schema=CREATOR_SCHEMA)
+    if set(report.tables) != {"creators"}:
+        message = "The article creator report requires its creator table."
+        raise ValueError(message)
+    rows = report.tables["creators"]
+    _validate_creators(rows)
+    return rows
+
+
+def load_creators(runtime: Path) -> pl.DataFrame:
+    """Read retained creator observations independently of attribution.
+
+    Returns:
+        The last observation per page, including verified unknown names.
+    """
+    return _read_creators(
+        ReportStore(runtime / DEFAULT_ROOT, flat_name=_CREATOR_FLAT_NAME),
+    )
+
+
+def save_creators(runtime: Path, updates: pl.DataFrame) -> None:
+    """Retain the newest creator observation for each checked page."""
+    _validate_creators(updates)
+    if updates.is_empty():
+        return
+    store = ReportStore(runtime / DEFAULT_ROOT, flat_name=_CREATOR_FLAT_NAME)
+    with store.locked(_CREATOR_KEY):
+        previous = _read_creators(store, locked=True)
+        current = (
+            pl
+            .concat([previous, updates])
+            .sort("observed_at", maintain_order=True)
+            .unique(subset="page_id", keep="last")
+            .sort("page_id")
+        )
+        _validate_creators(current)
+        store.write(
+            _CREATOR_KEY,
+            ReportResult(
+                family="article-creators", tables={"creators": current}
+            ),
+            "",
+            run_id=uuid4().hex,
+            started_at=dt.datetime.now(dt.UTC),
+            target={"site": "zhwiki"},
+            locked=True,
+        )
 
 
 def _retain_editors(

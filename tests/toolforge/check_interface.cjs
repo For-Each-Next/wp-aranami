@@ -998,6 +998,40 @@ async function checkInterface(assetRoot) {
             assert.ok(intro.visible && intro.unclipped && !intro.disclosure && intro.length > 240, 'long saved introductions appear in full on the page');
             assert.ok(intro.fitsPanel, 'stacked panels use the available width for article excerpts');
         };
+        const checkReviewTimeTreatment = async (locale, scripting = true) => {
+            const indicators = await evaluate(`Array.from(document.querySelectorAll('.reader-metadata [data-review-event]'), item => {
+                const time = item.querySelector(':scope > time.review-date');
+                const link = time?.querySelector(':scope > a.review-timestamp');
+                const style = time && getComputedStyle(time);
+                return {event: item.dataset.reviewEvent, text: time?.textContent.trim(), value: time?.dateTime, title: time?.title,
+                    wrapped: !!time && item.textContent.trim() === time.textContent.trim() && !time.querySelector('[title]:not(a)'),
+                    dotted: style?.textDecorationLine === 'underline' && style.textDecorationStyle === 'dotted',
+                    links: item.querySelectorAll('a').length,
+                    link: link && {text: link.textContent, href: link.href, title: link.title, source: link.dataset.wikiTime,
+                        decoration: getComputedStyle(link).textDecorationLine}};
+            })`);
+            assert.ok(indicators.some(item => item.event === 'started') && indicators.some(item => item.link),
+                'the fixture covers a start time and at least one linked latest comment');
+            for (const item of indicators) {
+                const label = interfaceMessages['reviews.' + item.event + '_age'][locale];
+                const [prefix, suffix] = label.split('{age}');
+                assert.ok(item.wrapped && item.dotted && item.text.startsWith(prefix) && item.text.endsWith(suffix),
+                    'the dotted time wraps the complete localized review phrase');
+                assert.ok(item.title.includes(item.value.slice(0, 16).replace('T', ' ')), 'the time tooltip retains the absolute source time');
+                assert.equal(item.links, Number(Boolean(item.link)), 'at most the comment action is linked');
+                if (item.link) {
+                    assert.equal(item.event, 'replied');
+                    assert.ok(item.link.href.includes('#c-'), 'the comment action links to the recorded comment');
+                    assert.equal(item.link.text, label.replace('{age}', '').trim());
+                    if (scripting) {
+                        assert.match(item.link.title, /^w:zh:/, 'the enhanced comment tooltip keeps its wiki reference');
+                        assert.ok(item.link.title.endsWith('\n' + item.title), 'the enhanced link retains the same source time and byline');
+                    } else assert.equal(item.link.title, item.title);
+                    assert.equal(item.link.source, item.title);
+                    assert.equal(item.link.decoration, 'none', 'the comment link shares the surrounding dotted underline');
+                }
+            }
+        };
         const checkAboutCredits = async locale => {
             const credits = await evaluate(`(() => {
                 const list = document.querySelector('.about-credits');
@@ -1095,12 +1129,12 @@ async function checkInterface(assetRoot) {
                     const yearHeading = yearTitle?.getAttribute('aria-label') ?? yearTitle?.textContent.trim();
                     return {text: paragraph?.textContent.trim(),
                         badgeLink: [...document.querySelectorAll('main a[href]')].some(link => link.pathname === '/badges/'),
-                        divider: Boolean(filters?.closest('details.cdx-accordion.cdx-accordion--separation-divider')),
+                        outline: Boolean(filters?.closest('details.cdx-accordion.cdx-accordion--separation-outline')),
                         guideRemoved: !document.querySelector('.article-list-guide'), ordered, yearIntro, yearHeading};
                 })()`);
                 assert.equal(intro.text, interfaceMessages['quality_analysis.intro'][locale]);
                 assert.equal(intro.badgeLink, false, 'the Article List should offer cross-language badges only in global navigation');
-                assert.ok(intro.divider, 'The Article List filter uses Codex Accordion divider separation');
+                assert.ok(intro.outline, 'The Article List filter uses Codex Accordion outline separation');
                 assert.ok(intro.guideRemoved && intro.ordered, 'The Article List overview leads from the cards to the distribution');
                 assert.equal(intro.yearHeading, interfaceMessages['quality_analysis.creation_year'][locale]);
                 assert.ok(intro.yearIntro.startsWith(interfaceMessages['quality_analysis.creation_years_intro'][locale]));
@@ -2473,6 +2507,7 @@ async function checkInterface(assetRoot) {
                     assert.equal(await evaluate("document.querySelectorAll('.discussion-card .assessment-chips').length"), 0, 'discussion cards must omit assessment chips on the dedicated page');
                     if ([320, 1440].includes(width)) await checkTrailingHeading('discussion-week-1-heading');
                 }
+                if (surface === 'home' || surface === 'discussions') await checkReviewTimeTreatment(locale);
                 if (surface === "quality-history") await checkQualityHistory(locale, width);
                 if (surface === "article-badges" && [320, 1440].includes(width)) {
                     const topic = await evaluate(`(() => {
@@ -2505,7 +2540,7 @@ async function checkInterface(assetRoot) {
                     await checkHomeIntroduction();
                     const metadata = await evaluate(`(() => ({
                         reviewAges: [...document.querySelectorAll('.reader-metadata [data-review-event] time')].map(time => ({
-                            text: time.textContent.trim(), value: time.dateTime, title: (time.querySelector('.review-date') ?? time).title,
+                            text: time.textContent.trim(), value: time.dateTime, title: time.title,
                             event: time.closest('li').dataset.reviewEvent,
                             eventLabel: time.closest('li').textContent.trim(),
                         })),
@@ -2717,7 +2752,6 @@ async function checkInterface(assetRoot) {
                         const grid = document.querySelector('.dashboard-grid');
                         const activity = document.getElementById('project-activity');
                         const counts = welcome.querySelector('.dashboard-article-counts');
-                        const timestamp = grid.querySelector('.review-timestamp');
                         const groups = Array.from(activity.querySelectorAll(':scope > h3 + ul'), list => ({
                             heading: list.previousElementSibling, list,
                         }));
@@ -2736,7 +2770,6 @@ async function checkInterface(assetRoot) {
                                 number: link.textContent, path: link.pathname,
                                 language: new URL(link.href).searchParams.get('lang'),
                             })),
-                            timestampDecoration: getComputedStyle(timestamp).textDecoration,
                             reviewDate: nomination.querySelector('time')?.dateTime,
                             groups: groups.map(({heading}) => heading.textContent),
                             fullWidthGroups: groupBounds.every((bounds, index) =>
@@ -2803,7 +2836,6 @@ async function checkInterface(assetRoot) {
                         {number: '17\u2009820', path: '/article-list/', language: locale},
                         {number: '1\u2009093', path: '/quality-history/', language: locale},
                     ]);
-                    assert.match(welcome.timestampDecoration, /underline dotted/, 'timestamps use the dotted tooltip treatment');
                     assert.equal(welcome.reviewDate, '2026-10-07', 'project activity includes the review opening date');
                     const groupKeys = ['activity.afd', 'activity.mfd', 'activity.notability', 'activity.substub', 'activity.rfc',
                         'activity.split', 'activity.merge', 'reviews.fac', 'reviews.flc', 'reviews.acc', 'reviews.gan',
@@ -3174,7 +3206,7 @@ async function checkInterface(assetRoot) {
                                 [...group.querySelectorAll('.form-label, input[type="search"], .cdx-checkbox, .cdx-radio')].map(node =>
                                     node.getBoundingClientRect().toJSON()));
                         })()`);
-                        assert.deepEqual(groups.map(group => group.length), [5, 5]);
+                        assert.deepEqual(groups.map(group => group.length), [5, 6]);
                         assert.ok(Math.max(...groups[0].map(box => box.bottom)) <= groups[1][0].top, 'contributor controls must follow all title options');
                         for (const group of groups) {
                             assert.ok(group.every(box => box.width > 0 && box.left >= 0 && box.right <= width));
@@ -3209,11 +3241,27 @@ async function checkInterface(assetRoot) {
                             definition: interfaceMessages[`quality_analysis.contribution_${key}_help`][locale],
                             checked: value === 'main', group: true, icon: true, tooltip: true,
                         })), 'the three contribution radios have localized labels and focusable, dismissible help');
+                        const creatorControl = await evaluate(`(() => {
+                            const checkbox = document.querySelector('[data-analysis-creator-only]');
+                            const role = document.querySelector('[data-analysis-author-role][value="all"]');
+                            return {label: checkbox.labels[0]?.textContent.trim(), checked: checkbox.checked,
+                                separate: checkbox.type === 'checkbox' && checkbox.name !== role.name,
+                                followsRoles: checkbox.closest('fieldset') === role.closest('fieldset') &&
+                                    Boolean(role.compareDocumentPosition(checkbox) & Node.DOCUMENT_POSITION_FOLLOWING)};
+                        })()`);
+                        assert.deepEqual(creatorControl, {label: interfaceMessages['quality_analysis.contribution_creator_only'][locale],
+                            checked: false, separate: true, followsRoles: true}, 'the creator checkbox follows the independent contribution role group');
                         await evaluate(`document.querySelector('[data-analysis-author-role][value="main"]').focus({preventScroll: true})`);
                         await press('ArrowRight', 39);
                         assert.equal(await evaluate(`document.querySelector('[data-analysis-author-role]:checked').value`), 'significant');
                         await press('ArrowLeft', 37);
                         assert.equal(await evaluate(`document.querySelector('[data-analysis-author-role]:checked').value`), 'main');
+                        await evaluate(`document.querySelector('[data-analysis-creator-only]').focus({preventScroll: true})`);
+                        await press(' ', 32);
+                        assert.ok(await evaluate(`document.querySelector('[data-analysis-creator-only]').checked &&
+                            document.querySelector('[data-analysis-author-role]:checked').value === 'main'`),
+                            'Space toggles the creator checkbox independently of the selected contribution role');
+                        await press(' ', 32);
                         if (locale === 'zh-hant') {
                             await evaluate("document.querySelector('[data-quality-matrix]').scrollIntoView({block:'start'})");
                             const shot = await call('Page.captureScreenshot', {format: 'png'}, sessionId);
@@ -3566,6 +3614,7 @@ async function checkInterface(assetRoot) {
                             dialog.close(); host.analysisRows.forEach((row,index) => row.dataset.importance = oldImportance[index]);
                             const author = form.querySelector('[data-analysis-author]');
                             const title = form.querySelector('[data-analysis-search]');
+                            const creatorOnly = form.querySelector('[data-analysis-creator-only]');
                             const setInput = (input, value) => {
                                 input.value = value;
                                 input.dispatchEvent(new Event('input', {bubbles: true}));
@@ -3591,9 +3640,23 @@ async function checkInterface(assetRoot) {
                             selectRole('significant');
                             await apply();
                             const secondarySignificant = oneArticle();
+                            setInput(author, 'Author_A|Author B');
+                            selectRole('main');
+                            await apply();
+                            creatorOnly.click();
+                            const creatorDraft = oneArticle() && form.querySelector('[data-analysis-author-role]:checked').value === 'main';
+                            await apply();
+                            const sameEditorRequired = noArticles() && form.qualitySelection.filters.creator_only === true;
+                            selectRole('significant');
+                            setInput(author, 'Author B');
+                            await apply();
+                            const significantCreator = creatorOnly.checked && oneArticle();
                             setInput(title, '');
                             setInput(author, 'Author_A');
                             selectRole('main');
+                            await apply();
+                            const mainCreator = total() === 1 && articleRows().map(row => row.dataset.pageId).join() === '2';
+                            creatorOnly.click();
                             await apply();
                             const mainPages = host.analysisRows.filter(row => JSON.parse(row.dataset.mainAuthors || '[]').includes('Author_A')).length;
                             const primaryMatches = mainPages > 0 && total() === mainPages && articleRows().length > 0 &&
@@ -3608,9 +3671,10 @@ async function checkInterface(assetRoot) {
                             selectRole('all');
                             await apply();
                             const participated = oneArticle();
+                            creatorOnly.click();
                             form.querySelector('[data-analysis-reset]').click();
                             await waitForApply();
-                            const resetFilters = !author.value && !title.value && total() === allArticles &&
+                            const resetFilters = !author.value && !title.value && !creatorOnly.checked && total() === allArticles &&
                                 form.querySelector('[data-analysis-author-role]:checked').value === 'main' &&
                                 [...form.querySelectorAll('[data-matrix-cell]')].every(input => input.checked);
                             const totalsOnly = [...document.querySelectorAll('[data-matrix-author]')].every(row => row.cells[2].querySelectorAll('a').length === 1);
@@ -3642,9 +3706,9 @@ async function checkInterface(assetRoot) {
                             form.querySelector('[data-matrix-cell]').dispatchEvent(new Event('change'));
                             await apply();
                             window.fetch = original;
-                            return {articleDetails,attribution:Boolean(attribution),expanded,unchangedUntilApply,applying,includesUnknown,exact,pagination,rowParity,freshRows,shortHeaders,compactUnits,chartPagination,chartSorting,chartSortReset,sharedChartDetails,titleFiltersEverything,chartFilters,unchangedUntilSearch,secondaryNotMain,secondarySignificant,primaryMatches,boundaryIncluded,pastEditorOutsideAttribution,participated,resetFilters,totalsOnly,yearSelection,quantileStates,emptySelection,requests};
+                            return {articleDetails,attribution:Boolean(attribution),expanded,unchangedUntilApply,applying,includesUnknown,exact,pagination,rowParity,freshRows,shortHeaders,compactUnits,chartPagination,chartSorting,chartSortReset,sharedChartDetails,titleFiltersEverything,chartFilters,unchangedUntilSearch,secondaryNotMain,secondarySignificant,creatorDraft,sameEditorRequired,significantCreator,mainCreator,primaryMatches,boundaryIncluded,pastEditorOutsideAttribution,participated,resetFilters,totalsOnly,yearSelection,quantileStates,emptySelection,requests};
                         })()`, 60000);
-                        assert.deepEqual(interaction, {articleDetails:true,attribution:true,expanded:true,unchangedUntilApply:true,applying:true,includesUnknown:true,exact:true,pagination:true,rowParity:true,freshRows:true,shortHeaders:true,compactUnits:true,chartPagination:true,chartSorting:true,chartSortReset:true,sharedChartDetails:true,titleFiltersEverything:true,chartFilters:true,unchangedUntilSearch:true,secondaryNotMain:true,secondarySignificant:true,primaryMatches:true,boundaryIncluded:true,pastEditorOutsideAttribution:true,participated:true,resetFilters:true,totalsOnly:true,yearSelection:true,quantileStates:true,emptySelection:true,requests:0});
+                        assert.deepEqual(interaction, {articleDetails:true,attribution:true,expanded:true,unchangedUntilApply:true,applying:true,includesUnknown:true,exact:true,pagination:true,rowParity:true,freshRows:true,shortHeaders:true,compactUnits:true,chartPagination:true,chartSorting:true,chartSortReset:true,sharedChartDetails:true,titleFiltersEverything:true,chartFilters:true,unchangedUntilSearch:true,secondaryNotMain:true,secondarySignificant:true,creatorDraft:true,sameEditorRequired:true,significantCreator:true,mainCreator:true,primaryMatches:true,boundaryIncluded:true,pastEditorOutsideAttribution:true,participated:true,resetFilters:true,totalsOnly:true,yearSelection:true,quantileStates:true,emptySelection:true,requests:0});
                         await checkQualityPagination(locale);
                         await checkQualityDistributions('filtered');
                         await evaluate("document.querySelector('[data-chart-group]').dispatchEvent(new MouseEvent('click', {bubbles:true,cancelable:true}))");
@@ -4758,6 +4822,7 @@ async function checkInterface(assetRoot) {
                 assert.equal(available.controls, true, "native controls unavailable without JavaScript");
                 assert.equal(available.content, true, "page content depends on JavaScript");
                 await checkNativeNavigation();
+                if (surface === 'home' || surface === 'discussions') await checkReviewTimeTreatment(locale, false);
                 if (surface === "consistency") {
                     const repairAvailable = await evaluate(`(() => {
                         const disclosure = document.querySelector('.consistency-repair-diff');

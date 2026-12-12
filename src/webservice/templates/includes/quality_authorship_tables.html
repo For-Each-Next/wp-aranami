@@ -1,5 +1,15 @@
 {% from "includes/popup_dialog.html" import popup with context %}
 
+{% macro checkbox(label=none, attrs={}, checked=false) %}
+<label class="cdx-checkbox cdx-checkbox--inline analysis-checkbox">
+  <span class="cdx-checkbox__wrapper">
+    <input type="checkbox" class="cdx-checkbox__input" {{ attrs | xmlattr }}{% if checked %} checked{% endif %}>
+    <span class="cdx-checkbox__icon" aria-hidden="true"></span>
+    {% if label %}<span class="cdx-checkbox__label">{{ label }}</span>{% endif %}
+  </span>
+</label>
+{% endmacro %}
+
 {% macro _contribution_radio(role, label, help) %}
 {% set id = 'analysis-contribution-' ~ role %}
 <div class="cdx-radio cdx-radio--inline analysis-contribution-radio">
@@ -21,6 +31,7 @@
     {{ _contribution_radio('main', labels.contribution_main, labels.contribution_main_help) }}
     {{ _contribution_radio('significant', labels.contribution_significant, labels.contribution_significant_help) }}
     {{ _contribution_radio('all', labels.contribution_participated, labels.contribution_participated_help) }}
+    {{ checkbox(labels.contribution_creator_only, {'data-analysis-creator-only': ''}) }}
   </div>
 </fieldset>
 {% endmacro %}

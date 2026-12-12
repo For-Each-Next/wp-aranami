@@ -141,9 +141,13 @@ export function searchMatcher(value, regex, locale, whole = false, {caseSensitiv
     };
 }
 
-function contributorsForRole(roles, role) {
-    if (role === "all") return roles.all ?? roles.significant;
-    return [...(roles[role] || []), ...(role === "main" ? roles.mainLabels || [] : [])];
+function contributorsForRole(roles, role, creatorOnly = false, locale) {
+    if (creatorOnly && !roles.creator) return [];
+    if (role === "all") return creatorOnly ? [roles.creator] : roles.all ?? roles.significant;
+    const names = [...(roles[role] || []), ...(role === "main" ? roles.mainLabels || [] : [])];
+    if (!creatorOnly) return names;
+    const isCreator = searchMatcher(roles.creator, false, locale, true);
+    return names.some(isCreator) ? [roles.creator] : [];
 }
 
 /** Enhance the native table while preserving its escaped cells and links. */
@@ -165,25 +169,28 @@ export function initializeQualityAnalysis(extraRows = []) {
     const scriptSensitive = form?.querySelector("[data-analysis-script-sensitive]");
     const regexError = form?.querySelector("[data-analysis-regex-error]");
     const author = form?.querySelector("[data-analysis-author]");
-    const editors = remote ? null : qualityMetadata(form)?.public_editors;
+    const creatorOnlyInput = form?.querySelector("[data-analysis-creator-only]");
+    const metadata = remote ? null : qualityMetadata(form);
     const contributors = new Map(remote ? [] : rows.map(row => [row, {
-        ...articleContributorRoles(row), all: editors?.[row.dataset.pageId],
+        ...articleContributorRoles(row),
+        all: metadata?.public_editors?.[row.dataset.pageId],
+        creator: metadata?.creators?.[row.dataset.pageId],
     }]));
     const suggestions = form?.querySelector("#analysis-author-names");
     function showSuggestions(names) {
         if (!suggestions) return;
         suggestions.replaceChildren(...names.map(name => {const option = document.createElement("option"); option.value = name; return option;}));
     }
-    function suggestContributors(role) {
+    function suggestContributors({role = "main", creator_only: creatorOnly = false} = {}) {
         if (!remote) showSuggestions([...new Set([...contributors.values()].flatMap(items =>
-            contributorsForRole(items, role)))].sort());
+            contributorsForRole(items, role, creatorOnly, locale)))].sort());
     }
     const nav = host.querySelector('[data-table-pager="articles"]');
     const status = host.querySelector("[data-analysis-page-status]");
     const empty = host.querySelector("[data-analysis-no-matches]");
     const locale = document.documentElement.lang;
     const remotePages = remote ? createQualityPager(form, {available: () => host.isConnected}) : null;
-    suggestContributors("main");
+    suggestContributors();
     let column = 4;
     let descending = true;
     let page = 1;
@@ -199,6 +206,7 @@ export function initializeQualityAnalysis(extraRows = []) {
     const draft = () => ({
         search: search?.value || "", regex: !!regex?.checked, author: author?.value || "",
         role: form?.querySelector("[data-analysis-author-role]:checked")?.value || "main",
+        creator_only: !!creatorOnlyInput?.checked,
         case_sensitive: !!caseSensitive?.checked, script_sensitive: !!scriptSensitive?.checked,
         ...advanced?.options(),
     });
@@ -243,7 +251,9 @@ export function initializeQualityAnalysis(extraRows = []) {
                 const titleMatches = titleMatcher(options);
                 const authorMatches = searchMatcher(options.author, false, locale, true);
                 const matchAuthor = options.author.split("|").some(term => term.replaceAll("_", " ").trim());
-                return row => (!matchAuthor || contributorsForRole(contributors.get(row), options.role).some(authorMatches)) &&
+                return row => (!matchAuthor || contributorsForRole(
+                    contributors.get(row), options.role, options.creator_only, locale,
+                ).some(authorMatches)) &&
                     (titleMatches(row.dataset.title || "") || titleMatches(options.script_sensitive
                         ? (row.dataset.title || "").replaceAll("_", " ") : row.cells[1].dataset.sort || ""));
             },
@@ -265,7 +275,7 @@ export function initializeQualityAnalysis(extraRows = []) {
             failed,
             reset() {
                 for (const input of [search, author]) if (input) input.value = "";
-                for (const input of [regex, caseSensitive, scriptSensitive]) {
+                for (const input of [regex, caseSensitive, scriptSensitive, creatorOnlyInput]) {
                     if (input) input.checked = false;
                 }
                 const defaultRole = form.querySelector('[data-analysis-author-role][value="main"]');
@@ -359,7 +369,7 @@ export function initializeQualityAnalysis(extraRows = []) {
     });
     if (!remote) watchQualityCohort(host, () => {
         page = 1;
-        suggestContributors(form?.qualitySelection?.filters?.role ?? "main");
+        suggestContributors(form?.qualitySelection?.filters);
         render();
     });
     initializeChartArticles(rows, form);

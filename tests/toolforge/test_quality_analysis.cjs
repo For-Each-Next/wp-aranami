@@ -1202,6 +1202,11 @@ test("contribution types match only explicit main or proven significant names, n
     const roles = context.articleContributorRoles(row);
     assert.deepEqual(Array.from(context.contributorsForRole(roles, "main")), ["Main Contributor", "Main Contributor"]);
     assert.deepEqual(Array.from(context.contributorsForRole(roles, "significant")), ["Significant Contributor"]);
+    const observed = {...roles, creator: "main_contributor"};
+    assert.deepEqual(Array.from(context.contributorsForRole(observed, "main", true, "en")), ["main_contributor"]);
+    assert.deepEqual(Array.from(context.contributorsForRole(observed, "significant", true, "en")), []);
+    assert.deepEqual(Array.from(context.contributorsForRole(observed, "all", true, "en")), ["main_contributor"]);
+    assert.deepEqual(Array.from(context.contributorsForRole(roles, "all", true, "en")), []);
     const values = [...form.qualityMetadata.extra[0]];
     values[11] = {...values[11], available: false};
     const [unmeasured] = context.directoryRows(form.qualityMetadata, [values]);

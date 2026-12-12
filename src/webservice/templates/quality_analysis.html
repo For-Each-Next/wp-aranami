@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% from "includes/popup_dialog.html" import popup with context %}
 {% from "includes/table_pager.html" import local_pager with context %}
-{% from "includes/quality_authorship_tables.html" import table_labels, quality_article_header, quality_article_cells, article_details_dialog, article_authorship_dialog, author_statistics, author_profile, detail_info, quality_author_row, contribution_scope with context %}
+{% from "includes/quality_authorship_tables.html" import table_labels, quality_article_header, quality_article_cells, article_details_dialog, article_authorship_dialog, author_statistics, author_profile, detail_info, quality_author_row, contribution_scope, checkbox with context %}
 {% set creation_years = quality_analysis.matrix and quality_analysis.matrix.first_year is defined %}
 {% set year_heading = t.quality_analysis.creation_year if creation_years else t.quality_analysis.years %}
 {% block assets %}<link rel="stylesheet" href="{{ asset_url('quality_analysis.css') }}">{% endblock %}
@@ -16,15 +16,6 @@
 <li><a href="#analysis-articles">{{ t.quality_analysis.articles }}</a></li>
 <li><a href="#quality-authors">{{ t.quality_analysis.by_author }}</a></li>
 {% endblock %}
-{% macro checkbox(label=none, attrs={}, checked=false) %}
-<label class="cdx-checkbox cdx-checkbox--inline analysis-checkbox">
-  <span class="cdx-checkbox__wrapper">
-    <input type="checkbox" class="cdx-checkbox__input" {{ attrs | xmlattr }}{% if checked %} checked{% endif %}>
-    <span class="cdx-checkbox__icon" aria-hidden="true"></span>
-    {% if label %}<span class="cdx-checkbox__label">{{ label }}</span>{% endif %}
-  </span>
-</label>
-{% endmacro %}
 {% macro matrix_parent(label, attrs, grades) %}
 {% set selected = grades | selectattr('checked') | list | length %}
 {% if 0 < selected < grades | length %}
@@ -54,7 +45,7 @@
 {% if quality_analysis.matrix %}
 {% set has_importance = quality_analysis.matrix.importance | length > 0 %}
 {% set matrix_grades = quality_analysis.matrix.grades if has_importance else [] %}
-<details class="cdx-accordion cdx-accordion--separation-divider" open data-analysis-filters>
+<details class="cdx-accordion cdx-accordion--separation-outline" open data-analysis-filters>
 <summary><h2 class="cdx-accordion__header" id="analysis-filters-heading">{{ t.quality_analysis.filters }}</h2></summary>
 <div class="cdx-accordion__content">
 <form action="/article-list/" method="get" class="analysis-selection form-layout" role="search" aria-labelledby="analysis-filters-heading" data-quality-matrix data-authorship-icon="{{ asset_url('assets/icons/report-icons.svg') }}#circle-ellipsis"

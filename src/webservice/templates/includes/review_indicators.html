@@ -1,20 +1,18 @@
 {% if card.review_link %}<li class="review-source">{{ card.review_link }}</li>{% endif %}
 {% for date in card.review_dates %}
 {% set phrase = date.prefix ~ date.elapsed ~ date.suffix %}
-<li data-review-event="{{ date.event }}">
+<li data-review-event="{{ date.event }}"><time class="review-date" datetime="{{ date.value }}" title="{{ date.label }}">
   {%- if date.url -%}
     {%- set comment_link -%}
-      <a href="{{ date.url }}" title="{{ date.label }}" data-wiki-time="{{ date.label }}" class="review-timestamp review-date" aria-label="{{ date.label }}">{{ date.event_label }}</a>
+      <a href="{{ date.url }}" title="{{ date.label }}" data-wiki-time="{{ date.label }}" class="review-timestamp" aria-label="{{ date.label }}">{{ date.event_label }}</a>
     {%- endset -%}
-    <time datetime="{{ date.value }}">
-      {%- if date.prefix %}{{ comment_link }}{{ date.prefix.removeprefix(date.event_label) }}{% endif -%}
-      {{ date.elapsed }}
-      {%- if date.suffix %}{{ date.suffix.removesuffix(date.event_label) }}{{ comment_link }}{% endif -%}
-    </time>
+    {%- if date.prefix %}{{ comment_link }}{{ date.prefix.removeprefix(date.event_label) }}{% endif -%}
+    {{ date.elapsed }}
+    {%- if date.suffix %}{{ date.suffix.removesuffix(date.event_label) }}{{ comment_link }}{% endif -%}
   {%- else -%}
-    <time class="review-date" datetime="{{ date.value }}" title="{{ date.label }}">{{ phrase }}</time>
+    {{ phrase }}
   {%- endif -%}
-</li>
+</time></li>
 {% endfor %}
 {% if card.review_counts.participants %}<li class="review-participants">{{ card.review_counts.participants }}</li>{% endif %}
 {% if card.review_counts.comments %}<li class="review-comments">{{ card.review_counts.comments }}</li>{% endif %}

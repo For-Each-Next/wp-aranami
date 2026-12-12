@@ -141,7 +141,7 @@ def creation_years(
         (
             (int(page_id), row["creation_year"])
             for page_id, row in details.items()
-            if row["creation_year"] is not None
+            if row.get("creation_year") is not None
         ),
         schema={"page_id": pl.Int64, "creation_year": pl.Int32},
         orient="row",

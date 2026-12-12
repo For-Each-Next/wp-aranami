@@ -37,6 +37,7 @@ _VISIBILITY_BATCH_SIZE = 2048
 _MAX_RECENT_TALKS = 10_000
 TALK_REVISION_BATCH_SIZE = 2000
 ARTICLE_TIMELINE_BATCH_SIZE = 32
+ARTICLE_CREATOR_BATCH_SIZE = 256
 _MAX_HISTORY = 5000
 _MAX_ARTICLE_HISTORY = 50_000
 _MAX_ARTICLE_EDITORS = 100_000
@@ -503,6 +504,67 @@ def article_revision_editors(
         .group_by("page_id", "revision_id")
         .agg(pl.col("name").drop_nulls().sort().alias("public_editors"))
         .sort("page_id")
+    )
+
+
+def article_revision_creators(
+    site: BaseSite, heads: Mapping[int, int]
+) -> pl.DataFrame:
+    """Read the public creator of each exact article head.
+
+    Returns:
+        Exact page and head IDs with a nullable first-revision author.
+        Only a surviving root revision with a public author can supply
+        a name. A missing target revision yields no row.
+
+    Raises:
+        ValueError: Requested identities or the batch size are invalid.
+    """
+    if not 1 <= len(heads) <= ARTICLE_CREATOR_BATCH_SIZE or any(
+        type(value) is not int or value <= 0
+        for pair in heads.items()
+        for value in pair
+    ):
+        message = "Article creators require a bounded batch of exact heads."
+        raise ValueError(message)
+    revision, actor = tables.Revision, tables.Actor
+    head = revision.__table__.alias("head")
+    first = (
+        select(revision.rev_id)
+        .where(revision.rev_page == head.c.rev_page)
+        .order_by(revision.rev_timestamp, revision.rev_id)
+        .limit(1)
+        .correlate(head)
+        .scalar_subquery()
+    )
+    statement = (
+        select(
+            head.c.rev_page.label("page_id"),
+            head.c.rev_id.label("revision_id"),
+            actor.actor_name.label("creator"),
+        )
+        .select_from(head)
+        .join(revision, revision.rev_id == first)
+        .outerjoin(
+            actor,
+            (revision.rev_actor == actor.actor_id)
+            & (revision.rev_parent_id == 0)
+            & (revision.rev_deleted.bitwise_and(_HIDDEN_USER) == 0),
+        )
+        .where(tuple_(head.c.rev_page, head.c.rev_id).in_(list(heads.items())))
+        .order_by(head.c.rev_page)
+    )
+    return (
+        _replica(site.dbName())
+        .query(
+            statement,
+            schema_overrides={
+                "page_id": pl.Int64,
+                "revision_id": pl.Int64,
+                "creator": pl.String,
+            },
+        )
+        .collect()
     )
 
 

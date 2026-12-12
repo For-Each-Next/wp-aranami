@@ -1362,6 +1362,14 @@ def quality_analysis_context(
                         ).items()
                         if "public_editors" in row
                     },
+                    "creators": {
+                        key: row["creator"]
+                        for key, row in data.get(
+                            "article_metadata",
+                            {},
+                        ).items()
+                        if row.get("creator")
+                    },
                 }
                 if not paged
                 else {}

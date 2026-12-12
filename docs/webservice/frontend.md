@@ -270,13 +270,12 @@ an explicit unknown latest time remains unknown. Keep every known start,
 latest comment, participant/comment count and full section source length
 visible, including a single participant and a single comment. Counts and size
 remain available without known timestamps. The review source and indicators
-share a metadata line that wraps as needed. The opening phrase has a dotted
-underline and a tooltip with the source time and any known author. Where a
-verified comment destination exists, only the last-comment action is linked
-and carries the underline and tooltip. The relative time remains plain text.
-Without a comment link, the tooltip applies to the whole phrase. Chinese
-time labels put the age before the action and use 個月 or 个月 for relative
-months. Sizes round up to whole decimal kilobytes.
+share a metadata line that wraps as needed. The opening and last-comment
+phrases each have a dotted underline and a tooltip with the source time and
+any known author. The last-comment phrase includes the relative time and
+action. A verified comment destination links the action label. Chinese time
+labels put the age before the action and use 個月 or 个月 for relative months.
+Sizes round up to whole decimal kilobytes.
 
 The shared browser navigation sets Wikimedia page link tooltips to interwiki
 references such as `w:zh:條目名#章節名` and `d:Q12345`. It reads the link's
@@ -305,10 +304,11 @@ The metadata line appears before the opening excerpt. Legacy records resolve onl
 Wikipedia talk namespaces to their corresponding subject namespaces. Excerpts
 omit embedded files. Include their contribution in the full topic's UTF-8
 source size. A one-comment topic retains all known metadata, including identical
-start and latest-comment times. Latest times link to verified comment anchors
-when available. Text chips mark topics started within the last 48 hours and
-topics with at least three participants, ten comments and a comment in the last
-seven days. These conditions use known timestamps at or before the render clock.
+start and latest-comment times. The last-comment action links to a verified
+comment anchor when available. Text chips mark topics started within the last
+48 hours and topics with at least three participants, ten comments and a comment
+in the last seven days. These conditions use known timestamps at or before the
+render clock.
 Ordinary topics need no activity label.
 Opening excerpts consume revision-pinned rendered comments from
 DiscussionTools, retaining external-link

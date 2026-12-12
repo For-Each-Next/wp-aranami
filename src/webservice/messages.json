@@ -6029,6 +6029,11 @@
     "zh-hans": "该贡献者的任何公开编辑都算，贡献比重不限，包括内容已被移除的编辑。",
     "zh-hant": "該貢獻者的任何公開編輯都算，貢獻比重不限，包括內容已被移除的編輯。"
   },
+  "quality_analysis.contribution_creator_only": {
+    "en": "Only created articles",
+    "zh-hans": "仅创建条目",
+    "zh-hant": "僅創建條目"
+  },
   "quality_analysis.significant_contributors": {
     "en": "Significant contributors",
     "zh-hans": "重大贡献者",

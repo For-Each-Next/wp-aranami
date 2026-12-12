@@ -343,6 +343,38 @@ class AssessmentClockTests(TestCase):
             assert after["coverage_updated_at"]["dates"] == parsed.isoformat()
 
 
+class CreatorProjectionTests(TestCase):
+    """Read saved creator evidence at its verified article head."""
+
+    @staticmethod
+    def test_saved_creators_only_describe_exact_article_heads() -> None:
+        """Project the creator from the matching saved revision."""
+        with TemporaryDirectory() as directory:
+            runtime = Path(directory)
+            quality_analysis.checkpoint(
+                runtime, members=_articles(), observed_at=_NOW
+            )
+            current_authorship.save_creators(
+                runtime,
+                pl.DataFrame(
+                    [
+                        (1, 101, "Original", _NOW),
+                        (2, 98, "Previous head", _NOW),
+                        (3, 103, None, _NOW),
+                    ],
+                    schema=current_authorship.CREATOR_SCHEMA,
+                    orient="row",
+                ),
+            )
+            assert store.refresh_saved_quality(runtime)
+            metadata = store.read_current_quality(runtime, all_grades=True)[
+                "analysis"
+            ]["article_metadata"]
+            assert metadata["1"]["creator"] == "Original"
+            assert "creator" not in metadata.get("2", {})
+            assert "creator" not in metadata.get("3", {})
+
+
 class CurrentQualityTests(TestCase):
     """Keep every section bound to the same selected current pages."""
 

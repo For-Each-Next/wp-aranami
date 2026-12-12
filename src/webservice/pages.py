@@ -2535,11 +2535,13 @@ def refresh_saved_quality_page(
         lambda match: _asset_url(match[1]),
         content,
     )
-    content = content.replace(
-        '<details class="cdx-accordion" open data-analysis-filters>',
-        '<details class="cdx-accordion cdx-accordion--separation-divider" '
-        "open data-analysis-filters>",
-        1,
+    content = re.sub(
+        r'(<details class="cdx-accordion)'
+        r"(?: cdx-accordion--separation-divider)?"
+        r'(" open data-analysis-filters>)',
+        r"\1 cdx-accordion--separation-outline\2",
+        content,
+        count=1,
     )
     content = re.sub(
         r'<dl class="article-list-guide"[^>]*>.*?</dl>\n?',
@@ -2556,7 +2558,10 @@ def refresh_saved_quality_page(
         count=1,
         flags=re.DOTALL,
     )
-    if "data-analysis-author-all" in content:
+    if "data-analysis-creator-only" not in content and (
+        "data-analysis-author-role" in content
+        or "data-analysis-author-all" in content
+    ):
         content = _refresh_quality_contribution_scope(content, locale)
     return refresh_article_query_labels(content, locale)
 
@@ -2575,7 +2580,8 @@ def _refresh_quality_contribution_scope(content: str, locale: str) -> str:
     )
     content = re.sub(
         r'(<datalist id="analysis-author-names"></datalist>\s*)'
-        r'<div class="form-options">.*?</div>',
+        r'(?:<div class="form-options">.*?</div>'
+        r'|<fieldset class="form-fieldset">.*?</fieldset>)',
         lambda match: match[1] + scope,
         content,
         count=1,

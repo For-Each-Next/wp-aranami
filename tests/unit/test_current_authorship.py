@@ -429,6 +429,24 @@ class CurrentAuthorshipCollectionTests(TestCase):
         self.enterContext(
             patch.object(collector, "first_revisions", return_value={}),
         )
+        self.creator_lookup = self.enterContext(
+            patch.object(
+                collector,
+                "article_revision_creators",
+                side_effect=lambda _site, heads: pl.DataFrame(
+                    [
+                        (page, revision, "Creator")
+                        for page, revision in heads.items()
+                    ],
+                    schema={
+                        name: dtype
+                        for name, dtype in store.CREATOR_SCHEMA.items()
+                        if name != "observed_at"
+                    },
+                    orient="row",
+                ),
+            ),
+        )
         self.enterContext(
             patch.object(
                 collector,
@@ -494,6 +512,58 @@ class CurrentAuthorshipCollectionTests(TestCase):
                 "page_id",
                 "revision_id",
             ).sort("page_id").rows() == [(1, 31), (2, 40)]
+
+    def test_creator_checks_prioritize_new_heads_and_revisit_old_checks(
+        self,
+    ) -> None:
+        """Checkpoint inspected unknowns and refresh old evidence."""
+        with (
+            TemporaryDirectory() as temporary,
+            patch.object(
+                collector,
+                "collect_revision",
+                side_effect=lambda member, _site, **_options: _evidence(
+                    member["page_id"], member["revision_id"]
+                ),
+            ),
+        ):
+            runtime = Path(temporary)
+            recent = dt.datetime.now(dt.UTC)
+            store.save_creators(
+                runtime,
+                pl.DataFrame(
+                    [
+                        (1, 30, "Old", recent - dt.timedelta(days=2)),
+                        (2, 40, None, recent),
+                        (3, 50, "Old head", recent),
+                    ],
+                    schema=store.CREATOR_SCHEMA,
+                    orient="row",
+                ),
+            )
+            self.creator_lookup.side_effect = None
+            self.creator_lookup.return_value = pl.DataFrame({
+                "page_id": [3],
+                "revision_id": [51],
+                "creator": ["Original"],
+            })
+            membership = _membership(
+                ((1, 30, "乙"), (2, 40, "丙"), (3, 51, "優良")),
+            ).with_columns(pl.col("page_title").alias("full_title"))
+            for _ in range(2):
+                collector.refresh_current_versions(
+                    Mock(), membership, runtime=runtime
+                )
+            assert self.creator_lookup.call_count == 1
+            assert list(self.creator_lookup.call_args.args[1].items()) == [
+                (3, 51),
+                (1, 30),
+            ]
+            assert store.load_creators(runtime).drop("observed_at").rows() == [
+                (1, 30, None),
+                (2, 40, None),
+                (3, 51, "Original"),
+            ]
 
     def test_local_replay_resumes_archive_and_attributes_restored_text(
         self,

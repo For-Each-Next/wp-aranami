@@ -233,7 +233,7 @@ function AssessmentMatrix(context) {
     const { t, quality_analysis } = context;
     return hasContent(quality_analysis?.matrix) ? (
         <>
-          <Accordion label={t.quality_analysis.filters} headingLevel="h2" separation="divider" expanded>
+          <Accordion label={t.quality_analysis.filters} headingLevel="h2" separation="outline" expanded>
             <form
                 action="/article-list/"
                 method="get"
@@ -556,6 +556,7 @@ function ArticleFilterFields(context) {
                             <ContributionRadio role="main" label={labels.contribution_main} help={labels.contribution_main_help} icon={icon} />
                             <ContributionRadio role="significant" label={labels.contribution_significant} help={labels.contribution_significant_help} icon={icon} />
                             <ContributionRadio role="all" label={labels.contribution_participated} help={labels.contribution_participated_help} icon={icon} />
+                            <AnalysisCheckbox label={labels.contribution_creator_only} input={{"data-analysis-creator-only": ""}} />
                         </div>
                     </fieldset>
                 </div>

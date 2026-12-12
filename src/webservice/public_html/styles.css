@@ -1309,6 +1309,11 @@ time.review-date {
     cursor: help;
 }
 
+time.review-date > .review-timestamp {
+    cursor: pointer;
+    text-decoration: none;
+}
+
 :where(button, input, select) {
     max-inline-size: 100%;
     font: inherit;

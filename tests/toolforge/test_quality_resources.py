@@ -1688,6 +1688,99 @@ class QualityResourceHTTPTests(unittest.TestCase):
         ).json()
         assert major["coverage"]["total"] == 1
 
+    def test_creator_only_keeps_attribution_across_views(self) -> None:
+        """Keep verified creators eligible under the selected role."""
+        data = _contributor_fixture()
+        data["analysis"]["selection"]["articles"][0].update(
+            title="Created by contributor", prose_characters=None
+        )
+        data["analysis"]["article_metadata"] = {
+            "1": {"creator": "Paged Editor 01"},
+            "2": {"creator": "Paged_Editor_02"},
+            "3": {"creator": "Former Creator"},
+            "4": {"creator": None, "public_editors": ["Paged Editor 01"]},
+            "13": {"creator": "Paged Editor 01"},
+        }
+        context = quality_analysis_context(data["analysis"], Interface("en"))
+        assert context["quality_analysis"]["matrix"]["creators"] == {
+            "1": "Paged Editor 01",
+            "2": "Paged_Editor_02",
+            "3": "Former Creator",
+            "13": "Paged Editor 01",
+        }
+        browser, resources = prepare_quality_view(
+            data, None, None, "en", navigation={}, resource_prefix=_PREFIX
+        )
+        directory = json.loads(browser)["context"]["quality_analysis"][
+            "directory_url"
+        ]
+        runtime = Path(self.enterContext(TemporaryDirectory()))
+        quality_pages.save(
+            quality_pages.path_for(runtime, "en"),
+            None,
+            (),
+            resources=resources,
+            browser=browser,
+        )
+        client = self.enterContext(TestClient(create_app(runtime)))
+
+        def query(view: str, **options: object) -> str:
+            """Encode a creator search for one directory view.
+
+            Returns:
+                The URL for those controls in the saved generation.
+            """
+            return directory_url(
+                directory,
+                {
+                    "view": view,
+                    "cells": ["FA:High"],
+                    "author": "paged_editor_01 | former_creator",
+                    "role": "main",
+                    "creator_only": True,
+                    **options,
+                },
+            )
+
+        for role, wanted in (
+            ("main", {1}),
+            ("significant", {1, 13}),
+            ("all", {1, 3, 13}),
+        ):
+            with self.subTest(role=role):
+                page = client.get(query("articles", role=role)).json()
+                assert {row[0] for row in page["rows"]} == wanted
+                summary = client.get(query("summary", role=role)).json()
+                assert summary["coverage"]["total"] == len(wanted)
+
+        partial = client.get(query("articles", author="paged editor")).json()
+        assert partial["rows"] == []
+        assert partial["suggestions"] == ["Paged Editor 01", "Paged_Editor_02"]
+        chart = client.get(query("chart", group="grade", value="FA")).json()
+        assert [row[0] for row in chart["rows"]] == [1]
+        coverage = client.get(query("coverage", value="length")).json()
+        assert [row["title"] for row in coverage["rows"]] == [
+            "Created by contributor",
+        ]
+        assert client.get(query("articles", author="")).json()["total"] == 13
+        assert (
+            client.get(query("articles", creator_only=False)).json()["total"]
+            == 12
+        )
+        assert (
+            client.get(query("articles", creator_only="true")).status_code
+            == HTTPStatus.BAD_REQUEST
+        )
+
+        leaderboard = client.get(query("authors"))
+        [detail_url] = findall(
+            r'href="([^"]+)" data-quality-detail="quality-author-user-1"',
+            leaderboard.text,
+        )
+        detail = client.get(unescape(detail_url))
+        assert detail.status_code == HTTPStatus.OK
+        assert findall(r'<tr data-matrix-page="(\d+)"', detail.text) == ["1"]
+
     @staticmethod
     def test_retained_native_html_uses_current_navigation_and_styles() -> None:
         """Serve saved results with the current menu and filters."""
