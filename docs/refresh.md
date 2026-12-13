@@ -68,10 +68,11 @@ The badge worker gives Wikidata a 90-second slice and reserves 30 seconds
 before the worker deadline for checkpointing. Each sequential source read
 has a wall-clock limit of 60 seconds or the remaining slice, whichever
 is shorter. When time runs out or the source defers a request, the worker
-saves the completed class prefix and complete 50-item batches. Subsequent
-quarters resume at the first unfinished request and respect the saved
-`Retry-After` time, including across a UTC day boundary. Class identifiers,
-timings and item counts in the worker log identify slow reads.
+saves completed classes and complete batches of up to 50 items. Later
+quarters that day resume at the first unfinished request. A new UTC day
+restarts class discovery and reuses responses with matching item and
+revision IDs. The saved `Retry-After` deadline survives midnight. Class
+identifiers, timings and item counts in the worker log identify slow reads.
 
 ## Boundaries and budgets
 

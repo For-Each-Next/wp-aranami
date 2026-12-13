@@ -426,6 +426,18 @@ class ArticleBadgeTests(TestCase):
             queries = [call.args[0] for call in client.select.call_args_list]
             assert f"wd:{VIDEO_GAME_SUBJECT_CLASSES[1]} " in queries[0]
             assert len(queries) == len(VIDEO_GAME_SUBJECT_CLASSES)
+            client.select.reset_mock()
+            tomorrow = day + dt.timedelta(days=1)
+            restarted = badge_source.collect(
+                runtime, tomorrow, None, monotonic() + 10
+            )
+            assert restarted is not None
+            assert restarted.day == tomorrow
+            first = client.select.call_args_list[0].args[0]
+            assert f"wd:{VIDEO_GAME_SUBJECT_CLASSES[0]} " in first
+            assert (
+                client.select.call_count == len(VIDEO_GAME_SUBJECT_CLASSES) + 1
+            )
 
     @skipUnless(os.name == "posix", "The scheduled worker uses POSIX timers.")
     def test_interrupted_entity_read_saves_only_complete_batches(self) -> None:

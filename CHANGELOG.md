@@ -7,7 +7,8 @@
 - Bound each Wikidata request and resume from saved class and entity
   progress after service delays. Keep other pages available while the
   badge observation recovers.
-- Preserve successful report publication when later file cleanup fails.
+- Keep newly selected report data available if pruning an older generation
+  fails.
 - Audit the two retained English daily snapshots and seven recent Chinese
   snapshots. Report missing or unreadable evidence within each window.
 
