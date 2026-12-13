@@ -7,6 +7,7 @@ request parameters, credentials, or local filesystem paths.
 
 from __future__ import annotations
 
+import re
 from collections import Counter
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -29,7 +30,7 @@ _COUNTS: ContextVar[Counter[str] | None] = ContextVar(
 )
 _SOURCE_FIELDS = {"provider", "dataset", "wiki", "target", "date"}
 _MAX_SOURCE_TEXT = 512
-_FIRST_PRINTABLE = 32
+_SOURCE_CONTROL = re.compile(r"[\x00-\x1f]")
 _MAX_SOURCE_REFERENCES = 16
 _MAX_REFERENCE_COUNT = 1_000_000_000
 _MAX_TIMESTAMP_TEXT = 64
@@ -93,7 +94,7 @@ def _public_text(value: object, *, empty: bool = True) -> bool:
         isinstance(value, str)
         and (empty or bool(value))
         and len(value) <= _MAX_SOURCE_TEXT
-        and not any(ord(character) < _FIRST_PRINTABLE for character in value)
+        and _SOURCE_CONTROL.search(value) is None
     )
 
 

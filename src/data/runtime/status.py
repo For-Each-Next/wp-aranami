@@ -56,8 +56,7 @@ _MAX_DATASETS = 1000
 _MAX_ACTIVE_EXECUTIONS = 1000
 _MAX_SERVICES = 20
 _MAX_SCHEDULES = 100
-_FIRST_PRINTABLE = 32
-_DELETE_CHARACTER = 127
+_STATUS_CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 _HEARTBEAT_MAX_AGE = 90
 MAX_BYTES = 64 * 1024 * 1024
 WEB_STATUS_NAME = "web-status.json"
@@ -211,11 +210,7 @@ def _text(value: object, limit: int, *, nullable: bool = False) -> None:
     if not isinstance(value, str) or not value or len(value.encode()) > limit:
         message = "Invalid bounded status text."
         raise ValueError(message)
-    if any(
-        ord(character) < _FIRST_PRINTABLE
-        or ord(character) == _DELETE_CHARACTER
-        for character in value
-    ):
+    if _STATUS_CONTROL.search(value):
         message = "Control characters are not status identifiers."
         raise ValueError(message)
 

@@ -27,6 +27,20 @@ from shared.support.activity import (
 class TestSourceActivity(TestCase):
     """Keep source adapters inert without a live execution observer."""
 
+    def test_source_label_character_limit_and_controls(self) -> None:
+        """Bound label length and reject code points below space."""
+        source = {
+            "provider": "mediawiki",
+            "dataset": "page_text",
+            "wiki": "zhwiki",
+            "date": "",
+            "target": "游" * 510 + " \x7f",
+        }
+        assert validate_source(source) == source
+        for invalid in (source["target"] + "x", "a\x00b", "a\x1fb"):
+            with self.assertRaises(ValueError):
+                validate_source({**source, "target": invalid})
+
     @staticmethod
     def test_new_page_preloading_retains_counts_and_identities() -> None:
         """Keep batch counts alongside exact public lookup samples."""

@@ -157,6 +157,12 @@ A checked target can still lack a measurement. The completion flag
 requires a nonempty current cohort and zero pending counts across
 groups. Maintenance results become visible through later projections.
 
+The Toolforge article worker checks for cancellation and an expired
+deadline at every checkpoint and again after each status poll. It
+reuses the poll result for one second after the poll finishes. The
+worker yields to queued or running foreground jobs whose last update
+falls within the past 90 seconds.
+
 In a [Chinese contributor pass](../src/runtime/backfills/quality_analysis.py),
 the worker checks visibility and gives current revision replay the first
 half of the available time. The regular article pass handles creator

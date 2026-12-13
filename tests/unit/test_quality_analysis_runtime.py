@@ -18,8 +18,10 @@ from unittest.mock import ANY, Mock, call, patch
 
 import polars as pl
 from apscheduler.triggers.cron import CronTrigger
+from status_fixtures import execution_record
 
 from data.articles import current_authorship, current_quality, quality_analysis
+from data.runtime import status
 from runtime.backfills import quality_analysis as worker
 from shared.config import COLLECTION_DEFINITIONS
 from tasks.articles import current_authorship as authorship_sources
@@ -711,6 +713,95 @@ class AuthorWorkerTests(TestCase):
 
 class AnalysisAdmissionTests(TestCase):
     """Yield to ordinary work and deployment."""
+
+    def test_slow_poll_reuses_one_generation_until_replacement(self) -> None:
+        """Allow edits after a slow check and detect a new report."""
+        root = Path(self.enterContext(TemporaryDirectory()))
+        report = execution_record(120)
+        now = dt.datetime.fromisoformat(report["updated_at"])
+        wall = Mock(wraps=dt)
+        wall.datetime.now.return_value = now
+        elapsed = Mock(return_value=0)
+        observations = []
+
+        def read(runtime: Path, *, cache: status.StatusReadCache) -> dict:
+            result = status.read_status(runtime, cache=cache)
+            observations.append(result["executions"])
+            elapsed.return_value += 2
+            return result
+
+        idle = execution_record(119)
+        idle["task_id"] = "quality-analysis"
+        assert status.save_execution_status(idle["run_id"], idle, runtime=root)
+        with (
+            patch.dict(
+                worker.os.environ,
+                {
+                    "ARANAMI_TOOLFORGE_WORKER": "1",
+                    "ARANAMI_FETCH_ONLY": "1",
+                },
+            ),
+            patch.object(worker, "dt", wall),
+            patch.object(worker, "monotonic", elapsed),
+            patch.object(worker.signal, "signal"),
+            patch.object(worker.os, "chdir"),
+            patch.object(worker.project_base, "observed_at", return_value=now),
+            patch.object(worker, "configure_pywikibot"),
+            patch.object(worker.pywikibot, "Site"),
+            patch.object(worker, "project_cycle", return_value=nullcontext()),
+            patch.object(worker, "query_pages_by_wikiproject"),
+            patch.object(worker, "read_status", side_effect=read),
+            patch.object(worker, "_collect_group") as collect,
+        ):
+            worker._collect(root, _BOOT, 5, 60)
+            should_yield = collect.call_args.kwargs["should_yield"]
+            elapsed.return_value += 0.5
+            assert not should_yield()
+            assert len(observations) == 1
+            elapsed.return_value += 0.5
+            assert not should_yield()
+            assert observations[1] is observations[0]
+            assert status.save_execution_status(
+                report["run_id"], report, runtime=root
+            )
+            elapsed.return_value += 1
+            assert should_yield()
+            assert report["run_id"] in observations[2]
+
+    def test_stop_or_deadline_during_poll_blocks_startup(self) -> None:
+        """Recheck the stop flag and time before reading sources."""
+        elapsed = Mock(return_value=0)
+        stop = Event()
+
+        def cancel(*_args: object, **_options: object) -> bool:
+            stop.set()
+            return False
+
+        def expire(*_args: object, **_options: object) -> bool:
+            elapsed.return_value += 2
+            return False
+
+        for wait in (cancel, expire):
+            elapsed.return_value = 0
+            stop.clear()
+            with (
+                self.subTest(reason=wait.__name__),
+                patch.dict(
+                    worker.os.environ, {"ARANAMI_TOOLFORGE_WORKER": "1"}
+                ),
+                patch.object(worker, "Event", return_value=stop),
+                patch.object(worker.signal, "signal"),
+                patch.object(worker, "monotonic", elapsed),
+                patch.object(
+                    worker, "_should_yield", side_effect=wait
+                ) as poll,
+                patch.object(worker.os, "chdir") as directory,
+                patch.object(worker.project_base, "observed_at") as source,
+            ):
+                worker._collect(Path(), _BOOT, 5, 2)
+                poll.assert_called_once()
+                directory.assert_not_called()
+                source.assert_not_called()
 
     @staticmethod
     def test_pending_regular_idle_reports_interrupt_statistics() -> None:

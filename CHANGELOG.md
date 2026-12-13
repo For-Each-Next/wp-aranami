@@ -1,5 +1,13 @@
 # Aranami changelog
 
+## 2026.1213.15 · 13 December 2026
+
+- Reuse validated execution records between article worker polls. Start
+  the next polling interval when the read finishes and honor cancellation
+  and deadlines during slow reads.
+- Check status identifiers and source labels in bulk while preserving
+  their character and byte limits.
+
 ## 2026.1213.14 · 13 December 2026
 
 - Reserve time for current Chinese article attribution before progressing

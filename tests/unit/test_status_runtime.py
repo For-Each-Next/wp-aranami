@@ -8,7 +8,12 @@ from unittest.mock import patch
 
 from data.runtime.events import logging_context
 from data.runtime.progress import report_progress
-from data.runtime.status import read_status, record_dataset, status_path
+from data.runtime.status import (
+    read_status,
+    record_dataset,
+    status_path,
+    target_key,
+)
 from runtime.observability.collection_status import collection_run
 from runtime.reporting import website
 from runtime.reporting.publication_status import PublicationAttempt
@@ -37,6 +42,14 @@ class TestDatasetStatus(TestCase):
     def setUp(self) -> None:
         """Create an empty isolated runtime home."""
         self.root = Path(self.enterContext(TemporaryDirectory()))
+
+    def test_status_title_byte_limit_and_controls(self) -> None:
+        """Check the byte limit and reject ASCII controls."""
+        title = "游" * 266 + " ~"
+        assert target_key("zhwiki", title)
+        for invalid in (title + "x", "", "a\x00b", "a\x1fb", "a\x7fb"):
+            with self.assertRaises(ValueError):  # ruff: ignore[pytest-unittest-raises-assertion] - Use the unittest runner.
+                target_key("zhwiki", invalid)
 
     def dataset(self, instant: str) -> dict:
         """Read one dataset at an explicit UTC clock.

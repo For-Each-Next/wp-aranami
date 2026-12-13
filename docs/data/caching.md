@@ -7,6 +7,12 @@ below are relative to the runtime home.
 
 ## Source reads
 
+Each article backfill worker keeps a [status cache](../../src/data/runtime/status.py)
+for one pass. Each poll reopens `status.json` and recalculates freshness.
+The worker reuses validated records as read-only data when the path and
+file identity match. A change triggers validation of the new file.
+A missing, unreadable or invalid file yields an empty set of executions.
+
 [Project cycles](../../src/runtime/fetch/project_observations.py) pin a Replica
 observation per wiki. A daily consumer requires its exact saved midnight
 boundary. The [source context](../../src/shared/sources/cycle.py) shares

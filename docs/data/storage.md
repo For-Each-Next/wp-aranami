@@ -238,7 +238,12 @@ pages across workers. Receipts are removed only after successful replay.
 Compare the selected generation, its actual observation time and the
 [refresh receipt](../refresh.md). [Status](../../src/data/runtime/status.py) in
 `state/observability/status.json` retains up to 168 hours and 8,192 terminal
-executions within 64 MiB.
+executions within 64 MiB. Status identifiers exclude U+0000 through
+U+001F and U+007F. Publication targets require a site ID of 1–80 UTF-8
+bytes and a title of 1–800 UTF-8 bytes. Each
+[source activity label](../../src/shared/support/activity.py) allows up
+to 512 characters and excludes U+0000 through U+001F.
+
 [Dataset updates](../../src/data/runtime/dataset_updates.py) track recent file
 outcomes for two hours. [Log rotation](../../src/data/runtime/log_store.py)
 bounds `logs/activity/YYYYMMDD.NNN.jsonl` and

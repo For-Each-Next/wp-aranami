@@ -27,7 +27,7 @@ lazy import pywikibot
 lazy from polars.exceptions import PolarsError
 lazy from sqlalchemy.exc import SQLAlchemyError
 
-from data.runtime.status import get_boot_id, read_status
+from data.runtime.status import StatusReadCache, get_boot_id, read_status
 from runtime.observability.collection_status import collection_run
 from runtime.observability.dataset_updates import resumed_dataset_updates
 from shared.config import (
@@ -154,13 +154,18 @@ def _foreground_active(status: dict, now: dt.datetime) -> bool:
     return False
 
 
+def _toolforge_worker() -> bool:
+    """Return whether the Toolforge service governs this child."""
+    return os.environ.get("ARANAMI_TOOLFORGE_WORKER") == "1"
+
+
 def _should_yield(
     runtime: Path,
     owner: str | None,
     stop: Event,
     task_id: str = _TASK_ID,
     *,
-    toolforge_job: bool = False,
+    cache: StatusReadCache | None = None,
 ) -> bool:
     """Stop source admissions for drain or foreground work.
 
@@ -177,8 +182,8 @@ def _should_yield(
         0,
     }:
         return True
-    status = read_status(runtime)
-    if toolforge_job:
+    status = read_status(runtime, cache=cache)
+    if _toolforge_worker():
         return _foreground_active(status, now)
     scheduler = status.get("services", {}).get("scheduler", {})
     if (
@@ -333,7 +338,7 @@ def _collect(
 ) -> None:
     """Read a shared source cycle and checkpoint saved summaries."""
     stop = Event()
-    toolforge_job = os.environ.get("ARANAMI_TOOLFORGE_WORKER") == "1"
+    toolforge_job = _toolforge_worker()
     deadline = monotonic() + time_budget if toolforge_job else float("inf")
 
     def request_stop(_signal: int, _frame: FrameType | None) -> None:
@@ -342,6 +347,7 @@ def _collect(
 
     signal.signal(signal.SIGTERM, request_stop)
     signal.signal(signal.SIGINT, request_stop)
+    status_cache = StatusReadCache()
     last_check = float("-inf")
     paused = False
 
@@ -355,16 +361,14 @@ def _collect(
         now = monotonic()
         if stop.is_set() or now >= deadline:
             return True
-        if now - last_check >= 1:
-            last_check = now
-            paused = _should_yield(
-                runtime,
-                owner,
-                stop,
-                task_id,
-                toolforge_job=toolforge_job,
-            )
-        return paused
+        if now - last_check < 1:
+            return paused
+        paused = _should_yield(
+            runtime, owner, stop, task_id, cache=status_cache
+        )
+        # Validating a new generation can take longer than a poll.
+        last_check = monotonic()
+        return paused or stop.is_set() or last_check >= deadline
 
     if should_yield():
         return
