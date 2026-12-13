@@ -1114,7 +1114,12 @@ class ReportStore:
                 "completed",
                 artifact_path(final, f"{name}.parquet"),
             )
-        self._prune(key, generation, latest)
+        try:
+            self._prune(key, generation, latest)
+        except OSError, ValueError, RecursionError, pl.exceptions.PolarsError:
+            _LOGGER.warning(
+                "Post-publication cleanup deferred for %s.", key, exc_info=True
+            )
         return self._read_bundle(key, generation)
 
     def _prune(self, key: str, generation: str, latest: object) -> None:

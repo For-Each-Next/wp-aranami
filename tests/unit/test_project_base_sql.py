@@ -74,6 +74,8 @@ class TestProjectBaseSQL(TestCase):
                     page_id=17,
                     page_revision=101,
                     page_rev_timestamp="20261130212500",
+                    page_user="",
+                    page_user_id=18,
                     talk_page_id=25,
                     talk_revision=204,
                     talk_deleted=4,
@@ -137,6 +139,8 @@ class TestProjectBaseSQL(TestCase):
         )
         assert members["talk_deleted"].to_list() == [4]
         assert members["talk_user"].item() is None
+        assert members["page_user"].item() is None
+        assert members["page_user_id"].item() is None
         observer.assert_called_once()
         assert observer.call_args.args[1]["scope"] == {
             "projects": [_PROJECT, _CHILD]

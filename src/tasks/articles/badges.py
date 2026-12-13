@@ -4,13 +4,14 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
-from time import monotonic
+from time import monotonic, time
 from typing import TYPE_CHECKING
 
 import polars as pl
 
 from data.articles import badge_progress, badges
 from shared.sources import wikidata_badges
+from shared.support.retries import RetryLaterError
 from shared.wiki_badges import VIDEO_GAME_SUBJECT_CLASSES
 
 if TYPE_CHECKING:
@@ -50,11 +51,14 @@ class Project:
 def _discover(progress: badge_progress.Progress, deadline: float) -> None:
     """Advance completed classes, retaining only the newest revision."""
     for subject in VIDEO_GAME_SUBJECT_CLASSES[progress.classes :]:
-        if monotonic() >= deadline:
+        started = monotonic()
+        if started >= deadline:
             return
-        rows = wikidata_badges.fetch_revisions(
-            _SCOPE_QUERY.format(subject=subject)
-        )
+        _LOG.info("Discovering Wikidata badge class %s.", subject)
+        with wikidata_badges.read_window(deadline - started):
+            rows = wikidata_badges.fetch_revisions(
+                _SCOPE_QUERY.format(subject=subject)
+            )
         found = pl.DataFrame(
             list(rows.items()), schema=badges.ITEM_SCHEMA, orient="row"
         )
@@ -65,9 +69,19 @@ def _discover(progress: badge_progress.Progress, deadline: float) -> None:
             .agg(pl.col("revision").max())
         )
         progress.classes += 1
+        _LOG.info(
+            "Wikidata class %s complete in %.1fs, %d items (%d/%d).",
+            subject,
+            monotonic() - started,
+            len(rows),
+            progress.classes,
+            len(VIDEO_GAME_SUBJECT_CLASSES),
+        )
     if progress.languages is None and monotonic() < deadline:
+        with wikidata_badges.read_window(deadline - monotonic()):
+            usage = wikidata_badges.fetch_language_usage()
         languages = pl.DataFrame(
-            wikidata_badges.fetch_language_usage(),
+            usage,
             schema=badges.LANGUAGE_SCHEMA,
             orient="row",
         )
@@ -86,16 +100,22 @@ def _download(
     progress: badge_progress.Progress, pending: pl.DataFrame, deadline: float
 ) -> None:
     """Checkpoint every complete response even if a later one fails."""
-    if pending.is_empty() or monotonic() >= deadline:
+    remaining = deadline - monotonic()
+    if pending.is_empty() or remaining <= 0:
         return
     items = []
     links = []
+    batches = iter(wikidata_badges.entity_batches(pending["qid"]))
     try:
-        for identities, rows in wikidata_badges.entity_batches(pending["qid"]):
+        while remaining > 0:
+            with wikidata_badges.read_window(remaining):
+                batch = next(batches, None)
+            if batch is None:
+                break
+            identities, rows = batch
             items.extend(identities)
             links.extend(rows)
-            if monotonic() >= deadline:
-                break
+            remaining = deadline - monotonic()
     finally:
         if items:
             checked = pl.DataFrame(
@@ -109,11 +129,12 @@ def _download(
             progress.links = pl.concat([progress.links, responses])
 
 
-def _cursor(progress: badge_progress.Progress) -> tuple[int, bool, int]:
+def _cursor(progress: badge_progress.Progress) -> tuple[int, bool, int, int]:
     return (
         progress.classes,
         progress.languages is not None,
         progress.items.height,
+        progress.retry_at,
     )
 
 
@@ -129,7 +150,7 @@ def collect(
         Verified daily coverage or none when the slice must continue.
     """
     progress = badge_progress.resume(runtime, day)
-    if progress.day != day:
+    if progress.day != day or progress.retry_at > time():
         return None
     before = _cursor(progress)
     try:
@@ -147,6 +168,15 @@ def collect(
             progress.items, on="qid", how="anti"
         )
         _download(progress, pending, deadline)
+    except RetryLaterError as error:
+        progress.retry_at = error.retry_at
+        _LOG.warning(
+            "Wikidata deferred until %d, %d classes and %d items checked.",
+            progress.retry_at,
+            progress.classes,
+            progress.items.height,
+        )
+        return None
     finally:
         if _cursor(progress) != before:
             progress.save(runtime)

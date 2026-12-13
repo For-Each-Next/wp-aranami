@@ -23,7 +23,7 @@ from sqlalchemy import (
     union_all,
 )
 
-from shared.article_revision import ArticleRevision
+from shared.article_revision import ArticleRevision, public_actor
 from shared.sources.quarry import Replica, tables
 from shared.sources.quarry.heads import current_heads, title_key
 
@@ -231,6 +231,7 @@ def bounded_page_revisions(
             )
             .collect()
             .with_columns(
+                public_actor("author"),
                 pl.col("timestamp").str.to_datetime(
                     "%Y%m%d%H%M%S",
                     time_zone="UTC",
@@ -493,7 +494,7 @@ def article_revision_editors(
         rows
         .rename({"head": "revision_id"})
         .group_by("page_id", "revision_id")
-        .agg(pl.col("name").drop_nulls().sort().alias("public_editors"))
+        .agg(public_actor("name").drop_nulls().sort().alias("public_editors"))
         .sort("page_id")
     )
 
@@ -562,6 +563,7 @@ def article_revision_creators(
         )
         .collect()
     )
+    rows = rows.with_columns(public_actor("creator"))
     if include_created_at:
         return rows.with_columns(
             pl.col("created_at").str.to_datetime(

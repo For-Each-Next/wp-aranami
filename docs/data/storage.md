@@ -167,6 +167,13 @@ Verify coverage from the tables. A cursor alone only records progress.
 
 [Article revision metadata](../../src/data/articles/revision_history.py) uses
 `data/revisions/history/<wiki>/<shard>/<page_id>.parquet`.
+For both projects, a hidden, missing or blank actor has null `user` and
+`user_id`. Readers verify the saved digest before normalizing blank names.
+The revision remains in the history with its original timestamp, parent
+and text visibility. Creator and editor lookups apply the same rule when
+reading the Replica directly. A known history without public actors has
+an empty editor list. Missing history leaves the editor list unknown.
+
 [Attribution checkpoints](../../src/data/articles/attribution_checkpoints.py)
 use `data/attribution-checkpoints/<wiki>/<shard>/<page_id>.zst`. Both shard by
 the low byte of the page ID in lowercase hex.

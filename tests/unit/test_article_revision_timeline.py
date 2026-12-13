@@ -222,6 +222,43 @@ class ArticleRevisionTimelineTests(TestCase):
         assert [row.revision_id for row in history] == [10, 11, 12]
         assert [row.user for row in history] == ["Original", None, "Recent"]
 
+    def test_blank_actor_is_uncredited_in_history_and_fallback(self) -> None:
+        """Clear both actor fields without dropping public edits."""
+        self._append([
+            (10, 7, b"20260101000000", 0, 100),
+            (11, 7, b"20260101000001", 0, 110),
+            (20, 39, b"20260101000000", 0, 120),
+        ])
+        with self.engine.begin() as connection:
+            connection.execute(
+                insert(self.actor),
+                [
+                    {"actor_id": 1, "actor_user": 1, "actor_name": b""},
+                    {"actor_id": 2, "actor_user": None, "actor_name": b"~123"},
+                ],
+            )
+            connection.execute(
+                update(self.revision)
+                .where(self.revision.c.rev_id == 11)
+                .values(rev_actor=2)
+            )
+        heads = {7: 11, 39: 20}
+        assert revisions.article_revision_editors(self.site, heads).rows() == [
+            (7, 11, ["~123"]),
+            (39, 20, []),
+        ]
+        assert revisions.article_revision_creators(
+            self.site, heads
+        ).rows() == [
+            (7, 11, None),
+            (39, 20, None),
+        ]
+        history = revisions.article_replay_history(self.site, 7, 11)
+        assert [(row.user_id, row.user) for row in history] == [
+            (None, None),
+            (None, "~123"),
+        ]
+
     def test_creator_requires_the_first_public_root_of_the_exact_page(
         self,
     ) -> None:

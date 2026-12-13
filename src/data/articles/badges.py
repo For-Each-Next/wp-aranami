@@ -232,7 +232,7 @@ def read(runtime: Path) -> BadgeObservation | None:
     """Load and validate the latest complete generation.
 
     Returns:
-        The observation, or none before the first successful refresh.
+        The observation, or none without a compatible generation.
 
     Raises:
         ValueError: The selected generation has invalid saved data.
@@ -241,19 +241,19 @@ def read(runtime: Path) -> BadgeObservation | None:
     if saved is None:
         return None
     metadata = saved.manifest.get("metadata")
-    if (
-        not isinstance(metadata, dict)
-        or metadata.get("schema") != _SCHEMA
-        or metadata.get("subjects") != list(VIDEO_GAME_SUBJECT_CLASSES)
-        or set(saved.tables)
-        != {
-            "sitelinks",
-            "chinese",
-            "items",
-            "omitted",
-            "languages",
-        }
-    ):
+    if not isinstance(metadata, dict):
+        raise ValueError(_INVALID)
+    if metadata.get("schema") != _SCHEMA:
+        return None
+    if metadata.get("subjects") != list(VIDEO_GAME_SUBJECT_CLASSES) or set(
+        saved.tables
+    ) != {
+        "sitelinks",
+        "chinese",
+        "items",
+        "omitted",
+        "languages",
+    }:
         raise ValueError(_INVALID)
     scope_date = metadata.get("scope_date")
     observed_at = metadata.get("observed_at")

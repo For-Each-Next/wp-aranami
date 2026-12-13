@@ -9,7 +9,7 @@ import polars as pl
 
 from data import revision_invalidations
 from data.revisions import RevisionStore
-from shared.article_revision import ArticleRevision
+from shared.article_revision import ArticleRevision, public_actor
 from shared.support.cache import FileReadCache
 from shared.support.files import exclusive_file_lock, sync_directory
 from shared.support.parquet import (
@@ -141,7 +141,7 @@ def read(runtime: Path, wiki: str, page_id: int) -> pl.DataFrame:
         ):
             message = "Incorrect article history identity or digest."
             raise ValueError(message)
-        return frame
+        return frame.with_columns(public_actor("user", "user_id"))
 
     try:
         return _READS.read(path, _MAX_BYTES, (wiki, page_id), decode).clone()

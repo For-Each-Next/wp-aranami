@@ -106,6 +106,14 @@ when investigating unknown results.
 
 ## Shared HTTP responses
 
+The [badge report](../../src/data/articles/badges.py) is optional during page
+preparation. A missing, incompatible or damaged selection produces the
+localized unavailable notice on `/badges/`. Other pages refresh independently.
+Readers leave the saved files intact. A verified schema 2 observation replaces
+the notice at the next successful preparation. Report selection stays valid
+when cleanup encounters an unreadable artifact in an older generation.
+The writer logs the failure and leaves the unreadable artifact for repair.
+
 The [Chinese Article List presets](../../src/webservice/quality_pages.py)
 use a separate [schema 4 bundle](../../src/data/articles/quality_pages.py)
 at `data/webservice/quality-page-{locale}-{cohort}-current.json`. Each

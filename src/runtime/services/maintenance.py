@@ -45,7 +45,11 @@ from shared.toolforge.state import (
     record_completion,
 )
 lazy from data.articles.quality_analysis import load_articles
-lazy from data.project_data import ACTIVATION_DATE, read_snapshot
+lazy from data.project_data import (
+    ACTIVATION_DATE,
+    read_snapshot,
+    snapshot_retention,
+)
 lazy from data.website import read_dashboard, read_timestamp
 lazy from runtime.backfills.article_statistics import (
     authorship_coverage,
@@ -103,16 +107,16 @@ def _snapshot_gaps(runtime: Path, now: dt.datetime) -> list[dict[str, str]]:
     """
     missing = []
     for language, project in PROJECT_DATA_SCOPES:
-        for offset in range(_DAYS):
+        wiki = f"{language}wiki"
+        limit = snapshot_retention(wiki, project)
+        days = _DAYS if limit is None else min(_DAYS, limit)
+        for offset in range(days):
             boundary = now.date() - dt.timedelta(days=offset)
             if boundary < ACTIVATION_DATE:
-                continue
+                break
             try:
                 snapshot = read_snapshot(
-                    f"{language}wiki",
-                    project,
-                    boundary,
-                    runtime=runtime,
+                    wiki, project, boundary, runtime=runtime
                 )
             except FileNotFoundError:
                 status = "missing"
@@ -124,7 +128,7 @@ def _snapshot_gaps(runtime: Path, now: dt.datetime) -> list[dict[str, str]]:
                 status = "missing" if snapshot is None else None
             if status is not None:
                 missing.append({
-                    "wiki": f"{language}wiki",
+                    "wiki": wiki,
                     "project": project,
                     "date": (boundary - dt.timedelta(days=1)).isoformat(),
                     "status": status,

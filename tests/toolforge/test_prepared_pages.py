@@ -14,11 +14,12 @@ from unittest.mock import patch
 
 import test_consistency_repair_sidecar as repairs
 from starlette.testclient import TestClient
+from test_article_badges import badge_observation
 from test_enwiki_articles import save_enwiki_fixture
 from test_quality_analysis import analysis_fixture
 
 from data import revision_invalidations
-from data.articles import quality_history
+from data.articles import badges, quality_history
 from data.caching.http_views import prepared_for
 from runtime.fetch.consistency_repairs import save_dashboard_snapshot
 from webservice import enwiki_articles, prepared_pages, server
@@ -130,6 +131,30 @@ class TestPreparedPages(TestCase):
             assert "content-encoding" not in plain.headers
             assert plain.headers["content-language"] == "zh-Hans"
             assert "set-cookie" in plain.headers
+
+    def test_corrupt_badges_leave_other_default_views_available(self) -> None:
+        """Prepare an unavailable panel and recover on replacement."""
+        observation = badge_observation()
+        badges.save(self.runtime, observation)
+        (table,) = self.path.parent.glob("article-badges*--sitelinks.parquet")
+        table.write_bytes(b"damaged")
+        with self.assertLogs("webservice.server", level="WARNING"):
+            server.prepare_pages(self.runtime, _CYCLE + _STEP)
+        assert prepared_for(self.runtime, _CYCLE + _STEP)
+        response = self.client.get("/badges/")
+        assert "Badge data is currently unavailable." in response.text
+        assert response.headers["server-timing"].startswith("prepared;")
+        assert self.client.get("/").status_code == HTTPStatus.OK
+        assert (
+            self.client.get("/api/dashboard").json()["updated_at"]
+            == self.dashboard["updated_at"]
+        )
+        with self.assertLogs("data.reports", level="WARNING") as logs:
+            badges.save(self.runtime, observation)
+        assert any("cleanup deferred" in message for message in logs.output)
+        assert table.read_bytes() == b"damaged"
+        server.prepare_pages(self.runtime, _CYCLE + 2 * _STEP)
+        assert "ja.wikipedia.org" in self.client.get("/badges/").text
 
     def test_selection_changes_only_after_success(self) -> None:
         """Keep serving through replacement and retire hidden data."""

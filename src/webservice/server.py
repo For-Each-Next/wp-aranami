@@ -1979,12 +1979,7 @@ class _PublicViews:
         """Render the standalone cross-language badge report.
 
         Returns:
-            A native document or localized selection error.
-
-        Raises:
-            OSError: A source file failed during preparation.
-            ValueError: A saved observation failed validation.
-            PolarsError: A saved table failed during preparation.
+            A native document, unavailable notice or selection error.
         """
         try:
             filters = article_badges.selection(parameters)
@@ -1995,9 +1990,18 @@ class _PublicViews:
         observation = None
         try:
             observation = badges.read(self.runtime)
-        except OSError, ValueError, PolarsError:
+        except (
+            OSError,
+            ValueError,
+            TypeError,
+            KeyError,
+            PolarsError,
+            RecursionError,
+        ):
             if self.preparing:
-                raise
+                _LOGGER.warning(
+                    "Badge observation unavailable.", exc_info=True
+                )
         context = article_badges.badge_context(
             observation, filters, Interface(locale)
         )
@@ -2764,7 +2768,7 @@ class _PublicViews:
         paths = []
         directories = []
         if path == article_badges.ROUTE:
-            with suppress(OSError, ValueError):
+            with suppress(OSError, ValueError, RecursionError):
                 return badges.identity(self.runtime)
         if path in _QUALITY_HISTORY_PAGES:
             today = (now or dt.datetime.now(dt.UTC)).date()

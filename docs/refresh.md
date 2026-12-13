@@ -64,6 +64,15 @@ Badges join fresh assessments to the available Wikidata coverage and can
 defer a new external title until a later base query. A successful worker
 can therefore leave a prior observation selected.
 
+The badge worker gives Wikidata a 90-second slice and reserves 30 seconds
+before the worker deadline for checkpointing. Each sequential source read
+has a wall-clock limit of 60 seconds or the remaining slice, whichever
+is shorter. When time runs out or the source defers a request, the worker
+saves the completed class prefix and complete 50-item batches. Subsequent
+quarters resume at the first unfinished request and respect the saved
+`Retry-After` time, including across a UTC day boundary. Class identifiers,
+timings and item counts in the worker log identify slow reads.
+
 ## Boundaries and budgets
 
 The first complete capture on day D supplies the completed day D−1.
@@ -116,17 +125,20 @@ survive a same-cycle restart.
 
 ## Maintenance and partial coverage
 
-[Maintenance](../src/runtime/services/maintenance.py) checks seven
-recent daily boundaries from activation onward, dashboard readability,
-recent service receipts and available evidence. Missing or invalid data
-can request repair of today's snapshot or the website. An unreadable
-file calls for investigation. The snapshot request expires at the end
-of the audited UTC day. The hub records the audit timestamp when it
-satisfies a request.
+[Maintenance](../src/runtime/services/maintenance.py) checks daily
+boundaries from activation onward, dashboard readability, recent service
+receipts and available evidence. The snapshot audit covers the last seven
+UTC boundaries, including today, capped by each project's
+[retention limit](data/storage.md#find-the-right-project-observation).
+This covers seven boundaries for the Chinese archive and two for English
+raw lists. A missing boundary stays visible even if an older capture is
+still available. Gap dates name the completed day before each boundary.
 
-Compare gaps against [retention](data/storage.md). The English raw
-membership list keeps the newest two captures, so older English gaps
-can appear in the seven-day audit after normal pruning.
+Only a missing or invalid snapshot at today's boundary requests snapshot
+repair. Missing or invalid dashboard data can request website repair.
+An unreadable file calls for investigation. The snapshot request expires
+at the end of the audited UTC day. The hub records the audit timestamp
+when it satisfies a request.
 
 Idle work requires a confirmed current project capture and a settled
 foreground fetch outcome, either success or failure. The maintenance

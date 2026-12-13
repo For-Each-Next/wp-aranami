@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import datetime as dt
+from dataclasses import replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase
 from unittest.mock import Mock, patch
+
+import polars as pl
 
 from data.articles import revision_history
 from shared.article_revision import ArticleRevision
@@ -63,6 +66,46 @@ class SharedArticleHistoryTests(TestCase):
                     heads={7: head},
                 ) == {7: expected}
             lookup.assert_not_called()
+
+    def test_saved_blank_actors_keep_the_revision_without_credit(self) -> None:
+        """Reuse saved blank actors and append a public IP edit."""
+        saved = revision_history.read(self.runtime, "zhwiki", 7).with_columns(
+            pl.Series("user", ["", " ", "Third", "Third"])
+        )
+        for wiki in ("zhwiki", "enwiki"):
+            self.site.dbName.return_value = wiki
+            path = revision_history.path_for(self.runtime, wiki, 7)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            revision_history._replace(path, wiki, 7, saved)
+            history = source_history.article_history(
+                self.site, 7, 4, runtime=self.runtime
+            )
+            assert [(row.user, row.user_id) for row in history[:2]] == [
+                (None, None),
+                (None, None),
+            ]
+            assert source_history.creator_observations(
+                self.site, {7: 4}, runtime=self.runtime
+            ).rows() == [(7, 4, None)]
+            for head, editors in [(2, []), (4, ["Third"])]:
+                assert source_history.editor_observations(
+                    self.site, {7: head}, runtime=self.runtime
+                ).rows() == [(7, head, editors)]
+            blank = replace(history[-1], revision_id=5, parent_id=4, user="")
+            public = replace(
+                blank, revision_id=6, parent_id=5, user="192.0.2.1"
+            )
+            revision_history.update(
+                self.runtime,
+                wiki,
+                7,
+                lambda old, edits=(blank, public): [*old, *edits],
+            )
+            assert blank.user is None
+            assert blank.user_id is None
+            assert source_history.editor_observations(
+                self.site, {7: 6}, runtime=self.runtime
+            ).rows() == [(7, 6, ["192.0.2.1", "Third"])]
 
     def test_editor_batches_prime_only_missing_public_histories(self) -> None:
         """Reuse editor batches for attribution and creation."""

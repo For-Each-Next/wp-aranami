@@ -5,13 +5,20 @@
 
 from __future__ import annotations
 
+import logging
+import os
 import re
+import signal
+from contextlib import contextmanager
 from itertools import batched
+from threading import current_thread, main_thread
 from typing import TYPE_CHECKING
 
 import pywikibot
 from pywikibot.data.sparql import SparqlQuery
+from pywikibot.exceptions import ApiTimeoutError, ServerError
 
+from shared.support.retries import RetryLaterError
 from shared.wiki_badges import (
     ARTICLE_BADGES,
     EDITION_PATTERN,
@@ -23,7 +30,10 @@ from shared.wiki_badges import (
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Iterator
+    from types import FrameType
 
+_LOG = logging.getLogger(__name__)
+_READ_SECONDS = 60
 _BATCH_SIZE = 50
 _QUERY_ENDPOINT = "https://query.wikidata.org/sparql"
 _ITEM_BASE_URI = "http://www.wikidata.org/entity/"
@@ -43,15 +53,78 @@ type SitelinkRow = tuple[str, str, str, str, list[str]]
 type EntityBatch = tuple[list[tuple[str, int | None]], list[SitelinkRow]]
 
 
-def _query_service() -> SparqlQuery:
-    """Open the main Wikidata graph through its public endpoint.
+class _InterruptedRead(BaseException):
+    """Unwind a stalled client even when it retries ordinary errors."""
+
+
+def _interrupt(_number: int, _frame: FrameType | None) -> None:
+    """Stop a single blocking operation in the isolated worker.
+
+    Raises:
+        _InterruptedRead: The request budget expired.
+    """
+    raise _InterruptedRead
+
+
+@contextmanager
+def read_window(remaining: float) -> Iterator[None]:
+    """Bound one client call on the isolated worker's main thread.
+
+    Inactivity timeouts let trickling responses and internal retries
+    outlive a slice. Keep the real timer off during checkpoint writes.
+
+    Yields:
+        While a single request can advance.
+
+    Raises:
+        RetryLaterError: The read exceeded its wall-clock allowance.
+    """
+    if remaining <= 0:
+        raise RetryLaterError(None)
+    if (
+        os.name != "posix"
+        or current_thread() is not main_thread()
+        or signal.getitimer(signal.ITIMER_REAL)[0]
+    ):
+        # Only a dedicated POSIX worker owns the process timer.
+        yield
+        return
+    previous = signal.signal(signal.SIGALRM, _interrupt)
+    try:
+        signal.setitimer(signal.ITIMER_REAL, min(_READ_SECONDS, remaining))
+        yield
+    except _InterruptedRead:
+        raise RetryLaterError(None) from None
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        signal.signal(signal.SIGALRM, previous)
+
+
+def _select(query: str) -> list[dict]:
+    """Run one sequential query and defer missing or throttled reads.
 
     Returns:
-        A SPARQL client with Wikidata item identity support.
+        Complete bindings, including an explicitly empty result.
+
+    Raises:
+        RetryLaterError: The service timed out or sent no result set.
     """
-    return SparqlQuery(
+    client = SparqlQuery(
         endpoint=_QUERY_ENDPOINT, entity_url=_ITEM_BASE_URI, max_retries=0
     )
+    try:
+        rows = client.select(query)
+    except ApiTimeoutError, ServerError:
+        raise RetryLaterError(None) from None
+    if rows is None:
+        response = client.get_last_response()
+        status = getattr(response, "status_code", None)
+        delay = getattr(response, "headers", {}).get("Retry-After")
+        _LOG.warning(
+            "Wikidata query returned no results envelope (HTTP %s).", status
+        )
+        raise RetryLaterError(delay if isinstance(delay, str) else None)
+    return rows
 
 
 def fetch_revisions(query: str) -> dict[str, int]:
@@ -63,9 +136,7 @@ def fetch_revisions(query: str) -> dict[str, int]:
     Raises:
         ValueError: Wikidata did not return valid item bindings.
     """
-    rows = _query_service().select(query)
-    if rows is None:
-        raise ValueError(_INVALID)
+    rows = _select(query)
     items = {}
     for row in rows:
         uri, version = row.get("item"), row.get("version")
@@ -89,9 +160,7 @@ def fetch_language_usage() -> list[tuple[str, int]]:
     Raises:
         ValueError: Wikidata did not return valid language estimates.
     """
-    rows = _query_service().select(_LANGUAGE_QUERY)
-    if rows is None:
-        raise ValueError(_INVALID)
+    rows = _select(_LANGUAGE_QUERY)
     result = []
     for row in rows:
         edition, count = row.get("edition"), row.get("speakers")
@@ -188,12 +257,19 @@ def entity_batches(item_ids: Iterable[str]) -> Iterator[EntityBatch]:
     Yields:
         Revision identities and all nonredirect Wikipedia links for
         each completed response, including items without article links.
+
+    Raises:
+        RetryLaterError: A timed-out call requires a later slice.
     """
     site = pywikibot.Site("wikidata", "wikidata")
     for items in batched(sorted(set(item_ids)), _BATCH_SIZE, strict=False):
-        entities = site.loadcontent(
-            {"ids": items, "redirects": "no"},
-            "info",
-            "sitelinks/urls",
-        )
+        try:
+            entities = site.loadcontent(
+                {"ids": items, "redirects": "no"},
+                "info",
+                "sitelinks/urls",
+            )
+        except _InterruptedRead, ApiTimeoutError, ServerError:
+            delay = site.throttle.retry_after
+            raise RetryLaterError(str(delay)) from None
         yield _batch_rows(items, entities)

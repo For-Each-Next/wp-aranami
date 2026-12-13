@@ -116,8 +116,9 @@ region. A moved run can retain its origin once. Exact text reverts recover the
 earlier sequence. Partial restorations can reuse deleted runs or a single token
 of at least four characters.
 
-Repeated text can have several plausible origins. Hidden editors and new
-material after a hidden body or missing parent can lack an owner. This
+Repeated text can have several plausible origins. Edits with a hidden or
+blank actor receive no personal credit, even when a numeric ID is present.
+New material after a hidden body or missing parent can lack an owner. This
 estimates survival within one page's recorded history. It cannot establish who
 wrote imported text, performed research or proposed a review.
 

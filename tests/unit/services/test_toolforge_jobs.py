@@ -14,6 +14,7 @@ from unittest import TestCase, mock
 
 import polars as pl
 
+from data import project_data
 from data.collection_leases import collection_lease
 from data.runtime import completion as report_completion
 from data.runtime.status import read_status
@@ -1565,6 +1566,75 @@ class TestMaintenance(_ServiceRuntime):
     """Verify maintenance admission and independent recovery."""
 
     minute = 12
+
+    def test_audit_respects_snapshot_retention(self) -> None:
+        """Audit a complete week after normal raw list pruning."""
+        now = dt.datetime(2026, 12, 13, 0, 38, tzinfo=dt.UTC)
+        members = pl.DataFrame(
+            [{"page_id": 1, "page_namespace": 0, "page_title": "Game"}],
+            schema=project_data.SCHEMA,
+        )
+        for offset in reversed(range(7)):
+            observed = now - dt.timedelta(days=offset)
+            for wiki, project in (
+                ("zhwiki", "电子游戏"),
+                ("enwiki", "Video games"),
+            ):
+                project_data.ensure_snapshot(
+                    wiki,
+                    project,
+                    observed.date(),
+                    load_members=lambda _: members,
+                    observed_at=observed,
+                    runtime=self.runtime,
+                )
+        raw = self.runtime / "data/raw"
+        assert sorted(raw.glob("enwiki-*.parquet")) == [
+            raw / "enwiki-20261211.parquet",
+            raw / "enwiki-20261212.parquet",
+        ]
+        assert maintenance.audit(self.runtime, now)["snapshot_gaps"] == []
+
+        (self.runtime / "data/archive/20261206.parquet").unlink()
+        (raw / "enwiki-20261211.parquet").unlink()
+        result = maintenance.audit(self.runtime, now)
+        assert [
+            (gap["wiki"], gap["date"], gap["status"])
+            for gap in result["snapshot_gaps"]
+        ] == [
+            ("zhwiki", "2026-12-06", "missing"),
+            ("enwiki", "2026-12-11", "missing"),
+        ]
+        assert PROJECT_SNAPSHOT not in result["repair_requests"]
+
+    def test_audit_snapshot_repairs_at_activation(self) -> None:
+        """Report unreadable files without asking for replacement."""
+        now = dt.datetime(2026, 11, 3, 0, 38, tzinfo=dt.UTC)
+        for failure, status, repair in (
+            (None, "missing", True),
+            (ValueError(), "invalid", True),
+            (OSError(), "unreadable", False),
+        ):
+            with (
+                self.subTest(status=status),
+                mock.patch.object(
+                    maintenance,
+                    "read_snapshot",
+                    side_effect=[object(), failure],
+                ),
+            ):
+                result = maintenance.audit(self.runtime, now)
+                assert result["snapshot_gaps"] == [
+                    {
+                        "wiki": "enwiki",
+                        "project": "Video games",
+                        "date": "2026-11-02",
+                        "status": status,
+                    }
+                ]
+                assert (
+                    PROJECT_SNAPSHOT in result["repair_requests"]
+                ) is repair
 
     def test_audit_runs_without_waiting_for_revision_collection(self) -> None:
         """Audit at :38 even when the daily snapshot is missing."""

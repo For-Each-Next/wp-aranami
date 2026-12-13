@@ -93,6 +93,19 @@ def _root(site_name: str, project: str, *, dry: bool = False) -> Path:
     return Path("dry-run" if dry else ".") / "data" / kind
 
 
+def snapshot_retention(site_name: str, project: str) -> int | None:
+    """Get the rolling limit for daily membership captures.
+
+    Args:
+        site_name: Wiki database identity.
+        project: Exact source project name.
+
+    Returns:
+        Number of newest captures kept, or none for an archive.
+    """
+    return 2 if _root(site_name, project).name == "raw" else None
+
+
 def normalize_members(
     frame: pl.DataFrame,
     _taskforces: list[str],
@@ -785,8 +798,9 @@ def _save(  # ruff: ignore[too-many-arguments]
 
 
 def _prune_source_lists(path: Path, site_name: str, project: str) -> None:
-    """Keep the last two complete non-archival source page lists."""
-    if path.parent.name != "raw":
+    """Enforce the project's rolling limit after a complete capture."""
+    limit = snapshot_retention(site_name, project)
+    if limit is None:
         return
     prefix = project_stem(site_name, project) + "-"
     candidates = sorted(
@@ -797,7 +811,7 @@ def _prune_source_lists(path: Path, site_name: str, project: str) -> None:
         ),
         reverse=True,
     )
-    for item in candidates[2:]:
+    for item in candidates[limit:]:
         remove_table(item)
 
 

@@ -1,5 +1,16 @@
 # Aranami changelog
 
+## 2026.1213.13 · 13 December 2026
+
+- Treat missing or blank public editor names as unavailable across both
+  projects. Preserve the revision and other verified contributors.
+- Bound each Wikidata request and resume from saved class and entity
+  progress after service delays. Keep other pages available while the
+  badge observation recovers.
+- Preserve successful report publication when later file cleanup fails.
+- Audit the two retained English daily snapshots and seven recent Chinese
+  snapshots. Report missing or unreadable evidence within each window.
+
 ## 2026.1213.12 · 13 December 2026
 
 - Bind daily newsletter retries to the completed-day membership snapshot,

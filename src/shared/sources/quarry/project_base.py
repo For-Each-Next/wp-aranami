@@ -26,6 +26,7 @@ from sqlalchemy import (
 
 from shared.alert_sources import SPLIT_CATEGORY, SUBSTUB_CATEGORY
 from shared.article_query import RELATION_BATCH_SIZE
+from shared.article_revision import public_actor
 from shared.newsletter import DYK_PROJECT_DATABASE_TITLES
 from shared.project_base import (
     MAX_BASE_ROWS,
@@ -384,6 +385,10 @@ def query_project_base(  # ruff: ignore[too-many-arguments] - Keep the selectors
         for name in TABLE_SCHEMAS
         if name != "requested_titles"
     }
+    frames["members"] = frames["members"].with_columns(
+        public_actor("page_user", "page_user_id"),
+        public_actor("talk_user", "talk_user_id"),
+    )
     frames["requested_titles"] = pl.DataFrame(
         {"page_title": sorted(set(extra_titles))},
         schema=REQUESTED_TITLES_SCHEMA,

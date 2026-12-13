@@ -5,18 +5,26 @@
 from __future__ import annotations
 
 import datetime as dt
+import os
+import signal
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import chdir, nullcontext
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from unittest import TestCase
+from time import monotonic, time
+from unittest import TestCase, skipUnless
 from unittest.mock import patch
+from uuid import uuid4
 
 import polars as pl
 
-from data.articles import badges
+from data.articles import badge_progress, badges
+from data.reports import ReportResult, ReportStore, report_key
 from runtime.fetch import article_badges
 from shared.project_base import PAGES_SCHEMA
 from shared.sources import wikidata_badges
+from shared.support.retries import RetryLaterError
+from shared.wiki_badges import VIDEO_GAME_SUBJECT_CLASSES
 from tasks.articles import badges as badge_source
 
 _OBSERVED = dt.datetime(2026, 12, 2, 0, 15, tzinfo=dt.UTC)
@@ -41,6 +49,38 @@ def _link(host: str, title: str, *badges: str) -> dict:
 
 class ArticleBadgeTests(TestCase):
     """Cover the read-only collector and its complete observations."""
+
+    @staticmethod
+    def test_incompatible_generation_remains_intact() -> None:
+        """Leave an earlier format in place until a current capture."""
+        with TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            store = ReportStore(root / "data/parsed")
+            key = report_key("article-badges", "wikidatawiki", "Video games")
+            for day, metadata in enumerate(({}, {"schema": 1})):
+                store.write(
+                    key,
+                    ReportResult(
+                        family="article-badges",
+                        tables={
+                            "sitelinks": pl.DataFrame(
+                                schema=badges.SITELINK_SCHEMA
+                            ),
+                            "languages": pl.DataFrame(
+                                schema=badges.LANGUAGE_SCHEMA
+                            ),
+                        },
+                        metadata=metadata,
+                    ),
+                    "",
+                    run_id=uuid4().hex,
+                    started_at=_OBSERVED + dt.timedelta(days=day),
+                    target={"site": "wikidatawiki", "title": "Video games"},
+                )
+                before = badges.identity(root)
+                assert badges.read(root) is None
+                assert badges.identity(root) == before
+                assert store.read(key) is not None
 
     @staticmethod
     def test_chinese_status_uses_nonredirect_articles() -> None:
@@ -346,3 +386,111 @@ class ArticleBadgeTests(TestCase):
             assert batches.call_args.args[0].to_list() == ["Q2"]
             queries.assert_not_called()
             languages.assert_not_called()
+
+    def test_throttled_query_preserves_class_prefix_and_delay(self) -> None:
+        """Keep complete classes and observe a server retry deadline."""
+        day = _OBSERVED.date()
+        with (
+            TemporaryDirectory() as temporary,
+            patch.object(wikidata_badges, "SparqlQuery") as sparql,
+            patch.object(badge_source, "time", return_value=time()) as clock,
+        ):
+            runtime = Path(temporary)
+            client = sparql.return_value
+            response = client.get_last_response.return_value
+            response.status_code = 429
+            response.headers = {"Retry-After": "1800"}
+            client.select.side_effect = [[], None]
+            with self.assertLogs(level="WARNING"):
+                assert (
+                    badge_source.collect(runtime, day, None, monotonic() + 10)
+                    is None
+                )
+            saved = badge_progress.resume(runtime, day)
+            assert saved.classes == 1
+            assert saved.retry_at >= clock.return_value + 1800
+            client.select.reset_mock()
+            for boundary in (day, day + dt.timedelta(days=1)):
+                assert (
+                    badge_source.collect(
+                        runtime, boundary, None, monotonic() + 10
+                    )
+                    is None
+                )
+            client.select.assert_not_called()
+            clock.return_value = saved.retry_at
+            client.select.side_effect = None
+            client.select.return_value = []
+            found = badge_source.collect(runtime, day, None, monotonic() + 10)
+            assert found is not None
+            queries = [call.args[0] for call in client.select.call_args_list]
+            assert f"wd:{VIDEO_GAME_SUBJECT_CLASSES[1]} " in queries[0]
+            assert len(queries) == len(VIDEO_GAME_SUBJECT_CLASSES)
+
+    @skipUnless(os.name == "posix", "The scheduled worker uses POSIX timers.")
+    def test_interrupted_entity_read_saves_only_complete_batches(self) -> None:
+        """Disarm the watchdog before persisting a complete prefix."""
+        previous = signal.getsignal(signal.SIGALRM)
+        items = {f"Q{number}": number for number in range(100, 151)}
+        with (
+            TemporaryDirectory() as temporary,
+            patch.object(
+                wikidata_badges, "fetch_revisions", return_value=items
+            ),
+            patch.object(
+                wikidata_badges, "fetch_language_usage", return_value=[]
+            ),
+            patch.object(wikidata_badges.pywikibot, "Site") as site,
+        ):
+
+            def response(params: dict, *_props: object) -> dict:
+                if params["ids"] == ("Q150",):
+                    signal.raise_signal(signal.SIGALRM)
+                return {
+                    item: {"id": item, "missing": ""} for item in params["ids"]
+                }
+
+            site.return_value.loadcontent.side_effect = response
+            site.return_value.throttle.retry_after = 1800
+            now = time()
+            root = Path(temporary)
+            with self.assertLogs(level="WARNING"):
+                assert (
+                    badge_source.collect(
+                        root, _OBSERVED.date(), None, monotonic() + 10
+                    )
+                    is None
+                )
+            assert signal.getsignal(signal.SIGALRM) == previous
+            assert signal.getitimer(signal.ITIMER_REAL) == (0, 0)
+            saved = badge_progress.resume(root, _OBSERVED.date())
+            assert saved.items.height == len(items) - 1
+            assert saved.retry_at >= now + 1800
+            assert badges.read(root) is None
+
+    @skipUnless(os.name == "posix", "The scheduled worker uses POSIX timers.")
+    def test_read_window_disarms_after_timeout_and_client_error(self) -> None:
+        """Release the worker timer on all exit paths."""
+        previous = signal.getsignal(signal.SIGALRM)
+        with (
+            self.assertRaises(RetryLaterError),
+            wikidata_badges.read_window(1),
+        ):
+            signal.raise_signal(signal.SIGALRM)
+        assert signal.getsignal(signal.SIGALRM) == previous
+        assert signal.getitimer(signal.ITIMER_REAL) == (0, 0)
+        with self.assertRaises(ValueError), wikidata_badges.read_window(1):
+            badges.validate_languages(pl.DataFrame())
+        assert signal.getsignal(signal.SIGALRM) == previous
+        assert signal.getitimer(signal.ITIMER_REAL) == (0, 0)
+
+    @staticmethod
+    def test_background_reader_leaves_process_timers_alone() -> None:
+        """Allow offline threaded callers without process signals."""
+
+        def work() -> None:
+            with wikidata_badges.read_window(60):
+                pass
+
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            pool.submit(work).result()

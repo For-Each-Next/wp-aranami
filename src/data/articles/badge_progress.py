@@ -50,6 +50,7 @@ class Progress:
     links: pl.DataFrame = field(
         default_factory=lambda: pl.DataFrame(schema=RAW_SCHEMA)
     )
+    retry_at: int = 0
 
     def validate(self) -> None:
         """Recover only a valid prefix and its associated entities.
@@ -57,6 +58,8 @@ class Progress:
         Raises:
             ValueError: The checkpoint is incomplete or contradictory.
         """
+        if type(self.retry_at) is not int or self.retry_at < 0:
+            raise ValueError(_INVALID)
         if (
             type(self.classes) is not int
             or not 0 <= self.classes <= len(VIDEO_GAME_SUBJECT_CLASSES)
@@ -93,6 +96,7 @@ class Progress:
                     "version": 1,
                     "day": self.day.isoformat(),
                     "classes": self.classes,
+                    "retry_at": self.retry_at,
                     "subjects": list(VIDEO_GAME_SUBJECT_CLASSES),
                 },
             ),
@@ -125,7 +129,12 @@ def _decode(saved: ReportBundle) -> Progress:
     ):
         raise ValueError(_INVALID)
     day, classes = metadata.get("day"), metadata.get("classes")
-    if not isinstance(day, str) or type(classes) is not int:
+    retry_at = metadata.get("retry_at", 0)
+    if (
+        not isinstance(day, str)
+        or type(classes) is not int
+        or type(retry_at) is not int
+    ):
         raise ValueError(_INVALID)
     progress = Progress(
         dt.date.fromisoformat(day),
@@ -134,6 +143,7 @@ def _decode(saved: ReportBundle) -> Progress:
         saved.tables.get("languages"),
         saved.tables["items"],
         saved.tables["links"],
+        retry_at,
     )
     progress.validate()
     return progress
@@ -160,5 +170,10 @@ def resume(root: Path, day: dt.date) -> Progress:
         _LOG.warning("Recovering invalid Wikidata checkpoint.", exc_info=True)
         return Progress(day)
     if progress.day < day:
-        return Progress(day, items=progress.items, links=progress.links)
+        return Progress(
+            day,
+            items=progress.items,
+            links=progress.links,
+            retry_at=progress.retry_at,
+        )
     return progress
