@@ -7,7 +7,7 @@ import json
 import re
 import unicodedata
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Literal, TypedDict
+from typing import TYPE_CHECKING, Literal, TypedDict, TypeIs
 
 from shared.config import PROJECT_DATA_SCOPES
 
@@ -15,6 +15,17 @@ if TYPE_CHECKING:
     from collections.abc import Iterator
 
 PROJECTS = dict(PROJECT_DATA_SCOPES)
+RELATION_BATCH_SIZE = 192
+RELATION_LIMITS = {
+    "projects": 25_000,
+    "head": RELATION_BATCH_SIZE,
+    "assessment": 2_000,
+    "cat": 8_000,
+    "tl": 24_000,
+    "link": 45_000,
+    "backlink": 45_000,
+    "alias": 10_000,
+}
 MAX_QUERY_BYTES = 2048
 MAX_CATEGORY_DEPTH = 5
 MAX_TITLE_BYTES = 255
@@ -22,7 +33,6 @@ _MAX_NESTING = 12
 MAX_QUERY_TERMS = 24
 _MAX_VALUES = 48
 _MAX_NUMBER_LENGTH = 3
-_MAX_NAMESPACE = 10_000
 _FIRST_PRINTABLE = 32
 _SYMBOL = re.compile(r"[a-z_]+|[0-9]+|[(){}&,|~=]")
 _DECODER = json.JSONDecoder()
@@ -147,11 +157,16 @@ class Truth:
     no: set[int]
 
 
+def is_predicate(tree: Expression) -> TypeIs[Predicate]:
+    """Return whether this node is an individual predicate."""
+    return tree["op"] == "term"
+
+
 def predicates(tree: Expression | None) -> Iterator[Predicate]:
     """Yield literal predicates in expression order."""
     if tree is None:
         return
-    if tree["op"] == "term":
+    if is_predicate(tree):
         yield tree
         return
     for child in tree["children"]:
@@ -288,19 +303,6 @@ def key_parts(key: str) -> tuple[int, str]:
     """
     number, title = key.split(":", 1)
     return int(number), title
-
-
-def valid_title_key(key: str) -> bool:
-    """Validate input for an indexed MediaWiki lookup.
-
-    Returns:
-        Whether the namespace and database title are within bounds.
-    """
-    try:
-        namespace, title = key_parts(key)
-    except ValueError:
-        return False
-    return 0 <= namespace < _MAX_NAMESPACE and _text(title)
 
 
 def title_label(key: str) -> str:
@@ -468,7 +470,7 @@ class _Parser:
             raise QuerySyntaxError(message, start)
         self._require("(")
         value = self._argument()
-        if type(value) is int or (
+        if isinstance(value, int) or (
             name == "has_wiki"
             and (not isinstance(value, str) or value not in PROJECTS)
         ):

@@ -8,6 +8,8 @@ import hashlib
 import json
 from copy import deepcopy
 from dataclasses import asdict
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest import TestCase
 from unittest.mock import Mock, patch
 
@@ -20,7 +22,8 @@ from shared.sources import assessment_history
 from shared.sources.assessment_history import HistoryBudget
 from shared.sources.quarry import assessment as sql
 from shared.sources.revisions import RevisionContent
-from tasks.articles import quality_analysis, rating_history
+from tasks import prose
+from tasks.articles import rating_history
 
 _NOW = dt.datetime(2026, 11, 1, tzinfo=dt.UTC)
 
@@ -33,27 +36,27 @@ class QualitySourceBatchTests(TestCase):
         None
     ):
         """Save finished articles and leave unread articles pending."""
-        batch = tuple(
-            {"page_id": key, "article_revision_id": key} for key in (1, 2, 3)
-        )
+        batch = pl.DataFrame({
+            "page_id": [1, 2, 3],
+            "revision_id": [1, 2, 3],
+            "list_prose": [False, False, False],
+        })
         with (
+            TemporaryDirectory() as directory,
             patch.object(
-                quality_analysis,
-                "read_revision_contents",
-                return_value={},
+                prose,
+                "_public_bodies",
+                return_value={1: "Body", 2: "Text", 3: "Other"},
             ),
-            patch.object(
-                quality_analysis,
-                "_attempt",
-                return_value={"done": True},
-            ) as measure,
+            patch.object(prose, "measure", wraps=prose.measure) as measure,
         ):
-            updates = quality_analysis._batch_measurements(
-                Mock(),
+            updates = prose.measure_batch(
+                OfflineSite("zh"),
+                Path(directory),
                 batch,
-                Mock(side_effect=[False, True]),
+                stopped=Mock(side_effect=[False, False, True]),
             )
-        assert updates == [{"done": True}]
+        assert updates["revision_id"].to_list() == [1]
         measure.assert_called_once()
 
     @staticmethod
@@ -65,17 +68,18 @@ class QualitySourceBatchTests(TestCase):
             "Game",
             101,
             _NOW,
-            "a" * 40,
+            hashlib.sha1(b"PlayStation 5", usedforsecurity=False).hexdigest(),
             "PlayStation 5",
         )
         with (
+            TemporaryDirectory() as directory,
             patch.object(
-                quality_analysis,
+                prose,
                 "read_revision_contents",
                 return_value={101: content},
             ) as read,
             patch.object(
-                quality_analysis,
+                prose,
                 "extract_prose",
                 return_value="PlayStation 5",
             ),
@@ -83,14 +87,26 @@ class QualitySourceBatchTests(TestCase):
                 "shared.sources.wiki.pagegenerators.PagesFromPageidGenerator",
             ) as info,
         ):
-            rows = quality_analysis._batch_measurements(
+            samples = pl.DataFrame({
+                "page_id": [1],
+                "revision_id": [101],
+                "list_prose": [False],
+            })
+            rows, _ = prose.collect(
                 site,
-                ({"page_id": 1, "article_revision_id": 101, "grade": "FA"},),
+                Path(directory),
+                samples,
+                stopped=lambda: False,
             )
-        read.assert_called_once_with(site, [101])
+        read.assert_called_once_with(
+            site,
+            [101],
+            require_availability=True,
+            metadata={101: {"page_id": 1, "text_visible": True}},
+        )
         info.assert_not_called()
-        assert rows[0]["prose_characters"] == 4
-        assert rows[0]["source_bytes"] == len("PlayStation 5")
+        assert rows["prose_characters"].item() == 4
+        assert rows["source_bytes"].item() == len("PlayStation 5")
 
     @staticmethod
     def test_importance_colors_keep_the_exact_pre_theme_parser_identity() -> (
@@ -170,7 +186,7 @@ class QualitySourceBatchTests(TestCase):
             patch.object(
                 assessment_history,
                 "read_revision_contents",
-                side_effect=lambda _site, ids: {
+                side_effect=lambda _site, ids, **_options: {
                     key: contents[key] for key in ids
                 },
             ) as fetch,
@@ -233,7 +249,7 @@ class QualitySourceBatchTests(TestCase):
             patch.object(
                 assessment_history,
                 "read_revision_contents",
-                side_effect=lambda _site, ids: {
+                side_effect=lambda _site, ids, **_options: {
                     key: contents[key] for key in ids
                 },
             ) as read,
@@ -258,7 +274,7 @@ class QualitySourceBatchTests(TestCase):
             patch.object(
                 assessment_history,
                 "read_revision_contents",
-                side_effect=lambda _site, ids: {
+                side_effect=lambda _site, ids, **_options: {
                     key: contents[key] for key in ids
                 },
             ) as read,

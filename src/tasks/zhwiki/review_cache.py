@@ -1,19 +1,22 @@
 """Reuse parsed review sources while their wiki revisions are unchanged.
 
-The hourly collector checks revision IDs in batches and downloads only
-changed revisions. This disposable Parquet cache also retains confirmed
-empty parses. Freshness requires a successful SQL or API revision check.
+The dashboard collector reuses current visible IDs and downloads only
+changed revisions. Checkpoints include confirmed empty parses. A
+completed pass releases stale entries and leaves unchanged files intact.
 """
 
 from __future__ import annotations
 
 import logging
 from itertools import batched
+from time import monotonic
 from typing import TYPE_CHECKING
 
 import polars as pl
+from pywikibot import Page
 
 from data.website import REVIEW_RESULTS
+from shared.review_sources import COMMUNITY_SOURCES
 from shared.sources.quarry.revisions import page_info
 from shared.sources.revisions import has_revision_cache, read_revision_contents
 from shared.support.cache import ParquetCache
@@ -26,9 +29,11 @@ if TYPE_CHECKING:
     from pywikibot.site import BaseSite
 
 _LOGGER = logging.getLogger(__name__)
-_MAX_BYTES = 8 * 1024 * 1024
+_MAX_BYTES = 32 * 1024 * 1024
 _MAX_ROWS = 10_000
-_RETENTION = 30 * 24 * 3600
+_MAX_SOURCES = 32_000
+_BATCH_SIZE = 50
+_CHECKPOINT_SECONDS = 30
 _MAX_QUESTION_BYTES = 16 * 1024
 _MAX_ACCOUNT_BYTES = 1000
 _MAX_URL_BYTES = 4096
@@ -71,7 +76,7 @@ _SCHEMA = {
 _CACHE = ParquetCache(
     schema=_SCHEMA,
     contract="review-sources:14:signed-board-closures",
-    max_rows=_MAX_ROWS,
+    max_rows=_MAX_SOURCES,
     max_bytes=_MAX_BYTES,
 )
 
@@ -89,7 +94,7 @@ _LINK_SCHEMA = {
 _LINK_CACHE = ParquetCache(
     schema=_LINK_SCHEMA,
     contract="review-comment-links",
-    max_rows=_MAX_ROWS,
+    max_rows=_MAX_SOURCES,
     max_bytes=_MAX_BYTES,
 )
 
@@ -97,13 +102,22 @@ _LINK_CACHE = ParquetCache(
 class ReplyLinkCache:
     """Reuse comment anchors for checked review revisions."""
 
-    def __init__(self, path: Path | None, now: dt.datetime) -> None:
+    def __init__(
+        self,
+        path: Path | None,
+        now: dt.datetime,
+        *,
+        should_yield: Callable[[], bool] | None = None,
+    ) -> None:
         """Load bounded comment anchors without source requests."""
         self.path = path
         self.now = int(now.timestamp())
+        self.should_yield = should_yield
+        self._active: set[int] = set()
+        self._dirty = 0
         frame = _LINK_CACHE.read(path).filter(
             (pl.col("revision") > 0)
-            & pl.col("used_at").is_between(self.now - _RETENTION, self.now)
+            & (pl.col("used_at") <= self.now)
             & pl.col("targets").is_not_null(),
         )
         self.rows = {row["revision"]: row for row in frame.to_dicts()}
@@ -119,10 +133,14 @@ class ReplyLinkCache:
             Verified author/time anchors, including a confirmed empty
             result. Failed lookups are not cached.
         """
+        self._active.add(revision)
         row = self.rows.get(revision)
         if row is None:
+            if self.should_yield is not None and self.should_yield():
+                return {}
             targets = fetch()
             row = {
+                "used_at": self.now,
                 "revision": revision,
                 "targets": [
                     {"author": author, "timestamp": stamp, "anchors": ids}
@@ -130,20 +148,29 @@ class ReplyLinkCache:
                 ],
             }
             self.rows[revision] = row
-        row["used_at"] = self.now
+            self._dirty += 1
+            if self._dirty >= _BATCH_SIZE:
+                self.save(complete=False)
         return {
             (target["author"], target["timestamp"]): target["anchors"]
             for target in row["targets"]
         }
 
-    def save(self) -> None:
-        """Persist bounded anchors without failing the review report."""
+    def save(self, *, complete: bool = True) -> None:
+        """Checkpoint changed anchors and prune inactive revisions."""
         if self.path is None:
             return
+        if complete:
+            for revision in self.rows.keys() - self._active:
+                del self.rows[revision]
+                self._dirty += 1
+        if not self._dirty:
+            return
         frame = pl.DataFrame(list(self.rows.values()), schema=_LINK_SCHEMA)
-        frame = frame.sort("used_at", descending=True).head(_MAX_ROWS)
+        frame = frame.sort("used_at", descending=True).head(_MAX_SOURCES)
         try:
             _LINK_CACHE.write(self.path, frame)
+            self._dirty = 0
         except OSError, ValueError, pl.exceptions.PolarsError:
             _LOGGER.warning("Could not save review comment links.")
 
@@ -297,13 +324,34 @@ def _load(path: Path | None, now: int) -> pl.DataFrame:
         )
         if not invalid.is_empty() or not _valid_items(frame):
             return empty
-        return frame.filter(pl.col("used_at") >= now - _RETENTION).unique(
+        return frame.unique(
             ["source", "kind"],
             keep="last",
         )
     except OSError, ValueError, pl.exceptions.PolarsError:
         _LOGGER.warning("Ignoring unreadable review-source cache.")
         return empty
+
+
+def cached_community(
+    site: BaseSite, directory: Path, now: dt.datetime
+) -> dict[str, tuple[int, list[str]]]:
+    """Read the source titles already parsed for each nomination board.
+
+    Returns:
+        Revision IDs and source spellings by review type. Callers must
+        compare each revision to the selected public head before reuse.
+    """
+    records = _load(directory / "review-sources-anchors", int(now.timestamp()))
+    return {
+        row["kind"]: (
+            row["revision"],
+            [item["title"] for item in row["items"]],
+        )
+        for row in records.iter_rows(named=True)
+        if row["kind"] in COMMUNITY_SOURCES
+        and row["source"] == Page(site, COMMUNITY_SOURCES[row["kind"]]).title()
+    }
 
 
 class ReviewCache:
@@ -314,13 +362,16 @@ class ReviewCache:
         site: BaseSite,
         path: Path | None,
         now: dt.datetime,
+        *,
+        should_yield: Callable[[], bool] | None = None,
     ) -> None:
         """Load saved parses without starting wiki requests.
 
         Args:
             site: Existing read-only Chinese Wikipedia client.
-            path: Disposable cache destination, or none for memory only.
+            path: Metadata destination, or none for memory only.
             now: Actual aware refresh time.
+            should_yield: Leave time for checkpointing before expiry.
         """
         self.site = site
         self.path = path
@@ -330,6 +381,9 @@ class ReviewCache:
             for row in _load(path, self.now).to_dicts()
         }
         self._revisions: dict[str, int | None] = {}
+        self._active: set[tuple[str, str]] = set()
+        self.should_yield = should_yield
+        self._dirty = False
         self._texts: dict[int, str] = {}
 
     def _pages(self, **parameters: object) -> list[dict[str, object]]:
@@ -396,13 +450,16 @@ class ReviewCache:
         if not pending:
             return
         if has_revision_cache():
-            contents = read_revision_contents(self.site, pending)
+            contents = read_revision_contents(
+                self.site, pending, require_availability=True
+            )
             if any(content is None for content in contents.values()):
                 message = "Review source revision content is unavailable."
                 raise ValueError(message)
             self._texts.update({
                 revision: content.text
                 for revision, content in contents.items()
+                if content is not None
             })
             return
         for batch in batched(pending, 50, strict=False):
@@ -453,6 +510,7 @@ class ReviewCache:
         Raises:
             ValueError: A required source page is missing.
         """
+        self._active.update(requests)
         sources = list(dict.fromkeys(source for source, _ in requests))
         if observed is not None:
             self._revisions.update({
@@ -470,26 +528,10 @@ class ReviewCache:
             previous = self._rows.get(key)
             if previous is None or previous["revision"] != revision:
                 changed[key] = parser
-        self._fetch([
-            self._revisions[source]
-            for source, _ in changed
-            if self._revisions[source] is not None
-        ])
+        self._refresh(changed, enrich)
         result = []
-        for key, parser in requests.items():
+        for key in requests:
             revision = self._revisions[key[0]]
-            if key in changed:
-                items = parser(self._texts[revision] if revision else "")
-                if enrich is not None and revision is not None and items:
-                    items = enrich(key[0], revision, items)
-                self._rows[key] = {
-                    "source": key[0],
-                    "kind": key[1],
-                    "revision": revision,
-                    "items": items,
-                    "used_at": self.now,
-                }
-            self._rows[key]["used_at"] = self.now
             result.extend(
                 {
                     **item,
@@ -503,18 +545,80 @@ class ReviewCache:
             )
         return result
 
-    def save(self) -> None:
-        """Save bounded parses, tolerating cache-write errors."""
+    def _refresh(
+        self,
+        changed: Mapping[tuple[str, str], Callable[[str], list[dict]]],
+        enrich: Callable[[str, int, list[dict]], list[dict]] | None,
+    ) -> None:
+        """Keep completed parses if later pages are unavailable."""
+        checkpoint = monotonic() + _CHECKPOINT_SECONDS
+        try:
+            for batch in batched(changed, _BATCH_SIZE, strict=False):
+                self._parse_batch(batch, changed, enrich)
+                if monotonic() >= checkpoint:
+                    self.save(complete=False)
+                    checkpoint = monotonic() + _CHECKPOINT_SECONDS
+        finally:
+            self.save(complete=False)
+
+    def _parse_batch(
+        self,
+        batch: tuple[tuple[str, str], ...],
+        changed: Mapping[tuple[str, str], Callable[[str], list[dict]]],
+        enrich: Callable[[str, int, list[dict]], list[dict]] | None,
+    ) -> None:
+        """Parse a bounded set of source bodies and release the text."""
+        self._check_deadline()
+        self._fetch([
+            revision
+            for source, _ in batch
+            if (revision := self._revisions[source]) is not None
+        ])
+        for key in batch:
+            self._check_deadline()
+            revision = self._revisions[key[0]]
+            items = changed[key](self._texts[revision] if revision else "")
+            if enrich is not None and revision is not None and items:
+                items = enrich(key[0], revision, items)
+            self._rows[key] = {
+                "source": key[0],
+                "kind": key[1],
+                "revision": revision,
+                "items": items,
+                "used_at": self.now,
+            }
+            self._dirty = True
+        self._texts.clear()
+
+    def _check_deadline(self) -> None:
+        """Reserve time for checkpointing before the worker stops.
+
+        Raises:
+            TimeoutError: Save progress before the worker stops.
+        """
+        if self.should_yield is not None and self.should_yield():
+            message = "Dashboard review acquisition is checkpointed."
+            raise TimeoutError(message)
+
+    def save(self, *, complete: bool = True) -> None:
+        """Checkpoint changed parses and prune inactive sources."""
         if self.path is None:
+            return
+        if complete:
+            for key in self._rows.keys() - self._active:
+                del self._rows[key]
+                self._dirty = True
+        if not self._dirty:
             return
         frame = (
             pl
             .DataFrame(list(self._rows.values()), schema=_SCHEMA)
             .filter(pl.col("revision").is_not_null())
             .sort("used_at", descending=True)
-            .head(_MAX_ROWS)
+            .head(_MAX_SOURCES)
         )
         try:
             _CACHE.write(self.path, frame)
+            self._dirty = False
         except OSError, ValueError, pl.exceptions.PolarsError:
-            _LOGGER.warning("Could not save the disposable review cache.")
+            _LOGGER.warning("Could not checkpoint dashboard review metadata.")

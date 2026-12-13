@@ -16,6 +16,7 @@ from sqlalchemy import (
 from wiki_fixtures import OfflineSite
 
 from shared.newsletter import DYK_PROJECT_DATABASE_TITLES
+from shared.project_base import INTERSECTIONS_SCHEMA
 from shared.sources.quarry import Replica, projects
 
 
@@ -36,23 +37,10 @@ class TestProjectIntersections(TestCase):
         assert result.schema == {"page_id": pl.Int64, "project": pl.String}
 
     @staticmethod
-    def test_one_bound_query_deduplicates_names_and_keeps_empty_schema() -> (
-        None
-    ):
-        """Bind names once and omit article metadata."""
+    def test_intersection_branch_binds_names() -> None:
+        """Bind exact names and omit unrelated metadata."""
         names = ("虚构角色", "传记", "公司", "音乐")
-        with patch(
-            "shared.sources.quarry.query._fetch",
-            return_value=(("page_id", "project"), []),
-        ) as fetch:
-            result = projects.query_project_intersections(
-                OfflineSite("zh", "wikipedia"),
-                "电子游戏",
-                (*names, "公司"),
-            )
-        fetch.assert_called_once()
-        replica, statement, _ = fetch.call_args.args
-        assert replica.project == "zhwiki"
+        statement = projects.intersection_rows("电子游戏", names)
         assert tuple(statement.selected_columns.keys()) == (
             "page_id",
             "project",
@@ -62,8 +50,6 @@ class TestProjectIntersections(TestCase):
         assert all(name not in str(compiled) for name in (*names, "电子游戏"))
         assert "page_title" not in str(compiled)
         assert "talk" not in str(compiled)
-        assert result.is_empty()
-        assert result.schema == {"page_id": pl.Int64, "project": pl.String}
 
     @staticmethod
     def test_sql_filters_scope_and_retains_overlapping_memberships() -> None:
@@ -132,15 +118,13 @@ class TestProjectIntersections(TestCase):
                         )
                     ],
                 )
-            with patch(
-                "shared.sources.quarry.projects._replica",
-                return_value=replica,
-            ):
-                result = projects.query_project_intersections(
-                    OfflineSite("zh", "wikipedia"),
-                    "电子游戏",
-                    ("虚构角色", "传记", "公司", "音乐", "公司"),
-                )
+            statement = projects.intersection_rows(
+                "电子游戏",
+                ("虚构角色", "传记", "公司", "音乐"),
+            ).order_by("page_id", "project")
+            result = replica.query(
+                statement, schema_overrides=INTERSECTIONS_SCHEMA
+            ).collect()
             assert result.rows() == [
                 (1, "传记"),
                 (1, "公司"),
@@ -150,15 +134,12 @@ class TestProjectIntersections(TestCase):
                 (2, "音乐"),
             ]
             assert result.schema == {"page_id": pl.Int64, "project": pl.String}
-            with patch(
-                "shared.sources.quarry.projects._replica",
-                return_value=replica,
-            ):
-                exact = projects.query_project_intersections(
-                    OfflineSite("zh", "wikipedia"),
-                    "电子游戏",
-                    DYK_PROJECT_DATABASE_TITLES,
-                )
+            exact = replica.query(
+                projects.intersection_rows(
+                    "电子游戏", tuple(DYK_PROJECT_DATABASE_TITLES)
+                ),
+                schema_overrides=INTERSECTIONS_SCHEMA,
+            ).collect()
             # Explicit aliases include traditional rows only.
             assert exact.filter(pl.col("project") == "音樂").rows() == [
                 (1, "音樂"),
@@ -174,39 +155,34 @@ class TestProjectRevisionCounts(TestCase):
     """Verify annual revision queries stay bounded and read-only."""
 
     @staticmethod
-    def test_exact_utc_boundaries_and_article_classes() -> None:
-        """Bind the UTC period and eligible pages."""
+    def test_history_filters_exact_owners_and_utc_boundaries() -> None:
+        """Reuse the saved cohort and inspect only the missing heads."""
         with patch(
             "shared.sources.quarry.query._fetch",
-            return_value=(("page_id", "title", "revisions"), []),
+            return_value=(("page_id", "head", "revisions"), []),
         ) as fetch:
-            result = projects.project_revision_counts(
+            result = projects.historical_revision_counts(
                 OfflineSite("zh", "wikipedia"),
-                "电子游戏",
+                [17, 29, 17],
                 dt.date(2026, 1, 1),
                 dt.date(2027, 1, 1),
-                article_classes=("优良", "列表"),
             )
         fetch.assert_called_once()
         _, statement, _ = fetch.call_args.args
         compiled = statement.compile()
         assert compiled.params == {
-            "pap_project_title_1": "电子游戏",
-            "page_namespace_1": 0,
-            "page_is_redirect_1": 0,
-            "pa_class_1": ["优良", "列表"],
+            "rev_id_1": [17, 29],
             "rev_timestamp_1": "20260101000000",
             "rev_timestamp_2": "20270101000000",
         }
         sql = str(compiled)
-        assert "page_namespace =" in sql
-        assert "page_is_redirect =" in sql
-        assert "pa_class IN" in sql
+        assert "page_assessments" not in sql
+        assert "target.rev_page = revision.rev_page" in sql
         assert "rev_timestamp >=" in sql
         assert "rev_timestamp <" in sql
-        assert "count(revision.rev_id) DESC" in sql
+        assert "count(revision.rev_id)" in sql
         assert result.schema == {
             "page_id": pl.Int64,
-            "title": pl.String,
+            "head": pl.Int64,
             "revisions": pl.Int64,
         }

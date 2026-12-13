@@ -29,9 +29,6 @@ from wiki_fixtures import OfflineSite
 
 from data.project_revision_archive import ProjectRevisionArchive
 from runtime.fetch import project_revisions
-from shared.sources.project_revision_records import (
-    ProjectRevisionUnavailableError,
-)
 from shared.sources.quarry import Replica, revisions
 from shared.support.files import read_json_object
 
@@ -173,7 +170,9 @@ class ProjectRevisionCollectionTests(TestCase):
             An exact record accepted by the archive.
         """
         content = f"source for {identifier}"
-        stamp = dt.datetime.strptime(_OLDER, "%Y%m%d%H%M%S").replace(
+        stamp = dt.datetime.strptime(
+            _NEWER if identifier in {13, 22} else _OLDER, "%Y%m%d%H%M%S"
+        ).replace(
             tzinfo=dt.UTC,
         )
         title = {1: "Game", 2: "Talk:Game", 4: "Template:Game", 8: "Former"}
@@ -185,7 +184,9 @@ class ProjectRevisionCollectionTests(TestCase):
             else {1: 0, 2: 1, 4: 10, 8: 0}[page_id],
             "timestamp": None if missing else stamp.isoformat(),
             "title": None if missing else title[page_id],
-            "parent_id": None if missing else 0,
+            "parent_id": None
+            if missing
+            else {12: 11, 13: 12, 22: 21}.get(identifier, 0),
             "status": "missing" if missing else "available",
             "observed_ns": time_ns(),
             "hidden_fields": [],
@@ -209,7 +210,9 @@ class ProjectRevisionCollectionTests(TestCase):
             },
         }
 
-    def _source(self, _site: OfflineSite, requested: dict[int, int]) -> dict:
+    def _source(
+        self, _site: OfflineSite, requested: dict[int, int], **_options: object
+    ) -> dict:
         """Supply requested records, including a deleted former edit.
 
         Returns:
@@ -357,10 +360,23 @@ class ProjectRevisionCollectionTests(TestCase):
     ) -> None:
         """Collect neighboring revisions while tracking a pending ID."""
 
-        def unavailable(site: OfflineSite, requested: dict[int, int]) -> dict:
+        def unavailable(
+            site: OfflineSite,
+            requested: dict[int, int],
+            *,
+            deferred: set[int],
+            **_options: object,
+        ) -> dict:
             if 12 in requested:
-                raise ProjectRevisionUnavailableError(12)
-            return self._source(site, requested)
+                deferred.add(12)
+            return self._source(
+                site,
+                {
+                    key: value
+                    for key, value in requested.items()
+                    if key not in deferred
+                },
+            )
 
         self.fetch.side_effect = unavailable
         assert not self._refresh()

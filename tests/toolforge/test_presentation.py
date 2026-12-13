@@ -268,7 +268,7 @@ def _quality_paging_documents(
         destination / ".quality-paging",
         locale,
     )
-    quality_pages.save(path, None, (), resources=resources, browser=model)
+    quality_pages.save(path, model, (), resources=resources)
     prepared = read_quality_data(model)["context"]["quality_analysis"]
     route = prepared["directory_url"]
     name = route.removeprefix(prefix)

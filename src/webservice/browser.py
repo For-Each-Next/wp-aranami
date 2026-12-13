@@ -104,7 +104,6 @@ _ARTICLE_ROW_EVIDENCE_FIELDS = frozenset({
 _SCRIPT_ESCAPES = str.maketrans(
     {"<": r"\u003c", ">": r"\u003e", "&": r"\u0026"},
 )
-_INLINE_DATA = '<script type="application/json" id="aranami-page">'
 
 
 @contextmanager
@@ -146,7 +145,8 @@ def _markup_paths(
         yield path
     elif isinstance(value, dict):
         for key, child in value.items():
-            yield from _markup_paths(child, (*path, key))
+            # JSON object keys are strings, including numeric page IDs.
+            yield from _markup_paths(child, (*path, str(key)))
     elif isinstance(value, (list, tuple)):
         for index, child in enumerate(value):
             yield from _markup_paths(child, (*path, index))
@@ -360,7 +360,7 @@ def encode_page_data(model: dict) -> str:
 
 
 def read_quality_data(saved: str) -> dict:
-    """Read a prepared Article List model from either storage format.
+    """Read a prepared Article List JSON model.
 
     Returns:
         A versioned view model and paths of trusted fragments.
@@ -368,8 +368,6 @@ def read_quality_data(saved: str) -> dict:
     Raises:
         ValueError: The saved view model is missing or incompatible.
     """
-    if saved.lstrip().startswith("<"):
-        saved = saved.partition(_INLINE_DATA)[2].partition("</script>")[0]
     model = json.loads(saved)
     if (
         not isinstance(model, dict)

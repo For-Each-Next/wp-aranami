@@ -9,7 +9,7 @@ import datetime as dt
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase
-from unittest.mock import Mock, patch
+from unittest.mock import patch
 
 import polars as pl
 from sqlalchemy import Table
@@ -17,6 +17,7 @@ from sqlalchemy.dialects import mysql
 from sqlalchemy.sql.visitors import iterate
 
 from data.articles import quality_authors as store
+from shared.project_base import ProjectBase
 from shared.sources.quarry import users
 from tasks.articles import quality_authors as collector
 
@@ -104,6 +105,16 @@ class QualityActivityStorageTests(TestCase):
         assert self.path.read_bytes() == previous
         assert not list(self.path.parent.glob("tmp*"))
 
+    def test_rotation_eviction_keeps_newest_observations(self) -> None:
+        """Retire stale entries when an account cohort changes."""
+        store.save_activity(self.path, _activity(), max_rows=1)
+        latest = _activity(
+            name="Newbamboo", observed_at=_NOW + dt.timedelta(minutes=15)
+        )
+        store.save_activity(self.path, latest, max_rows=1)
+        store.save_activity(self.path, _activity(), max_rows=1)
+        assert store.load_activity(self.path, max_rows=1).equals(latest)
+
     def test_reject_unsafe_and_corrupt_storage(self) -> None:
         """Reject symlinks and malformed saved evidence."""
         actual = self.path.with_name("actual.parquet")
@@ -123,18 +134,7 @@ class QualityActivitySourceTests(TestCase):
     @staticmethod
     def test_source_query_uses_registered_actors_and_latest_revision() -> None:
         """Read edit times while excluding concealed identities."""
-        source = pl.DataFrame({
-            "name": ["Yumeto", "Newbamboo"],
-            "last_active": ["20261109180000", None],
-        })
-        replica = Mock()
-        replica.query.return_value.collect.return_value = source
-        site = Mock()
-        with patch.object(users.Replica, "from_site", return_value=replica):
-            observed = users.fetch_user_activity(site, ["Yumeto", "Newbamboo"])
-        assert observed.schema == pl.Schema(users.SCHEMA)
-        assert observed["last_active"].to_list() == [_EDIT, None]
-        statement = replica.query.call_args.args[0]
+        statement = users.activity_statement(("Yumeto", "Newbamboo"))
         sql = str(
             statement.compile(
                 dialect=mysql.dialect(),
@@ -156,68 +156,115 @@ class QualityActivitySourceTests(TestCase):
             node.name for node in iterate(statement) if isinstance(node, Table)
         } == {"actor", "revision_userindex"}
 
-    @staticmethod
-    def test_empty_names_do_not_connect() -> None:
-        """Keep an empty inference set inert."""
-        with patch.object(users.Replica, "from_site") as connect:
-            assert users.fetch_user_activity(Mock(), []).is_empty()
-        connect.assert_not_called()
+    def test_empty_and_oversized_activity_branches_are_rejected(self) -> None:
+        """Keep activity reads inside the bounded statement."""
+        with self.assertRaises(ValueError):
+            users.activity_statement(())
+        with self.assertRaises(ValueError):
+            users.activity_statement(
+                ("Author",) * (users.MAX_ACTIVITY_NAMES + 1)
+            )
 
-    @staticmethod
-    def test_collection_retains_unknown_activity_for_missing_accounts() -> (
-        None
-    ):
-        """Record activity independently from listing dates."""
-        names = pl.DataFrame({"name": ["Yumeto", "Newbamboo"]})
-        observed = pl.DataFrame(
-            [{"name": "Yumeto", "last_active": _EDIT}],
-            schema=users.SCHEMA,
+    def test_rebuild_invalid_activity_with_fresh_capture(self) -> None:
+        """Rebuild a damaged rotation only after a fresh observation."""
+        base = ProjectBase(
+            _NOW,
+            pl.DataFrame(),
+            pl.DataFrame(),
+            activity=_activity().drop("observed_at"),
         )
         with (
+            TemporaryDirectory() as temporary,
             patch.object(
                 collector.current_quality,
                 "author_activity_names",
-                return_value=names,
+                return_value=_activity().select("name"),
             ),
-            patch.object(
-                store,
-                "load_activity",
-                return_value=pl.DataFrame(schema=store.ACTIVITY_SCHEMA),
-            ),
-            patch.object(
-                collector,
-                "fetch_user_activity",
-                return_value=observed,
-            ),
-            patch.object(store, "save_activity") as save,
         ):
-            collector.refresh_quality_author_activity(Mock())
-        result = save.call_args.args[1].sort("name")
-        assert result["last_active"].to_list() == [None, _EDIT]
-        assert result["observed_at"].null_count() == 0
+            runtime = Path(temporary)
+            path = runtime / store.ACTIVITY_PATH
+            path.parent.mkdir(parents=True)
+            path.write_bytes(b"truncated")
+            with self.assertLogs(collector.__name__, "WARNING"):
+                names = collector.activity_names(runtime, "zhwiki")
+            assert names == ("Yumeto",)
+            assert path.read_bytes() == b"truncated"
+            with self.assertLogs(store.__name__, "WARNING"):
+                collector.record_activity(runtime, "zhwiki", base)
+            assert store.load_activity(path).equals(_activity())
+            assert collector.activity_names(runtime, "anotherwiki") == ()
 
     @staticmethod
-    def test_source_failure_preserves_previous_saved_activity() -> None:
-        """Preserve saved activity after a replica failure."""
+    def test_both_wikis_record_one_query_time_and_rotate_accounts() -> None:
+        """Rotate accounts using the shared SQL timestamp."""
+        names = pl.DataFrame({
+            "name": ["Yumeto", "Newbamboo", "Gap", "<unsafe>"]
+        })
+        base = ProjectBase(
+            _NOW,
+            pl.DataFrame(),
+            pl.DataFrame(),
+            activity=_activity().drop("observed_at"),
+        )
+        with TemporaryDirectory() as temporary:
+            runtime = Path(temporary)
+            for wiki, source in (
+                ("zhwiki", collector.current_quality),
+                ("enwiki", collector.enwiki_directory),
+            ):
+                with (
+                    patch.object(collector, "MAX_ACTIVITY_NAMES", 2),
+                    patch.object(
+                        source, "author_activity_names", return_value=names
+                    ),
+                ):
+                    collector.record_activity(runtime, wiki, base)
+                    with patch.object(
+                        store, "stage_table", side_effect=AssertionError
+                    ):
+                        collector.record_activity(runtime, wiki, base)
+                    assert collector.activity_names(runtime, wiki) == (
+                        "Gap",
+                        "Newbamboo",
+                    )
+                    other = ProjectBase(
+                        _NOW + dt.timedelta(minutes=15),
+                        pl.DataFrame(),
+                        pl.DataFrame(),
+                        activity=pl.concat([
+                            _activity(name="Gap", last_active=None),
+                            _activity(name="Newbamboo"),
+                        ]).drop("observed_at"),
+                    )
+                    collector.record_activity(runtime, wiki, other)
+                    assert collector.activity_names(runtime, wiki) == (
+                        "Yumeto",
+                        "Gap",
+                    )
+                    saved = (
+                        store.load_activity(runtime / store.ACTIVITY_PATH)
+                        if wiki == "zhwiki"
+                        else collector.enwiki_directory.read_author_activity(
+                            runtime
+                        )
+                    )
+                    assert saved.sort("name").rows() == [
+                        ("Gap", None, other.observed_at),
+                        ("Newbamboo", _EDIT, other.observed_at),
+                        ("Yumeto", _EDIT, base.observed_at),
+                    ]
+
+    @staticmethod
+    def test_bad_activity_does_not_block_the_base_capture() -> None:
+        """Defer activity when the prior observations are damaged."""
         with (
+            TemporaryDirectory() as temporary,
             patch.object(
                 collector.current_quality,
                 "author_activity_names",
-                return_value=pl.DataFrame({"name": ["Yumeto"]}),
+                side_effect=ValueError,
             ),
-            patch.object(
-                store,
-                "load_activity",
-                return_value=pl.DataFrame(schema=store.ACTIVITY_SCHEMA),
-            ),
-            patch.object(
-                collector,
-                "fetch_user_activity",
-                side_effect=OSError,
-            ),
-            patch.object(store, "save_activity") as save,
             patch.object(collector._LOGGER, "warning") as warning,
         ):
-            collector.refresh_quality_author_activity(Mock())
-        save.assert_not_called()
-        warning.assert_called_once()
+            assert collector.activity_names(Path(temporary), "zhwiki") == ()
+            warning.assert_called_once()

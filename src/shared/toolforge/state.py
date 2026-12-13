@@ -9,20 +9,19 @@ from shared.config import (
     ARTICLE_HISTORY_HOURS,
     ARTICLE_REFRESH_MINUTES,
     PAGEVIEWS_START_HOUR,
+    TASK_DEFINITIONS,
 )
 from shared.support.files import atomic_json, read_json_object
-from shared.support.timestamps import parse_aware_timestamp
 
 STATE_DIRECTORY = Path("state/toolforge-jobs")
 ACTIVE_PATH = STATE_DIRECTORY / "active"
 GROUPED_PATH = STATE_DIRECTORY / "grouped"
 SCHEDULES_PATH = STATE_DIRECTORY / "schedules.json"
-QUERY_SERVICE_PATH = STATE_DIRECTORY / "query-service"
-HOURLY_ACTIVE = "hourly-active"
+REFRESH_ACTIVE = "refresh-active"
 MAINTENANCE_AUDIT_MINUTE = 38
 MAINTENANCE_DEADLINE_MINUTE = 58
 _ARTICLE_HANDOFF = dt.timedelta(seconds=5)
-_ARTICLE_OUTPUT_WINDOW = dt.timedelta(minutes=1)
+_ARTICLE_OUTPUT_WINDOW = dt.timedelta(minutes=5)
 _RECEIPT_BYTES = 512
 
 
@@ -48,7 +47,7 @@ def pageviews_cycle(instant: dt.datetime) -> dt.datetime:
 
 
 def article_data_cycle(instant: dt.datetime) -> dt.datetime:
-    """Return the most recent five-minute article refresh boundary."""
+    """Return the latest UTC project refresh boundary."""
     current = instant.astimezone(dt.UTC)
     return current.replace(
         minute=current.minute
@@ -119,21 +118,20 @@ def workload_receipt_path(runtime: Path, name: str) -> Path:
     return runtime / STATE_DIRECTORY / f"{name}.json"
 
 
-def completed(
-    runtime: Path,
-    name: str,
-    cycle: dt.datetime,
-    *,
-    through: dt.datetime | None = None,
-) -> bool:
-    """Check for a successful workload receipt.
+def _confirmation(name: str, cycle: dt.datetime) -> dict[str, str | int]:
+    """Bind input receipts to the pipeline that produced them.
 
-    Args:
-        runtime: Root containing the saved workload receipts.
-        name: Workload receipt name.
-        cycle: Expected checkpoint or earliest acceptable success.
-        through: Allow a saved success through this UTC hour. Used by
-            Pageviews to accept its previous per-hour receipts.
+    Returns:
+        Stable daily publication evidence or a versioned work receipt.
+    """
+    report = TASK_DEFINITIONS.get(name)
+    if report is not None and (report.hour == "0" or report.retry_hourly):
+        return {"cycle": cycle.isoformat()}
+    return {"schema": 2, "cycle": cycle.isoformat()}
+
+
+def completed(runtime: Path, name: str, cycle: dt.datetime) -> bool:
+    """Check for a successful workload receipt.
 
     Returns:
         Whether the workload completed this UTC cycle.
@@ -143,14 +141,9 @@ def completed(
             workload_receipt_path(runtime, name),
             _RECEIPT_BYTES,
         )
-    except OSError, ValueError:
+    except OSError, ValueError, RecursionError:
         return False
-    if through is None:
-        return receipt == {"cycle": cycle.isoformat()}
-    if set(receipt) != {"cycle"}:
-        return False
-    observed = parse_aware_timestamp(receipt["cycle"])
-    return observed is not None and cycle <= observed <= through
+    return receipt == _confirmation(name, cycle)
 
 
 def pageviews_completed_until(
@@ -158,9 +151,7 @@ def pageviews_completed_until(
 ) -> dt.datetime | None:
     """Return the next boundary after a completed Pageviews cycle."""
     start = pageviews_cycle(now)
-    if completed(
-        runtime, "pageviews", start, through=hour(now.astimezone(dt.UTC))
-    ):
+    if completed(runtime, "pageviews", start):
         return start + dt.timedelta(days=1)
     return None
 
@@ -169,38 +160,50 @@ def record_completion(runtime: Path, name: str, cycle: dt.datetime) -> None:
     """Publish a workload checkpoint after its data commits."""
     atomic_json(
         workload_receipt_path(runtime, name),
-        {"cycle": cycle.isoformat()},
+        _confirmation(name, cycle),
         max_bytes=_RECEIPT_BYTES,
     )
 
 
 def fetch_outcome(runtime: Path, cycle: dt.datetime) -> str | None:
-    """Read the fetch job's status for the requested hour.
+    """Read the fetch job's status for the requested cycle.
 
     Returns:
-        The last recorded outcome, or none if the hour is unknown.
+        The last recorded outcome, or none if the cycle is unknown.
     """
     try:
         value = read_json_object(
             runtime / STATE_DIRECTORY / "fetch-status.json",
             _RECEIPT_BYTES,
         )
-    except OSError, ValueError:
+    except OSError, ValueError, RecursionError:
         return None
     outcome = value.get("outcome")
-    if value.get("cycle") == cycle.isoformat() and outcome in {
-        "running",
-        "succeeded",
-        "failed",
-    }:
+    if (
+        value.get("cycle") == cycle.isoformat()
+        and isinstance(outcome, str)
+        and outcome in {"running", "succeeded", "failed"}
+    ):
         return outcome
     return None
 
 
-def record_fetch(runtime: Path, cycle: dt.datetime, outcome: str) -> None:
-    """Atomically report the phase that consumers wait for."""
+def record_fetch(
+    runtime: Path,
+    cycle: dt.datetime,
+    outcome: str,
+    *,
+    elapsed: float | None = None,
+) -> None:
+    """Publish foreground status and elapsed time after each refresh."""
     atomic_json(
         runtime / STATE_DIRECTORY / "fetch-status.json",
-        {"cycle": cycle.isoformat(), "outcome": outcome},
+        {
+            "cycle": cycle.isoformat(),
+            "outcome": outcome,
+            "duration_seconds": round(elapsed, 3)
+            if elapsed is not None
+            else None,
+        },
         max_bytes=_RECEIPT_BYTES,
     )

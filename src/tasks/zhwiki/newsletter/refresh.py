@@ -8,13 +8,19 @@ from __future__ import annotations
 
 import datetime as dt
 from contextlib import suppress
-from functools import partial
+from functools import cache, partial
 from typing import TYPE_CHECKING
 
 import polars as pl
 
 from data import project_assessments, project_data
-from data.articles import history_store, homepage_archive, rating_history
+from data.articles import (
+    history_store,
+    homepage_archive,
+    rating_history,
+    revision_timeline,
+)
+from data.homepage_metadata import NewsletterMetadata
 from data.newsletter import schema, traffic
 from data.newsletter.historical import (
     FrameFigureSource,
@@ -25,7 +31,7 @@ from data.observations import membership_observed_at
 from shared.assessment_profiles import assessment_profile
 from shared.newsletter import DYK_PROJECT_DATABASE_TITLES
 from shared.sources.quarry.projects import (
-    project_revision_counts,
+    historical_revision_counts,
     query_project_intersections,
 )
 from tasks.articles.history_archive import retained_sources
@@ -40,8 +46,10 @@ from tasks.zhwiki.newsletter.popularity import (
 )
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from pathlib import Path
 
+    from data.newsletter.historical import NewsletterFigureSource
     from shared.sources.wiki import WikiReader
 
 
@@ -83,21 +91,99 @@ def _article_counts(
     ).row(0, named=True)
 
 
+def _annual_counts(  # ruff: ignore[too-many-arguments]
+    read: WikiReader,
+    runtime: Path | None,
+    membership: pl.DataFrame,
+    start: dt.date,
+    stop: dt.date,
+    *,
+    article_classes: tuple[str, ...],
+) -> pl.DataFrame:
+    """Reuse exact timeline counts and fill only uncovered intervals.
+
+    Returns:
+        Edited articles ranked by descending edits and current title.
+
+    Raises:
+        ValueError: The dates or article history coverage are invalid.
+    """
+    if start != dt.date(start.year, 1, 1) or not (
+        start <= stop <= dt.date(start.year + 1, 1, 1)
+    ):
+        message = "Annual revisions need a calendar year and UTC cutoff."
+        raise ValueError(message)
+    if start == stop:
+        return pl.DataFrame(
+            schema={
+                "page_id": pl.Int64,
+                "title": pl.String,
+                "revisions": pl.Int64,
+            }
+        )
+    pages = membership.filter(
+        (pl.col("page_namespace") == 0)
+        & (pl.col("page_is_redirect") == 0)
+        & pl.col("pa_class").is_in(article_classes)
+    ).select(
+        "page_id",
+        pl.col("page_revision").alias("head"),
+        pl.col("full_title").alias("title"),
+    )
+    keys = pages.select("page_id", "head")
+    pending = keys
+    counts = pl.DataFrame(schema={"page_id": pl.Int64, "revisions": pl.Int64})
+    if runtime is not None:
+        years = revision_timeline.edit_years(runtime, keys)
+        annual = years.filter(pl.col("year") == start.year)
+        cutoff = dt.datetime.combine(stop, dt.time.min, dt.UTC)
+        counts = annual.filter(pl.col("last_edit") < cutoff).select(
+            "page_id", pl.col("edits").alias("revisions")
+        )
+        # Complete histories can record zero edits this year.
+        clipped = annual.filter(
+            (pl.col("first_edit") < cutoff) & (pl.col("last_edit") >= cutoff)
+        )
+        covered = years.join(clipped, on="page_id", how="anti")
+        pending = keys.join(covered, on="page_id", how="anti")
+    if not pending.is_empty():
+        histories = historical_revision_counts(
+            read.site, pending["head"], start, stop
+        )
+        verified = pending.join(
+            histories, on=["page_id", "head"], validate="1:1"
+        )
+        if verified.height != pending.height:
+            message = "Annual revision coverage changed during collection."
+            raise ValueError(message)
+        counts = pl.concat([counts, verified.drop("head")])
+    return (
+        pages
+        .drop("head")
+        .join(counts, on="page_id", validate="1:1")
+        .filter(pl.col("revisions") > 0)
+        .sort("revisions", "title", descending=[True, False])
+    )
+
+
 def _overview_at(
     read: WikiReader,
     day: dt.date,
+    *,
+    lookup: Callable[[dt.date], tuple[pl.DataFrame, str] | None] | None = None,
 ) -> tuple[dict[str, int], str] | None:
     """Read daily counts with their actual retained observation time.
 
     Args:
         read: Configured wiki identity for the internal report store.
         day: Exclusive UTC boundary, without a nearest-date fallback.
+        lookup: Shared exact daily reader for this collection pass.
 
     Returns:
         Counts and their actual observation time, or none for an
         unobserved date. This function never collects missing history.
     """
-    observation = _assessments_at(read, day)
+    observation = lookup(day) if lookup else _assessments_at(read, day)
     if observation is None:
         return None
     members, observed_at = observation
@@ -119,6 +205,9 @@ def _assessments_at(
     Returns:
         Full assessment rows and observation time, or none when the date
         has no retained snapshot. Current grades never fill past dates.
+
+    Raises:
+        ValueError: The retained observation lacks its timestamp.
     """
     snapshot = (
         project_data.read_snapshot(read.site.dbName(), "电子游戏", day)
@@ -129,11 +218,13 @@ def _assessments_at(
             day - dt.timedelta(days=1),
         )
     )
-    return (
-        (snapshot.tables["members"], snapshot.manifest["calculated_at"])
-        if snapshot is not None
-        else None
-    )
+    if snapshot is None:
+        return None
+    observed_at = snapshot.manifest.get("calculated_at")
+    if not isinstance(observed_at, str) or not observed_at:
+        message = "Assessment snapshot lacks an observation timestamp."
+        raise ValueError(message)
+    return snapshot.tables["members"], observed_at
 
 
 def _add_bl_cohorts(
@@ -141,6 +232,8 @@ def _add_bl_cohorts(
     membership: pl.DataFrame,
     proofs: pl.DataFrame,
     read: WikiReader,
+    *,
+    lookup: Callable[[dt.date], tuple[pl.DataFrame, str] | None] | None = None,
 ) -> None:
     """Count BL entries when every list at the cutoff has a proved date.
 
@@ -149,6 +242,7 @@ def _add_bl_cohorts(
         membership: Current project membership for open annual periods.
         proofs: Saved listing boundaries tied to exact talk revisions.
         read: Wiki identity for closed-period assessment snapshots.
+        lookup: Shared exact daily reader for this collection pass.
     """
     profile = assessment_profile(read.site.dbName(), "电子游戏")
     keys = ["page_id", "talk_page_id", "scanned_talk_rev_id"]
@@ -168,7 +262,9 @@ def _add_bl_cohorts(
             continue
         through = dt.date.fromisoformat(review["observation_end"])
         boundary = (
-            _assessments_at(read, through) if review["complete"] else None
+            (lookup(through) if lookup else _assessments_at(read, through))
+            if review["complete"]
+            else None
         )
         if review["complete"] and boundary is None:
             continue
@@ -276,11 +372,14 @@ def collect_newsletter(  # ruff: ignore[too-many-arguments,too-many-locals]
             ).is_in(["FL", "AL", "BL", "CL", "SL", "List"]),
         )["full_title"].to_list(),
     )
-    providers = None
+    runtime = None
+    metadata = None
+    providers: dict[str, NewsletterFigureSource] | None = None
     popularity = None
     monthly_popularity = None
     annual_popularity = traffic.read_annual
     if observations_path is not None:
+        metadata = NewsletterMetadata(observations_path.parent)
         path = observations_path.absolute()
         runtime = (
             path.parents[3]
@@ -314,6 +413,7 @@ def collect_newsletter(  # ruff: ignore[too-many-arguments,too-many-locals]
                 imported.tables["figures"],
             ),
         }
+    lookup = cache(partial(_assessments_at, read))
     with (
         using_sources(providers),
         using_popularity_source(
@@ -323,38 +423,40 @@ def collect_newsletter(  # ruff: ignore[too-many-arguments,too-many-locals]
     ):
         facts = collection.collect_source_facts(
             read,
-            now=max(now, observed),
-            current_observed_at=observed,
+            now=observed,
             current_counts=_article_counts(
                 membership,
                 site_name=read.site.dbName(),
             ),
             revision_counts=partial(
-                project_revision_counts,
-                read.site,
-                "电子游戏",
+                _annual_counts,
+                read,
+                runtime,
+                membership,
                 article_classes=profile.article_class_values,
             ),
             annual_pageviews=annual_popularity,
             current_assessments=membership,
             dyk_projects=dyk_projects,
-            overview_at=partial(_overview_at, read),
-            assessments_at=partial(_assessments_at, read),
+            overview_at=cache(partial(_overview_at, read, lookup=lookup)),
+            assessments_at=lookup,
             prior_facts=prior_facts,
             members=set(articles["full_title"].to_list()),
             member_ids=set(articles["page_id"].to_list()),
             article_history=article_history,
             quality_history=quality_history,
-            today_history_path=today_history_path,
+            metadata=metadata,
             homepage_appearances=appearances,
             homepage_archive_through=archive_through,
             homepage_anniversaries=anniversaries,
             shared_homepage=shared_homepage,
             homepage_list_titles=list_titles,
         )
-    if observations_path is not None:
+    if metadata is not None:
+        metadata.commit()
+    if observations_path is not None and runtime is not None:
         with suppress(OSError, ValueError):
             proofs = rating_history.load(runtime)["inference"]
-            _add_bl_cohorts(facts, membership, proofs, read)
+            _add_bl_cohorts(facts, membership, proofs, read, lookup=lookup)
         save_observation(observations_path, facts, schema.valid_newsletter)
     return facts

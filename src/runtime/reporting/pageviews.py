@@ -23,7 +23,8 @@ from data.runtime.completion import (
 from data.runtime.progress import report_progress
 from runtime.fetch.project_observations import project_cycle
 from runtime.reporting import ProposedEdit, job_run
-from shared.config import TASK_DEFINITIONS
+from runtime.reporting.context import read_destination
+from shared.config import PAGEVIEWS_START_HOUR, TASK_DEFINITIONS
 from shared.sources.wiki import read_pages
 from tasks.zhwiki import pageviews as data
 from updater.edit_summary import (
@@ -203,9 +204,8 @@ def _report_cutoff(
 ) -> dt.date:
     """Limit the report anchor to data eligible at the UTC start time.
 
-    Yesterday becomes eligible at UTC 19:00. The runtime waits until
-    then before all acquisition, including historical catch-up. Earlier
-    report anchors still retain their original cutoffs.
+    Yesterday becomes eligible at UTC 19:00. Scheduled retries can
+    finish earlier eligible dates across UTC midnight.
 
     Args:
         today: Requested report anchor date.
@@ -219,7 +219,7 @@ def _report_cutoff(
     return min(requested, available)
 
 
-type Inputs = tuple[str, dt.date, tuple[PageviewData, ...], dt.date]
+type Inputs = tuple[str, int, dt.date, tuple[PageviewData, ...], dt.date]
 
 
 def fetch(site: BaseSite, now: dt.datetime) -> Inputs | dt.datetime:
@@ -232,14 +232,15 @@ def fetch(site: BaseSite, now: dt.datetime) -> Inputs | dt.datetime:
     Raises:
         PageviewsDeferredError: No new day is ready to publish.
     """
+    now = now.astimezone(dt.UTC)
     settings = REPORT_SETTINGS.source_settings()
     key = identity("pageviews", REPORT_TITLE, repr(REPORT_SETTINGS))
     needed = _report_cutoff(now.date(), now)
     next_run = completed_until(key, required_date=needed, now=now)
     if next_run is not None:
         return next_run
-    text = read_pages(site, [REPORT_TITLE])[0].text
-    state = data.inspect_destination(text)
+    revision = read_destination(site, REPORT_TITLE)
+    state = data.inspect_destination(revision.text)
     target = needed
     prepared = []
     day = state.data_date
@@ -272,7 +273,13 @@ def fetch(site: BaseSite, now: dt.datetime) -> Inputs | dt.datetime:
                         raise
                     logger.exception("The remaining traffic dates will retry.")
                     break
-    return text, state.data_date, tuple(prepared), needed
+    return (
+        revision.text,
+        revision.revision_id,
+        state.data_date,
+        tuple(prepared),
+        needed,
+    )
 
 
 def _publish_day(
@@ -310,14 +317,43 @@ def _run_saved(
     title: str,
     settings: pageviews.ReportSettings,
     inputs: Inputs,
+    *,
+    dry: bool,
+    context: JobContext | None,
 ) -> dt.datetime | None:
     """Publish saved traffic rankings in chronological order.
 
     Returns:
         The next check following confirmed coverage, or none.
+
+    Raises:
+        ValueError: Saved reports skip a date or exceed the cutoff.
     """
-    text, current, pending, required = inputs
-    with job_run("pageviews") as active:
+    text, revision, current, pending, required = inputs
+    if any(
+        day.data_date != current + dt.timedelta(days=index)
+        or day.data_date > required
+        for index, day in enumerate(pending, 1)
+    ):
+        message = "Invalid saved Pageviews publication sequence."
+        raise ValueError(message)
+    with job_run("pageviews", dry=dry, context=context) as active:
+        active.register_targets([title])
+        if not pending:
+            # A Replica marker alone cannot confirm live coverage.
+            with active.report_attempt(title):
+                confirmed = active.publish(
+                    ProposedEdit(
+                        site=active.site,
+                        title=title,
+                        summary="Verify Pageviews coverage",
+                        text=text,
+                        original_text=text,
+                        original_revision=revision,
+                    ),
+                )
+                if not confirmed:
+                    return None
         active.confirm_report_date(current)
         for prepared in pending:
             with active.report_attempt(title):
@@ -336,7 +372,7 @@ def _run_saved(
             now=_utc_now(),
             started_at=active.started_at,
             confirmed_save=bool(pending),
-            dry=False,
+            dry=active.dry,
         )
 
 
@@ -351,7 +387,7 @@ def run(  # ruff: ignore[too-many-arguments,too-many-return-statements] - Share 
 ) -> dt.datetime | None:
     """Publish each missing complete day in chronological order.
 
-    Hourly callers can check the date cheaply. Current reports make no
+    Callers can check the date cheaply. Current reports make no
     Pageviews API requests. Each catch-up run probes day availability
     before full histories, trying earlier end dates if the probes or
     site-wide availability checks fail. Missing individual records
@@ -360,7 +396,8 @@ def run(  # ruff: ignore[too-many-arguments,too-many-return-statements] - Share 
     missing historical values as provisional zeroes.
     Downloads for later report dates can fill these gaps. Historical
     gaps alone do not trigger another same-day attempt.
-    Acquisition and calculation begin at UTC 19:00; earlier calls wait.
+    Manual acquisition begins at UTC 19:00. Scheduled inputs can
+    contain eligible dates from a previous cycle.
     The actual run time limits historical or future report
     anchors.
     Fail if no unpublished end date passes the daily availability guard.
@@ -374,7 +411,7 @@ def run(  # ruff: ignore[too-many-arguments,too-many-return-statements] - Share 
         title: Destination page whose checkpoint controls this run.
         settings: Project membership and ranking choices for this job.
         automatic: Skip source reads when a valid completion exists.
-        inputs: Traffic observations retained by the hourly fetch job.
+        inputs: Traffic observations retained for this report cycle.
 
     Returns:
         Next execution after confirming the latest eligible date.
@@ -383,10 +420,12 @@ def run(  # ruff: ignore[too-many-arguments,too-many-return-statements] - Share 
         ValueError: If a generated report has an unexpected data date.
     """
     if inputs is not None:
-        return _run_saved(title, settings, inputs)
+        return _run_saved(title, settings, inputs, dry=dry, context=context)
     now = context.started_at if context is not None else _utc_now()
     now = now.astimezone(dt.UTC)
-    ready = now.replace(hour=19, minute=0, second=0, microsecond=0)
+    ready = now.replace(
+        hour=PAGEVIEWS_START_HOUR, minute=0, second=0, microsecond=0
+    )
     if now < ready:
         return ready
     key = identity("pageviews", title, repr(settings))
@@ -398,7 +437,10 @@ def run(  # ruff: ignore[too-many-arguments,too-many-return-statements] - Share 
         )
         if next_run is not None:
             return next_run
-    with job_run("pageviews", dry=dry, context=context) as active:
+    with (
+        job_run("pageviews", dry=dry, context=context) as active,
+        data.download_batch(),
+    ):
         active.register_targets([title])
         page = read_pages(active.site, [title])[0]
         text = page.text
@@ -430,7 +472,6 @@ def run(  # ruff: ignore[too-many-arguments,too-many-return-statements] - Share 
                     boundary_date=data_date + dt.timedelta(days=1),
                     dry=active.dry,
                 ),
-                data.download_batch(),
             ):
                 report_progress("preparing", report_date=data_date)
                 try:

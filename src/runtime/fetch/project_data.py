@@ -1,139 +1,105 @@
-"""Capture hourly project observations and daily snapshots."""
+"""Commit Replica observations and their daily and live views."""
 
 from __future__ import annotations
 
 import datetime as dt
 import logging
-from typing import TYPE_CHECKING
-
-import pywikibot
+from time import perf_counter
 
 from data import project_data
-from data.caching.project_observations import (
-    prune as prune_hourly_observations,
-)
-from runtime.fetch.project_observations import (
-    collect_project_categories,
-    collect_project_membership,
-    link_rollover_membership,
-)
+from data.articles import assessment_comparison, current_assessments
 from runtime.observability.collection_status import collection_run
 from shared.config import PROJECT_DATA_SCOPES
-from shared.identity import configure_pywikibot
-from shared.sources.cycle import source_cycle
+from shared.project_base import ProjectBase, select_members
+from shared.toolforge.jobs import PROJECT_REFRESH
 from tasks import project_data as project_capture
-from tasks.enwiki import talks as english_talks
-
-if TYPE_CHECKING:
-    from typing import Literal
-
-    import polars as pl
+lazy from tasks.articles import project_links
 
 _LOGGER = logging.getLogger(__name__)
 
 
-def _collect_project(
-    language: str,
+def _project(
+    wiki: str,
     project: str,
-    instant: dt.datetime,
-    work: Literal["snapshot", "hourly"] | None,
+    base: ProjectBase,
     *,
     repair_invalid: bool,
-) -> pl.DataFrame | None:
-    """Capture one project for the selected service.
-
-    Returns:
-        Chinese project membership when needed for hourly categories.
-    """
-    site = pywikibot.Site(language, "wikipedia")
-    boundary = instant.date()
-    if work == "snapshot" or (
-        work is None and (instant.hour != 0 or language != "zh")
-    ):
-        project_capture.capture(
-            site,
-            project,
-            boundary,
-            repair_invalid=repair_invalid,
+) -> None:
+    """Derive both the immutable observation and live eligibility."""
+    project_capture.capture(
+        wiki,
+        project,
+        base.observed_at.date(),
+        observed_at=base.observed_at,
+        repair_invalid=repair_invalid,
+    )
+    if (wiki, project) == ("zhwiki", "电子游戏"):
+        members = select_members(base.members, wiki, project)
+        current_assessments.save(
+            current_assessments.DEFAULT_PATH,
+            members,
+            observed_at=base.observed_at,
         )
-    if work != "snapshot" and language == "zh":
-        return collect_project_membership(site, project, now=instant)
-    if instant.hour == 0:
-        link_rollover_membership(site, project, boundary)
-        if language == "en":
-            english_talks.prune_daily(boundary)
-    return None
+        assessment_comparison.save(
+            members,
+            base.categories,
+            category_observed_at=base.observed_at,
+            pageassessments_observed_at=base.observed_at,
+        )
 
 
 def run(
     *,
     now: dt.datetime | None = None,
-    work: Literal["snapshot", "hourly"] | None = None,
     repair_invalid: bool = False,
 ) -> None:
-    """Capture configured projects independently before daily consumers.
+    """Capture each database once before dependent refresh workers.
 
-    Startup recovery captures only the actual current UTC boundary.
-    Each project retains its first complete observation independently;
-    failure in one project does not prevent the others from completing.
-
-    Args:
-        now: Actual UTC start of this collection.
-        work: Select the daily snapshot or hourly data. The recovery
-            scheduler can request both with the default.
-        repair_invalid: Replace invalid captures in the current cycle.
+    The storage lease serializes duplicate requests per UTC quarter.
+    Independent database successes survive a failed peer and a retry.
+    Each project's immutable daily file comes from its first successful
+    observation even after a delayed restart.
 
     Raises:
-        ExceptionGroup: One or more configured project captures failed.
+        ValueError: The supplied clock lacks a timezone.
+        ExceptionGroup: One or more required captures failed.
     """
     instant = now or dt.datetime.now(dt.UTC)
-    if work == "snapshot":
-        instant = instant.replace(hour=0, minute=0, second=0, microsecond=0)
+    if instant.utcoffset() is None:
+        message = "Project refresh requires an aware clock."
+        raise ValueError(message)
+    instant = instant.astimezone(dt.UTC)
     if instant.date() < project_data.ACTIVATION_DATE:
         return
-    configure_pywikibot()
+    scopes: dict[str, list[str]] = {}
+    for language, project in PROJECT_DATA_SCOPES:
+        scopes.setdefault(f"{language}wiki", []).append(project)
     failures = []
-    chinese_members = None
-    scopes = (
-        (language, project)
-        for language, project in PROJECT_DATA_SCOPES
-        if work != "hourly" or language == "zh"
-    )
-    with (
-        collection_run(
-            "project-hourly" if work == "hourly" else "project-data",
-            trigger="scheduled",
-        ) as execution,
-        source_cycle(),
-    ):
-        for language, project in scopes:
+    with collection_run(PROJECT_REFRESH, trigger="scheduled") as execution:
+        for wiki, projects in scopes.items():
+            started = perf_counter()
             try:
-                members = _collect_project(
-                    language,
-                    project,
-                    instant,
-                    work,
-                    repair_invalid=repair_invalid,
+                base = project_capture.refresh(wiki, tuple(projects), instant)
+                _LOGGER.info(
+                    "%s project observation %s, %d memberships in %.2fs.",
+                    wiki,
+                    base.observed_at.isoformat(),
+                    base.members.height,
+                    perf_counter() - started,
                 )
-                if project == "电子游戏":
-                    chinese_members = members
+                for project in projects:
+                    _project(
+                        wiki, project, base, repair_invalid=repair_invalid
+                    )
+                del base
             except Exception as error:
-                _LOGGER.exception("Project snapshot failed: %s", project)
+                _LOGGER.exception("Project refresh failed for %s.", wiki)
                 failures.append(error)
                 execution.fail(error)
-        if chinese_members is not None:
-            try:
-                collect_project_categories(
-                    pywikibot.Site("zh", "wikipedia"),
-                    now=instant,
-                    assessment_members=chinese_members,
-                )
-            except Exception as error:
-                _LOGGER.exception("Central category collection failed.")
-                failures.append(error)
-                execution.fail(error)
-    if failures:
-        message = "Some daily project snapshots could not be captured."
-        raise ExceptionGroup(message, failures)
-    if work != "snapshot":
-        prune_hourly_observations(instant)
+        if failures:
+            message = "Some project observations could not be committed."
+            raise ExceptionGroup(message, failures)
+        try:
+            project_links.refresh(instant)
+        except Exception:
+            _LOGGER.exception("Project links will retry on the next refresh.")

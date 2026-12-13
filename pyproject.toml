@@ -1,6 +1,6 @@
 [project]
 name = "aranami"
-version = "2026.1213.10"
+version = "2026.1213.11"
 description = "Wikipedia reports and a read-only web dashboard."
 readme = "README.md"
 authors = [
@@ -40,12 +40,10 @@ dependencies = [
     "pymysql",
     "pywikibot[mwoauth]",
     "python-dateutil",
-    "redis",
     "regex",
     "sqlalchemy",
     "uvicorn",
     "websockets",
-    "wikiwho==1.0.3",
 ]
 
 [project.urls]

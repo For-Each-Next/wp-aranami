@@ -24,7 +24,6 @@ import polars as pl
 from shared.support.files import atomic_json, encode_json, read_json_object
 from shared.support.parquet_tables import RELATIONS, link_table
 from shared.support.timestamps import parse_utc_timestamp
-lazy from data.caching.project_observations import cache, category_cache
 lazy from data.project_data import snapshot_path
 lazy from shared.config import COLLECTION_DEFINITIONS, PROJECT_DATA_SCOPES
 
@@ -477,7 +476,7 @@ def planned_files(
     """Describe definite project files from configured path builders.
 
     Returns:
-        Missing hourly/daily destinations and their available baselines.
+        Missing daily captures and their available baselines.
         Conditional source outputs have no invented future generation.
     """
     if task != "project-data" or task not in COLLECTION_DEFINITIONS:
@@ -496,34 +495,6 @@ def planned_files(
                     runtime=runtime,
                 ),
             ))
-        if wiki == "zhwiki":
-            hourly = runtime / cache(wiki, project, instant)[1]
-            if not hourly.exists():
-                pairs.extend((
-                    (
-                        hourly,
-                        runtime
-                        / cache(
-                            wiki,
-                            project,
-                            instant - dt.timedelta(hours=1),
-                        )[1],
-                    ),
-                    (
-                        runtime / "data/parsed/current-assessments.parquet",
-                        runtime / "data/parsed/current-assessments.parquet",
-                    ),
-                ))
-            category = runtime / category_cache(wiki, instant)[1]
-            if not category.exists():
-                pairs.append((
-                    category,
-                    runtime
-                    / category_cache(
-                        wiki,
-                        instant - dt.timedelta(hours=1),
-                    )[1],
-                ))
     return [
         {
             "filename": public_path(path, runtime),

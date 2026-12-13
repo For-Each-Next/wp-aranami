@@ -6,7 +6,6 @@
 from __future__ import annotations
 
 import datetime as dt
-import json
 import re
 import unittest
 from http import HTTPStatus
@@ -22,8 +21,10 @@ from data import pageviews
 from data.articles import (
     current_quality,
     quality_analysis as store,
+    quality_history,
     quality_pages,
 )
+from data.revision_invalidations import notify
 from data.runtime.status import save_status
 from shared.assessment_profiles import assessment_profile
 from shared.deployment import project_version
@@ -168,8 +169,8 @@ class QualityAnalysisPresentationTests(unittest.TestCase):
         assert "年份代表讨论页专题横幅评级最后变更时间" in output
 
     @staticmethod
-    def test_coverage_cards_keep_zeroes_and_independent_clocks() -> None:
-        """Advance preparation times and retain coverage counts."""
+    def test_coverage_cards_use_the_shared_source_clock() -> None:
+        """Preserve the SQL clock across preparation and rendering."""
         source = analysis_fixture()
         source["articles"][0]["authorship_available"] = True
         source["articles"][0]["authorship_editors"] = []
@@ -185,39 +186,25 @@ class QualityAnalysisPresentationTests(unittest.TestCase):
             "dates": "2",
             "length": "2",
         }
-        assert cards["length"]["updated_at"] == _NOW.isoformat()
-        assert cards["total"]["updated_at"] == source["observed_at"]
-        assert cards["authorship"]["updated_at"] is None
-        assert cards["dates"]["updated_at"] is None
+        assert list(cards) == ["total", "length", "dates", "authorship"]
+        assert {row["updated_at"] for row in cards.values()} == {
+            source["observed_at"]
+        }
+        source["prepared_at"] = "2026-11-14T01:00:00Z"
+        source["articles"][0]["measured_at"] = "2026-11-14T00:45:13Z"
         source["coverage_updated_at"] = {
             "authorship": "2026-11-12T01:00:00Z",
             "dates": "2026-11-12T02:00:00Z",
         }
-        updated = quality_analysis_context(source, Interface("en"))[
+        rendered = quality_analysis_context(source, Interface("en"))[
             "quality_analysis"
         ]["coverage_cards"]
-        assert [card["key"] for card in updated] == [
-            "total",
-            "length",
-            "dates",
-            "authorship",
-        ]
-        assert updated[1]["updated_at"] == _NOW.isoformat()
-        assert updated[2]["updated_at"] == "2026-11-12T02:00:00Z"
-        assert updated[3]["updated_at"] == "2026-11-12T01:00:00Z"
-        for prepared_at in ("2026-11-14T00:00:00Z", "2026-11-14T01:00:00Z"):
-            source["prepared_at"] = prepared_at
-            prepared = quality_analysis_context(source, Interface("en"))[
-                "quality_analysis"
-            ]["coverage_cards"]
-            assert prepared[:2] == updated[:2]
-            assert [card["count"] for card in prepared] == [
-                card["count"] for card in updated
-            ]
-            assert [card["updated_at"] for card in prepared[2:]] == [
-                prepared_at,
-                prepared_at,
-            ]
+        assert rendered == list(cards.values())
+        source["observed_at"] = None
+        missing = quality_analysis_context(source, Interface("en"))[
+            "quality_analysis"
+        ]["coverage_cards"]
+        assert all(row["updated_at"] is None for row in missing)
 
     @staticmethod
     def test_missing_banner_date_preserves_listing_provenance() -> None:
@@ -590,81 +577,6 @@ class QualityAnalysisHTTPTests(unittest.TestCase):
     """Read immutable report generations without source acquisition."""
 
     @staticmethod
-    def test_retained_html_refreshes_query_labels() -> None:
-        """Deliver the current editor catalog with HTML-only presets."""
-        marker = "<div data-article-query='"
-        saved = marker + """{"heading": "Old filter"}'></div><p>Saved</p>"""
-        with TemporaryDirectory() as directory:
-            runtime = Path(directory)
-            client = TestClient(create_app(runtime))
-            for locale in ("en", "zh-hans", "zh-hant"):
-                preset = quality_pages.path_for(runtime, locale)
-                quality_pages.save(preset, saved, ())
-                response = client.get(f"/article-list/?lang={locale}")
-                remainder = response.text.partition(marker)[2]
-                payload, _, tail = remainder.partition("'")
-                assert tail == "></div><p>Saved</p>"
-                labels = json.loads(payload)
-                for key in ("heading", "created", "last_edit", "author"):
-                    assert labels[key] == Interface(locale).text(
-                        f"article_query.{key}"
-                    )
-
-    def test_retained_html_uses_current_contribution_controls(self) -> None:
-        """Render current search controls around saved article rows."""
-        legacy_controls = (
-            '<div class="form-options">'
-            '<input type="checkbox" data-analysis-author-role>'
-            '<input type="checkbox" data-analysis-author-all></div>'
-        )
-        retained_radios = (
-            '<fieldset class="form-fieldset">'
-            '<div class="form-options analysis-contribution-options">'
-            '<div><div><input type="radio" data-analysis-author-role>'
-            "</div></div></div></fieldset>"
-        )
-        for accordion, controls in (
-            ("cdx-accordion", legacy_controls),
-            (
-                "cdx-accordion cdx-accordion--separation-divider",
-                retained_radios,
-            ),
-        ):
-            with (
-                self.subTest(accordion=accordion),
-                TemporaryDirectory() as directory,
-            ):
-                saved = (
-                    f'<details class="{accordion}" open data-analysis-filters>'
-                    '<datalist id="analysis-author-names"></datalist>\n'
-                    f"{controls}</details>"
-                    '<dl class="article-list-guide" aria-label="Old guide">'
-                    "\n<div><dt>Page length</dt>"
-                    "<dd>Old instructions</dd></div>\n"
-                    "</dl>\n"
-                    '<div class="analysis-directory" data-quality-analysis '
-                    'data-sort-caption="Sort" '
-                    'data-result-count="Obsolete total">'
-                    '<p role="status" data-analysis-result-count></p>'
-                    "<table><tr><td>Saved article</td></tr></table></div>"
-                )
-                runtime = Path(directory)
-                preset = quality_pages.path_for(runtime, "en")
-                quality_pages.save(preset, saved, ())
-                client = TestClient(create_app(runtime))
-                response = client.get("/article-list/?lang=en")
-                assert response.status_code == HTTPStatus.OK
-                assert "cdx-accordion--separation-outline" in response.text
-                assert "article-list-guide" not in response.text
-                assert "Old instructions" not in response.text
-                assert response.text.count('name="contribution-role"') == 3
-                assert response.text.count("data-analysis-creator-only") == 1
-                assert response.text.count("#help-notice") == 3
-                assert "Obsolete total" not in response.text
-                assert "data-analysis-page-status" in response.text
-                assert "Saved article" in response.text
-
-    @staticmethod
     def test_missing_store_does_not_create_runtime_files() -> None:
         """Serve an unpopulated report without triggering collection."""
         with TemporaryDirectory() as directory:
@@ -680,7 +592,65 @@ class QualityAnalysisHTTPTests(unittest.TestCase):
             assert not root.exists()
 
     @staticmethod
-    def test_real_parquet_generation_invalidates_html_without_writes() -> None:
+    def test_reuse_and_repair_prepared_presets() -> None:
+        """Read the catalog only for changed or missing projections."""
+        frame = _article_frame()
+        with TemporaryDirectory() as directory:
+            runtime = Path(directory)
+            store.checkpoint(
+                runtime, members=frame, updates=frame, observed_at=_NOW
+            )
+            assert current_quality.refresh_saved_quality(runtime)
+            prepare_quality_pages(runtime)
+            counts = quality_history.read_counts(runtime)
+            assert counts is not None
+            preset = quality_pages.path_for(runtime, "zh-hant")
+            initial = quality_pages.read(preset)
+            assert initial
+            with patch(
+                "webservice.quality_pages.read_quality_presets"
+            ) as read:
+                prepare_quality_pages(runtime)
+                read.assert_not_called()
+
+            with patch(
+                "webservice.quality_pages.pages.prepare_quality_view",
+                wraps=prepare_quality_view,
+            ) as render:
+                preset.write_bytes(b"{}")
+                prepare_quality_pages(runtime)
+                render.assert_called_once()
+                assert render.call_args.args[3] == "zh-hant"
+                assert quality_pages.read(preset) is not None
+                render.reset_mock()
+
+                (runtime / quality_history.COUNTS_PATH).write_bytes(b"{}")
+                prepare_quality_pages(runtime)
+                render.assert_not_called()
+                assert quality_history.read_counts(runtime) == counts
+
+                quality_history.save_counts(
+                    runtime, total=999, high_quality=10, source=(1,)
+                )
+                prepare_quality_pages(runtime)
+                render.assert_not_called()
+                assert quality_history.read_counts(runtime) == counts
+
+                with patch(
+                    "webservice.quality_pages.assessment_comparison.identity",
+                    return_value=(2,),
+                ):
+                    prepare_quality_pages(runtime)
+                    assert render.call_count == 6
+                render.reset_mock()
+
+                notify(runtime)
+                prepare_quality_pages(runtime)
+                render.assert_not_called()
+                assert quality_pages.read(preset) is None
+
+    @staticmethod
+    def test_catalog_generation_invalidates_html_without_writes() -> None:
         """Read saved generations without grouping or lock writes."""
         frame = _article_frame()
         with TemporaryDirectory() as directory:
@@ -695,7 +665,7 @@ class QualityAnalysisHTTPTests(unittest.TestCase):
             prepare_quality_pages(root)
             client = TestClient(create_app(root))
             with patch(
-                "data.articles.quality_analysis._summaries",
+                "data.articles.current_quality._summary_tables",
                 side_effect=AssertionError("HTTP must not aggregate"),
             ):
                 before = {
@@ -845,10 +815,9 @@ class QualityAnalysisHTTPTests(unittest.TestCase):
             )
             quality_pages.save(
                 preset,
-                None,
+                model,
                 (generation,),
                 resources=resources,
-                browser=model,
             )
 
         with (
@@ -875,7 +844,7 @@ class QualityAnalysisHTTPTests(unittest.TestCase):
             assert "First saved article title" in missing.text
             unknown = f"Aranami ({version}) uptime: unavailable</span>"
             assert unknown in missing.text
-            model_read = call(preset, browser=True)
+            model_read = call(preset)
             assert read.call_args_list.count(model_read) == 1
             read.reset_mock()
 

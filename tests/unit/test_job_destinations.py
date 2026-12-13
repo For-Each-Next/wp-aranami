@@ -12,6 +12,7 @@ from unittest.mock import Mock, patch
 import polars as pl
 from pywikibot.page import Revision
 
+from data.reports import ReportResult
 from data.runtime.report_membership import MembershipReport
 from runtime.reporting import (
     assessment_lists,
@@ -52,7 +53,7 @@ def _new_pages(context: Mock) -> Mock:
         latest_date=context.today,
         articles=1,
         non_articles=0,
-        result=None,
+        result=ReportResult("new-pages", {}, provenance={"revision": 123}),
     )
 
 
@@ -165,6 +166,7 @@ class TestJobDestinations(TestCase):
         assert prepare.call_args.kwargs["project"] == "电子游戏"
         render.assert_called_once_with(original, prepared)
         edit = context.publish.call_args.args[0]
+        assert edit.original_revision == prepared.result.provenance["revision"]
         assert (edit.title, edit.text, edit.original_text) == (
             target,
             updated,
@@ -315,13 +317,37 @@ class TestJobDestinations(TestCase):
             old_articles={name: {} for name in targets},
             linked_titles={},
         )
+        snapshot = Mock(
+            manifest={
+                "metadata": {
+                    "boundary_date": "2026-10-03",
+                    "snapshot_date": "2026-10-02",
+                    "scheduled_for": "2026-10-03T00:00:00+00:00",
+                },
+                "generation": "fixture",
+                "sha256": "a" * 64,
+                "calculated_at": "2026-10-03T00:00:12+00:00",
+            },
+            tables={
+                "members": pl.DataFrame(
+                    schema=enwp_key_articles.project_data.SCHEMA
+                )
+            },
+        )
         with (
             patch.object(
                 enwp_key_articles,
                 "job_run",
                 return_value=nullcontext(context),
             ),
-            patch.object(enwp_key_articles, "get_snapshot"),
+            patch.object(
+                enwp_key_articles, "get_snapshot", return_value=snapshot
+            ),
+            patch.object(
+                enwp_key_articles.project_data,
+                "read_snapshot",
+                return_value=snapshot,
+            ),
             patch.object(
                 enwp_key_articles,
                 "read_pages",

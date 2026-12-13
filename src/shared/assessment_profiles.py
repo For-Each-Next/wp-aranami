@@ -16,6 +16,29 @@ from pathlib import Path
 
 import polars as pl
 
+ANNOTATION_CATEGORIES = {
+    "zhwiki": {
+        "reassess": "请求重新评级的电子游戏条目",
+        "needs-infobox": "需要信息框的电子游戏条目",
+        "needs-cover": "需要辨识图像的电子游戏条目",
+        "needs-screenshot": "需要截图的电子游戏条目",
+    },
+    "enwiki": {
+        "vital": "All Wikipedia vital articles",
+        "reassess": "Wikipedia video game articles for reassessment",
+        "needs-infobox": "Video game articles needing infoboxes",
+        "needs-cover": "Video game articles requesting identifying art",
+        "needs-screenshot": "Video game articles requesting screenshots",
+        "needs-photo": "Video game articles requesting photos",
+        "esports": "Esports task force articles",
+        "indie": "Indie video game task force articles",
+        "nintendo": "Nintendo task force articles",
+        "sega": "Sega task force articles",
+        "characters": "Video game characters task force articles",
+        "visual-novels": "Visual novels task force articles",
+    },
+}
+
 _DIMENSIONS = {"class", "importance"}
 _TEXT_FIELDS = {
     "raw_value",
@@ -598,3 +621,22 @@ def _configuration_label(label: AssessmentLabel) -> dict:
 
 
 ZHWIKI_VIDEO_GAMES = assessment_profile("zhwiki", "电子游戏")
+
+# Article history candidates from the Chinese project workflow.
+HISTORY_CATEGORY_CANDIDATES = (
+    "Category:典範條目討論",
+    "Category:特色列表討論",
+    "Category:優良條目討論",
+    "Category:已撤銷的典範條目",
+    "Category:已撤銷的特色列表",
+    "Category:已撤銷的優良條目",
+    "Category:典範條目落選",
+    "Category:特色列表落選",
+    "Category:優良條目落選",
+    "Category:通過甲級評審的條目",
+    "Category:通過乙上級評審的條目",
+    "Category:过去的新闻动态条目",
+    "Category:推薦的新條目",
+    "Category:Selected anniversaries articles",
+    "Category:歷史上的今天條目",
+)

@@ -17,7 +17,6 @@ from sqlalchemy import (
     Integer,
     LargeBinary,
     MetaData,
-    String,
     Table,
     create_engine,
 )
@@ -26,7 +25,7 @@ from test_revision_contents import (
 )
 from wiki_fixtures import OfflineSite
 
-from shared.sources import revisions, wiki, wikiwho
+from shared.sources import revisions, wiki
 from shared.sources.quarry import Replica, revisions as metadata
 from tasks.zhwiki.review_cache import ReplyLinkCache, ReviewCache
 
@@ -141,29 +140,6 @@ class RevisionCacheTests(TestCase):
         assert self.read()[1].text == "body"
         assert self.site.simple_request.call_count == 2
 
-    def test_user_ids_use_sql_without_repeated_api_requests(self) -> None:
-        """Resolve public and anonymous names without API reads."""
-        with (
-            revisions.revision_text_cache(None),
-            patch.object(
-                wikiwho,
-                "user_names",
-                return_value={
-                    "1": "Writer",
-                    "2": "Bad|Name",
-                },
-            ) as names,
-        ):
-            assert wikiwho.usernames(
-                self.site,
-                ["1", "2", "3", "0|192.0.2.1"],
-            ) == {
-                "1": "Writer",
-                "0|192.0.2.1": "192.0.2.1",
-            }
-        names.assert_called_once_with(self.site, [1, 2, 3])
-        self.site.simple_request.assert_not_called()
-
     def test_corrupt_text_requires_fresh_download(self) -> None:
         """Never reuse text whose saved hash no longer matches."""
         self.read()
@@ -246,7 +222,7 @@ class RevisionCacheTests(TestCase):
             assert cache.read({("Talk:Game", "discussion"): parser}) == []
             assert cache.read({("Talk:Game", "discussion"): parser}) == []
         parser.assert_called_once_with("body")
-        contents.assert_called_once_with(site, [1])
+        contents.assert_called_once_with(site, [1], require_availability=True)
         assert info.call_args_list[0].args[1] == ["Talk:Game"]
         site.simple_request.assert_not_called()
 
@@ -285,7 +261,7 @@ class RevisionCacheTests(TestCase):
                 == []
             )
         info.assert_not_called()
-        contents.assert_called_once_with(site, [1])
+        contents.assert_called_once_with(site, [1], require_availability=True)
         parser.assert_called_once_with("body")
 
 
@@ -314,18 +290,6 @@ class RevisionMetadataTests(TestCase):
             Column("rev_timestamp", LargeBinary),
             Column("rev_parent_id", Integer),
             Column("rev_deleted", Integer),
-        )
-        project = Table(
-            "page_assessments_projects",
-            schema,
-            Column("pap_project_id", Integer),
-            Column("pap_project_title", String),
-        )
-        assessments = Table(
-            "page_assessments",
-            schema,
-            Column("pa_page_id", Integer),
-            Column("pa_project_id", Integer),
         )
         engine = create_engine("sqlite://")
         self.addCleanup(engine.dispose)
@@ -372,34 +336,6 @@ class RevisionMetadataTests(TestCase):
                     ]
                 ],
             )
-            connection.execute(
-                page.insert(),
-                [
-                    {
-                        "page_id": identifier,
-                        "page_namespace": namespace,
-                        "page_title": title,
-                        "page_latest": identifier,
-                        "page_touched": stamp,
-                        "page_is_redirect": 0,
-                    }
-                    for identifier, namespace, title, stamp in [
-                        (11, 0, b"Game", b"20261103080000"),
-                        (12, 119, b"Draft", b"20260901000000"),
-                    ]
-                ],
-            )
-            connection.execute(
-                project.insert(),
-                {"pap_project_id": 1, "pap_project_title": "Games"},
-            )
-            connection.execute(
-                assessments.insert(),
-                [
-                    {"pa_page_id": page_id, "pa_project_id": 1}
-                    for page_id in (11, 12, 42, 43)
-                ],
-            )
         mock = patch.object(metadata, "_replica", return_value=replica)
         mock.start()
         self.addCleanup(mock.stop)
@@ -423,6 +359,44 @@ class RevisionMetadataTests(TestCase):
             metadata.revision_metadata(self.site, [3])[3]["text_visible"]
             is False
         )
+
+    def test_batched_dates_are_exclusive_with_visible_or_hidden_heads(
+        self,
+    ) -> None:
+        """Read multiple title and cutoff pairs with one statement."""
+        before = dt.datetime(2026, 11, 2, tzinfo=dt.UTC)
+        after = before + dt.timedelta(microseconds=1)
+        windows = [
+            ("Talk:Game", before),
+            ("Talk:Game", after),
+            ("Talk:Game/Archive 1", before),
+            ("Talk:Game", _NOW + dt.timedelta(seconds=1)),
+            ("Talk:Missing", _NOW),
+            ("Talk:Game", before),
+        ]
+        with patch.object(metadata, "_read", wraps=metadata._read) as queries:  # ruff: ignore[private-member-access]
+            rows = metadata.source_revisions_at(self.site, windows)
+        queries.assert_called_once()
+        assert [rows[window]["revision_id"] for window in windows[:4]] == [
+            1,
+            2,
+            4,
+            3,
+        ]
+        assert not rows[windows[3]]["text_visible"]
+        assert windows[4] not in rows
+
+    def test_batched_dates_reuse_current_heads(self) -> None:
+        """Reuse current heads before the historical cutoff."""
+        window = ("Talk:Game", _NOW + dt.timedelta(microseconds=1))
+        with (
+            patch.object(metadata, "_pinned", return_value=[_metadata()]),
+            patch.object(metadata, "_read") as queries,
+        ):
+            assert metadata.source_revisions_at(self.site, [window]) == {
+                window: _metadata()
+            }
+        queries.assert_not_called()
 
     def test_current_pages_select_latest_by_title_or_page_id(self) -> None:
         """Join current owner, namespace and visibility in one read."""
@@ -474,11 +448,3 @@ class RevisionMetadataTests(TestCase):
             (42, 3, False),
             (43, 4, True),
         ]
-
-    def test_recent_project_talks_limit_scope_and_touch_time(self) -> None:
-        """Find subjects' talks and assessed talks in one query."""
-        assert metadata.recent_project_talk_heads(
-            self.site,
-            "Games",
-            _NOW,
-        ) == {"Talk:Game": 3, "Talk:Game/Archive 1": 4}

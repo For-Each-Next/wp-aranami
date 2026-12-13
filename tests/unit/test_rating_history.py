@@ -76,8 +76,8 @@ class LowerGradeListingTests(TestCase):
     """Apply the history algorithm to all requested lower grades."""
 
     @staticmethod
-    def test_old_list_mismatch_gets_one_automatic_grade_diagnostic() -> None:
-        """Explain an automatic List grade after a stale mismatch."""
+    def test_title_change_rechecks_implicit_grade_without_reparsing() -> None:
+        """Re-evaluate a List diagnosis when the subject moves."""
         head = HistoricalRevision(
             5,
             4,
@@ -106,21 +106,23 @@ class LowerGradeListingTests(TestCase):
             ),
         ):
             runtime, site = Path(temporary), OfflineSite("zh", "wikipedia")
-            with patch.object(
-                collector,
-                "LIST_TITLE_PATTERN",
-                "unmatched",
-            ):
-                collector.refresh_rating_history(
-                    site,
-                    membership,
-                    runtime=runtime,
-                )
+            collector.refresh_rating_history(
+                site,
+                membership.with_columns(pl.lit("Example").alias("full_title")),
+                runtime=runtime,
+            )
             assert store.load(runtime)["inference"]["reason"].item() == (
                 "cohort_mismatch"
             )
-            collector.refresh_rating_history(site, membership, runtime=runtime)
-            collector.refresh_rating_history(site, membership, runtime=runtime)
+            with patch.object(
+                collector, "banner_class", side_effect=AssertionError
+            ):
+                collector.refresh_rating_history(
+                    site, membership, runtime=runtime
+                )
+                collector.refresh_rating_history(
+                    site, membership, runtime=runtime
+                )
             row = store.load(runtime)["inference"].row(0, named=True)
             assert read.call_count == 2
             assert row["reason"] == "automatic_list"
@@ -134,33 +136,6 @@ class LowerGradeListingTests(TestCase):
                     shell_aliases=_SHELL_ALIASES,
                 )
                 == "未评"
-            )
-
-    @staticmethod
-    def test_renamed_store_preserves_legacy_history_and_resume_cursor() -> (
-        None
-    ):
-        """Adopt old evidence on first write and resume its scan."""
-        with TemporaryDirectory() as temporary:
-            runtime = Path(temporary)
-            members = collector._members(_membership(), "parser", _NOW)
-            with patch.object(store, "_KEY", store._LEGACY_KEY):
-                frame = store.checkpoint(runtime, members=members)
-                frame = store.checkpoint(
-                    runtime,
-                    update=frame.with_columns(
-                        pl.lit(4, dtype=pl.Int64).alias("expected_revision"),
-                        pl.lit("partial").alias("banner_transition_status"),
-                    ),
-                )
-            assert store.load(runtime)["inference"].equals(frame)
-            assert store.checkpoint(runtime).equals(frame)
-            reports = ReportStore(runtime / store._STORE_ROOT)
-            assert reports.has_data(store._KEY)
-            assert reports.has_data(store._LEGACY_KEY)
-            assert (
-                store.load(runtime)["inference"]["expected_revision"].item()
-                == 4
             )
 
     @staticmethod
@@ -250,7 +225,7 @@ class LowerGradeListingTests(TestCase):
                 patch.object(
                     collector,
                     "CONTRACT",
-                    collector._PREVIOUS_CLASS_PRECEDENCE_CONTRACT,
+                    "another-class-precedence",
                 ),
                 patch.object(collector, "banner_class", return_value="乙"),
             ):
@@ -285,6 +260,55 @@ class BListingTests(TestCase):
                 side_effect=OSError("Replica unavailable"),
             ),
         )
+
+    def test_repair_invalid_progress_and_block_a_stale_cohort(self) -> None:
+        """Recover from verified inputs without a stale rollback."""
+        with (
+            TemporaryDirectory() as temporary,
+            patch.object(collector, "template_aliases", return_value=_ALIASES),
+            patch.object(
+                collector,
+                "read_talk_revisions",
+                return_value=(_revision(5, "乙"), _revision(4, "丙")),
+            ),
+        ):
+            runtime = Path(temporary)
+            site = OfflineSite("zh", "wikipedia")
+            collector.refresh_rating_history(
+                site,
+                _membership(),
+                runtime=runtime,
+            )
+            before = store.load(runtime)["inference"]
+            reports = ReportStore(runtime / store._STORE_ROOT)
+            selector = reports.selection_path(store._KEY)
+            selector.write_text("{", encoding="utf-8")
+            with (
+                self.assertLogs(level="WARNING"),
+                patch.object(
+                    collector, "banner_class", side_effect=AssertionError
+                ),
+            ):
+                collector.refresh_rating_history(
+                    site,
+                    _membership(),
+                    runtime=runtime,
+                )
+            after = store.load(runtime)["inference"]
+            assert after["banner_entry_talk_rev_id"].item() == 5
+            assert after["banner_transition_status"].item() == "proven"
+            with self.assertRaisesRegex(ValueError, "older snapshot"):  # ruff: ignore[pytest-unittest-raises-assertion] - This suite uses unittest.
+                store.checkpoint(
+                    runtime,
+                    members=before.select(
+                        list(store.MEMBER_SCHEMA)
+                    ).with_columns(
+                        (pl.col("observed_at") - dt.timedelta(hours=1)).alias(
+                            "observed_at"
+                        ),
+                    ),
+                )
+            assert after.equals(store.load(runtime)["inference"])
 
     @staticmethod
     def test_colors_preserve_completed_and_partial_proofs() -> None:
@@ -666,65 +690,6 @@ class BListingTests(TestCase):
             }
 
     @staticmethod
-    @patch.object(
-        collector,
-        "CONTRACT",
-        collector._COMPLETED_PROOF_CURRENT_CONTRACT,
-    )
-    def test_completed_old_parser_proofs_reuse_identical_metadata() -> None:
-        """Keep completed dates across the parser upgrade."""
-        for revisions, reason in (
-            (
-                (_revision(5, "乙"), _revision(4, "丙")),
-                "contiguous_transition",
-            ),
-            (
-                (HistoricalRevision(5, 0, _NOW, "{{VG|class=B}}"),),
-                "earliest_visible",
-            ),
-        ):
-            with (
-                TemporaryDirectory() as temporary,
-                patch.object(
-                    collector,
-                    "template_aliases",
-                    return_value=_ALIASES,
-                ),
-                patch.object(
-                    collector,
-                    "read_talk_revisions",
-                    return_value=revisions,
-                ) as read,
-            ):
-                runtime, site = Path(temporary), OfflineSite("zh", "wikipedia")
-                with patch.object(
-                    collector,
-                    "CONTRACT",
-                    collector._COMPLETED_PROOF_PREVIOUS_CONTRACT,
-                ):
-                    collector.refresh_rating_history(
-                        site,
-                        _membership(),
-                        runtime=runtime,
-                    )
-                before = store.load(runtime)["inference"].row(0, named=True)
-                collector.refresh_rating_history(
-                    site,
-                    _membership(),
-                    runtime=runtime,
-                )
-                after = store.load(runtime)["inference"].row(0, named=True)
-                read.assert_called_once()
-                assert before["parser_version"] != after["parser_version"]
-                assert after["reason"] == before["reason"] == reason
-                for key in (
-                    "banner_entry_talk_rev_id",
-                    "banner_entry_timestamp",
-                    "banner_prior_talk_rev_id",
-                ):
-                    assert after[key] == before[key]
-
-    @staticmethod
     def test_old_unknown_parser_proof_reopens_at_unchanged_head() -> None:
         """Reopen the stopped scan when parser semantics change."""
         with (
@@ -743,7 +708,7 @@ class BListingTests(TestCase):
             with patch.object(
                 collector,
                 "CONTRACT",
-                collector._COMPLETED_PROOF_PREVIOUS_CONTRACT,
+                "another-parser",
             ):
                 collector.refresh_rating_history(
                     site,
@@ -770,9 +735,7 @@ class BListingTests(TestCase):
             assert after["banner_prior_talk_rev_id"] == 4
 
     @staticmethod
-    def test_parser_migration_rejects_changed_alias_or_profile_metadata() -> (
-        None
-    ):
+    def test_changed_alias_or_profile_metadata_reopens_exact_head() -> None:
         """Do not transfer proof across unrelated metadata changes."""
         base_profile = assessment_profile("zhwiki", "电子游戏")
         for change in ("aliases", "shells", "profile"):
@@ -796,16 +759,11 @@ class BListingTests(TestCase):
                 ) as read,
             ):
                 runtime, site = Path(temporary), OfflineSite("zh", "wikipedia")
-                with patch.object(
-                    collector,
-                    "CONTRACT",
-                    collector._COMPLETED_PROOF_PREVIOUS_CONTRACT,
-                ):
-                    collector.refresh_rating_history(
-                        site,
-                        _membership(),
-                        runtime=runtime,
-                    )
+                collector.refresh_rating_history(
+                    site,
+                    _membership(),
+                    runtime=runtime,
+                )
                 if change == "aliases":
                     aliases.append("Template:电子游戏专题")
                 elif change == "shells":
@@ -834,48 +792,6 @@ class BListingTests(TestCase):
                     ].item()
                     is None
                 )
-
-    @staticmethod
-    @patch.object(
-        collector,
-        "CONTRACT",
-        collector._COMPLETED_PROOF_CURRENT_CONTRACT,
-    )
-    def test_migrated_completed_proof_keeps_new_head_anchor() -> None:
-        """Scan only new revisions above a compatible completed head."""
-        with (
-            TemporaryDirectory() as temporary,
-            patch.object(collector, "template_aliases", return_value=_ALIASES),
-            patch.object(
-                collector,
-                "read_talk_revisions",
-                return_value=(_revision(5, "乙"), _revision(4, "丙")),
-            ) as read,
-        ):
-            runtime, site = Path(temporary), OfflineSite("zh", "wikipedia")
-            with patch.object(
-                collector,
-                "CONTRACT",
-                collector._COMPLETED_PROOF_PREVIOUS_CONTRACT,
-            ):
-                collector.refresh_rating_history(
-                    site,
-                    _membership(),
-                    runtime=runtime,
-                )
-            read.return_value = (_revision(6, "乙"),)
-            collector.refresh_rating_history(
-                site,
-                _membership().with_columns(pl.lit(6).alias("talk_revision")),
-                runtime=runtime,
-            )
-            assert read.call_count == 2
-            assert read.call_args.kwargs["stop_revision"] == 5
-            after = store.load(runtime)["inference"].row(0, named=True)
-            assert after["scanned_talk_rev_id"] == 6
-            assert after["banner_entry_talk_rev_id"] == 5
-            assert after["banner_prior_talk_rev_id"] == 4
-            assert after["banner_transition_status"] == "proven"
 
     @staticmethod
     def test_header_shell_inheritance_obeys_verified_child_precedence() -> (

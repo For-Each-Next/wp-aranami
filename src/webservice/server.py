@@ -15,6 +15,7 @@ import os
 import re
 from contextlib import ExitStack, asynccontextmanager, contextmanager, suppress
 from dataclasses import dataclass
+from functools import cache
 from hashlib import sha256
 from http import HTTPStatus
 from inspect import iscoroutinefunction
@@ -42,6 +43,7 @@ from data.caching.game_titles import (
     DEFAULT_PATH as GAME_TITLES_PATH,
     read_game_title_labels,
 )
+from data.caching.http_views import Document, PreparedViews
 from data.consistency import review_repair
 from data.newsletter.observations import OBSERVATIONS_PATH
 from data.newsletter.publication import (
@@ -50,7 +52,7 @@ from data.newsletter.publication import (
     issue_retired,
 )
 from data.parquet_preview import PAGE_SIZE, PAGE_SIZES
-from data.prepared import values_path
+from data.paths import flat_path
 from data.revisions import RevisionStore
 from data.runtime.completion import new_pages_completion_path
 from data.runtime.events import event_extra
@@ -71,17 +73,12 @@ from data.runtime.status import (
     save_status,
 )
 from data.website import (
-    APPEARANCE_SECTIONS,
+    dashboard_forecasts,
     homepage_observations,
-    read_homepage_forecasts,
     read_snapshot,
     validate_dashboard_snapshot,
 )
 from shared.article_query import QuerySyntaxError, parse, uses_wiki
-from shared.article_query_transport import (
-    ArticleQueryResults,
-    live_queries_enabled,
-)
 from shared.config import routine_configuration
 from shared.deployment import project_revision, project_version, resource_root
 from shared.newsletter import Issue
@@ -92,13 +89,14 @@ from shared.toolforge.state import (
     ACTIVE_PATH,
     GROUPED_PATH,
     SCHEDULES_PATH,
-    hour,
+    article_data_cycle,
     workload_receipt_path,
 )
 from webservice import (
     article_badges,
     browser,
     enwiki_articles,
+    prepared_pages,
     reader_observations,
 )
 from webservice.asgi import LiveSocket, SocketDisconnectError, Website
@@ -150,7 +148,7 @@ from webservice.quality_history import (
     ROUTE as QUALITY_HISTORY_ROUTE,
 )
 from webservice.quality_site import EnglishArticleInterface
-from webservice.redis_page_cache import RedisPageCache
+lazy from data.caching import repair_metadata
 lazy from data.newsletter.archive import (
     DEFAULT_PATH as DRAFT_ARCHIVE_PATH,
     NewsletterDraftArchive,
@@ -293,7 +291,9 @@ def _newsletter_selection(
         message = "Choose only one newsletter data date."
         raise ValueError(message)
     if "date" in parameters or "feature_date" in parameters:
-        value = parameters.get("date", parameters.get("feature_date"))[0]
+        value = parameters["date" if "date" in parameters else "feature_date"][
+            0
+        ]
         day = parse_iso_date(value)
         if day is None:
             message = "Newsletter dates require YYYY-MM-DD."
@@ -446,6 +446,7 @@ def _newsletter_feature(  # ruff: ignore[too-many-arguments]
     review = (current_facts or {}).get("year_review")
     if (
         selected
+        and current_facts
         and review
         and review["observation_end"]
         == (dt.date.fromisoformat(selected) + dt.timedelta(days=1)).isoformat()
@@ -483,9 +484,9 @@ def _newsletter_feature(  # ruff: ignore[too-many-arguments]
 
 def _newsletter_figures(
     issue: Issue,
-    review: dict | None,
+    review: dict,
     runtime: Path,
-) -> dict | None:
+) -> dict:
     """Enrich an older annual review from validated canonical figures.
 
     Args:
@@ -502,7 +503,7 @@ def _newsletter_figures(
         OSError: Existing canonical data cannot be safely read.
         ValueError: Existing canonical data fails validation.
     """  # ruff: ignore[docstring-extraneous-exception]
-    if issue.month != 1 or review is None:
+    if issue.month != 1:
         return review
     return with_canonical_dyk_series(runtime, review, issue.year - 1)
 
@@ -514,6 +515,8 @@ def _newsletter_facts(issue: Issue, facts: dict, runtime: Path) -> dict:
         A facts copy only when its annual review needs enrichment.
     """
     original = facts.get("year_review")
+    if original is None:
+        return facts
     review = _newsletter_figures(issue, original, runtime)
     return (
         {**facts, "year_review": review} if review is not original else facts
@@ -731,11 +734,13 @@ def _response_policy(
         not isinstance(response, StreamingResponse)
         and "Content-Disposition" not in response.headers
     ):
-        if isinstance(response, _AssetResponse):
+        if isinstance(
+            response, (_AssetResponse, prepared_pages.PreparedResponse)
+        ):
             content, headers = response.body, {}
         else:
             content, headers = encoded_response(
-                response.body,
+                bytes(response.body),
                 request.headers.get("Accept-Encoding", ""),
             )
             vary = response.headers.get("Vary", "")
@@ -875,13 +880,16 @@ def _navigation(request: Request, locale: str) -> dict[str, object]:
         parameters["report"] = request.query_params["report"]
     if path == "/checks/" and "repair" in request.query_params:
         parameters["repair"] = request.query_params["repair"]
-    assessment_fields = {
-        enwiki_articles.ROUTE: enwiki_articles.QUERY_FIELDS,
-        **dict.fromkeys(_QUALITY_HISTORY_PAGES, QUALITY_HISTORY_FILTER_FIELDS),
-    }
+    assessment_fields = (
+        enwiki_articles.QUERY_FIELDS
+        if path == enwiki_articles.ROUTE
+        else QUALITY_HISTORY_FILTER_FIELDS
+        if path in _QUALITY_HISTORY_PAGES
+        else ()
+    )
     parameters.update({
         key: request.query_params.getlist(key)
-        for key in assessment_fields.get(path, ())
+        for key in assessment_fields
         if key in request.query_params
     })
     mode = request.query_params.getlist("render")
@@ -975,11 +983,13 @@ class _DownloadResponse(StreamingResponse):
 
     def __init__(
         self,
-        *args: object,
+        content: AsyncIterator[bytes],
+        *,
+        media_type: str,
+        headers: dict[str, str],
         resources: ExitStack,
-        **kwargs: object,
     ) -> None:
-        super().__init__(*args, **kwargs)
+        super().__init__(content, media_type=media_type, headers=headers)
         self.resources = resources
 
     async def __call__(
@@ -1094,7 +1104,10 @@ class _PublicViews:
         self.asset_cache = AssetCache()
         self.quality_resources = AssetCache()
         self.assessment_histories = AssetCache()
-        self.pages = PageCache(RedisPageCache.from_environment(runtime))
+        self.pages = PageCache()
+        self.prepared = PreparedViews(runtime)
+        self.preparing = False
+        self._warm_snapshot: dict[str, object] | None = None
         self._status_cache = StatusReadCache()
         self._heartbeat_cache = StatusReadCache()
         self._checks_lock = Lock()
@@ -1104,8 +1117,11 @@ class _PublicViews:
             tuple[tuple, dict[int, tuple[int, bool | None]]] | None
         ) = None
         self.directory_lock = BoundedSemaphore(1)
-        self.article_queries = ArticleQueryResults()
         self._enwiki_catalog: tuple[tuple, dict | None] | None = None
+        self._warm_english: (
+            tuple[tuple, enwiki_articles.Catalog | None] | None
+        ) = None
+        self._warm_directory: tuple[str, dict] | None = None
         self._quality_history_catalogs: dict[
             str, tuple[tuple, list[QualityArticle] | None]
         ] = {}
@@ -1134,6 +1150,22 @@ class _PublicViews:
         return read_status(self.runtime, cache=self._status_cache)
 
     def page(self, request: Request) -> Response:
+        """Select a precomputed public page or a custom saved view.
+
+        Returns:
+            Prepared bytes, or a local read for a custom or cold view.
+        """
+        if (
+            "lang" in request.query_params
+            and _explicit_language(request) is None
+        ):
+            return self._render_page(request)
+        saved = prepared_pages.lookup(
+            self.prepared, request, _request_locale(request)
+        )
+        return saved if saved is not None else self._render_page(request)
+
+    def _render_page(self, request: Request) -> Response:
         """Render using saved conversion labels without external reads.
 
         Returns:
@@ -1170,6 +1202,96 @@ class _PublicViews:
                 observation_generation=observation_generation,
                 now=now,
             )
+
+    def prepare(self, cycle: dt.datetime) -> None:
+        """Render the selected catalog once for all public readers.
+
+        Raises:
+            ValueError: A required dashboard or public view is invalid.
+        """
+        self.preparing = True
+        variants = {item.key: item for item in prepared_pages.variants()}
+        selected_dashboard = self.runtime / "data/parsed/dashboard.json"
+        identity = file_identity(selected_dashboard)
+        snapshot = self._dashboard()
+        if snapshot is None:
+            message = "HTTP preparation needs a valid saved dashboard."
+            raise ValueError(message)
+        self._warm_snapshot = snapshot
+        repair_metadata.prepare(
+            self.runtime, self._with_consistency_repairs(snapshot)
+        )
+
+        def inputs() -> dict[str, tuple]:
+            if file_identity(selected_dashboard) != identity:
+                message = "The selected dashboard changed during preparation."
+                raise ValueError(message)
+            now = dt.datetime.now(dt.UTC)
+
+            selected = cache(self._default_identity)
+            return {
+                key: (
+                    now.date(),
+                    selected(
+                        item.path,
+                        item.locale
+                        if item.path in reader_observations.ROUTES
+                        or item.path == "/article-list/"
+                        or item.locale == "zh-tw"
+                        else "",
+                        item.cohort,
+                        now,
+                    ),
+                )
+                for key, item in variants.items()
+            }
+
+        def render(key: str) -> Document:
+            response = (
+                self._dashboard_api()
+                if variants[key].path == prepared_pages.DASHBOARD_API
+                else self._render_page(variants[key].request())
+            )
+            if response.status_code != HTTPStatus.OK:
+                message = f"Cannot prepare {key} ({response.status_code})."
+                raise ValueError(message)
+            return Document(bytes(response.body), response.headers.get("ETag"))
+
+        self.prepared.publish(cycle, inputs, render)
+
+    def _default_identity(
+        self, path: str, locale: str, cohort: str, now: dt.datetime
+    ) -> tuple:
+        """Identify saved inputs shared across presentation modes.
+
+        Returns:
+            Source metadata sufficient to invalidate the default page.
+        """
+        if path == prepared_pages.DASHBOARD_API:
+            return self._checks_inputs(locale)
+        if path == "/article-list/":
+            preset = quality_pages.path_for(
+                self.runtime,
+                Interface(locale).message_locale,
+                all_grades=not cohort,
+            )
+            return quality_pages.identity(preset)
+        if path == enwiki_articles.ROUTE:
+            return enwiki_articles.catalog_identity(self.runtime, now.date())
+        if path == "/newsletter/":
+            context = self._newsletter_context({}, now.date())
+            return (
+                self._newsletter_observation_identity(),
+                self._newsletter_identity({}, context),
+                self._page_identity(path, now, locale=locale),
+            )
+        if path in reader_observations.ROUTES:
+            return (
+                reader_observations.generation(
+                    self.runtime, path, locale, now
+                ),
+            )
+        return self._page_identity(path, now, locale=locale)
 
     def _reader_update(
         self,
@@ -1261,12 +1383,12 @@ class _PublicViews:
         Returns:
             A complete reader update, or None when rendering is unsafe.
         """
-        snapshot = self._dashboard(legacy_forecasts=path == "/")
+        snapshot = self._dashboard()
         if snapshot is None:
             return None
         try:
             forecasts = (
-                self._reader_forecasts(snapshot, now, require_valid=True)
+                dashboard_forecasts(snapshot).get("homepage")
                 if path == "/"
                 else None
             )
@@ -1302,30 +1424,6 @@ class _PublicViews:
             if len(content.encode()) <= reader_observations.MAX_RESPONSE_BYTES
             else None
         )
-
-    def _reader_forecasts(
-        self,
-        snapshot: dict[str, object] | None,
-        now: dt.datetime,
-        *,
-        require_valid: bool = False,
-    ) -> dict | None:
-        """Read the saved homepage forecasts.
-
-        Returns:
-            Private forecast rows or their legacy saved projection.
-        """
-        saved = (
-            read_homepage_forecasts(
-                self.runtime / "data/parsed",
-                now,
-                require_valid=require_valid,
-            )
-            or snapshot
-            or {}
-        )
-        forecasts = saved.get("homepage")
-        return forecasts if isinstance(forecasts, dict) else None
 
     @contextmanager
     def _title_scope(self, locale: str) -> Iterator[None]:
@@ -1486,7 +1584,9 @@ class _PublicViews:
                         parameters,
                         today=now.date(),
                     )
-            return PageDocument(response.body.decode(), response.status_code)
+            return PageDocument(
+                bytes(response.body).decode(), response.status_code
+            )
 
         def is_current() -> bool:
             fresh = dt.datetime.now(dt.UTC)
@@ -1560,7 +1660,7 @@ class _PublicViews:
         Returns:
             The localized homepage or discussions view.
         """
-        snapshot = self._dashboard(legacy_forecasts=path == "/")
+        snapshot = self._dashboard()
         status = self._status() if browser.fallback_url() is not None else None
         inputs = snapshot, status, _configuration(), locale, now
         if path == "/":
@@ -1570,7 +1670,7 @@ class _PublicViews:
             content = pages.render_dashboard(
                 *inputs,
                 navigation=navigation,
-                forecasts=self._reader_forecasts(snapshot, now),
+                forecasts=dashboard_forecasts(snapshot).get("homepage"),
                 observation_generation=observation_generation,
                 article_counts=counts,
             )
@@ -1610,16 +1710,7 @@ class _PublicViews:
             response.headers["Retry-After"] = "2"
             return response
         try:
-            record = self._english_directory_record(locale, now)
-            directory = enwiki_articles.article_context(
-                None,
-                filters,
-                Interface(locale),
-                record=record,
-                runtime=self.runtime,
-                query_results=self.article_queries,
-                now=now,
-            )
+            directory = self._english_context(locale, filters, now)
         except (DirectorySearchError, QuerySyntaxError) as error:
             return _directory_query_error(error)
         except OSError, ValueError, PolarsError:
@@ -1637,6 +1728,30 @@ class _PublicViews:
             locale,
         )
 
+    def _english_context(
+        self, locale: str, filters: dict, now: dt.datetime
+    ) -> dict:
+        """Share the default cohort and charts between HTML variants.
+
+        Returns:
+            A selected and localized directory model.
+        """
+        if self._warm_directory and self._warm_directory[0] == locale:
+            return self._warm_directory[1]
+        self._warm_directory = None
+        record = self._english_directory_record(locale, now)
+        directory = enwiki_articles.article_context(
+            None,
+            filters,
+            Interface(locale),
+            record=record,
+            runtime=self.runtime,
+            now=now,
+        )
+        if self.preparing:
+            self._warm_directory = locale, directory
+        return directory
+
     def _english_directory_record(
         self, locale: str, now: dt.datetime
     ) -> dict | None:
@@ -1644,28 +1759,44 @@ class _PublicViews:
 
         Returns:
             The localized directory or its preserved absence.
+
+        Raises:
+            ValueError: Indexing crossed two input generations.
         """
         identity = enwiki_articles.catalog_identity(self.runtime, now.date())
         key = (locale, identity)
         if self._enwiki_catalog is not None and self._enwiki_catalog[0] == key:
             return self._enwiki_catalog[1]
-        snapshot, saved = enwiki_articles.read_saved(self.runtime, now.date())
+        self._enwiki_catalog = None
+        if self._warm_english is None or self._warm_english[0] != identity:
+            snapshot, saved = enwiki_articles.read_saved(
+                self.runtime, now.date()
+            )
+            catalog = (
+                enwiki_articles.Catalog.from_saved(snapshot, saved)
+                if snapshot is not None
+                else None
+            )
+            if self.preparing:
+                self._warm_english = identity, catalog
+        else:
+            catalog = self._warm_english[1]
         record = (
-            enwiki_articles.observed_record(
-                snapshot,
-                saved,
+            catalog.localized(
                 EnglishArticleInterface(locale),
                 now,
                 identity=(enwiki_articles.ROUTE, identity),
             )
-            if snapshot is not None
+            if catalog is not None
             else None
         )
         if (
             enwiki_articles.catalog_identity(self.runtime, now.date())
-            == identity
+            != identity
         ):
-            self._enwiki_catalog = key, record
+            message = "The saved English cohort changed during indexing."
+            raise ValueError(message)
+        self._enwiki_catalog = key, record
         return record
 
     def enwiki_directory(self, request: Request) -> Response:
@@ -1713,7 +1844,6 @@ class _PublicViews:
                 query,
                 interface,
                 self.runtime,
-                self.article_queries,
                 html=html,
             )
         except (DirectorySearchError, QuerySyntaxError) as error:
@@ -1758,6 +1888,11 @@ class _PublicViews:
 
         Returns:
             A localized history document or a bad request.
+
+        Raises:
+            OSError: A source file failed during preparation.
+            ValueError: A saved observation failed validation.
+            PolarsError: A saved table failed during preparation.
         """
         try:
             filters = quality_history_selection(parameters, wiki=wiki)
@@ -1766,8 +1901,13 @@ class _PublicViews:
                 "page.invalid_request", locale, HTTPStatus.BAD_REQUEST
             )
         data = None
-        with suppress(OSError, ValueError):
-            data = quality_history.read_directory(self.runtime, wiki=wiki)
+        try:
+            history = quality_history.read_directory(self.runtime, wiki=wiki)
+            if history is not None:
+                data = dict(history)
+        except OSError, ValueError:
+            if self.preparing:
+                raise
         articles = None
         status = HTTPStatus.OK
         try:
@@ -1775,7 +1915,8 @@ class _PublicViews:
         except TimeoutError:
             status = HTTPStatus.SERVICE_UNAVAILABLE
         except OSError, ValueError, PolarsError:
-            pass
+            if self.preparing:
+                raise
         return _html(
             pages.render_quality_history(
                 data, filters, locale, navigation, articles=articles
@@ -1839,6 +1980,11 @@ class _PublicViews:
 
         Returns:
             A native document or localized selection error.
+
+        Raises:
+            OSError: A source file failed during preparation.
+            ValueError: A saved observation failed validation.
+            PolarsError: A saved table failed during preparation.
         """
         try:
             filters = article_badges.selection(parameters)
@@ -1847,34 +1993,17 @@ class _PublicViews:
                 "page.not_found", locale, HTTPStatus.BAD_REQUEST
             )
         observation = None
-        with suppress(OSError, ValueError, PolarsError):
+        try:
             observation = badges.read(self.runtime)
+        except OSError, ValueError, PolarsError:
+            if self.preparing:
+                raise
         context = article_badges.badge_context(
             observation, filters, Interface(locale)
         )
         return _html(
             pages.render_article_badges(context, locale, navigation), locale
         )
-
-    @staticmethod
-    def _saved_quality_html(
-        preset: Path,
-        locale: str,
-        navigation: dict[str, object],
-    ) -> str | None:
-        """Refresh the directory interface in saved HTML.
-
-        Returns:
-            A usable HTML view, or None to render the saved model.
-        """
-        content = quality_pages.read(preset)
-        if content is None or re.search(
-            r"\bdata-(?:analysis-controls|authorship-basis|matrix-(?:from|to|unknown))"
-            r"(?=[\s=>])",
-            content,
-        ):
-            return None
-        return pages.refresh_saved_quality_page(content, locale, navigation)
 
     def _quality_analysis_page(
         self,
@@ -1887,6 +2016,9 @@ class _PublicViews:
         Returns:
             A complete analysis page without source acquisition or
             request-time statistical calculations.
+
+        Raises:
+            ValueError: A published preset failed validation.
         """
         if (
             set(parameters) - {"all_grades", "render"}
@@ -1921,27 +2053,18 @@ class _PublicViews:
         status = self._footer_status() if fallback is not None else None
 
         def build() -> PageDocument:
-            content = (
-                self._saved_quality_html(preset, locale, navigation)
-                if fallback is None
-                else None
-            )
-            if content is None:
-                saved = quality_pages.read(preset, browser=True)
-                if saved is not None:
-                    with self._title_scope(locale):
-                        content = pages.render_prepared_quality(
-                            saved,
-                            fallback,
-                            navigation=navigation,
-                            progressive=progressive,
-                            status=status,
-                        )
-            return (
-                PageDocument(content)
-                if content is not None
-                else PageDocument("", HTTPStatus.SERVICE_UNAVAILABLE)
-            )
+            saved = quality_pages.read(preset)
+            if saved is None:
+                return PageDocument("", HTTPStatus.SERVICE_UNAVAILABLE)
+            with self._title_scope(locale):
+                content = pages.render_prepared_quality(
+                    saved,
+                    fallback,
+                    navigation=navigation,
+                    progressive=progressive,
+                    status=status,
+                )
+            return PageDocument(content)
 
         def is_current() -> bool:
             return (
@@ -1954,6 +2077,7 @@ class _PublicViews:
                 )
             )
 
+        generation = (None,)
         try:
             generation = quality_pages.identity(preset)
             heartbeat = self._quality_heartbeat(status)
@@ -1962,7 +2086,6 @@ class _PublicViews:
                 (*generation, *heartbeat),
                 build,
                 is_current=is_current,
-                shared=generation != (None,),
             )
         except OSError, ValueError, TypeError, KeyError, PolarsError:
             pass
@@ -1973,6 +2096,9 @@ class _PublicViews:
                     if fallback is None
                     else _html(document.content, locale)
                 )
+        if self.preparing and generation != (None,):
+            message = f"Failed to render the prepared preset {preset.name}."
+            raise ValueError(message)
         # Missing preparation remains explicitly unavailable.
         # Requests never render a cohort from underlying facts.
         return _html(
@@ -2123,7 +2249,7 @@ class _PublicViews:
         try:
             return (
                 file_identity(
-                    values_path(
+                    flat_path(
                         self.runtime / OBSERVATIONS_PATH / "current.json",
                     )
                 ),
@@ -2143,7 +2269,7 @@ class _PublicViews:
             The page handler reports validation and read errors.
         """
         try:
-            issue, day = _newsletter_selection(parameters, context.automatic)
+            issue, _ = _newsletter_selection(parameters, context.automatic)
         except ValueError:
             return None
         if context.read_error or not context.public_issue(issue.value):
@@ -2175,15 +2301,11 @@ class _PublicViews:
             )
         except OSError:
             chart_identity = None
-        forecast_identity = (
-            self._homepage_forecast_identity() if day is None else None
-        )
         return (
             archive,
             feature_calendars,
             figure_identity,
             chart_identity,
-            forecast_identity,
         )
 
     def _newsletter_saved(
@@ -2287,9 +2409,7 @@ class _PublicViews:
                 now = dt.datetime.now(dt.UTC)
                 durable_facts = with_homepage_forecasts(
                     durable_facts,
-                    read_homepage_forecasts(self.runtime / "data/parsed", now)
-                    or self._dashboard(legacy_forecasts=True)
-                    or {},
+                    dashboard_forecasts(self._dashboard()),
                     now=now,
                 )
             value = render_issue(issue, durable_facts)
@@ -2390,11 +2510,9 @@ class _PublicViews:
         )
         observations = _saved_identities((
             parsed / "dashboard.json",
-            parsed / "dashboard.parquet",
             parsed / "consistency-repairs.parquet",
         ))
-        revisions = RevisionStore.for_wiki(self.runtime, "zhwiki")
-        heads = _saved_identities((revisions.observed_talk_heads_path(),))
+        heads = _saved_identities(repair_metadata.dependencies(self.runtime))
         labels = (
             _saved_identities((self.runtime / GAME_TITLES_PATH,))
             if locale == "zh-tw"
@@ -2415,7 +2533,7 @@ class _PublicViews:
         with self._checks_lock:
             inputs = self._checks_inputs(locale)
             saved, observed, _ = inputs
-            revisions = RevisionStore.for_wiki(self.runtime, "zhwiki")
+            revisions = repair_metadata.reader(self.runtime)
             if (
                 self._checks_worklists is None
                 or self._checks_worklists[0] != saved
@@ -2477,7 +2595,7 @@ class _PublicViews:
             or view.generation != sha256(repr(inputs).encode()).hexdigest()
         ):
             return _error(HTTPStatus.SERVICE_UNAVAILABLE)
-        portion = view.history_page(selection)
+        portion: dict = view.history_page(selection)
         tag = f'W/"{portion["validator"]}"'
         headers = {
             "Content-Language": Interface(locale).language_tag,
@@ -2655,18 +2773,12 @@ class _PublicViews:
             paths.append(self.runtime / quality_history.COUNTS_PATH)
         if path in {"", "/", "/discussions/", "/newsletter/"}:
             directories.extend(("data", "data/parsed"))
-            paths.extend((
-                self.runtime / "data/parsed/dashboard.json",
-                self.runtime / "data/parsed/dashboard.parquet",
-            ))
+            paths.append(self.runtime / "data/parsed/dashboard.json")
         if not path:
             directories.extend(("cache", "data/revisions"))
             paths.extend((
                 self.runtime / "data/parsed/consistency-repairs.parquet",
-                RevisionStore.for_wiki(
-                    self.runtime,
-                    "zhwiki",
-                ).observed_talk_heads_path(),
+                *repair_metadata.dependencies(self.runtime),
             ))
         if locale == "zh-tw" and path in {"/", "/discussions/"}:
             directories.append("cache")
@@ -2684,7 +2796,7 @@ class _PublicViews:
             identity += (self._live_identity(),)
         if path == "/":
             today = (now or dt.datetime.now(dt.UTC)).date()
-            return (*identity, today, self._homepage_forecast_identity())
+            return (*identity, today)
         return identity
 
     def _quality_history_identity(
@@ -2706,28 +2818,14 @@ class _PublicViews:
             paths.append(self.runtime / GAME_TITLES_PATH)
         return (*_saved_identities(paths), catalog)
 
-    def _homepage_forecast_identity(self) -> tuple:
-        """Observe the private files behind homepage forecasts.
-
-        Returns:
-            File identities in appearance report order.
-        """
-        return _saved_identities(
-            self.runtime / "data/parsed" / f"{name}.{suffix}"
-            for name in APPEARANCE_SECTIONS
-            for suffix in ("json", "parquet")
-        )
-
-    def _dashboard(
-        self,
-        *,
-        legacy_forecasts: bool = False,
-    ) -> dict[str, object] | None:
+    def _dashboard(self) -> dict[str, object] | None:
         """Read saved observations for the dashboard or newsletter.
 
         Returns:
             Validated data, or none when the snapshot is unavailable.
         """
+        if self._warm_snapshot is not None:
+            return self._warm_snapshot
         root = self.runtime / "data/parsed"
         if any(
             path.is_symlink()
@@ -2735,27 +2833,27 @@ class _PublicViews:
         ):
             return None
         try:
-            value = read_snapshot(root / "dashboard.json")
+            value: dict = read_snapshot(root / "dashboard.json")
         except OSError, ValueError, TypeError, RecursionError, OverflowError:
             return None
         if not validate_dashboard_snapshot(value):
-            # Salvage valid reports from an older newsletter schema.
+            # Isolate a malformed newsletter during a cold start.
             reports = value.get("reports")
-            if not isinstance(reports, dict) or "newsletter" not in reports:
+            if (
+                self.preparing
+                or not isinstance(reports, dict)
+                or "newsletter" not in reports
+            ):
                 return None
-            value = {
-                **value,
-                "newsletter": None,
-                "reports": {
-                    name: report
-                    for name, report in reports.items()
-                    if name != "newsletter"
-                },
+            value["newsletter"] = None
+            value["reports"] = {
+                key: item
+                for key, item in reports.items()
+                if key != "newsletter"
             }
             if not validate_dashboard_snapshot(value):
                 return None
-        if not legacy_forecasts:
-            value["homepage"] = homepage_observations(value["homepage"])
+        value["homepage"] = homepage_observations(value["homepage"])
         return value
 
     def _with_consistency_repairs(
@@ -2782,9 +2880,11 @@ class _PublicViews:
         except OSError, ValueError, TypeError, RecursionError, OverflowError:
             return snapshot
         prepared = record.get("data")
-        if isinstance(prepared, dict) and prepared[
-            "checked_at"
-        ] == consistency.get("checked_at"):
+        if (
+            snapshot is not None
+            and isinstance(prepared, dict)
+            and prepared.get("checked_at") == consistency.get("checked_at")
+        ):
             return {**snapshot, "consistency": prepared}
         return snapshot
 
@@ -2799,16 +2899,22 @@ class _PublicViews:
             )
         if kind == "consistency-repair":
             return self._consistency_repair_api(request)
+        saved = prepared_pages.lookup(self.prepared, request, "en")
+        return saved if saved is not None else self._dashboard_api()
+
+    def _dashboard_api(self) -> Response:
+        """Return the public portion of the current dashboard."""
         value = current_repair_actions(
             self._dashboard(),
-            RevisionStore.for_wiki(self.runtime, "zhwiki"),
-            includes_source=True,
+            repair_metadata.reader(self.runtime),
         )
-        return (
-            _json(value)
-            if value is not None
-            else _error(HTTPStatus.SERVICE_UNAVAILABLE)
-        )
+        if value is None:
+            return _error(HTTPStatus.SERVICE_UNAVAILABLE)
+        return _json({
+            key: item
+            for key, item in value.items()
+            if key != "homepage_forecasts"
+        })
 
     def _checks_repair_detail(
         self,
@@ -2849,16 +2955,22 @@ class _PublicViews:
             The selected action, checked plan and availability status.
         """
         snapshot = self._with_consistency_repairs(self._dashboard())
-        result = (snapshot or {}).get("consistency") or {}
+        result = (snapshot or {}).get("consistency")
+        if not isinstance(result, dict):
+            return None, None, HTTPStatus.NOT_FOUND
         repair = review_repair(result, identity)
         if repair is None:
             return None, None, HTTPStatus.NOT_FOUND
         if not repair_is_current(
             repair,
-            RevisionStore.for_wiki(self.runtime, "zhwiki"),
+            repair_metadata.reader(self.runtime),
         ):
             return None, None, HTTPStatus.GONE
-        return repair, result["repair_inputs"][identity], HTTPStatus.OK
+        plans = result.get("repair_inputs")
+        plan = plans.get(identity) if isinstance(plans, dict) else None
+        if not isinstance(plan, dict):
+            return None, None, HTTPStatus.NOT_FOUND
+        return repair, plan, HTTPStatus.OK
 
     def _consistency_repair_api(
         self,
@@ -2914,7 +3026,7 @@ class _PublicViews:
             asset,
             "application/json; charset=utf-8",
             {
-                "Cache-Control": "public, max-age=60, must-revalidate",
+                "Cache-Control": "public, max-age=0, must-revalidate",
                 "Content-Language": Interface(locale).language_tag,
             },
         )
@@ -2932,7 +3044,8 @@ class _PublicViews:
             dependency=(
                 revision_timeline.path_for(self.runtime, page_id),
                 revision_timeline.prose_path_for(self.runtime, page_id),
-                RevisionStore.for_wiki(
+                self.runtime / "data/revisions/restricted-epoch",
+                RevisionStore.local(
                     self.runtime,
                     "zhwiki",
                 ).talk_visibility_path(),
@@ -2984,7 +3097,6 @@ class _PublicViews:
                 locale,
                 query,
                 runtime=self.runtime,
-                query_results=self.article_queries,
                 html=html,
             )
         except (DirectorySearchError, QuerySyntaxError) as error:
@@ -3082,29 +3194,16 @@ class _PublicViews:
         if not self.directory_lock.acquire(blocking=False):
             return _error(HTTPStatus.TOO_MANY_REQUESTS)
         try:
-            if live_queries_enabled(self.runtime):
-                observed = self.article_queries.read(
-                    parameters["expression"],
-                    None,
-                    redirects=options.redirects,
-                    variants=options.variants,
-                    **({"subject_site": "en"} if subject == "en" else {}),
-                )
-            else:
-                index = (
-                    query_index.load(self.runtime) if subject == "zh" else None
-                )
-                observed = {
-                    "checks": ArticleQuery(
-                        tree, index, options, subject_site=subject
-                    ).preview(),
-                    "generation": index.generation
-                    if index is not None
-                    else None,
-                    "observed_at": index.observed_at
-                    if index is not None
-                    else None,
-                }
+            index = query_index.load(self.runtime, subject_site=subject)
+            observed = {
+                "checks": ArticleQuery(
+                    tree, index, options, subject_site=subject
+                ).preview(),
+                "generation": index.generation if index is not None else None,
+                "observed_at": index.observed_at
+                if index is not None
+                else None,
+            }
         except OSError, PolarsError, ValueError:
             return _error(HTTPStatus.SERVICE_UNAVAILABLE)
         finally:
@@ -3142,9 +3241,7 @@ class _PublicViews:
         except OSError, ValueError, PolarsError:
             return _error(HTTPStatus.NOT_FOUND)
         headers = {
-            "Cache-Control": "public, max-age=0, must-revalidate"
-            if quality_pages.AUTHOR_DETAIL_NAME.fullmatch(name)
-            else "public, max-age=31536000, immutable",
+            "Cache-Control": "public, max-age=0, must-revalidate",
             "Content-Language": locale,
         }
         content_type = (
@@ -3161,7 +3258,7 @@ class _PublicViews:
             The requested author's default page or a missing response.
         """
         try:
-            saved = quality_pages.read(path, browser=True)
+            saved = quality_pages.read(path)
             model = browser.read_quality_data(saved) if saved else {}
             analysis = model.get("context", {}).get("quality_analysis", {})
             match = _DIRECTORY_RESOURCE.fullmatch(
@@ -3514,7 +3611,7 @@ class _PublicViews:
         """Watch inputs that affect the live status view.
 
         Returns:
-            UTC hour and metadata for saved status and schedule inputs.
+            UTC cycle and metadata for saved status and schedule inputs.
         """
         paths = (
             self.runtime / name
@@ -3526,7 +3623,7 @@ class _PublicViews:
                 SCHEDULES_PATH,
             )
         )
-        return hour(dt.datetime.now(dt.UTC)), _saved_identities((
+        return article_data_cycle(dt.datetime.now(dt.UTC)), _saved_identities((
             *paths,
             new_pages_completion_path(self.runtime),
             workload_receipt_path(self.runtime, PAGEVIEWS),
@@ -3839,7 +3936,6 @@ async def _website_lifecycle(app: FastAPI) -> AsyncIterator[None]:
         with suppress(asyncio.CancelledError):
             await task
         await app.state.live_feed.close()
-        await asyncio.to_thread(app.state.page_cache.close)
         await observe("stopped")
         _LOGGER.info(
             "Aranami web application stopped.",
@@ -3854,6 +3950,11 @@ def _health(_request: Request) -> Response:
         The readiness response.
     """
     return _json({"ready": True})
+
+
+def prepare_pages(runtime: Path, cycle: dt.datetime) -> None:
+    """Prepare all public default variants from the saved generation."""
+    _PublicViews(runtime, _ASSETS).prepare(cycle)
 
 
 def create_app(runtime: Path, assets: Path = _ASSETS) -> Website:

@@ -15,7 +15,6 @@ from math import floor, log, log10
 from operator import itemgetter
 from re import fullmatch
 from typing import TYPE_CHECKING
-from urllib.parse import quote
 
 from data.articles.authorship_store import (
     MAIN_MIN_PROSE_CHARACTERS,
@@ -857,14 +856,6 @@ def _authorship(
     return {
         **attribution,
         **boundaries,
-        "visualization_url": (
-            f"https://xtools.wmcloud.org/authorship/{wiki.removesuffix('wiki')}.wikipedia.org/"
-            + quote(row["title"].replace(" ", "_"), safe="")
-            + "/"
-            + str(source["range_end_revision"])
-            if _revision_url(source.get("range_end_revision"), wiki)
-            else None
-        ),
         "eligible_bytes_label": _number(source.get("eligible_bytes")),
         "summary_rows": _authorship_summary(source, interface),
     }
@@ -1318,8 +1309,8 @@ def _coverage_cards(data: dict, interface: Interface) -> list[dict]:
     """Describe selected evidence counts and their saved refresh times.
 
     Returns:
-        Four coverage cards, with the Chinese date and contributor cards
-        dated by successful report preparation.
+        Four coverage counts at the same project observation. Processing
+        and page generation times remain operational metadata.
     """
     rows = data.get("articles", [])
     selection = data.get("selection")
@@ -1340,25 +1331,14 @@ def _coverage_cards(data: dict, interface: Interface) -> list[dict]:
             for row in rows
         ),
     }
-    clocks = {
-        "total": data.get("observed_at"),
-        "length": max(
-            (row["measured_at"] for row in rows if row.get("measured_at")),
-            default=None,
-        ),
-        **data.get("coverage_updated_at", {}),
-    }
-    if source_wiki(interface) == "zhwiki" and (
-        prepared_at := data.get("prepared_at")
-    ):
-        clocks.update(dates=prepared_at, authorship=prepared_at)
+    observed = data.get("observed_at")
     return [
         {
             "key": key,
             "label": interface.text(f"quality_coverage.{key}"),
             "count": _number(count),
-            "updated_at": clocks.get(key),
-            "updated_label": utc_time(clocks.get(key)),
+            "updated_at": observed,
+            "updated_label": utc_time(observed),
         }
         for key, count in counts.items()
     ]
@@ -1546,8 +1526,7 @@ def quality_analysis_context(  # ruff: ignore[too-many-locals] - One localized v
                 **{
                     key: interface.text(f"quality_analysis.{key}")
                     for key in (
-                        "xtools_description",
-                        "xtools_details",
+                        "attributed_revision",
                         "authorship_unavailable",
                         "no_top_editors",
                         "unknown_listing",

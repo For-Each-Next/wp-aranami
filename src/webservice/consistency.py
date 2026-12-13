@@ -41,7 +41,7 @@ if TYPE_CHECKING:
 
     from markupsafe import Markup
 
-    from data.revisions import RevisionStore
+    from data.caching.repair_metadata import RepairMetadata
     from webservice.presentation import Interface, Record
 
 _KINDS = {
@@ -329,7 +329,7 @@ class ChecksView:
     worklists: ChecksWorklists
     heads: dict[int, tuple[int, bool | None]]
     generation: str
-    revisions: RevisionStore | None = None
+    revisions: RepairMetadata | None = None
     _shown_sources: dict[int, tuple[int, ...] | None] = dataclass_field(
         default_factory=dict,
         repr=False,
@@ -394,9 +394,12 @@ class ChecksView:
         Returns:
             Whether the metadata still matches every displayed revision.
         """
-        return self.revisions is None or all(
-            self.revisions.metadata_identity(revision) == identity
-            for revision, identity in self._shown_sources.items()
+        return self.revisions is None or (
+            self.revisions.current()
+            and all(
+                self.revisions.metadata_identity(revision) == identity
+                for revision, identity in self._shown_sources.items()
+            )
         )
 
     def findings(
@@ -440,6 +443,8 @@ class ChecksView:
             return {"repair_expired": True}
         if self.revisions is not None:
             revision = plan["revision_id"]
+            if type(revision) is not int or revision <= 0:
+                return {"repair_expired": True}
             identity = self.revisions.metadata_identity(revision)
             if repair_source_unavailable(plan, self.revisions):
                 return {"repair_expired": True}

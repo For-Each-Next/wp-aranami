@@ -10,9 +10,10 @@ consumers. The collector owns the collection lease during writes.
 from __future__ import annotations
 
 import datetime as dt
+import hashlib
 import re
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Literal, cast
 
 import polars as pl
 
@@ -20,7 +21,7 @@ from data.articles.storage import DEFAULT_ROOT
 from data.paths import storage_path
 from data.revisions import RevisionStore
 from shared.support.cache import ParquetCache
-from shared.support.files import atomic_json, read_json_object
+from shared.support.files import atomic_json, encode_json, read_json_object
 from shared.support.timestamps import parse_utc_timestamp
 
 if TYPE_CHECKING:
@@ -68,7 +69,7 @@ _FIELDS = {
     "parser_contract",
     "spans",
 }
-_OPTIONAL_FIELDS = {"visibility_version", "parsed_at"}
+_OPTIONAL_FIELDS = {"visibility_version", "parsed_at", "source_revisions"}
 
 
 @dataclass(frozen=True, slots=True)
@@ -81,12 +82,14 @@ class AssessmentSpan:
         raw_class: Raw project class when listed.
         status: Listed, absent, unavailable content, unparseable class,
             or a gap in exact parent links.
+        source_revision_id: First exact talk revision for this span.
     """
 
     started_at: dt.datetime
     ended_at: dt.datetime
     raw_class: str | None
     status: AssessmentStatus
+    source_revision_id: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -199,6 +202,14 @@ def _valid_state(span: AssessmentSpan) -> bool:
     Returns:
         Whether status and raw class agree.
     """
+    if not isinstance(span.status, str):
+        return False
+    if span.source_revision_id is not None and (
+        type(span.source_revision_id) is not int
+        or span.source_revision_id <= 0
+        or span.status == "gap"
+    ):
+        return False
     if span.status == "listed":
         raw = span.raw_class
         return (
@@ -252,8 +263,8 @@ def _validate(history: AssessmentHistory, page_id: int) -> None:
     previous = None
     for span in history.spans:
         if (
-            not isinstance(span.status, str)
-            or not _valid_state(span)
+            not _valid_state(span)
+            or (span.source_revision_id or 0) > history.checked_head
             or span.started_at.utcoffset() != dt.timedelta(0)
             or span.ended_at.utcoffset() != dt.timedelta(0)
             or span.started_at > span.ended_at
@@ -280,6 +291,11 @@ def _history(value: dict, page_id: int) -> AssessmentHistory:
     Raises:
         ValueError: The stored identity, schema or coverage is invalid.
     """
+    if "source_revisions" in value or "sha256" in value:
+        digest = value.pop("sha256", None)
+        if hashlib.sha256(encode_json(value)).hexdigest() != digest:
+            message = "Invalid article assessment history digest."
+            raise ValueError(message)
     if (
         value.keys() - _OPTIONAL_FIELDS != _FIELDS
         or type(value["schema"]) is not int
@@ -300,7 +316,15 @@ def _history(value: dict, page_id: int) -> AssessmentHistory:
         raise ValueError(message)
     spans = []
     end = observed_at
-    for row in reversed(value["spans"]):
+    sources = value.get("source_revisions", [None] * len(value["spans"]))
+    if not isinstance(sources, list) or len(sources) != len(value["spans"]):
+        message = "Invalid article assessment source revisions."
+        raise ValueError(message)
+    for row, source in zip(
+        reversed(value["spans"]),
+        reversed(sources),
+        strict=True,
+    ):
         if not isinstance(row, list) or len(row) != _TRANSITION_FIELDS:
             message = "Invalid article assessment transition."
             raise ValueError(message)
@@ -308,7 +332,16 @@ def _history(value: dict, page_id: int) -> AssessmentHistory:
         if started_at is None:
             message = "Assessment transitions require UTC timestamps."
             raise ValueError(message)
-        spans.append(AssessmentSpan(started_at, end, row[1], row[2]))
+        # The assembled record is checked by _validate before use.
+        spans.append(
+            AssessmentSpan(
+                started_at,
+                end,
+                cast("str | None", row[1]),
+                cast("AssessmentStatus", row[2]),
+                cast("int | None", source),
+            )
+        )
         end = started_at
     history = AssessmentHistory(
         value["page_id"],
@@ -340,6 +373,9 @@ def _record(history: AssessmentHistory) -> dict:
         "head_timestamp": history.head_timestamp.isoformat(),
         "observed_at": history.observed_at.isoformat(),
         "parser_contract": history.parser_contract,
+        "source_revisions": [
+            span.source_revision_id for span in history.spans
+        ],
         "spans": [
             [span.started_at.isoformat(), span.raw_class, span.status]
             for span in history.spans
@@ -349,6 +385,7 @@ def _record(history: AssessmentHistory) -> dict:
         record["visibility_version"] = history.visibility_version
     if history.parsed_at is not None:
         record["parsed_at"] = history.parsed_at.isoformat()
+    record["sha256"] = hashlib.sha256(encode_json(record)).hexdigest()
     return record
 
 
@@ -397,7 +434,7 @@ def load_current(
             .iter_rows(),
         )
     current = visibility_versions.get(history.talk_page_id)
-    return history if current in {None, history.visibility_version} else None
+    return history if current == history.visibility_version else None
 
 
 def _valid_checkpoint(checkpoint: ScanCheckpoint) -> bool:
@@ -433,6 +470,10 @@ def load_checkpoint(runtime: Path, page_id: int) -> ScanCheckpoint | None:
     value = _read(_checkpoint_path(runtime, page_id))
     if value is None:
         return None
+    digest = value.pop("sha256", None)
+    if digest != hashlib.sha256(encode_json(value)).hexdigest():
+        message = "Invalid article assessment checkpoint digest."
+        raise ValueError(message)
     if value.keys() != {
         "history",
         "next_revision",
@@ -471,13 +512,16 @@ def save_checkpoint(runtime: Path, checkpoint: ScanCheckpoint) -> None:
     if not _valid_checkpoint(checkpoint):
         message = "Invalid article assessment checkpoint boundary."
         raise ValueError(message)
-    history = _record(checkpoint.history)
+    payload = {
+        "history": _record(checkpoint.history),
+        "next_revision": checkpoint.next_revision,
+        "anchor_revision": checkpoint.anchor_revision,
+    }
     _write(
         _checkpoint_path(runtime, checkpoint.history.page_id),
         {
-            "history": history,
-            "next_revision": checkpoint.next_revision,
-            "anchor_revision": checkpoint.anchor_revision,
+            **payload,
+            "sha256": hashlib.sha256(encode_json(payload)).hexdigest(),
         },
     )
 
@@ -571,8 +615,7 @@ def load_backfill(runtime: Path) -> pl.DataFrame:
             validate="m:1",
         )
         .filter(
-            pl.col("_current_visibility").is_null()
-            | pl.col("visibility_version").eq_missing(
+            pl.col("visibility_version").eq_missing(
                 pl.col("_current_visibility"),
             ),
         )

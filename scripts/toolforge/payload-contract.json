@@ -22,8 +22,8 @@
   ],
   "scripts": [
     "setup-env.sh",
+    "retire_generations.py",
     "deploy-source.sh",
-    "migrate-scalar-parquet.py",
     "run-job.sh",
     "run-frontend.sh",
     "frontend.mjs",

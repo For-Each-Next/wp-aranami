@@ -1,6 +1,6 @@
-"""Score surviving WikiWho tokens by reference-excluded source bytes.
+"""Score surviving tokens by reference-excluded source bytes.
 
-Call with exact listing-revision wikitext and ordered surviving tokens.
+Call with exact revision wikitext and ordered surviving tokens.
 Reference markup is masked by parser-node identity before alignment;
 repeated source strings retain their individual positions.
 """
@@ -151,34 +151,6 @@ def _reference_mask(text: str) -> str:
     return masked
 
 
-def eligible_bytes(wikitext: str) -> int:
-    """Measure reference-excluded source including comments and spaces.
-
-    Args:
-        wikitext: Exact listing-revision source for token alignment.
-
-    Returns:
-        Full eligible UTF-8 byte count. Whitespace contributes to this
-        denominator even when WikiWho omits its ownership provenance.
-        The difference from summed token scores stays unattributed.
-
-    Raises:
-        ValueError: Source has nulls or references are unclassifiable.
-    """
-    if not isinstance(wikitext, str) or "\0" in wikitext:
-        message = "Eligible byte counts require null-free source text."
-        raise ValueError(message)
-    return sum(
-        len(original.encode())
-        for original, retained in zip(
-            wikitext,
-            _reference_mask(wikitext),
-            strict=True,
-        )
-        if original == retained
-    )
-
-
 def english_prose_words(
     text: str, site: BaseSite, *, include_template_values: bool
 ) -> int:
@@ -194,52 +166,6 @@ def english_prose_words(
         include_template_values=include_template_values,
     )
     return sum(1 for _ in chinese_unit_positions(prose))
-
-
-def _source_scores(
-    text: str,
-    masked: str,
-    prose: dict[int, int] | None,
-) -> tuple[str, list[int], list[int], list[int], list[int] | None]:
-    """Map normalized positions to cumulative byte and character counts.
-
-    WikiWho's upstream ``wikiwho.py`` lowercases complete revisions;
-    ``utils.py`` splits spaces/newlines and strips paragraph/sentence
-    boundaries. Compact whitespace permits those splits without changing
-    non-whitespace order. Case folding and Unicode normalization are not
-    applied. Ambiguous length-changing or contextual lowercase mappings
-    fail rather than assigning an original character to the wrong token.
-
-    Returns:
-        Compact source and cumulative totals for all three measures.
-
-    Raises:
-        ValueError: Lowercasing cannot preserve character positions.
-    """
-    lowered = [character.lower() for character in text]
-    if any(len(value) != 1 for value in lowered) or "".join(lowered) != (
-        text.lower()
-    ):
-        message = "Contextual Unicode casing prevents exact token alignment."
-        raise ValueError(message)
-    compact = []
-    prefix = [0]
-    character_counts = [0]
-    raw_bytes = [0]
-    characters = zip(text, lowered, masked, strict=True)
-    prose_counts = [0] if prose is not None else None
-    for offset, (original, normalized, retained) in enumerate(characters):
-        if original.isspace():
-            continue
-        compact.append(normalized)
-        eligible = retained == original
-        size = len(original.encode())
-        raw_bytes.append(raw_bytes[-1] + size)
-        prefix.append(prefix[-1] + (size if eligible else 0))
-        character_counts.append(character_counts[-1] + int(eligible))
-        if prose_counts is not None:
-            prose_counts.append(prose_counts[-1] + prose.get(offset, 0))
-    return "".join(compact), prefix, character_counts, raw_bytes, prose_counts
 
 
 def _prose_scores(
@@ -276,6 +202,47 @@ def _prose_scores(
     return counts
 
 
+def _weights(
+    tokens: pl.Series,
+    source: str,
+    mask: str,
+    prose: dict[int, int] | None,
+) -> Iterator[tuple[int, int, int, int | None]]:
+    """Match exact code points in a single pass with bounded memory.
+
+    Yields:
+        Eligible bytes, eligible characters, raw bytes and prose units
+        for each token. Whitespace has no token owner.
+
+    Raises:
+        ValueError: An input token differs from the original source.
+    """
+    positions = (i for i, char in enumerate(source) if not char.isspace())
+    for token in tokens:
+        eligible = characters = raw = units = 0
+        for char in token:
+            if char.isspace():
+                continue
+            offset = next(positions, None)
+            if offset is None or source[offset] != char:
+                message = "Token does not align with its original source."
+                raise ValueError(message)
+            size = len(char.encode())
+            raw += size
+            if mask[offset] == char:
+                eligible += size
+                characters += 1
+            if prose is not None:
+                units += prose.get(offset, 0)
+        if not raw:
+            message = "Token requires non-whitespace content."
+            raise ValueError(message)
+        yield eligible, characters, raw, units if prose is not None else None
+    if next(positions, None) is not None:
+        message = "Tokens leave unmatched non-whitespace source."
+        raise ValueError(message)
+
+
 def score_tokens(
     tokens: pl.DataFrame,
     wikitext: str,
@@ -283,11 +250,11 @@ def score_tokens(
     site: BaseSite | None = None,
     include_template_values: bool = False,
     count_words: bool = False,
-) -> pl.DataFrame:
+) -> tuple[pl.DataFrame, int]:
     """Count source bytes and characters for surviving tokens.
 
     Args:
-        tokens: Ordered final-revision WikiWho tokens with text strings.
+        tokens: Ordered final-revision tokens with text strings.
             Editor, origin and other supplied columns remain unchanged.
         wikitext: Exact original source of that same final revision.
         site: Supplies template normalization for optional prose counts.
@@ -297,7 +264,8 @@ def score_tokens(
             the English article directory.
 
     Returns:
-        Original rows with UInt32 byte and character counts. Raw bytes
+        Original rows with UInt32 counts and the full eligible byte
+        denominator including unowned whitespace. Raw bytes
         include references. For the other counts, references,
         reference-list/citation templates and audited reference sections
         score zero. Comments and other markup remain attributable.
@@ -312,6 +280,7 @@ def score_tokens(
     """
     if (
         not isinstance(wikitext, str)
+        or "\0" in wikitext
         or tokens.schema.get("text") != pl.String
         or tokens["text"].null_count()
     ):
@@ -328,37 +297,17 @@ def score_tokens(
         if site is not None
         else None
     )
-    source, prefix, characters, raw, prose_prefix = _source_scores(
-        wikitext,
-        masked,
-        prose,
+    weights = pl.DataFrame(
+        _weights(tokens["text"], wikitext, masked, prose),
+        schema=dict.fromkeys(
+            (
+                "bytes",
+                "characters",
+                "raw_bytes",
+                "prose_words" if count_words else "prose_characters",
+            ),
+            pl.UInt32,
+        ),
+        orient="row",
     )
-    scores, counts, sizes, position = [], [], [], 0
-    prose_counts = []
-    for text in tokens["text"].to_list():
-        compact = "".join(
-            character for character in text if not character.isspace()
-        )
-        end = position + len(compact)
-        if not text or source[position:end] != compact:
-            message = "WikiWho tokens do not align with the exact source."
-            raise ValueError(message)
-        scores.append(prefix[end] - prefix[position])
-        counts.append(characters[end] - characters[position])
-        sizes.append(raw[end] - raw[position])
-        if prose_prefix is not None:
-            prose_counts.append(prose_prefix[end] - prose_prefix[position])
-        position = end
-    if position != len(source):
-        message = "WikiWho tokens leave unmatched non-whitespace source."
-        raise ValueError(message)
-    return tokens.with_columns(
-        pl.Series("bytes", scores, dtype=pl.UInt32),
-        pl.Series("characters", counts, dtype=pl.UInt32),
-        pl.Series("raw_bytes", sizes, dtype=pl.UInt32),
-        (
-            pl.Series(prose_counts, dtype=pl.UInt32)
-            if prose_prefix is not None
-            else pl.lit(None, dtype=pl.UInt32)
-        ).alias("prose_words" if count_words else "prose_characters"),
-    )
+    return tokens.hstack(weights), len(masked.replace("\0", "").encode())

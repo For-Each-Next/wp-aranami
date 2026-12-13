@@ -15,6 +15,7 @@ from data.runtime.completion import (
     new_pages_identity,
 )
 from runtime.reporting import ProposedEdit, job_run
+from runtime.reporting.context import read_destination
 from shared.config import TASK_DEFINITIONS
 from shared.sources.wiki import read_pages
 from tasks.zhwiki import new_pages as data
@@ -104,10 +105,18 @@ def fetch(site: BaseSite, now: dt.datetime) -> Inputs | dt.datetime:
         Retained and newly discovered pages, or the next due check.
     """
     now = now.astimezone(dt.UTC)
-    return new_pages_completed_until(Path.cwd(), now) or _collect(
+    next_run = new_pages_completed_until(Path.cwd(), now)
+    if next_run is not None:
+        return next_run
+    revision = read_destination(site, _TARGET)
+    return revision.text, data.prepare_report(
+        revision.text,
         site,
         now.date(),
-        _TARGET,
+        project="电子游戏",
+        source_revision=revision.revision_id,
+        source_timestamp=revision.timestamp,
+        scheduled=True,
     )
 
 
@@ -126,10 +135,13 @@ def run(
         dry: Write a preview without wiki publication.
         context: Optional shared report execution context.
         automatic: Permit a valid runtime completion checkpoint to skip.
-        inputs: Source observations retained by the hourly fetch job.
+        inputs: Source observations retained for this report cycle.
 
     Returns:
         Scheduling advice after confirmed current completion.
+
+    Raises:
+        ValueError: The saved destination revision is invalid.
     """
     now = _utc_now()
     key = new_pages_identity(title)
@@ -151,7 +163,11 @@ def run(
             else _collect(active.site, active.today, title)
         )
         text = update_text(original_text, prepared)
-        if not prepared.filled_dates and not prepared.pruned:
+        if (
+            inputs is None
+            and not prepared.filled_dates
+            and not prepared.pruned
+        ):
             reason = "No missing retained new-page dates; skipped update."
             active.notes.append(reason)
             _LOGGER.info(reason)
@@ -164,12 +180,17 @@ def run(
                 started_at=active.started_at,
                 dry=active.dry,
             )
-            confirmed = False
             if not retained:
                 active.finish_report(title, "deferred", confirmed_edits=0)
                 return None
             active.finish_report(title, "unchanged", confirmed_edits=0)
         else:
+            revision = prepared.result.provenance.get("revision")
+            if revision is not None and (
+                type(revision) is not int or revision <= 0
+            ):
+                message = "Invalid New Pages destination revision."
+                raise ValueError(message)
             confirmed = active.publish(
                 ProposedEdit(
                     site=active.site,
@@ -181,6 +202,7 @@ def run(
                         f"filled-{len(prepared.filled_dates)}-dates",
                     ),
                     original_text=original_text,
+                    original_revision=revision,
                     report_key=report_key(
                         "new-pages",
                         active.site.dbName(),
@@ -197,6 +219,6 @@ def run(
             key,
             now=_utc_now(),
             started_at=active.started_at,
-            confirmed_save=confirmed is True,
+            confirmed_save=text != original_text,
             dry=active.dry,
         )

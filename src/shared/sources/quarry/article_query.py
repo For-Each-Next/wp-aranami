@@ -1,340 +1,219 @@
-"""Read scoped relationships from indexed replica tables."""
+"""Contribute bounded Article List relations to the base statement."""
 
 from __future__ import annotations
 
-from itertools import batched
 from typing import TYPE_CHECKING
 
-import polars as pl
-from sqlalchemy import and_, or_, select, tuple_
+from sqlalchemy import and_, literal, null, or_, select
 
-from shared.article_query import key_parts
-from shared.sources.quarry import Replica, tables
+from shared.article_query import PROJECTS, RELATION_BATCH_SIZE, RELATION_LIMITS
+from shared.sources.quarry import tables
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable
-
+    from sqlalchemy.orm import InstrumentedAttribute
     from sqlalchemy.sql import ColumnElement, Select
+    from sqlalchemy.sql.selectable import FromClause
 
-_BATCH_SIZE = 512
-_LOOKUP_BATCH_SIZE = 2048
-_BATCH_EDGE_LIMIT = 100_000
-_PROJECT_LIMIT = 25_000
-_TITLE_COLUMNS = {"namespace": pl.Int64, "title": pl.String}
 _LOCAL_REDIRECT = or_(
     tables.Redirect.rd_interwiki.is_(None),
     tables.Redirect.rd_interwiki == "",  # ruff: ignore[compare-to-empty-string] - SQL comparison.
 )
 
 
-def _batches[T](  # ruff: ignore[too-many-arguments] - Bind a select and its indexed restriction.
-    wiki: str,
-    statement: Select,
-    column: ColumnElement,
-    selected: Iterable[T],
-    schema: dict,
-    *,
-    max_rows: int | None = None,
-) -> tuple[pl.DataFrame, set[T]]:
-    """Read indexed batches with an optional row budget.
+def _observation(
+    kind: str, **columns: ColumnElement | InstrumentedAttribute
+) -> Select:
+    """Project one union branch, with a sentinel row for truncation.
 
     Returns:
-        The rows read and selections whose batches were complete.
+        Relationship observations in shared project base schema order.
     """
-    replica = Replica(wiki)
-    frames = []
-    complete: set[T] = set()
-    remaining = max_rows
-    size = _LOOKUP_BATCH_SIZE if max_rows is None else _BATCH_SIZE
-    for batch in batched(dict.fromkeys(selected), size, strict=False):
-        if remaining == 0:
-            break
-        query = statement.where(column.in_(batch))
-        limit = (
-            min(remaining, _BATCH_EDGE_LIMIT)
-            if remaining is not None
-            else None
-        )
-        if limit is not None:
-            query = query.limit(limit + 1)
-        frame = replica.query(query, schema_overrides=schema).collect()
-        if limit is None or frame.height <= limit:
-            complete.update(batch)
-        else:
-            frame = frame.head(limit)
-        frames.append(frame)
-        if remaining is not None:
-            remaining -= frame.height
-    return (
-        pl.concat(frames) if frames else pl.DataFrame(schema=schema)
-    ), complete
-
-
-def _key(namespace: str, title: str) -> pl.Expr:
-    """Qualify a replica title by namespace.
-
-    Returns:
-        An expression producing the title key.
-    """
-    return pl.concat_str(namespace, title, separator=":")
-
-
-def titles(wiki: str, keys: Iterable[str]) -> pl.DataFrame:
-    """Read exact page IDs and redirect targets.
-
-    Returns:
-        Requested keys with nullable page IDs and redirect targets.
-    """
-    selected = list(dict.fromkeys(keys))
-    page = tables.Page
-    redirect = tables.Redirect
-    statement = select(
-        page.page_namespace.label("namespace"),
-        page.page_title.label("title"),
-        page.page_id,
-        redirect.rd_namespace.label("redirect_ns"),
-        redirect.rd_title.label("redirect_title"),
-    ).outerjoin(
-        redirect,
-        and_(redirect.rd_from == page.page_id, _LOCAL_REDIRECT),
-    )
-    frame, _ = _batches(
-        wiki,
-        statement,
-        tuple_(page.page_namespace, page.page_title),
-        (key_parts(key) for key in selected),
-        {
-            **_TITLE_COLUMNS,
-            "page_id": pl.Int64,
-            "redirect_ns": pl.Int64,
-            "redirect_title": pl.String,
-        },
-    )
-    observed = frame.select(
-        _key("namespace", "title").alias("key"),
+    names = (
         "page_id",
-        _key("redirect_ns", "redirect_title").alias("redirect"),
+        "namespace",
+        "title",
+        "target_id",
+        "redirect_ns",
+        "redirect_title",
+        "grade",
+        "importance",
     )
-    return pl.DataFrame(
-        {"key": selected},
-        schema={"key": pl.String},
-    ).join(
-        observed,
-        on="key",
-        how="left",
-        validate="1:1",
-        maintain_order="left",
-    )
+    return select(
+        literal(kind).label("kind"),
+        *(columns.get(name, null()).label(name) for name in names),
+    ).limit(RELATION_LIMITS[kind] + 1)
 
 
-def subject_pages(wiki: str, ids: Iterable[int]) -> pl.DataFrame:
-    """Read nonredirect main pages and their talk identities.
+def _scope(wiki: str, ids: tuple[int, ...]) -> FromClause:
+    """Select the scheduled batch or bootstrap from indexed members.
 
     Returns:
-        Subject IDs, database titles and optional talk-page IDs.
+        Page identity and head metadata for every admitted source.
     """
-    page = tables.Page.__table__
-    talk = page.alias("article_query_talk")
-    statement = (
-        select(
-            page.c.page_id,
-            page.c.page_title.label("title"),
-            talk.c.page_id.label("talk_id"),
+    page = tables.Page
+    chosen = select(
+        page.page_id,
+        page.page_namespace,
+        page.page_title,
+        page.page_latest,
+    )
+    if ids:
+        chosen = chosen.where(page.page_id.in_(ids))
+    else:
+        project = tables.PageAssessmentsProjects
+        assessment = tables.PageAssessments
+        chosen = (
+            chosen
+            .select_from(project)
+            .join(
+                assessment, assessment.pa_project_id == project.pap_project_id
+            )
+            .join(page, page.page_id == assessment.pa_page_id)
+            .where(
+                project.pap_project_title
+                == PROJECTS[wiki.removesuffix("wiki")],
+                page.page_namespace == 0,
+                page.page_is_redirect == 0,
+            )
         )
-        .select_from(page)
-        .outerjoin(
-            talk,
-            and_(
-                talk.c.page_namespace == 1,
-                talk.c.page_title == page.c.page_title,
-            ),
-        )
-        .where(page.c.page_namespace == 0, page.c.page_is_redirect == 0)
-    )
-    frame, _ = _batches(
-        wiki,
-        statement,
-        page.c.page_id,
-        ids,
-        {"page_id": pl.Int64, "title": pl.String, "talk_id": pl.Int64},
-    )
-    return frame
+    return chosen.limit(RELATION_BATCH_SIZE).cte("article_relationship_scope")
 
 
-def project_names(wiki: str) -> pl.DataFrame:
-    """Check the complete WikiProject name inventory.
-
-    Returns:
-        A table of unique exact project names.
-
-    Raises:
-        ValueError: The inventory exceeds its collection bound.
-    """
-    project = tables.PageAssessmentsProjects
-    frame = (
-        Replica(wiki)
-        .query(
-            select(project.pap_project_title.label("project")).limit(
-                _PROJECT_LIMIT + 1,
-            ),
-            schema_overrides={"project": pl.String},
-        )
-        .collect()
-    )
-    if frame.height > _PROJECT_LIMIT:
-        message = "The WikiProject name inventory exceeds its bound."
-        raise ValueError(message)
-    return frame.unique("project")
-
-
-def assessments(
-    wiki: str,
-    ids: Iterable[int],
-    max_rows: int,
-) -> tuple[pl.DataFrame, set[int]]:
-    """Read class and importance from project assessments.
-
-    Returns:
-        Per-project rows and subject IDs with fully read batches.
-    """
-    assessment = tables.PageAssessments
-    project = tables.PageAssessmentsProjects
-    statement = select(
-        assessment.pa_page_id.label("page_id"),
-        project.pap_project_title.label("project"),
-        assessment.pa_class.label("grade"),
-        assessment.pa_importance.label("importance"),
-    ).join(project, project.pap_project_id == assessment.pa_project_id)
-    return _batches(
-        wiki,
-        statement,
-        assessment.pa_page_id,
-        ids,
-        {
-            "page_id": pl.Int64,
-            "project": pl.String,
-            "grade": pl.String,
-            "importance": pl.String,
-        },
-        max_rows=max_rows,
-    )
-
-
-def edges(
-    wiki: str,
+def _outgoing(
+    chosen: FromClause,
     kind: str,
-    ids: Iterable[int],
-    max_rows: int,
-) -> tuple[pl.DataFrame, set[int]]:
-    """Read outgoing category, template or ordinary page links.
+    source: InstrumentedAttribute,
+    link: InstrumentedAttribute,
+) -> Select:
+    """Resolve direct targets, existence and local redirects together.
 
     Returns:
-        Relation rows and their fully observed source IDs.
+        Category, template or page links with exact title observations.
     """
-    source, link = {
-        "cat": (
+    page = tables.Page
+    target = tables.Linktarget
+    redirect = tables.Redirect
+    statement = (
+        _observation(
+            kind,
+            page_id=chosen.c.page_id,
+            namespace=target.lt_namespace,
+            title=target.lt_title,
+            target_id=page.page_id,
+            redirect_ns=redirect.rd_namespace,
+            redirect_title=redirect.rd_title,
+        )
+        .select_from(chosen)
+        .join(source.table, source == chosen.c.page_id)
+        .join(target, target.lt_id == link)
+        .outerjoin(
+            page,
+            and_(
+                page.page_namespace == target.lt_namespace,
+                page.page_title == target.lt_title,
+            ),
+        )
+        .outerjoin(
+            redirect, and_(redirect.rd_from == page.page_id, _LOCAL_REDIRECT)
+        )
+    )
+    if kind != "cat":
+        statement = statement.where(chosen.c.page_namespace.in_((0, 1)))
+    return statement
+
+
+def _incoming(chosen: FromClause, *, aliases: bool) -> Select:
+    """Collect incoming links via the title and target indexes.
+
+    Returns:
+        Incoming page titles for literal targets or a local redirect.
+    """
+    page, target, links = tables.Page, tables.Linktarget, tables.Pagelinks
+    statement = _observation(
+        "alias" if aliases else "backlink",
+        page_id=chosen.c.page_id,
+        namespace=page.page_namespace,
+        title=page.page_title,
+        target_id=page.page_id,
+    ).select_from(chosen)
+    name = chosen.c
+    if aliases:
+        redirect = tables.Redirect
+        alias = page.__table__.alias("relationship_alias")
+        statement = statement.join(
+            redirect,
+            and_(
+                redirect.rd_namespace == name.page_namespace,
+                redirect.rd_title == name.page_title,
+                _LOCAL_REDIRECT,
+            ),
+        ).join(alias, alias.c.page_id == redirect.rd_from)
+        name = alias.c
+    return (
+        statement
+        .join(
+            target,
+            and_(
+                target.lt_namespace == name.page_namespace,
+                target.lt_title == name.page_title,
+            ),
+        )
+        .join(links, links.pl_target_id == target.lt_id)
+        .join(page, page.page_id == links.pl_from)
+        .where(chosen.c.page_namespace.in_((0, 1)))
+    )
+
+
+def refresh_relationships(
+    wiki: str, ids: tuple[int, ...]
+) -> tuple[Select, ...]:
+    """Supply only bounded SELECT branches to the single Replica query.
+
+    Returns:
+        Project names and revision-scoped observations for the batch.
+        The head marker also covers pages with no relationship rows.
+    """
+    scope = _scope(wiki, ids)
+    project = tables.PageAssessmentsProjects
+    assessment = tables.PageAssessments
+    return (
+        _observation("projects", title=project.pap_project_title),
+        _observation(
+            "head",
+            page_id=scope.c.page_id,
+            namespace=scope.c.page_namespace,
+            title=scope.c.page_title,
+            target_id=scope.c.page_latest,
+        ),
+        _observation(
+            "assessment",
+            page_id=scope.c.page_id,
+            title=project.pap_project_title,
+            grade=assessment.pa_class,
+            importance=assessment.pa_importance,
+        )
+        .select_from(scope)
+        .join(assessment, assessment.pa_page_id == scope.c.page_id)
+        .join(project, project.pap_project_id == assessment.pa_project_id)
+        .where(scope.c.page_namespace == 0),
+        _outgoing(
+            scope,
+            "cat",
             tables.Categorylinks.cl_from,
             tables.Categorylinks.cl_target_id,
         ),
-        "tl": (
+        _outgoing(
+            scope,
+            "tl",
             tables.Templatelinks.tl_from,
             tables.Templatelinks.tl_target_id,
         ),
-        "link": (tables.Pagelinks.pl_from, tables.Pagelinks.pl_target_id),
-    }[kind]
-    target = tables.Linktarget
-    statement = select(
-        source.label("page_id"),
-        target.lt_namespace.label("namespace"),
-        target.lt_title.label("title"),
-    ).join(target, target.lt_id == link)
-    frame, complete = _batches(
-        wiki,
-        statement,
-        source,
-        ids,
-        {"page_id": pl.Int64, **_TITLE_COLUMNS},
-        max_rows=max_rows,
-    )
-    return frame.select(
-        "page_id",
-        _key("namespace", "title").alias("key"),
-    ), complete
-
-
-def backlinks(
-    wiki: str,
-    keys: Iterable[str],
-    max_rows: int,
-) -> tuple[pl.DataFrame, set[str]]:
-    """Read incoming links through the target index.
-
-    Returns:
-        Source and target keys, and fully observed target keys.
-    """
-    target, links, page = tables.Linktarget, tables.Pagelinks, tables.Page
-    statement = (
-        select(
-            target.lt_namespace.label("target_ns"),
-            target.lt_title.label("target_title"),
-            page.page_namespace.label("namespace"),
-            page.page_title.label("title"),
-        )
-        .select_from(target)
-        .join(links, links.pl_target_id == target.lt_id)
-        .join(page, page.page_id == links.pl_from)
-    )
-    frame, complete = _batches(
-        wiki,
-        statement,
-        tuple_(target.lt_namespace, target.lt_title),
-        (key_parts(key) for key in keys),
-        {**_TITLE_COLUMNS, "target_ns": pl.Int64, "target_title": pl.String},
-        max_rows=max_rows,
-    )
-    return (
-        frame.select(
-            _key("target_ns", "target_title").alias("target"),
-            _key("namespace", "title").alias("key"),
+        _outgoing(
+            scope,
+            "link",
+            tables.Pagelinks.pl_from,
+            tables.Pagelinks.pl_target_id,
         ),
-        {f"{ns}:{title}" for ns, title in complete},
-    )
-
-
-def incoming_redirects(
-    wiki: str,
-    keys: Iterable[str],
-    max_rows: int,
-) -> tuple[pl.DataFrame, set[str]]:
-    """Read local aliases through the redirect target index.
-
-    Returns:
-        Redirect pairs and fully observed destination keys.
-    """
-    page, redirect = tables.Page, tables.Redirect
-    statement = (
-        select(
-            redirect.rd_namespace.label("target_ns"),
-            redirect.rd_title.label("target_title"),
-            page.page_namespace.label("namespace"),
-            page.page_title.label("title"),
-        )
-        .select_from(redirect)
-        .join(page, page.page_id == redirect.rd_from)
-        .where(_LOCAL_REDIRECT)
-    )
-    frame, complete = _batches(
-        wiki,
-        statement,
-        tuple_(redirect.rd_namespace, redirect.rd_title),
-        (key_parts(key) for key in keys),
-        {**_TITLE_COLUMNS, "target_ns": pl.Int64, "target_title": pl.String},
-        max_rows=max_rows,
-    )
-    return (
-        frame.select(
-            _key("target_ns", "target_title").alias("target"),
-            _key("namespace", "title").alias("key"),
-        ),
-        {f"{ns}:{title}" for ns, title in complete},
+        _incoming(scope, aliases=False),
+        _incoming(scope, aliases=True),
     )

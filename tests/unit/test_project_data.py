@@ -70,13 +70,25 @@ class _ProjectDataFixture(TestCase):
     def setUp(self) -> None:
         """Replace source reads and isolate the runtime directory."""
         self.root = Path(self.enterContext(TemporaryDirectory()))
-        self.enterContext(patch.object(acquisition, "require_boundary"))
-        self.query = self.enterContext(
+        self.query = Mock(return_value=_members())
+
+        def stored(
+            wiki: str,
+            name: str,
+            *,
+            cycle: dt.datetime,
+            runtime: Path,
+            daily: bool,
+        ) -> tuple[dt.datetime, pl.DataFrame]:
+            assert daily
+            assert runtime == self.root
+            assert wiki == self.site.dbName()
+            return cycle, self.query(self.site, name)
+
+        self.enterContext(
             patch.object(
-                acquisition,
-                "query_pages_by_wikiproject",
-                return_value=_members(),
-            ),
+                acquisition.project_base, "project_members", side_effect=stored
+            )
         )
         self.site = Mock()
         self.site.dbName.return_value = "enwiki"
@@ -136,6 +148,33 @@ class ProjectSnapshotRepairTests(_ProjectDataFixture):
         assert_frame_equal(
             repaired.tables["members"],
             bundle.tables["members"],
+        )
+
+    def test_delayed_projection_preserves_first_query_time(self) -> None:
+        """Retain the first query time on a delayed daily write."""
+        capture = self._capture(_NOW + dt.timedelta(hours=11, minutes=31))
+        assert (
+            dt.datetime.fromisoformat(capture.manifest["calculated_at"])
+            == _NOW
+        )
+        assert capture.manifest["generation"] == _NOW.strftime(
+            "%Y%m%dT%H%M%S%fZ"
+        )
+
+    def test_missing_base_rejects_new_daily_capture(self) -> None:
+        """Keep the boundary unavailable when base collection failed."""
+        with (
+            patch.object(
+                acquisition.project_base, "project_members", return_value=None
+            ),
+            self.assertRaises(FileNotFoundError),
+        ):
+            self._capture()
+        assert (
+            snapshots.read_snapshot(
+                "enwiki", _PROJECT, _DAY, runtime=self.root
+            )
+            is None
         )
 
 
@@ -228,7 +267,7 @@ class TestProjectData(_ProjectDataFixture):
             patch("pathlib.Path.cwd", return_value=self.root),
             patch.object(
                 projects,
-                "_project_membership",
+                "_replica",
                 side_effect=AssertionError("Unexpected live replacement"),
             ) as live,
             patch.object(
@@ -441,46 +480,6 @@ class TestProjectData(_ProjectDataFixture):
         ):
             self._capture()
         self.query.assert_not_called()
-
-    def test_source_adapter_and_daily_store_do_not_recurse(self) -> None:
-        """Run the real membership selection with only I/O replaced."""
-        self.query.side_effect = projects.query_pages_by_wikiproject
-        clock = Mock(UTC=dt.UTC)
-        clock.datetime.now.return_value = _NOW
-        clock.datetime.fromisoformat = dt.datetime.fromisoformat
-        clock.datetime.combine = dt.datetime.combine
-        clock.timedelta = dt.timedelta
-        clock.time = dt.time
-        with (
-            patch("pathlib.Path.cwd", return_value=self.root),
-            patch.object(snapshots, "dt", clock),
-            patch.object(
-                projects,
-                "_project_membership",
-                return_value=_members(),
-            ) as query,
-            patch.object(
-                projects,
-                "_with_titles",
-                side_effect=lambda _site, frame: frame,
-            ),
-            project_cycle(now=_NOW),
-        ):
-            first = projects.query_pages_by_wikiproject(self.site, _PROJECT)
-            second = projects.query_pages_by_wikiproject(self.site, _PROJECT)
-        assert_frame_equal(first, second)
-        query.assert_called_once_with("enwiki", _PROJECT)
-        self.query.assert_called_once_with(self.site, _PROJECT)
-        assert first["page_revision"].to_list() == [100, 200]
-        assert (
-            snapshots.read_snapshot(
-                "enwiki",
-                _PROJECT,
-                _DAY,
-                runtime=self.root,
-            )
-            is not None
-        )
 
     def test_parent_flags_are_saved_without_child_snapshots(self) -> None:
         """Reuse membership flags without another capture."""

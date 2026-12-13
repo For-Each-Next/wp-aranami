@@ -16,9 +16,10 @@ from sqlalchemy import (
 )
 from wiki_fixtures import OfflineSite
 
+from shared.project_base import CATEGORY_SCHEMA, DISCOVERY_SCHEMA, ProjectBase
 from shared.sources import wiki
-from shared.sources.quarry import Replica, projects
-from shared.support.activity import activity_observer
+from shared.sources.cycle import source_cycle
+from shared.sources.quarry import Replica, discovery, projects, tables
 
 
 class TestProjectTags(TestCase):
@@ -67,59 +68,8 @@ class TestProjectTags(TestCase):
                 pages,
                 [("N", "main", "cat", "Needs attention")],
             )
-            revisions = projects.latest_revisions(site, [])
-            metadata = projects.page_metadata(site, [])
-            memberships = projects._tag_rows(  # ruff: ignore[private-member-access]
-                site,
-                ["Needs_attention"],
-                [],
-                category=True,
-            )
         replica.assert_not_called()
         assert tagged.schema["tags"] == pl.List(pl.String)
-        assert revisions.schema == {
-            "page_id": pl.Int64,
-            "page_latest": pl.Int64,
-        }
-        assert metadata.is_empty()
-        assert metadata.schema["full_title"] == pl.String
-        assert memberships.schema == {"page_id": pl.Int64, "name": pl.String}
-
-    @staticmethod
-    def test_tag_purpose_names_category_and_discussion_selection() -> None:
-        """Explain category selection without guessing a job."""
-        site = OfflineSite("zh", "wikipedia")
-        observer = Mock()
-        pages = pl.DataFrame({"page_id": [7], "talk_page_id": [11]})
-        with (
-            activity_observer(observer),
-            patch(
-                "shared.sources.quarry.query._fetch",
-                return_value=(("page_id", "name"), []),
-            ),
-        ):
-            projects.query_tags(
-                site,
-                pages,
-                [("DYK", "talk", "cat", "推薦的新條目")],
-            )
-            projects.query_tags(
-                site,
-                pages,
-                [("DYKN", "talk", "cat", "新條目推薦候選")],
-            )
-        complete, candidate = [
-            call.args[1] for call in observer.call_args_list
-        ]
-        assert complete["purpose"] == candidate["purpose"] == "page_tags"
-        assert complete["scope"] == {
-            "categories": ["推薦的新條目"],
-            "page_kind": "talk_pages",
-        }
-        assert candidate["scope"] == {
-            "categories": ["新條目推薦候選"],
-            "page_kind": "talk_pages",
-        }
 
 
 class TestProjectStatements(TestCase):
@@ -127,21 +77,33 @@ class TestProjectStatements(TestCase):
 
     @staticmethod
     def test_category_members_apply_explicit_main_namespace_filter() -> None:
-        """Apply namespace zero as a membership restriction."""
+        """Apply namespace zero to coverage from the selected query."""
         site = OfflineSite("zh", "wikipedia")
-        with patch(
-            "shared.sources.quarry.query._fetch",
-            return_value=(("page_id", "page_namespace", "page_title"), []),
-        ) as fetch:
+        rows = pl.DataFrame(
+            [
+                {
+                    "name": "Video_games",
+                    "page_namespace": ns,
+                    "page_id": ns + 1,
+                    "page_title": "Game",
+                }
+                for ns in (0, 1)
+            ],
+            schema=CATEGORY_SCHEMA,
+        )
+        base = ProjectBase(
+            datetime(2026, 12, 1, tzinfo=UTC),
+            pl.DataFrame(),
+            rows,
+            extra_categories=("Video_games",),
+        )
+        with source_cycle(base_reader=lambda _: base):
             result = projects.category_members(
                 site,
                 "Category:Video games",
                 namespace=0,
             )
-        compiled = fetch.call_args.args[1].compile()
-        assert compiled.params["lt_namespace_1"] == 14  # ruff: ignore[magic-value-comparison]
-        assert compiled.params["lt_title_1"] == "Video_games"
-        assert compiled.params["page_namespace_1"] == 0
+        assert result.rows() == [(1, 0, "Game")]
         assert result.schema == {
             "page_id": pl.Int64,
             "page_namespace": pl.Int64,
@@ -158,13 +120,21 @@ class TestProjectStatements(TestCase):
             "page_title",
             "article_page_id",
         )
-        with patch(
-            "shared.sources.quarry.query._fetch",
-            return_value=(
-                columns,
-                [(11, 1, "Game", 7), (12, 1, "Orphan", None)],
-            ),
-        ) as fetch:
+        base = ProjectBase(
+            datetime(2026, 12, 1, tzinfo=UTC),
+            pl.DataFrame(),
+            pl.DataFrame(schema=CATEGORY_SCHEMA),
+        )
+        with (
+            source_cycle(base_reader=lambda _: base),
+            patch(
+                "shared.sources.quarry.query._fetch",
+                return_value=(
+                    columns,
+                    [(11, 1, "Game", 7), (12, 1, "Orphan", None)],
+                ),
+            ) as fetch,
+        ):
             result = projects.category_members(
                 site,
                 "Category:Assessed games",
@@ -175,16 +145,16 @@ class TestProjectStatements(TestCase):
         assert statement.is_select
         assert "LEFT OUTER JOIN page AS article" in str(compiled)
         assert "article.page_title = page.page_title" in str(compiled)
-        assert compiled.params["page_namespace_1"] == 0
-        assert compiled.params["page_namespace_2"] == 1
+        assert compiled.params["page_namespace_1"] == 1
+        assert compiled.params["page_namespace_2"] == 0
+        assert compiled.params["page_namespace_3"] == 1
         assert result["page_id"].to_list() == [11, 12]
         assert result["article_page_id"].to_list() == [7, None]
         assert result.schema["article_page_id"] == pl.Int64
 
     @staticmethod
-    def test_project_name_is_bound_and_empty_metadata_remains_typed() -> None:
-        """Bind project names and retain typed routine metadata."""
-        site = OfflineSite("zh", "wikipedia")
+    def test_project_name_is_bound() -> None:
+        """Bind project names to the shared SQL membership branch."""
         name = "Project with ' quotes; and spaces"
         columns = (
             "page_id",
@@ -200,14 +170,10 @@ class TestProjectStatements(TestCase):
             "pa_importance",
             "membership_project",
         )
-        with patch(
-            "shared.sources.quarry.query._fetch",
-            return_value=(columns, []),
-        ) as fetch:
-            result = projects.query_pages_by_wikiproject(site, name)
-        replica, statement, _ = fetch.call_args.args
+        statement = projects.membership_rows(
+            (name,), tables.Page.__table__.alias("talk")
+        )
         compiled = statement.compile()
-        assert replica.project == "zhwiki"
         assert statement.is_select
         assert [name] in compiled.params.values()
         assert name not in str(compiled)
@@ -217,23 +183,6 @@ class TestProjectStatements(TestCase):
         assert "talk.page_latest AS talk_revision" in str(compiled)
         assert "page_props" not in str(compiled)
         assert tuple(statement.selected_columns.keys()) == columns
-        assert result.is_empty()
-        assert result.schema == {
-            "page_id": pl.Int64,
-            "page_namespace": pl.Int64,
-            "page_title": pl.String,
-            "page_revision": pl.Int64,
-            "page_rev_timestamp": pl.Datetime("us", "UTC"),
-            "page_length": pl.Int64,
-            "page_is_redirect": pl.Int64,
-            "talk_page_id": pl.Int64,
-            "talk_revision": pl.Int64,
-            "pa_class": pl.String,
-            "pa_importance": pl.String,
-            "taskforces": pl.List(pl.String),
-            "full_title": pl.String,
-            "talk_title": pl.String,
-        }
 
     @staticmethod
     def test_replica_titles_cannot_trigger_interwiki_requests() -> None:
@@ -266,64 +215,18 @@ class TestProjectStatements(TestCase):
     def test_project_references_use_the_same_membership_observation() -> None:
         """Keep nullable revision references without extra reads."""
         site = OfflineSite("zh", "wikipedia")
-        columns = (
-            "page_id",
-            "page_namespace",
-            "page_title",
-            "page_revision",
-            "page_rev_timestamp",
-            "talk_page_id",
-            "talk_revision",
-            "pa_class",
-            "pa_importance",
-            "membership_project",
-        )
-        with patch(
-            "shared.sources.quarry.query._fetch",
-            return_value=(
-                columns,
-                [
-                    (
-                        7,
-                        0,
-                        "Video_game",
-                        101,
-                        "20261103000000",
-                        11,
-                        102,
-                        "B",
-                        "High",
-                        "Games",
-                    ),
-                    (
-                        8,
-                        14,
-                        "Games",
-                        103,
-                        "20261103000000",
-                        12,
-                        104,
-                        "Category",
-                        None,
-                        "Games",
-                    ),
-                    (
-                        9,
-                        0,
-                        "No_talk",
-                        105,
-                        "20261103000000",
-                        None,
-                        None,
-                        None,
-                        None,
-                        "Games",
-                    ),
-                ],
-            ),
-        ) as fetch:
+        frame = pl.DataFrame({
+            "page_id": [7, 8, 9],
+            "page_namespace": [0, 14, 0],
+            "page_title": ["Video_game", "Games", "No_talk"],
+            "page_revision": [101, 103, 105],
+            "talk_page_id": [11, 12, None],
+            "talk_revision": [102, 104, None],
+        })
+        selected = Mock(return_value=frame)
+        with source_cycle(membership_reader=selected):
             result = projects.query_pages_by_wikiproject(site, "Games")
-        fetch.assert_called_once()
+        selected.assert_called_once_with(site, "Games")
         assert result["full_title"].to_list() == [
             "Video game",
             "Category:Games",
@@ -339,223 +242,52 @@ class TestProjectStatements(TestCase):
         assert result["talk_page_id"].to_list() == [11, 12, None]
 
     @staticmethod
-    def test_membership_queries_bind_namespaces_names_and_page_ids() -> None:
-        """Restrict link joins to their exact targets."""
-        site = OfflineSite("zh", "wikipedia")
-        with patch(
-            "shared.sources.quarry.query._fetch",
-            return_value=(("page_id", "name"), []),
-        ) as fetch:
-            for category in (False, True):
-                projects._tag_rows(  # ruff: ignore[private-member-access]
-                    site,
-                    ["Target_name"],
-                    [1, 2, 1],
-                    category=category,
-                )
-        for call, expected_namespace in zip(
-            fetch.call_args_list,
-            (10, 14),
-            strict=True,
-        ):
-            statement = call.args[1]
-            parameters = statement.compile().params
-            assert parameters["lt_namespace_1"] == expected_namespace
-            assert parameters["lt_title_1"] == ["Target_name"]
-            ids = parameters.get("cl_from_1", parameters.get("tl_from_1"))
-            assert ids == [1, 2]
-            assert statement.is_select
-
-    @staticmethod
-    def test_latest_revisions_deduplicate_and_bound_each_batch() -> None:
-        """Divide large inputs into constrained identifier batches."""
-        site = OfflineSite("zh", "wikipedia")
-        identifiers = [*range(1001), 0, 1]
-        with patch(
-            "shared.sources.quarry.query._fetch",
-            return_value=(("page_id", "page_latest"), []),
-        ) as fetch:
-            result = projects.latest_revisions(site, identifiers)
-        batches = [
-            call.args[1].compile().params["page_id_1"]
-            for call in fetch.call_args_list
-        ]
-        assert [len(batch) for batch in batches] == [500, 500, 1]
-        assert [value for batch in batches for value in batch] == list(
-            range(1001),
-        )
-        assert result.is_empty()
-
-    @staticmethod
-    def test_page_metadata_binds_only_changed_ids_and_current_titles() -> None:
-        """Read selected IDs without repeating membership queries."""
-        site = OfflineSite("zh", "wikipedia")
-        columns = (
-            "page_id",
-            "page_namespace",
-            "page_title",
-            "page_revision",
-            "talk_page_id",
-            "talk_revision",
-        )
-        with patch(
-            "shared.sources.quarry.query._fetch",
-            return_value=(columns, [(7, 0, "Current_name", 81, 17, 82)]),
-        ) as fetch:
-            result = projects.page_metadata(site, [7, 9, 7])
-        statement = fetch.call_args.args[1]
-        assert statement.is_select
-        assert statement.compile().params["page_id_1"] == [7, 9]
-        assert "page_assessments" not in str(statement)
-        assert result["full_title"].to_list() == ["Current name"]
-        assert result["talk_title"].to_list() == ["Talk:Current name"]
-        assert result["page_revision"].to_list() == [81]
-
-    @staticmethod
-    def test_deleted_identity_fallback_uses_public_exact_page_records() -> (
-        None
-    ):
-        """Recover names without inventing talk or revision IDs."""
-        site = OfflineSite("zh", "wikipedia")
-        deleted_id = 9
-        current_columns = (
-            "page_id",
-            "page_namespace",
-            "page_title",
-            "page_revision",
-            "talk_page_id",
-            "talk_revision",
-        )
-        deleted_columns = ("page_id", "page_namespace", "page_title")
-        with patch(
-            "shared.sources.quarry.query._fetch",
-            side_effect=[
-                (current_columns, [(7, 0, "Existing", 81, 17, 82)]),
-                (deleted_columns, [(deleted_id, 118, "天河傳說")]),
-            ],
-        ) as fetch:
-            result = projects.page_metadata(
-                site,
-                [7, deleted_id, deleted_id],
-                include_deleted=True,
-            )
-        current_read, deletion_read = fetch.call_args_list
-        assert current_read.args[1].is_select
-        statement = deletion_read.args[1]
-        parameters = statement.compile().params
-        assert parameters["log_page_1"] == deleted_id
-        assert parameters["log_type_1"] == "delete"
-        assert parameters["log_action_1"] == "delete"
-        assert parameters["log_deleted_1"] == 0
-        assert parameters["param_1"] == 1
-        assert "log_timestamp DESC" in str(statement)
-        assert result["full_title"].to_list() == ["Existing", "Draft:天河傳說"]
-        removed = result.filter(pl.col("page_id") == deleted_id)
-        assert removed.item(0, "talk_title") == "Draft talk:天河傳說"
-        for name in ("talk_page_id", "page_revision", "talk_revision"):
-            assert removed.item(0, name) is None
-
-    @staticmethod
-    def test_new_page_query_uses_utc_bounds_and_content_filters() -> None:
-        """Restrict creation searches to eligible content pages."""
-        site = OfflineSite("zh", "wikipedia")
-        with patch(
-            "shared.sources.quarry.query._fetch",
-            return_value=(("page_id",), [(123,)]),
-        ) as fetch:
-            result = projects.new_page_ids(
-                site,
-                date(2026, 9, 1),
-                date(2026, 9, 2),
-            )
-        statement = fetch.call_args.args[1]
-        compiled = statement.compile()
-        assert result == [123]
-        assert compiled.params["rev_timestamp_1"] == "20260901000000"
-        assert compiled.params["rev_timestamp_2"] == "20260902000000"
-        assert compiled.params["rev_parent_id_1"] == 0
-        assert compiled.params["page_is_redirect_1"] == 0
-        assert "page.page_namespace %" in str(compiled)
-        assert "page.page_namespace !=" in str(compiled)
-
-    @staticmethod
-    def test_redirect_query_binds_revision_dates_tag_and_content_filters() -> (
-        None
-    ):
-        """Find tagged rewrites independently of creation revisions."""
-        site = OfflineSite("zh", "wikipedia")
-        with patch(
-            "shared.sources.quarry.query._fetch",
-            return_value=(("page_id",), [(123,)]),
-        ) as fetch:
-            result = projects.redirect_converted_page_ids(
-                site,
-                date(2026, 9, 1),
-                date(2026, 9, 2),
-            )
-        replica, statement, _ = fetch.call_args.args
+    def test_discovery_binds_dates_and_tag_in_one_query() -> None:
+        """Select creations and eligible rewrites in one UTC window."""
+        statement = discovery.discovery_statement(date(2026, 9, 2))
         compiled = statement.compile()
         query = str(compiled)
-        assert result == [123]
-        assert replica.project == "zhwiki"
-        assert statement.is_select
-        assert tuple(statement.selected_columns.keys()) == ("page_id",)
+        assert list(statement.selected_columns.keys()) == list(
+            DISCOVERY_SCHEMA
+        )
         assert compiled.params["rev_timestamp_1"] == "20260901000000"
         assert compiled.params["rev_timestamp_2"] == "20260902000000"
         assert compiled.params["ctd_name_1"] == "mw-removed-redirect"
         assert "mw-removed-redirect" not in query
         assert "change_tag.ct_rev_id = revision.rev_id" in query
-        assert "change_tag.ct_tag_id = change_tag_def.ctd_id" in query
         assert "revision.rev_page = page.page_id" in query
         assert "revision.rev_timestamp >=" in query
         assert "revision.rev_timestamp <" in query
-        assert "rev_parent_id" not in query
+        assert compiled.params["rev_parent_id_1"] == 0
         assert compiled.params["page_is_redirect_1"] == 0
-        assert compiled.params["page_namespace_1"] == 2  # ruff: ignore[magic-value-comparison]
-        assert compiled.params["param_1"] == 0
-        assert compiled.params["page_namespace_2"] == 2  # ruff: ignore[magic-value-comparison]
         assert "page.page_namespace %" in query
         assert "page.page_namespace !=" in query
-        assert "SELECT DISTINCT page.page_id" in query
-        assert "ORDER BY page.page_id" in query
+        assert "discovery_head.rev_id = page.page_latest" in query
 
     @staticmethod
-    def test_redirect_query_empty_result_remains_an_identifier_list() -> None:
-        """Keep empty revision results typed."""
-        site = OfflineSite("zh", "wikipedia")
-        with (
-            patch(
-                "shared.sources.quarry.query._fetch",
-                return_value=(("page_id",), []),
-            ),
-            patch.object(
-                Replica,
-                "query",
-                autospec=True,
-                side_effect=Replica.query,
-            ) as query,
-        ):
-            result = projects.redirect_converted_page_ids(
-                site,
-                date(2026, 9, 1),
-                date(2026, 9, 2),
-            )
-        assert result == []
-        assert query.call_args.kwargs["schema_overrides"] == {
-            "page_id": pl.Int64,
-        }
+    def test_no_discovery_candidates_retains_schema() -> None:
+        """Preserve the complete source schema even on quiet days."""
+        with patch(
+            "shared.sources.quarry.query._fetch",
+            return_value=(tuple(DISCOVERY_SCHEMA), []),
+        ) as fetch:
+            result = discovery.recover_discovery("zhwiki", date(2026, 9, 2))
+        fetch.assert_called_once()
+        assert result.is_empty()
+        assert result.schema == DISCOVERY_SCHEMA
 
     @staticmethod
-    def test_redirect_query_executes_bounds_filters_and_deduplication() -> (
-        None
-    ):
-        """Filter daily rewrites and deduplicate eligible page IDs."""
+    def test_discovery_filters_daily_events_and_hides_authors() -> None:
+        """Retain daily creations and rewrites with exact heads."""
+        created, suppressed = 90, 80
         metadata = MetaData()
         page = Table(
             "page",
             metadata,
             Column("page_id", Integer),
             Column("page_namespace", Integer),
+            Column("page_title", LargeBinary),
+            Column("page_latest", Integer),
             Column("page_is_redirect", Integer),
         )
         revision = Table(
@@ -565,6 +297,14 @@ class TestProjectStatements(TestCase):
             Column("rev_page", Integer),
             Column("rev_timestamp", LargeBinary),
             Column("rev_parent_id", Integer),
+            Column("rev_actor", Integer),
+            Column("rev_deleted", Integer),
+        )
+        actor = Table(
+            "actor",
+            metadata,
+            Column("actor_id", Integer),
+            Column("actor_user", Integer),
         )
         tag = Table(
             "change_tag",
@@ -585,11 +325,17 @@ class TestProjectStatements(TestCase):
             with engine.begin() as connection:
                 metadata.create_all(connection)
                 connection.execute(
+                    actor.insert(),
+                    [{"actor_id": 1, "actor_user": 42}],
+                )
+                connection.execute(
                     page.insert(),
                     [
                         {
                             "page_id": identifier,
                             "page_namespace": namespace,
+                            "page_title": f"Game_{identifier}".encode(),
+                            "page_latest": identifier * 10,
                             "page_is_redirect": redirect,
                         }
                         for identifier, namespace, redirect in (
@@ -612,7 +358,13 @@ class TestProjectStatements(TestCase):
                             "rev_id": identifier,
                             "rev_page": page_id,
                             "rev_timestamp": timestamp,
-                            "rev_parent_id": 999,
+                            "rev_parent_id": 0
+                            if identifier == created
+                            else 999,
+                            "rev_actor": 1,
+                            "rev_deleted": 4
+                            if identifier == suppressed
+                            else 0,
                         }
                         for identifier, page_id, timestamp in (
                             (80, 8, b"20260901235959"),
@@ -657,16 +409,22 @@ class TestProjectStatements(TestCase):
                         },
                     ],
                 )
-            with patch(
-                "shared.sources.quarry.projects._replica",
-                return_value=replica,
-            ):
-                result = projects.redirect_converted_page_ids(
-                    OfflineSite("zh", "wikipedia"),
-                    date(2026, 9, 1),
+            with patch.object(discovery, "Replica", return_value=replica):
+                result = discovery.recover_discovery(
+                    "zhwiki",
                     date(2026, 9, 2),
                 )
-            assert result == [1, 8]
+            assert result.sort("page_id").select(
+                "page_id",
+                "page_revision",
+                "converted",
+                "user_id",
+            ).rows() == [
+                (1, 10, 1, 42),
+                (1, 10, 1, 42),
+                (8, 80, 1, None),
+                (9, 90, 0, 42),
+            ]
         finally:
             engine.dispose()
 
@@ -888,29 +646,6 @@ class TestWikiPreloading(TestCase):
             wiki.read_pages(site, ["Missing response"])
 
     @staticmethod
-    def test_identifier_preloading_keeps_order_and_omits_deleted_ids() -> None:
-        """Preserve surviving IDs despite reordered API output."""
-        site = OfflineSite("zh", "wikipedia")
-        first = Mock(pageid=10)
-        second = Mock(pageid=20)
-        with (
-            patch(
-                "shared.sources.wiki.page_metadata",
-                return_value=pl.DataFrame({
-                    "page_id": [10, 20],
-                    "full_title": ["First", "Second"],
-                }),
-            ) as identify,
-            patch(
-                "shared.sources.wiki.pagegenerators.PreloadingGenerator",
-                return_value=[first, second],
-            ),
-        ):
-            result = wiki.read_page_ids(site, [20, 10, 20, 99])
-        assert result == [second, first]
-        identify.assert_called_once_with(site, (20, 10, 99))
-
-    @staticmethod
     def test_empty_preload_inputs_do_not_create_generators() -> None:
         """Avoid generator work for empty title and ID requests."""
         site = OfflineSite("zh", "wikipedia")
@@ -918,5 +653,5 @@ class TestWikiPreloading(TestCase):
             "shared.sources.wiki.pagegenerators.PreloadingGenerator",
         ) as preload:
             assert wiki.read_pages(site, []) == []
-            assert wiki.read_page_ids(site, []) == []
+            assert wiki.read_current_page_ids(site, []) == []
         preload.assert_not_called()

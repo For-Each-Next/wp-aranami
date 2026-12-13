@@ -1,4 +1,4 @@
-"""Retain article evidence while daily snapshot consumers migrate.
+"""Track project scope and protect historical article evidence.
 
 Only complete, nonempty membership observations advance this ledger.
 Existing tombstones are checked inside every store write lock, so
@@ -17,7 +17,8 @@ from typing import TYPE_CHECKING
 
 import polars as pl
 
-from data.articles.storage import AUTHORSHIP_PATH
+from data.articles.storage import HISTORY_PATH, MILESTONES_PATH
+from shared.support.cache import FileReadCache
 from shared.support.files import (
     atomic_writer,
     exclusive_file_lock,
@@ -27,6 +28,7 @@ from shared.support.parquet import parquet_metadata, validate_parquet_metadata
 
 if TYPE_CHECKING:
     from pathlib import Path
+    from typing import BinaryIO
 
 SCHEMA = {
     "page_id": pl.Int64,
@@ -38,6 +40,10 @@ SCHEMA = {
 _MAX_ROWS = 1_000_000
 _MAX_BYTES = 64 * 1024 * 1024
 _GRACE_DAYS = 365
+_LEDGERS = FileReadCache[pl.DataFrame](
+    max_bytes=4 * 1024 * 1024,
+    size=lambda frame: int(frame.estimated_size()),
+)
 
 
 def load(root: Path) -> pl.DataFrame:
@@ -61,10 +67,21 @@ def load(root: Path) -> pl.DataFrame:
     if not path.is_file() or path.stat().st_size > _MAX_BYTES:
         message = "Scope ledger exceeds its storage bound."
         raise ValueError(message)
-    with path.open("rb") as stream:
-        metadata = pl.read_parquet_metadata(stream)
-        stream.seek(0)
-        frame = pl.read_parquet(stream, n_rows=_MAX_ROWS + 1)
+    return _LEDGERS.read(path, _MAX_BYTES, (), _decode).clone()
+
+
+def _decode(stream: BinaryIO) -> pl.DataFrame:
+    """Read and validate one atomic scope generation.
+
+    Returns:
+        The complete ledger for repeated checks by durable writers.
+
+    Raises:
+        ValueError: Schema, cardinality or observations are invalid.
+    """
+    metadata = pl.read_parquet_metadata(stream)
+    stream.seek(0)
+    frame = pl.read_parquet(stream, n_rows=_MAX_ROWS + 1)
     validate_parquet_metadata(metadata, frame, contract="article-scope")
     if frame.schema != pl.Schema(SCHEMA) or frame.height > _MAX_ROWS:
         message = "Invalid article scope schema."
@@ -111,6 +128,8 @@ def retain_active(frame: pl.DataFrame, path: Path) -> pl.DataFrame:
         .filter(pl.col("purged_at").is_not_null())
         .select("page_id")
     )
+    if excluded.is_empty():
+        return frame
     return frame.join(excluded, on="page_id", how="anti")
 
 
@@ -133,8 +152,9 @@ def reconcile_scope(
 ) -> dict[str, int]:
     """Apply complete membership while preserving historical evidence.
 
-    Existing tombstones remain in force; a returning member clears its
-    absence and tombstone. New absences retain all historical evidence.
+    A returning member clears its absence and tombstone. The first
+    observation each UTC day also enrolls historical pages outside
+    current membership. New absences retain all historical evidence.
 
     Args:
         membership: Authoritative nonempty current project page IDs.
@@ -149,7 +169,6 @@ def reconcile_scope(
         ValueError: Membership is empty, incomplete, invalid, or stale.
     """
     from data.articles import (
-        authorship_store as article_authorship,
         history_store as article_history,
         milestone_store as article_milestones,
     )
@@ -178,27 +197,28 @@ def reconcile_scope(
     root.mkdir(parents=True, exist_ok=True)
     with exclusive_file_lock(root / ".scope.lock"):
         previous = load(root)
-        if previous.height and previous["observed_at"].max() > observed_at:
+        last = previous.select(pl.col("observed_at").max()).item()
+        observed_at = observed_at.astimezone(dt.UTC)
+        if last is not None and last > observed_at:
             message = "Scope observations cannot move backwards."
             raise ValueError(message)
-        milestones = article_milestones.load(root / "milestones.parquet")
-        history = article_history.read_versions(root / "history.parquet")
-        authorship = article_authorship.load(root / AUTHORSHIP_PATH.name)
-        ids = pl.concat([
-            pages,
-            previous.select("page_id"),
-            milestones.select("page_id"),
-            history.select("page_id"),
-            authorship.select("page_id"),
-        ]).unique()
+        sources = [pages, previous.select("page_id")]
+        if last is None or last.date() != observed_at.date():
+            sources.extend([
+                article_milestones.load(root / MILESTONES_PATH.name).select(
+                    "page_id"
+                ),
+                article_history.read_versions(root / HISTORY_PATH.name).select(
+                    "page_id"
+                ),
+            ])
+        ids = pl.concat(sources).unique()
         frame = ids.join(previous, on="page_id", how="left").join(
             pages.with_columns(pl.lit(value=True).alias("_present")),
             on="page_id",
             how="left",
         )
-        stamp = pl.lit(
-            observed_at.astimezone(dt.UTC).isoformat(),
-        ).str.to_datetime(time_zone="UTC")
+        stamp = pl.lit(observed_at)
         frame = (
             frame
             .with_columns(
@@ -222,11 +242,13 @@ def reconcile_scope(
                 .alias("purged_at"),
             )
             .select(list(SCHEMA))
+            .sort("page_id")
         )
         if frame.height > _MAX_ROWS:
             message = "Article scope exceeds its row bound."
             raise ValueError(message)
-        _write(root, frame)
+        if not previous.equals(frame):
+            _write(root, frame)
         return {
             "tracked": frame.height,
             "purged": frame.filter(pl.col("purged_at").is_not_null()).height,

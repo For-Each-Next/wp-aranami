@@ -18,6 +18,7 @@ from urllib.parse import urlsplit
 from data.articles.homepage_data import FIELDS as HOMEPAGE_FIELDS
 from shared.support.dates import parse_iso_date
 from shared.support.timestamps import parse_aware_timestamp
+from shared.template_sources import VIDEO_GAMES_BANNER
 
 _MAX_ITEMS = 10_000
 _MAX_CHECKS = 64
@@ -61,7 +62,6 @@ _UNNUMBERED_NOTICE_PARAMETERS = frozenset({
     "otdlink",
 })
 # Arguments of Template:WikiProject Video games, revision 92848131.
-VIDEO_GAMES_BANNER = "WikiProject Video games"
 ELECTRONIC_GAMES_BANNER = "WikiProject Electronic games"
 _ELECTRONIC_GAMES_NAME = re.compile(r"[Ww]ikiProject[ _]+Electronic[ _]+games")
 VIDEO_GAMES_BANNER_PARAMETERS = frozenset({

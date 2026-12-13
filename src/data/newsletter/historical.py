@@ -58,13 +58,12 @@ _DEFAULT_SOURCES = ("canonical", "audited-metadata")
 
 
 class NewsletterFigureSource(Protocol):
-    """Supply typed aggregate observations with explicit coverage.
+    """Supply typed aggregate observations with explicit coverage."""
 
-    Attributes:
-        identity: Stable source identifier retained by the issue.
-    """
-
-    identity: str
+    @property
+    def identity(self) -> str:
+        """Stable source identifier retained by the issue."""
+        ...
 
     def read(self, metric: str, through: dt.date) -> pl.DataFrame:
         """Return covered metric rows through an inclusive date.

@@ -26,6 +26,7 @@ from shared.support.files import (
 
 if TYPE_CHECKING:
     from pathlib import Path
+    from typing import TypeGuard
 
 COUNTS_PATH = DEFAULT_ROOT / "dashboard-article-counts.json"
 DIRECTORY_PATH = DEFAULT_ROOT / "quality-history.json"
@@ -80,12 +81,19 @@ class Directory(TypedDict):
     annual: list[AnnualStanding]
 
 
-def save_counts(runtime: Path, *, total: int, high_quality: int) -> None:
+def save_counts(
+    runtime: Path,
+    *,
+    total: int,
+    high_quality: int,
+    source: tuple[int, ...] = (),
+) -> None:
     """Publish both article counts from one catalog generation."""
     write_values(
         runtime / COUNTS_PATH,
         {
             "schema": _COUNTS_SCHEMA,
+            "source": list(source),
             "total": total,
             "high_quality": high_quality,
         },
@@ -118,15 +126,21 @@ def read_counts(runtime: Path) -> dict | None:
     return data
 
 
-def _valid_event(row: object, grades: tuple[str, ...]) -> bool:
+def _record(value: object, fields: set[str]) -> TypeGuard[dict]:
+    """Return whether a JSON record has exactly the required fields."""
+    return isinstance(value, dict) and value.keys() == fields
+
+
+def _valid_event(
+    row: object, grades: tuple[str, ...]
+) -> TypeGuard[HistoryEvent]:
     """Check the display fields and exact source of a retained event.
 
     Returns:
         Whether the event can be used without coercing its fields.
     """
     return (
-        isinstance(row, dict)
-        and row.keys() == set(_EVENT_COLUMNS)
+        _record(row, set(_EVENT_COLUMNS))
         and all(
             type(row[key]) is int and 0 < row[key] <= _MAX_ID
             for key in ("page_id", "revision_id")
@@ -141,7 +155,9 @@ def _valid_event(row: object, grades: tuple[str, ...]) -> bool:
     )
 
 
-def _valid_events(events: object, grades: tuple[str, ...]) -> bool:
+def _valid_events(
+    events: object, grades: tuple[str, ...]
+) -> TypeGuard[list[HistoryEvent]]:
     """Check that dated events are newest first and undated events last.
 
     Returns:
@@ -166,10 +182,8 @@ def _valid_counts(counts: object, grades: tuple[str, ...]) -> bool:
     Returns:
         Whether every grade has a nonnegative integer count.
     """
-    return (
-        isinstance(counts, dict)
-        and counts.keys() == set(grades)
-        and all(type(count) is int and count >= 0 for count in counts.values())
+    return _record(counts, set(grades)) and all(
+        type(count) is int and count >= 0 for count in counts.values()
     )
 
 
@@ -188,7 +202,7 @@ def _valid_annual(
         fields.add("recognitions")
     previous = None
     for row in annual:
-        if not isinstance(row, dict) or row.keys() != fields:
+        if not _record(row, fields):
             return False
         year = row["year"]
         if (
@@ -435,7 +449,7 @@ def prepare_directory(runtime: Path, *, wiki: str = "zhwiki") -> None:
         history = (
             history_store
             .load(source)
-            .sort("revision_id", "observed_at", maintain_order=True)
+            .sort("observed_at", "revision_id", maintain_order=True)
             .unique(subset="page_id", keep="last", maintain_order=True)
         )
         events = (

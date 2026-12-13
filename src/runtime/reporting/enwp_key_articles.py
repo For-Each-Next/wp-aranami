@@ -8,11 +8,15 @@ from typing import TYPE_CHECKING
 
 from data import enwiki, project_data
 from data.key_articles import ReportData
-from data.observations import record_page_inputs
-from data.reports import report_key
+from data.observations import record_daily_inputs
+from data.reports import manifest_section, report_key
 from runtime.reporting import ProposedEdit, job_run
 from shared.config import TASK_DEFINITIONS
-from shared.sources.wiki import preloaded_revision_id, read_pages
+from shared.sources.wiki import (
+    preloaded_revision_id,
+    read_current_pages,
+    read_pages,
+)
 from tasks.enwiki.key_articles import (
     prepare_publication,
     prepare_reports,
@@ -56,7 +60,7 @@ REPORT_SPECS = (
 type Inputs = tuple[
     dict[str, tuple[str, int | None]],
     ReportData,
-    dt.date | None,
+    dt.date,
 ]
 
 
@@ -65,6 +69,7 @@ def _collect(
     targets: Mapping[str, str],
     *,
     dry: bool,
+    now: dt.datetime | None = None,
 ) -> Inputs:
     """Read the inputs to both English comparison reports.
 
@@ -73,73 +78,84 @@ def _collect(
 
     Raises:
         ValueError: The daily English membership is missing.
+        TypeError: A project time or date is malformed.
     """
     titles = [targets[spec.name] for spec in REPORT_SPECS]
     snapshot = get_snapshot(
         site,
         "电子游戏",
-        observed_at=dt.datetime.now(dt.UTC),
+        observed_at=now or dt.datetime.now(dt.UTC),
         dry=dry,
     )
-    inputs = {}
-    boundary = snapshot.manifest["metadata"].get("boundary_date")
-    if isinstance(boundary, str):
-        english = project_data.read_snapshot(
-            "enwiki",
-            "Video games",
-            dt.date.fromisoformat(boundary),
-            dry=dry,
-        )
-        if english is None:
-            message = (
-                "English comparisons require the completed "
-                "daily English page table."
-            )
-            raise ValueError(message)
-        members = english.tables["members"]
-        inputs["english_members"] = members
-        record_page_inputs(
-            "enwiki",
-            "Video games",
-            members.rename({
-                "rev_id": "page_revision",
-                "talk_page_rev": "talk_revision",
-            }),
-        )
-    pages = dict(
-        zip(
-            (spec.name for spec in REPORT_SPECS),
-            read_pages(site, titles),
-            strict=True,
-        ),
+    boundary = manifest_section(snapshot.manifest, "metadata")["boundary_date"]
+    if not isinstance(boundary, str):
+        message = "Invalid daily project boundary."
+        raise TypeError(message)
+    english = project_data.read_snapshot(
+        "enwiki",
+        "Video games",
+        dt.date.fromisoformat(boundary),
+        dry=dry,
     )
-    destinations = {
-        name: (page.text, preloaded_revision_id(page))
-        for name, page in pages.items()
-    }
+    if english is None:
+        message = (
+            "English comparisons require the completed "
+            "daily English page table."
+        )
+        raise ValueError(message)
+    members = english.tables["members"]
+    manifest = english.manifest
+    completed = manifest["calculated_at"]
+    snapshot_date = manifest_section(manifest, "metadata")["snapshot_date"]
+    if not isinstance(completed, str) or not isinstance(snapshot_date, str):
+        message = "Invalid English observation time or reporting date."
+        raise TypeError(message)
+    observed_at = dt.datetime.fromisoformat(completed)
+    record_daily_inputs(site.dbName(), "电子游戏", snapshot)
+    record_daily_inputs("enwiki", "Video games", english)
+    if now is None:
+        destinations = {
+            spec.name: (page.text, preloaded_revision_id(page))
+            for spec, page in zip(
+                REPORT_SPECS,
+                read_pages(site, titles),
+                strict=True,
+            )
+        }
+    else:
+        destinations = {}
+        for spec, page in zip(
+            REPORT_SPECS,
+            read_current_pages(site, titles),
+            strict=True,
+        ):
+            if page.revision is None or page.redirect:
+                message = f"Unreadable comparison destination: {spec.name}."
+                raise ValueError(message)
+            destinations[spec.name] = (
+                page.revision.text,
+                page.revision.revision_id,
+            )
     existing = {name: original for name, (original, _) in destinations.items()}
     with enwiki.source_scope(dry=dry):
         data = prepare_reports(
             existing,
             tuple(spec.definition for spec in REPORT_SPECS),
             site,
-            **inputs,
+            english_members=members,
+            observed_at=observed_at,
         )
-    day = snapshot.manifest["metadata"].get("snapshot_date")
-    return (
-        destinations,
-        data,
-        dt.date.fromisoformat(day) if isinstance(day, str) else None,
-    )
+    day = dt.date.fromisoformat(snapshot_date)
+    return destinations, data, day
 
 
-def fetch(site: BaseSite, _now: dt.datetime) -> Inputs:
+def fetch(site: BaseSite, now: dt.datetime) -> Inputs:
     """Read English comparison observations after the daily snapshot.
 
     Returns:
         Destinations, joined observations, and the daily report date.
     """
-    return _collect(site, REPORT_TARGETS, dry=False)
+    return _collect(site, REPORT_TARGETS, dry=False, now=now)
 
 
 def run(
@@ -244,5 +260,5 @@ def run(
         if failures:
             message = "English-comparison report publication failed."
             raise ExceptionGroup(message, failures)
-        if confirmed_all and day is not None:
+        if confirmed_all:
             active.confirm_report_date(day)

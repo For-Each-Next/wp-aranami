@@ -11,16 +11,18 @@ import json
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 import polars as pl
 import pywikibot
 
 from data.pexbot import PexBotReport
 from data.reports import ReportResult, ReportStore
+from shared.sources.cycle import selected_base
 from shared.sources.quarry.projects import category_members
 from shared.sources.wiki import edited_by_between
 from shared.support.cache import cache_key
+from shared.support.files import sync_directory
 
 if TYPE_CHECKING:
     from collections.abc import Iterator, Sequence
@@ -32,15 +34,15 @@ _CATEGORY = "Category:PexBot数据库报告订阅"
 
 
 def action_store(*, dry: bool = False) -> ReportStore:
-    """Select disposable action records without changing live status.
+    """Select durable action receipts or isolated previews.
 
     Args:
         dry: Keep preview records separate from live action records.
 
     Returns:
-        A store below the runtime cache or isolated preview cache.
+        A store below runtime state or the isolated preview cache.
     """
-    root = Path.cwd() / ("dry-run/cache/pexbot" if dry else "cache/pexbot")
+    root = Path.cwd() / ("dry-run/cache/pexbot" if dry else "state/pexbot")
     return ReportStore(root, dry=dry, keep_previous=False)
 
 
@@ -68,6 +70,40 @@ class StreamEvent:
         return self.code == "end"
 
 
+def _delegated(store: ReportStore, key: str, incoming: ReportResult) -> bool:
+    """Check the latest successful delegation while holding its lock.
+
+    Migrate a verified action on first access. The lock is shared
+    between these paths and the move stays on the same filesystem.
+
+    Returns:
+        Whether this or a newer UTC day was already delegated.
+    """
+    previous = store.read(key, locked=True)
+    if previous is None:
+        source = ReportStore(Path.cwd() / "cache/pexbot", keep_previous=False)
+        previous = source.read(key, locked=True)
+        if previous is not None:
+            destination = store.data_path(key, writing=True)
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            original = source.data_path(key)
+            original.rename(destination)
+            sync_directory(original.parent)
+            sync_directory(destination.parent)
+    if (
+        previous is None
+        or previous.manifest["publication"]["state"] != "delegated"
+    ):
+        return False
+    last = dt.datetime.fromisoformat(
+        previous.tables["actions"].item(0, "checked_at")
+    )
+    now = dt.datetime.fromisoformat(
+        incoming.tables["actions"].item(0, "checked_at")
+    )
+    return last.astimezone(dt.UTC).date() >= now.astimezone(dt.UTC).date()
+
+
 @contextmanager
 def store_action(  # ruff: ignore[too-many-arguments]
     result: ReportResult,
@@ -78,8 +114,8 @@ def store_action(  # ruff: ignore[too-many-arguments]
     started_at: datetime,
     dry: bool,
     attempt: bool,
-) -> Iterator[bool]:
-    """Cache delegated metadata and lock its publication transaction.
+) -> Iterator[Literal["delegate", "unchanged", "deferred"]]:
+    """Retain delegated metadata and lock its publication transaction.
 
     Store complete action facts before allowing intentional publication.
     A superseded generation, preview, or skip never permits a request.
@@ -95,21 +131,15 @@ def store_action(  # ruff: ignore[too-many-arguments]
         attempt: Request authorization for intentional live publication.
 
     Yields:
-        Whether the caller should perform the delegated publication.
+        Permission to delegate, or the verified reason to skip.
         The runtime retains its result lock until the caller finishes.
     """
     key = cache_key("pexbot", site.dbName(), title)
     store = action_store(dry=dry)
     with store.locked(key):
-        if attempt and not dry:
-            previous = store.read(key, locked=True)
-            if (
-                previous is not None
-                and previous.manifest["publication"]["state"] == "delegated"
-                and previous.tables["actions"].equals(result.tables["actions"])
-            ):
-                yield False
-                return
+        if not dry and _delegated(store, key, result):
+            yield "unchanged"
+            return
         bundle = store.write(
             key,
             result,
@@ -120,7 +150,7 @@ def store_action(  # ruff: ignore[too-many-arguments]
             locked=True,
         )
         if not bundle.selected or dry:
-            yield False
+            yield "deferred"
             return
         if not attempt:
             store.set_publication(
@@ -129,7 +159,7 @@ def store_action(  # ruff: ignore[too-many-arguments]
                 confirmed_edits=None,
                 locked=True,
             )
-            yield False
+            yield "unchanged"
             return
         store.set_publication(
             bundle,
@@ -138,7 +168,7 @@ def store_action(  # ruff: ignore[too-many-arguments]
             locked=True,
         )
         try:
-            yield True
+            yield "delegate"
         except Exception as error:
             store.set_publication(
                 bundle,
@@ -172,6 +202,7 @@ def prepare_report(
         Reusable history evidence for skipping or proposing publication.
     """
     require_zhwiki(site)
+    base = selected_base(site.dbName())
     return PexBotReport(
         title,
         checked_at,
@@ -182,6 +213,7 @@ def prepare_report(
             since=checked_at - dt.timedelta(hours=24),
             until=checked_at,
         ),
+        observed_at=base.observed_at if base is not None else None,
     )
 
 

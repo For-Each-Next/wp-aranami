@@ -1,6 +1,6 @@
 """Enrich all-time project recognition credits.
 
-Hourly collection prioritizes recent records; backfills select oldest
+Scheduled collection prioritizes recent records. Backfills select oldest
 records. Each lookup checkpoints evidence and continuation state.
 Computed authorship comes from its separate evidence collector.
 """

@@ -14,19 +14,25 @@ import datetime as dt
 import time
 from dataclasses import dataclass
 from itertools import batched
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Protocol, runtime_checkable
 
 import polars as pl
 import pywikibot
 
 from shared.sources.quarry.assessment import talk_revision_rows
-from shared.sources.revisions import read_revision_contents
+from shared.sources.revisions import (
+    read_retained_revision_contents,
+    read_revision_contents,
+    revision_cache,
+)
 from shared.support.activity import report_activity
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator, Mapping
 
     from pywikibot.site import BaseSite
+
+    from shared.sources.revisions import RevisionContent
 
 
 MAX_REVISIONS = 50
@@ -61,14 +67,19 @@ class HistoryBudget:
     should_yield: Callable[[], bool] | None = None
     previous_attempt: float = 0
 
-    def admit(self) -> bool:
-        """Pace and admit a read while this pass stays active.
+    def admit(self, *, local: bool = False) -> bool:
+        """Check the pass budget and pace external reads.
+
+        Args:
+            local: Only consult the saved inventory or body store.
 
         Returns:
-            Whether a new high-level source read may begin.
+            Whether a read may begin.
         """
         if self._stopped():
             return False
+        if local:
+            return True
         time.sleep(
             max(
                 0,
@@ -93,6 +104,102 @@ class HistoryBudget:
 
 class AssessmentCohortChangedError(ValueError):
     """Signal a source talk newer than the requested cohort."""
+
+
+@runtime_checkable
+class _TalkInventory(Protocol):
+    """Look up locally confirmed assessment ranges."""
+
+    def talk_history_rows(
+        self,
+        starts: Mapping[int, int],
+        *,
+        stops: Mapping[int, int | None] | None,
+        limit: int,
+    ) -> pl.DataFrame:
+        """Select complete local histories with original timestamps."""
+
+
+def _talk_rows(
+    site: BaseSite,
+    starts: Mapping[int, int],
+    stops: Mapping[int, int | None] | None,
+    budget: HistoryBudget,
+) -> pl.DataFrame | None:
+    """Collect only ranges not yet present in the confirmed inventory.
+
+    Returns:
+        Local and source rows, or none when the budget is exhausted.
+    """
+    archive = revision_cache(site)
+    if not isinstance(archive, _TalkInventory):
+        if not budget.admit():
+            return None
+        return talk_revision_rows(
+            site, starts, limit=MAX_REVISIONS, stops=stops
+        )
+    if not budget.admit(local=True):
+        return None
+    local = archive.talk_history_rows(starts, stops=stops, limit=MAX_REVISIONS)
+    covered = set(local["page_id"])
+    pending = {
+        page: start
+        for page, start in starts.items()
+        if page not in covered and start > ((stops or {}).get(page) or 0)
+    }
+    if not pending:
+        return local
+    if not budget.admit():
+        return None
+    remaining = talk_revision_rows(
+        site, pending, limit=MAX_REVISIONS, stops=stops
+    )
+    return pl.concat([local, remaining], how="diagonal_relaxed")
+
+
+def _talk_bodies(
+    site: BaseSite,
+    batch: tuple[dict, ...],
+    budget: HistoryBudget,
+) -> dict[int, RevisionContent | None] | None:
+    """Read exact known bodies locally before pacing a mixed API batch.
+
+    Returns:
+        Saved and newly acquired bodies, or none on a budget yield.
+    """
+    known = {row["revision_id"]: row for row in batch if row.get("title")}
+    contents = {}
+    if known:
+        if not budget.admit(local=True):
+            return None
+        contents = read_retained_revision_contents(site, known)
+    pending = [
+        row["revision_id"]
+        for row in batch
+        if row["text_visible"] and row["revision_id"] not in contents
+    ]
+    if pending:
+        if not budget.admit():
+            return None
+        # The body lookup above has already verified local files.
+        # Supply exact ownership and ancestry for each known miss.
+        metadata = {
+            row["revision_id"]: {
+                name: row[name]
+                for name in (
+                    "page_id",
+                    "parent_id",
+                    "timestamp",
+                    "text_visible",
+                )
+            }
+            for row in batch
+            if row["revision_id"] in pending
+        }
+        contents.update(
+            read_revision_contents(site, pending, metadata=metadata)
+        )
+    return contents
 
 
 def read_talk_revision_batches(  # ruff: ignore[too-many-arguments] - Explicit bounds and range observations.
@@ -123,19 +230,18 @@ def read_talk_revision_batches(  # ruff: ignore[too-many-arguments] - Explicit b
     Raises:
         ValueError: Returned contents disagree with selected metadata.
     """
-    if not starts or not budget.admit():
+    if not starts:
         return
-    rows = (
-        talk_revision_rows(site, starts, limit=50, stops=stops)
-        .with_columns(
-            pl.int_range(pl.len()).over("page_id").alias("_position"),
-            pl
-            .col("page_id")
-            .replace_strict({page: index for index, page in enumerate(starts)})
-            .alias("_priority"),
-        )
-        .sort("_position", "_priority")
-    )
+    observed = _talk_rows(site, starts, stops, budget)
+    if observed is None:
+        return
+    rows = observed.with_columns(
+        pl.int_range(pl.len()).over("page_id").alias("_position"),
+        pl
+        .col("page_id")
+        .replace_strict({page: index for index, page in enumerate(starts)})
+        .alias("_priority"),
+    ).sort("_position", "_priority")
     if missing is not None:
         eligible = {
             page
@@ -148,19 +254,20 @@ def read_talk_revision_batches(  # ruff: ignore[too-many-arguments] - Explicit b
         for row in rows.iter_rows(named=True)
         if active is None or active(row["page_id"])
     )
-    for batch in batched(selected, 50, strict=False):
-        if not budget.admit():
+    for batch in batched(selected, MAX_REVISIONS, strict=False):
+        contents = _talk_bodies(site, batch, budget)
+        if contents is None:
             break
-        contents = read_revision_contents(
-            site,
-            [row["revision_id"] for row in batch if row["text_visible"]],
-        )
         result = []
         for row in batch:
             content = contents.get(row["revision_id"])
             if content is not None and (
                 content.page_id != row["page_id"]
                 or content.timestamp != row["timestamp"]
+                or (
+                    content.parent_id is not None
+                    and content.parent_id != row["parent_id"]
+                )
             ):
                 message = "Talk content differs from selected SQL metadata."
                 raise ValueError(message)
@@ -179,18 +286,24 @@ def read_talk_revision_batches(  # ruff: ignore[too-many-arguments] - Explicit b
         yield result
 
 
-def _restriction_flags(revision: object) -> tuple[str, ...]:
+def _restriction_flags(revision: Mapping[str, object]) -> tuple[str, ...]:
     """Find explicit restriction flags without guessing from absence.
 
     Returns:
         Exact restriction flag names positively supplied by the API.
     """
     slots = revision.get("slots") or {}
-    main = slots.get("main", {}) if isinstance(slots, dict) else {}
+    slot = slots.get("main") if isinstance(slots, dict) else None
+    flags = ("texthidden", "sha1hidden")
+    main = (
+        {flag: slot.get(flag) for flag in flags}
+        if isinstance(slot, dict)
+        else {}
+    )
     return tuple(
         f"{layer}.{flag}"
         for layer, record in (("revision", revision), ("main", main))
-        for flag in ("texthidden", "sha1hidden")
+        for flag in flags
         if flag in record
         and (
             record[flag] is True
@@ -199,7 +312,7 @@ def _restriction_flags(revision: object) -> tuple[str, ...]:
     )
 
 
-def _revision_text(revision: object) -> str | None:
+def _revision_text(revision: Mapping[str, object]) -> str | None:
     """Read visible exact wikitext without template expansion.
 
     Returns:
@@ -210,7 +323,8 @@ def _revision_text(revision: object) -> str | None:
         or revision.get("contentmodel") != "wikitext"
     ):
         return None
-    return revision.get("text")
+    text = revision.get("text")
+    return text if isinstance(text, str) else None
 
 
 def _selected_page(

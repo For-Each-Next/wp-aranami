@@ -5,6 +5,7 @@
 
 import datetime as dt
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest import TestCase
 from unittest.mock import Mock, patch
 
@@ -12,6 +13,7 @@ import polars as pl
 from wiki_fixtures import OfflineSite
 
 from tasks.zhwiki import consistency_lists as lists
+from tasks.zhwiki.homepage import saved_subjects
 
 _FIXTURES = Path(__file__).parents[1] / "fixtures/consistency"
 _NOW = dt.datetime(2026, 11, 2, tzinfo=dt.UTC)
@@ -119,6 +121,57 @@ class TestProjectListContracts(TestCase):
         assert {row["source_revision"] for row in items} == {102, 103}
         assert all(row["source_timestamp"] is None for row in items)
         assert not read.save.called
+
+    @staticmethod
+    def test_saved_subjects_rejoin_direct_titles_without_requests() -> None:
+        """Reuse checked list content under new membership grades."""
+        contract = lists.LIST_CONTRACTS[2]
+        read = Mock(site=OfflineSite("zh", "wikipedia"))
+        read.sources = {
+            contract.title: {
+                "url": "https://zh.wikipedia.org/w/index.php?oldid=94409217",
+            },
+        }
+        read.return_value = (
+            "== 当前优良条目 ==\n"
+            "# {{icon|GA}} [[:New name]]"
+            "<small>\uff082020-01-01\uff09</small>\n"
+        )
+        read.revision_id.return_value = 94409217
+        read.resolve_many.side_effect = AssertionError
+        members = (
+            _members()
+            .head(1)
+            .with_columns(pl.lit(0).alias("page_is_redirect"))
+        )
+        with (
+            TemporaryDirectory() as directory,
+            patch.object(lists, "LIST_CONTRACTS", (contract,)),
+            patch.object(
+                lists, "collect_quarter_check", return_value=([], {})
+            ),
+        ):
+            path = Path(directory) / "subjects.parquet"
+            with saved_subjects(path):
+                items, checks = lists.collect_list_checks(
+                    read, members, now=_NOW
+                )
+            assert checks[0]["status"] == "complete"
+            assert not items
+            with (
+                saved_subjects(path),
+                patch.object(
+                    lists, "parse_current_list", side_effect=AssertionError
+                ),
+            ):
+                items, checks = lists.collect_list_checks(
+                    read,
+                    members.with_columns(pl.lit("C").alias("pa_class")),
+                    now=_NOW,
+                )
+            assert checks[0]["status"] == "complete"
+            assert items[0]["kind"] == "project_list_extra"
+            read.resolve_many.assert_not_called()
 
     @staticmethod
     def test_sources_fail_independently_and_distinguish_bad_markup() -> None:

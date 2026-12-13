@@ -17,19 +17,18 @@ from unittest.mock import MagicMock, Mock, patch
 import mwparserfromhell
 import polars as pl
 from mwparserfromhell.nodes import HTMLEntity
-from sqlalchemy.dialects import mysql
-from sqlalchemy.sql.selectable import Select
 from wiki_fixtures import OfflineSite
 
+from data import enwiki
 from data.article_changes import (
     ArticleChanges,
     QualityChange,
     compare_articles,
 )
+from data.articles import project_links
 from data.runtime.report_membership import load_membership, save_membership
 from data.runtime.status import read_status
 from runtime.reporting import JobContext, enwp_key_articles as job
-from shared.sources.quarry import enwp
 from tasks.enwiki import key_articles as data_service
 from updater.services.zhwiki import enwp_key_articles as reports
 
@@ -37,6 +36,7 @@ if TYPE_CHECKING:
     from collections.abc import Iterator, Mapping
 
 
+_STAMP = dt.datetime(2026, 11, 20, 0, 0, 17, tzinfo=dt.UTC)
 _ORIGINAL_REVISION = 201
 _PUBLISHED_REVISION = 202
 
@@ -93,6 +93,41 @@ def _old_change_reports() -> dict[str, str]:
     return {spec.name: _old_text(spec, body) for spec in job.REPORT_SPECS}
 
 
+def _empty_comparison() -> tuple[pl.DataFrame, pl.DataFrame, pl.DataFrame]:
+    """Return empty typed cross-wiki inputs."""
+    return (
+        pl.DataFrame(schema={"item_id": pl.Int64, "zh_title": pl.String}),
+        pl.DataFrame(schema={"item_id": pl.Int64, "label": pl.String}),
+        pl.DataFrame(
+            schema={
+                "zh_title": pl.String,
+                "zh_is_redirect": pl.Int64,
+                "zh_class": pl.String,
+                "zh_importance": pl.String,
+            }
+        ),
+    )
+
+
+def _daily_snapshot(stamp: dt.datetime = _STAMP) -> Mock:
+    """Return an immutable daily snapshot with the Replica clock."""
+    return Mock(
+        manifest={
+            "metadata": {
+                "boundary_date": stamp.date().isoformat(),
+                "snapshot_date": (
+                    stamp.date() - dt.timedelta(days=1)
+                ).isoformat(),
+                "scheduled_for": stamp.isoformat(),
+            },
+            "generation": "fixture",
+            "sha256": "a" * 64,
+            "calculated_at": stamp.isoformat(),
+        },
+        tables={"members": pl.DataFrame(schema=job.project_data.SCHEMA)},
+    )
+
+
 @contextmanager
 def _report_change_sources(
     context: Mock,
@@ -124,7 +159,12 @@ def _report_change_sources(
     )
     with (
         patch.object(job, "job_run", return_value=nullcontext(context)),
-        patch.object(job, "get_snapshot"),
+        patch.object(job, "get_snapshot", return_value=_daily_snapshot()),
+        patch.object(
+            job.project_data,
+            "read_snapshot",
+            return_value=_daily_snapshot(),
+        ),
         patch.object(
             job,
             "read_pages",
@@ -137,9 +177,9 @@ def _report_change_sources(
             ],
         ),
         patch.object(
-            enwp,
-            "fetch_en_key_pages",
-            return_value=english,
+            enwiki,
+            "comparison_inputs",
+            return_value=(english, pl.DataFrame()),
         ) as source,
         patch.object(
             data_service.quality_listing_dates,
@@ -149,30 +189,7 @@ def _report_change_sources(
             ),
         ),
         patch.object(
-            enwp,
-            "fetch_wikidata_sitelinks",
-            return_value=pl.DataFrame(
-                schema={"item_id": pl.Int64, "zh_title": pl.String},
-            ),
-        ),
-        patch.object(
-            enwp,
-            "fetch_wikidata_labels",
-            return_value=pl.DataFrame(
-                schema={"item_id": pl.Int64, "label": pl.String},
-            ),
-        ),
-        patch.object(
-            enwp,
-            "fetch_zh_page_states",
-            return_value=pl.DataFrame(
-                schema={
-                    "zh_title": pl.String,
-                    "zh_is_redirect": pl.Int64,
-                    "zh_class": pl.String,
-                    "zh_importance": pl.String,
-                },
-            ),
+            project_links, "comparison", return_value=_empty_comparison()
         ),
     ):
         yield source
@@ -212,35 +229,14 @@ class TestEnglishReportService(TestCase):
             with (
                 self.subTest(report=spec.name),
                 patch.object(
-                    enwp,
-                    "fetch_en_key_pages",
-                    return_value=_english_rows(),
+                    enwiki,
+                    "comparison_inputs",
+                    return_value=(_english_rows(), pl.DataFrame()),
                 ),
                 patch.object(
-                    enwp,
-                    "fetch_wikidata_sitelinks",
-                    return_value=pl.DataFrame(
-                        schema={"item_id": pl.Int64, "zh_title": pl.String},
-                    ),
-                ),
-                patch.object(
-                    enwp,
-                    "fetch_wikidata_labels",
-                    return_value=pl.DataFrame(
-                        schema={"item_id": pl.Int64, "label": pl.String},
-                    ),
-                ),
-                patch.object(
-                    enwp,
-                    "fetch_zh_page_states",
-                    return_value=pl.DataFrame(
-                        schema={
-                            "zh_title": pl.String,
-                            "zh_is_redirect": pl.Int64,
-                            "zh_class": pl.String,
-                            "zh_importance": pl.String,
-                        },
-                    ),
+                    project_links,
+                    "comparison",
+                    return_value=_empty_comparison(),
                 ),
                 patch.object(
                     data_service.quality_listing_dates,
@@ -256,6 +252,8 @@ class TestEnglishReportService(TestCase):
                     existing,
                     (spec.definition,),
                     site,
+                    english_members=pl.DataFrame(),
+                    observed_at=_STAMP,
                 )
                 updated = reports.build_reports(existing, data, (spec,))[
                     spec.name
@@ -412,8 +410,8 @@ class TestEnglishReportService(TestCase):
                 side_effect=AssertionError("Formatting must not compare."),
             ) as compare,
             patch.object(
-                enwp,
-                "fetch_en_key_pages",
+                enwiki,
+                "comparison_inputs",
                 side_effect=AssertionError("Formatting must not collect."),
             ) as source,
             patch.object(
@@ -643,9 +641,9 @@ class TestEnglishReportService(TestCase):
         )
         with (
             patch.object(
-                enwp,
-                "fetch_en_key_pages",
-                return_value=_english_rows(),
+                enwiki,
+                "comparison_inputs",
+                return_value=(_english_rows(), pl.DataFrame()),
             ),
             patch.object(
                 data_service.quality_listing_dates,
@@ -655,21 +653,17 @@ class TestEnglishReportService(TestCase):
                 ),
             ),
             patch.object(
-                enwp,
-                "fetch_wikidata_sitelinks",
-                return_value=sitelinks,
+                project_links,
+                "comparison",
+                return_value=(sitelinks, labels, states),
             ) as links,
-            patch.object(
-                enwp,
-                "fetch_wikidata_labels",
-                return_value=labels,
-            ) as label,
-            patch.object(enwp, "fetch_zh_page_states", return_value=states),
         ):
             data = data_service.prepare_reports(
                 existing,
                 tuple(spec.definition for spec in job.REPORT_SPECS),
                 site,
+                english_members=pl.DataFrame(),
+                observed_at=_STAMP,
             )
             texts = reports.build_reports(existing, data, job.REPORT_SPECS)
         summaries = {
@@ -682,8 +676,8 @@ class TestEnglishReportService(TestCase):
             )
             for spec in job.REPORT_SPECS
         }
-        links.assert_called_once_with([1, 2, 8, 9])
-        label.assert_called_once_with([1, 2])
+        links.assert_called_once_with(Path.cwd(), observed_at=_STAMP)
+        assert data.calculated_at == _STAMP
         assert "Example" not in data.old_articles["quality"]
         assert "Withdrawn" not in data.old_articles["quality"]
         assert data.linked_titles[9] == "Withdrawn companion"
@@ -746,96 +740,6 @@ class TestEnglishReportService(TestCase):
         )
 
 
-class TestEnglishReplicaSource(TestCase):
-    """Check read-only selections, batching, and label ordering."""
-
-    @staticmethod
-    def test_english_selection_is_parameterized_and_read_only() -> None:
-        """Bind filters and retain optional page properties."""
-        replica = Mock()
-        replica.query.return_value.collect.side_effect = [
-            pl.DataFrame({"project_title": ["Video games"]}),
-            pl.DataFrame(
-                schema={
-                    **dict.fromkeys(_english_rows().columns, pl.String),
-                    "page_id": pl.Int64,
-                },
-            ),
-        ]
-        with patch.object(enwp, "Replica", return_value=replica):
-            result = enwp.fetch_en_key_pages()
-        statement = replica.query.call_args.args[0]
-        assert isinstance(statement, Select)
-        assert "page_id" in statement.selected_columns
-        compiled = statement.compile(dialect=mysql.dialect())
-        sql = str(compiled)
-        assert "LEFT OUTER JOIN page_props" in sql
-        assert "page_namespace" in sql
-        assert "page.page_id" in sql
-        assert "Video games" in compiled.params.values()
-        assert "Video games" not in sql
-        expected_schema = pl.Schema(
-            {
-                **dict.fromkeys(_english_rows().columns, pl.String),
-                "page_id": pl.Int64,
-            },
-        )
-        assert result.schema == expected_schema
-
-    @staticmethod
-    def test_label_priority_uses_termstore_and_label_type_join() -> None:
-        """Prefer zh-tw labels and exclude other term types."""
-        replica = Mock()
-        replica.query.return_value.collect.return_value = pl.DataFrame({
-            "item_id": [1, 1, 1, 2],
-            "lang": ["zh", "zh-cn", "zh-tw", "yue"],
-            "label": ["general", "simplified", "traditional", "Cantonese"],
-        })
-        with patch.object(
-            enwp.Replica,
-            "wikidata_terms",
-            return_value=replica,
-        ) as terms:
-            labels = enwp.fetch_wikidata_labels([2, 1, 1])
-        terms.assert_called_once_with()
-        assert labels.to_dict(as_series=False) == {
-            "item_id": [1, 2],
-            "label": ["traditional", "Cantonese"],
-        }
-        statement = replica.query.call_args.args[0]
-        compiled = statement.compile(dialect=mysql.dialect())
-        assert "JOIN wbt_type" in str(compiled)
-        assert "label" in compiled.params.values()
-
-    @staticmethod
-    def test_sitelinks_batch_deduplicated_ids() -> None:
-        """Bound each query to 500 IDs and avoid duplicate requests."""
-        replica = Mock()
-        replica.query.return_value.collect.return_value = pl.DataFrame(
-            schema={"item_id": pl.Int64, "zh_title": pl.String},
-        )
-        with patch.object(enwp, "Replica", return_value=replica):
-            result = enwp.fetch_wikidata_sitelinks([*range(501), 0])
-        expected_batch_count = 2
-        assert replica.query.call_count == expected_batch_count
-        assert result.schema == pl.Schema({
-            "item_id": pl.Int64,
-            "zh_title": pl.String,
-        })
-        for call in replica.query.call_args_list:
-            statement = call.args[0]
-            lists = [
-                value
-                for value in statement.compile().params.values()
-                if isinstance(value, list)
-                and value
-                and isinstance(value[0], int)
-            ]
-            assert len(lists) == 1
-            batch_limit = 500
-            assert len(lists[0]) <= batch_limit
-
-
 class TestEnglishReportJob(TestCase):
     """Check that jobs delegate publication through their context."""
 
@@ -855,7 +759,14 @@ class TestEnglishReportJob(TestCase):
                     "job_run",
                     return_value=nullcontext(context),
                 ),
-                patch.object(job, "get_snapshot") as snapshot,
+                patch.object(
+                    job, "get_snapshot", return_value=_daily_snapshot()
+                ) as snapshot,
+                patch.object(
+                    job.project_data,
+                    "read_snapshot",
+                    return_value=_daily_snapshot(),
+                ),
                 patch.object(
                     job,
                     "read_pages",
@@ -873,7 +784,6 @@ class TestEnglishReportJob(TestCase):
                     side_effect=stop,
                 ) as prepare,
             ):
-                snapshot.return_value.manifest = {"metadata": {}}
                 order.attach_mock(snapshot, "snapshot")
                 order.attach_mock(read, "read")
                 order.attach_mock(prepare, "prepare")
@@ -924,7 +834,10 @@ class TestEnglishReportJob(TestCase):
             linked_titles={},
         )
 
-        def shared_reads(*_args: object) -> data_service.ReportData:
+        def shared_reads(
+            *_args: object,
+            **_kwargs: object,
+        ) -> data_service.ReportData:
             """Spend ten seconds collecting the shared facts.
 
             Returns:
@@ -987,11 +900,12 @@ class TestEnglishReportJob(TestCase):
             ),
             patch.object(job, "prepare_reports", side_effect=shared_reads),
             patch.object(
-                job,
-                "get_snapshot",
-                return_value=Mock(
-                    manifest={"metadata": {"snapshot_date": "2026-10-23"}},
-                ),
+                job, "get_snapshot", return_value=_daily_snapshot(started)
+            ),
+            patch.object(
+                job.project_data,
+                "read_snapshot",
+                return_value=_daily_snapshot(started),
             ),
             patch.object(job, "prepare_publication", side_effect=prepare),
             patch.object(reports, "build_reports", return_value=existing),
@@ -1063,7 +977,12 @@ class TestEnglishReportJob(TestCase):
                 return_value=nullcontext(context),
             ) as run,
             patch.object(job, "read_pages", return_value=pages) as read,
-            patch.object(job, "get_snapshot"),
+            patch.object(job, "get_snapshot", return_value=_daily_snapshot()),
+            patch.object(
+                job.project_data,
+                "read_snapshot",
+                return_value=_daily_snapshot(),
+            ) as read_snapshot,
             patch.object(
                 job,
                 "prepare_reports",
@@ -1095,6 +1014,8 @@ class TestEnglishReportJob(TestCase):
             existing,
             tuple(spec.definition for spec in job.REPORT_SPECS),
             context.site,
+            english_members=read_snapshot.return_value.tables["members"],
+            observed_at=_STAMP,
         )
         build.assert_called_once_with(existing, data, job.REPORT_SPECS)
         assert load.call_count == len(job.REPORT_SPECS)
@@ -1142,7 +1063,8 @@ class TestEnglishReportJob(TestCase):
                     old_members,
                 )
             job.run(context=context)
-            source.assert_called_once_with()
+            source.assert_called_once()
+            assert source.call_args.args[0] == _STAMP
             edits = [call.args[0] for call in context.publish.call_args_list]
             assert [edit.title for edit in edits] == list(
                 job.REPORT_TARGETS.values(),
@@ -1154,6 +1076,9 @@ class TestEnglishReportJob(TestCase):
                     "FA 0, FL 0, GA 2 (+1)"
                     if spec.name == "quality"
                     else "Top 1, High 1"
+                )
+                assert (
+                    edit.result.provenance["observed_at"] == _STAMP.isoformat()
                 )
                 assert edit.summary == (
                     f"2 articles (+1/-1): {breakdown}. "

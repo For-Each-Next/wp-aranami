@@ -1,18 +1,16 @@
-# Shared infrastructure instructions
+# Shared contracts
 
-Shared modules provide configuration, assessment profiles, read-only source
-adapters and generic text/date/file mechanics. Higher layers depend on them.
+This package can depend on its own modules and external libraries.
+Keep source clients lazy and imports free of environmental side effects.
+Put project scopes, task definitions and time constants in
+[configuration](config.py). Keep profile validation, serialization,
+configuration IDs and public routine metadata consistent.
 
-- Never import data, tasks, runtime, updater or webservice. Imports must not
-  initialize clients, choose publication targets or make network requests or write runtime files.
-- Keep durable schemas and domain stores in data, audited wiki extractors in
-  tasks, lifecycle in runtime, wiki projection/publication in updater and HTTP
-  presentation in webservice.
-- Assessment definitions belong to the wiki/project metadata registry. Raw
-  PageAssessments labels remain distinct from codes, aliases and presentation.
-- Runtime files belong under the caller's working directory outside source.
-  Preserve zeroes and nulls, use native Polars expressions, and keep caches
-  disposable. Do not add compatibility imports for retired packages.
+Document source and product contract changes in
+[the workflow guide](../../docs/workflows.md) or the linked owner guide
+first. Bound file paths and untrusted values at their point of entry.
+Keep credential material and request contents out of public diagnostics.
 
-[Source adapters](sources/AGENTS.md) defines read-only acquisition contracts.
-[Architecture](../../docs/architecture.md) defines dependency boundaries.
+When clocks or schedules change, check service definitions, projected
+status, completion keys and consumer fixtures together. For external
+read behavior follow [the adapter instructions](sources/AGENTS.md).

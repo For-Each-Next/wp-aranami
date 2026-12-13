@@ -1,31 +1,18 @@
-# Data instructions
+# Stored data
 
-Data modules validate and retain reusable facts. Their readers serve runtime,
-tasks and both outputs without network requests or source-format extraction.
+Own paths, validated schemas, bounded reads, writer ordering and atomic
+selection. Use [storage](../../docs/data/storage.md) and
+[caching](../../docs/data/caching.md) to define the data's owner, units,
+keys, retention, recovery behavior and invalidation rules before editing.
+Import product code only from data and shared infrastructure. Source
+acquisition belongs outside this package.
 
-- Own schemas, identities, provenance, immutable snapshots, current selectors,
-  report bundles, newsletter archives, publication records and runtime state.
-  `caching` contains disposable cache implementations; runtime cache files stay
-  under the external `cache/` directory.
-- Import shared primitives only, not tasks, runtime, updater or webservice.
-  A writer may invoke a caller-supplied builder under its documented lock;
-  it must not construct a source client or choose a source itself.
-- Use explicit Polars schemas and Parquet for tabular values. Preserve raw
-  assessment labels, nulls, observed zeroes and empty values. Validate saved
-  Enum declarations before restoring reader-returned String columns.
-- Use bounded safe reads, identity/content validation, same-filesystem staging,
-  fsync and atomic replacement. Failed writes leave the previous complete
-  generation selected. Reject corrupt durable data rather than treating it as
-  missing or empty.
-- Immutable daily files are first-complete-write wins. Current generations
-  retain a predecessor and reject stale replacements. Keep source observation,
-  completed-day labels and publication times distinct.
-- Deleting disposable caches must not lose evidence or alter the final report.
-  Unique historical facts are durable even when their extraction code retires.
-- Preview paths must be isolated from all production selectors, evidence and
-  completion state. Never write into the source tree or installed packages.
-- Do not add storage or query behavior to output renderers. Both the collector
-  and HTTP reader use the same saved-data validation contract.
-
-See [Architecture](../../docs/architecture.md),
-[Storage](../../docs/data/storage.md) and [Caches](../../docs/data/caching.md).
+- Use typed Polars frames and preserve nullable distinctions. Check
+  sizes, identity, revision ownership and UTC metadata at the storage
+  boundary. Keep selection safe under interruption and competing writes.
+- Keep read paths free of collection side effects. Reject unsafe paths
+  and ambiguous identities. Preserve the last valid selection when a
+  writer cannot complete.
+- Handle a restriction across stored evidence, projections and prepared
+  views. Exercise missing, damaged, superseded and withdrawn data with
+  isolated runtime fixtures. Include restart and retry tests for queues.

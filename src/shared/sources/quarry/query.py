@@ -19,6 +19,7 @@ from __future__ import annotations
 
 __all__ = ("QueryFrame", "Replica")
 
+import datetime as dt
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final, Self
@@ -43,6 +44,9 @@ if TYPE_CHECKING:
 type PolarsDataType = DataTypeClass | DataType
 type ReplicaStatement = Select[Any] | CompoundSelect[Any]
 
+_FETCH_ROWS = 8192
+# Reserve the rest of the worker allocation for decoding and validation.
+_MAX_STREAM_BYTES = 512 * 1024 * 1024
 _CONNECTION_RECYCLE_SECONDS = 10 * 60
 _CREDENTIALS_FILE: Final = Path(".my.cnf")
 
@@ -204,13 +208,8 @@ class QueryFrame:
     purpose: SourcePurpose | None = None
     scope: SourceScope | None = None
 
-    def collect(self) -> pl.DataFrame:
-        """Execute the read-only query with the declared result schema.
-
-        Returns:
-            Eager query result ready for native Polars expressions.
-
-        """
+    def _report(self) -> None:
+        """Record the read intent without logging SQL or credentials."""
         tables = sorted({
             node.name
             for node in iterate(self.statement)
@@ -225,6 +224,15 @@ class QueryFrame:
             purpose=self.purpose,
             scope=self.scope,
         )
+
+    def collect(self) -> pl.DataFrame:
+        """Execute the read-only query with the declared result schema.
+
+        Returns:
+            Eager query result ready for native Polars expressions.
+
+        """
+        self._report()
         names, rows = _fetch(
             self.replica,
             self.statement,
@@ -236,6 +244,44 @@ class QueryFrame:
             schema_overrides=dict(self.schema_overrides),
             orient="row",
         )
+
+    def collect_timed(self) -> tuple[dt.datetime, pl.DataFrame]:
+        """Timestamp the final successful fetch of a streamed result.
+
+        Returns:
+            UTC completion before projection and the full eager table.
+
+        Raises:
+            ValueError: The decoded result exceeds the worker budget.
+        """
+        self._report()
+        batches = []
+        size = 0
+        with self.replica.engine.connect() as connection:
+            result = connection.execution_options(
+                stream_results=True,
+            ).execute(self.statement, dict(self.parameters))
+            names = tuple(result.keys())
+            while True:
+                rows = result.fetchmany(_FETCH_ROWS)
+                finished = len(rows) < _FETCH_ROWS
+                if finished:
+                    observed_at = dt.datetime.now(dt.UTC)
+                if rows or not batches:
+                    batch = pl.DataFrame(
+                        [tuple(row) for row in rows],
+                        schema=names,
+                        schema_overrides=dict(self.schema_overrides),
+                        orient="row",
+                    )
+                    size += batch.estimated_size()
+                    if size > _MAX_STREAM_BYTES:
+                        message = "Replica stream exceeds its byte limit."
+                        raise ValueError(message)
+                    batches.append(batch)
+                if finished:
+                    break
+        return observed_at, pl.concat(batches)
 
 
 def _create_engine(replica: Replica) -> Engine:

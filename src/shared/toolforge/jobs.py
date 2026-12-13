@@ -10,15 +10,17 @@ from typing import TYPE_CHECKING
 from shared.config import (
     ARTICLE_REFRESH_MINUTES,
     COLLECTION_DEFINITIONS,
+    REFRESH_MINUTE,
     TASK_DEFINITIONS,
 )
 from shared.support.files import atomic_json, read_json_object
 from shared.toolforge.state import (
     ACTIVE_PATH,
     GROUPED_PATH,
-    HOURLY_ACTIVE,
+    REFRESH_ACTIVE,
     SCHEDULES_PATH,
     article_data_cycle,
+    article_data_deadline,
     completed,
     hour,
     midnight,
@@ -26,21 +28,22 @@ from shared.toolforge.state import (
 )
 
 if TYPE_CHECKING:
+    from collections.abc import Iterable
     from pathlib import Path
 
 JOB_DEFINITIONS = COLLECTION_DEFINITIONS | TASK_DEFINITIONS
 JOB_NAME_ENV = "ARANAMI_TOOLFORGE_JOB_NAME"
 PROJECT_SNAPSHOT = "project-data"
-PROJECT_HOURLY = "project-hourly"
+PROJECT_REFRESH = "project-refresh"
+PAGE_CACHE = "page-cache"
 DATA_FETCH = "data-fetch"
 REPORT_UPDATE = "report-update"
 PAGEVIEWS = "pageviews"
-PAGEVIEWS_CHECK_CRON = "0 * * * *"
+RETRY_CRON = "0 * * * *"
 HUB = "hub"
 WEB = "web"
 WEBSERVICE = "webservice"
 WEBSERVICE_PORT = 8080
-QUERY_SERVER = "query-server"
 ARTICLE_STATISTICS = "article-statistics"
 PROJECT_REVISIONS = "project-revisions"
 ARTICLE_ASSESSMENT_HISTORY = "article-assessment-history"
@@ -50,13 +53,12 @@ ARTICLE_METADATA = "article-metadata"
 MAINTENANCE = "data-maintenance"
 WEBSITE_FETCH = "website-fetch"
 WEBSITE_PAGEVIEWS = "website-pageviews"
-WEBSITE_REVIEWS = "website-reviews"
 WEBSITE_BADGES = "website-badges"
 TALK_REVISIONS = "talk-revisions"
 WEB_QUERY = "web-query"
 FETCH_WORKLOADS = (
-    "newsletter-history",
     WEBSITE_FETCH,
+    "newsletter-history",
     WEBSITE_PAGEVIEWS,
     WEBSITE_BADGES,
 )
@@ -74,43 +76,42 @@ ARTICLE_WORKLOADS = (
     "quality-analysis",
     "quality-authorship",
 )
-ARTICLE_REFRESH_CRON = f"*/{ARTICLE_REFRESH_MINUTES} * * * *"
+_PLANNED = frozenset({
+    *FETCH_WORKLOADS,
+    *REPORT_WORKLOADS,
+    ARTICLE_DATA,
+    PROJECT_REFRESH,
+    PROJECT_SNAPSHOT,
+    WEB_QUERY,
+    PAGE_CACHE,
+})
+REFRESH_CRON = f"{REFRESH_MINUTE} * * * *"
 WORKLOAD_SERVICES = {
-    PROJECT_SNAPSHOT: PROJECT_SNAPSHOT,
-    PROJECT_HOURLY: DATA_FETCH,
-    PAGEVIEWS: PAGEVIEWS,
-    WEB_QUERY: WEB_QUERY,
-    TALK_REVISIONS: HUB,
-    ARTICLE_DATA: HUB,
-    ARTICLE_METADATA: HUB,
+    **dict.fromkeys(
+        (
+            *JOB_DEFINITIONS,
+            *FETCH_WORKLOADS,
+            *(
+                f"fetch-{name}"
+                for name in (*TASK_DEFINITIONS, "newsletter-daily")
+            ),
+            TALK_REVISIONS,
+            ARTICLE_DATA,
+            ARTICLE_METADATA,
+            "article-statistics-output",
+        ),
+        HUB,
+    ),
     ARTICLE_STATISTICS: MAINTENANCE,
     PROJECT_REVISIONS: MAINTENANCE,
     ARTICLE_ASSESSMENT_HISTORY: MAINTENANCE,
-    **dict.fromkeys(FETCH_WORKLOADS, DATA_FETCH),
-    **dict.fromkeys(ARTICLE_WORKLOADS, DATA_FETCH),
-    **dict.fromkeys(
-        (f"fetch-{name}" for name in (*TASK_DEFINITIONS, "newsletter-daily")),
-        DATA_FETCH,
-    ),
-    f"fetch-{PAGEVIEWS}": PAGEVIEWS,
-    **dict.fromkeys(
-        (*REPORT_WORKLOADS, "article-statistics-output"),
-        REPORT_UPDATE,
-    ),
 }
 _IMAGE = "python3.13"
 _SCHEDULE_BYTES = 16 * 1024
-_MAX_CRON_LENGTH = 120
-_MAX_ZONE_LENGTH = 80
 _KIB = 1024
 _MEMORY_UNITS = {"": 1, "Ki": _KIB, "Mi": _KIB**2, "Gi": _KIB**3}
 _MEMORY_LIMIT = re.compile(r"([0-9]{1,12})(Ki|Mi|Gi)?")
 _CPU_LIMIT = re.compile(r"([0-9]{1,9}(?:\.[0-9]{1,9})?)(m)?")
-_UTC_CRON = re.compile(
-    r"([0-9]|[0-5][0-9]) (\*|[01]?[0-9]|2[0-3]) \* \* (\*|[0-6])",
-)
-
-
 WEB_MEMORY = 256
 WEB_CPU = 3000
 WEBSERVICE_MEMORY = 2048
@@ -119,48 +120,23 @@ HUB_MEMORY = 4096
 HUB_CPU = 3000
 MAINTENANCE_MEMORY = 1280
 MAINTENANCE_CPU = 3000
-CONTINUOUS_SERVICES = dict.fromkeys((
-    WEB,
-    WEBSERVICE,
-    HUB,
-    QUERY_SERVER,
-    MAINTENANCE,
-))
-# Phase deadlines in minutes, also used by the former job entry points.
-LEGACY_SERVICES = {
-    PROJECT_SNAPSHOT: 8,
-    DATA_FETCH: 33,
-    REPORT_UPDATE: 48,
-    PAGEVIEWS: None,
-    WEB_QUERY: 15,
-}
+CONTINUOUS_SERVICES = (WEB, WEBSERVICE, HUB, MAINTENANCE)
 
 
-def _next_launch(cron: str, now: dt.datetime) -> dt.datetime | None:
-    """Calculate Aranami's next hourly or daily UTC launch.
+def daily_work(name: str) -> bool:
+    """Return whether a workload uses a midnight confirmation."""
+    definition = JOB_DEFINITIONS.get(name)
+    return definition is not None and definition.hour == "0"
 
-    Returns:
-        A UTC boundary, or none for other cron forms.
-    """
-    if cron == ARTICLE_REFRESH_CRON:
-        next_start = article_data_cycle(now) + dt.timedelta(
-            minutes=ARTICLE_REFRESH_MINUTES,
-        )
-        if next_start.hour == 0 and next_start.minute == 0:
-            next_start += dt.timedelta(minutes=ARTICLE_REFRESH_MINUTES)
-        return next_start
-    match = _UTC_CRON.fullmatch(cron)
-    if match is None:
-        return None
-    minute, hour_field, weekday = match.groups()
-    launch = now.replace(minute=int(minute), second=0, microsecond=0)
-    if hour_field == "*":
-        return launch if launch > now else launch + dt.timedelta(hours=1)
-    launch = launch.replace(hour=int(hour_field))
-    if weekday != "*":
-        days = (int(weekday) - (now.weekday() + 1) % 7) % 7
-        return launch + dt.timedelta(days=days or (7 if launch <= now else 0))
-    return launch if launch > now else launch + dt.timedelta(days=1)
+
+def every_refresh(name: str) -> bool:
+    """Return whether the workload is eligible on each quarter hour."""
+    definition = JOB_DEFINITIONS.get(name)
+    return (
+        name == PROJECT_SNAPSHOT
+        or definition is None
+        or definition.minute == REFRESH_MINUTE
+    )
 
 
 def job_name(name: str) -> str:
@@ -269,92 +245,43 @@ def _container_limits(template: dict) -> dict[str, int | float | None]:
 
 
 def save_installed_schedules(runtime: Path, installed: dict) -> None:
-    """Save the tool's actual CronJob schedules and continuous jobs.
+    """Record observed Toolforge service limits and suspension state.
 
     Args:
         runtime: Shared tool directory.
-        installed: Kubernetes list obtained by the tool maintainer.
+        installed: Kubernetes resource list from the tool maintainer.
 
     Raises:
-        TypeError: The input is not a Kubernetes list.
-        ValueError: An installed job has invalid or duplicate metadata.
+        TypeError: The input is not a Kubernetes resource list.
+        ValueError: An installed service has invalid or duplicate data.
     """
     if not isinstance(installed, dict) or not isinstance(
-        installed.get("items"),
-        list,
+        installed.get("items"), list
     ):
         message = "Expected a Kubernetes job resource list."
         raise TypeError(message)
-    known = {
-        job_name(name)
-        for name in (*JOB_DEFINITIONS, *LEGACY_SERVICES, MAINTENANCE)
-    }
     jobs = {}
-    continuous = {job_name(name) for name in CONTINUOUS_SERVICES}
+    known = {job_name(name) for name in CONTINUOUS_SERVICES}
     for item in installed["items"]:
         name = item["metadata"]["name"]
-        spec = item["spec"]
-        if name in continuous and item.get("kind") == "Deployment":
-            cron = None
-            zone = "Etc/UTC"
-            suspended = spec.get("replicas", 1) == 0
-            template = spec.get("template", {})
-        elif name in known and item.get("kind", "CronJob") == "CronJob":
-            cron = spec["schedule"]
-            zone = spec.get("timeZone") or "Etc/UTC"
-            suspended = spec.get("suspend", False)
-            template = (
-                spec.get("jobTemplate", {}).get("spec", {}).get("template", {})
-            )
-        else:
+        if name not in known or item.get("kind") != "Deployment":
             continue
-        if name in jobs:
-            message = "Duplicate installed Toolforge schedule."
-            raise ValueError(message)
-        valid_cron = (
-            isinstance(cron, str) and 0 < len(cron) <= _MAX_CRON_LENGTH
-        ) or (cron is None and name in continuous)
-        if (
-            not valid_cron
-            or not isinstance(zone, str)
-            or not isinstance(suspended, bool)
-            or not 0 < len(zone) <= _MAX_ZONE_LENGTH
-        ):
-            message = "Invalid installed Toolforge schedule."
+        spec = item["spec"]
+        replicas = spec.get("replicas", 1)
+        if name in jobs or type(replicas) is not int or replicas < 0:
+            message = "Invalid installed Toolforge service."
             raise ValueError(message)
         jobs[name] = {
-            "cron": " ".join(cron.split()) if cron is not None else None,
-            "zone": zone,
-            "suspended": suspended,
-            **_container_limits(template),
+            "cron": None,
+            "zone": "Etc/UTC",
+            "suspended": replicas == 0,
+            **_container_limits(spec.get("template", {})),
         }
     atomic_json(
         runtime / SCHEDULES_PATH,
         {"schema": 1, "jobs": jobs},
         max_bytes=_SCHEDULE_BYTES,
     )
-
-
-def _job_launch(
-    now: dt.datetime,
-    job: dict,
-    *,
-    not_before: dt.datetime | None,
-) -> dt.datetime | None:
-    """Read the next eligible launch of an installed UTC job.
-
-    Returns:
-        A useful UTC launch, or none when the job is suspended or its
-        schedule is unsupported.
-    """
-    if job["suspended"] or job["zone"] not in {"UTC", "Etc/UTC"}:
-        return None
-    cron = job["cron"]
-    if cron is None:
-        return None
-    if not_before is not None:
-        now = max(now, not_before - dt.timedelta(microseconds=1))
-    return _next_launch(cron, now)
 
 
 def _read_installed_jobs(runtime: Path) -> dict:
@@ -366,84 +293,49 @@ def _read_installed_jobs(runtime: Path) -> dict:
     try:
         saved = read_json_object(runtime / SCHEDULES_PATH, _SCHEDULE_BYTES)
         jobs = saved["jobs"]
-    except OSError, ValueError, KeyError:
+    except OSError, ValueError, KeyError, RecursionError:
         return {}
     return jobs if saved.get("schema") == 1 and isinstance(jobs, dict) else {}
 
 
-def _hub_cron(runtime: Path, name: str, now: dt.datetime) -> str:
-    """Project the relevant task check on the hub's internal UTC clock.
-
-    Returns:
-        Cron expression for public launch estimates.
-    """
-    if name == PROJECT_SNAPSHOT and completed(runtime, name, midnight(now)):
-        return "0 0 * * *"
-    if name in {
-        ARTICLE_DATA,
-        ARTICLE_METADATA,
-        TALK_REVISIONS,
-        *ARTICLE_WORKLOADS,
-    }:
-        return ARTICLE_REFRESH_CRON
-    return PAGEVIEWS_CHECK_CRON
+def _checkpoint(runtime: Path, name: str, cycle: dt.datetime) -> bool:
+    """Return whether the workload receipt covers this cycle."""
+    receipt = (
+        f"fetch-{name}"
+        if name in {*FETCH_WORKLOADS, ARTICLE_DATA, PROJECT_REFRESH, WEB_QUERY}
+        else name
+    )
+    return completed(
+        runtime, receipt, midnight(cycle) if daily_work(name) else cycle
+    )
 
 
-def _hub_queue(
-    runtime: Path,
+def _launch(
+    name: str,
     now: dt.datetime,
-    new_pages_until: dt.datetime | None,
-) -> dict[str, str]:
-    """Project unfinished work admitted to the hub's current pass.
+    *,
+    confirmed: bool,
+    not_before: dt.datetime | None,
+) -> tuple[str, dt.datetime]:
+    """Calculate the next live refresh or eligible daily retry.
 
     Returns:
-        Queue timestamps for work awaiting its own execution receipt.
+        Projected cron expression and earliest UTC launch.
     """
-    cycle = hour(now)
-    if now >= cycle + dt.timedelta(minutes=58) or not completed(
-        runtime,
-        HOURLY_ACTIVE,
-        cycle,
-    ):
-        return {}
-    checkpoints = {PROJECT_SNAPSHOT: (PROJECT_SNAPSHOT, midnight(cycle))}
-    checkpoints.update(
-        (
-            task,
-            (
-                f"fetch-{task}",
-                midnight(cycle) if task == WEBSITE_BADGES else cycle,
-            ),
+    cycle = article_data_cycle(now)
+    if confirmed and daily_work(name):
+        return "0 0 * * *", midnight(cycle) + dt.timedelta(days=1)
+    if name in ARTICLE_WORKLOADS:
+        check = cycle + dt.timedelta(minutes=2)
+        if check <= now:
+            check += dt.timedelta(minutes=ARTICLE_REFRESH_MINUTES)
+        return f"{JOB_DEFINITIONS[name].minute} * * * *", check
+    if every_refresh(name):
+        return REFRESH_CRON, cycle + dt.timedelta(
+            minutes=ARTICLE_REFRESH_MINUTES
         )
-        for task in (PROJECT_HOURLY, *FETCH_WORKLOADS)
-    )
-    for task in REPORT_WORKLOADS:
-        if task == "new_pages" and new_pages_until is not None:
-            continue
-        definition = JOB_DEFINITIONS.get(task)
-        checkpoint = (
-            midnight(cycle) if definition and definition.hour == "0" else cycle
-        )
-        checkpoints[task] = (task, checkpoint)
-    return {
-        task: cycle.isoformat()
-        for task, (receipt, checkpoint) in checkpoints.items()
-        if not completed(runtime, receipt, checkpoint)
-    }
-
-
-def _valid_cron(owner: str, cron: object) -> bool:
-    """Check the recorded schedule against the owner's supported modes.
-
-    Returns:
-        Whether the service type matches, including weekly maintenance
-        installations awaiting migration.
-    """
-    if cron is None:
-        return owner in CONTINUOUS_SERVICES
-    return isinstance(cron, str) and (
-        owner not in CONTINUOUS_SERVICES or owner == MAINTENANCE
-    )
+    retry = hour(cycle) + dt.timedelta(hours=1)
+    return RETRY_CRON, max(retry, not_before or retry)
 
 
 def installed_schedules(
@@ -452,7 +344,7 @@ def installed_schedules(
     *,
     new_pages_until: dt.datetime | None = None,
 ) -> dict[str, object]:
-    """Read the last observed Toolforge schedule from shared storage.
+    """Project eligible work from the hub clock and saved receipts.
 
     Args:
         runtime: Directory containing schedules and workload receipts.
@@ -460,81 +352,74 @@ def installed_schedules(
         new_pages_until: Next UTC trigger after confirmed coverage.
 
     Returns:
-        Enabled time and job plans, or an empty mapping in legacy mode.
+        Service and task schedules while the hub is enabled.
     """
     try:
         active_since = dt.datetime.fromtimestamp(
-            (runtime / ACTIVE_PATH).stat().st_mtime,
-            dt.UTC,
+            (runtime / ACTIVE_PATH).stat().st_mtime, dt.UTC
         )
     except FileNotFoundError:
         return {}
+    if not (runtime / GROUPED_PATH).is_file():
+        return {}
     now = now.astimezone(dt.UTC)
+    cycle = article_data_cycle(now)
     jobs = _read_installed_jobs(runtime)
-    grouped = (runtime / GROUPED_PATH).is_file()
-    merged = grouped and job_name(HUB) in jobs
-    queue = _hub_queue(runtime, now, new_pages_until) if merged else {}
+    running = now < article_data_deadline(cycle) and completed(
+        runtime, REFRESH_ACTIVE, cycle
+    )
     not_before = {
         "new_pages": new_pages_until,
-        PAGEVIEWS: pageviews_completed_until(runtime, now)
-        if grouped
-        else None,
+        PAGEVIEWS: pageviews_completed_until(runtime, now),
     }
-    split_web = job_name(WEBSERVICE) in jobs
-    query_service = WEBSERVICE if split_web else QUERY_SERVER
 
-    def schedules(
-        definitions: dict,
-        *,
-        workloads: bool = False,
-    ) -> dict[str, dict]:
-        """Build launch times for known installed jobs.
+    def schedules(names: Iterable[str], *, workloads: bool = False) -> dict:
+        """Build projections for configured jobs with an active owner.
 
         Returns:
-            Valid installed definitions keyed by application task ID.
+            One record per observed service or workload.
         """
         result = {}
-        for name, definition in definitions.items():
-            owner = WORKLOAD_SERVICES[name] if grouped and workloads else name
-            if merged and workloads and owner in LEGACY_SERVICES:
-                owner = query_service if owner == WEB_QUERY else HUB
+        for name in names:
+            owner = WORKLOAD_SERVICES[name] if workloads else name
             identifier = job_name(owner)
             job = jobs.get(identifier)
             if (
                 not isinstance(job, dict)
-                or "cron" not in job
-                or not _valid_cron(owner, job["cron"])
+                or job.get("cron") is not None
                 or not isinstance(job.get("zone"), str)
+                or job["zone"] not in {"UTC", "Etc/UTC"}
                 or not isinstance(job.get("suspended"), bool)
             ):
                 continue
-            cron = job["cron"]
-            if owner == HUB and workloads:
-                cron = _hub_cron(runtime, name, now)
-            suspended = job["suspended"]
-            launch = _job_launch(
-                now,
-                {**job, "cron": cron},
-                not_before=not_before.get(name),
-            )
-            daily = (
-                grouped
-                and workloads
-                and getattr(definition, "hour", None) == "0"
-            )
-            receipt = f"fetch-{name}" if name in FETCH_WORKLOADS else name
-            if daily and launch and completed(runtime, receipt, midnight(now)):
-                launch = midnight(now).replace(
-                    minute=launch.minute,
-                ) + dt.timedelta(days=1)
+            cron = launch = None
+            queued = False
+            if workloads:
+                confirmed = (running or daily_work(name)) and _checkpoint(
+                    runtime, name, cycle
+                )
+                cron, launch = _launch(
+                    name,
+                    now,
+                    confirmed=confirmed,
+                    not_before=not_before.get(name),
+                )
+                queued = (
+                    running
+                    and name in _PLANNED
+                    and not confirmed
+                    and (cycle.minute == 0 or every_refresh(name))
+                    and not_before.get(name) is None
+                )
+            paused = job["suspended"]
             result[name] = {
                 "job_name": identifier,
                 "state": "paused"
-                if suspended
-                else "continuous"
-                if cron is None
-                else "scheduled",
-                "next_run_at": launch.isoformat() if launch else None,
+                if paused
+                else ("scheduled" if workloads else "continuous"),
+                "next_run_at": launch.isoformat()
+                if launch and not paused
+                else None,
                 "cron": cron,
                 "zone": job["zone"],
                 "memory_limit_bytes": job.get("memory_limit_bytes")
@@ -544,35 +429,22 @@ def installed_schedules(
                 if type(job.get("cpu_limit")) in {int, float}
                 else None,
             }
-            if not suspended and workloads and name in queue:
-                result[name]["queued_since"] = queue[name]
+            if queued and not paused:
+                result[name]["queued_since"] = cycle.isoformat()
         return result
 
-    collections = schedules(COLLECTION_DEFINITIONS, workloads=True)
-    if grouped:
-        continuous = dict.fromkeys(
-            (WEB, WEBSERVICE, HUB) if split_web else (HUB, QUERY_SERVER),
-        )
-        services = schedules(
-            {MAINTENANCE: None} | (continuous if merged else LEGACY_SERVICES),
-        )
-        collections.update(
-            schedules(
-                dict.fromkeys((
-                    WEBSITE_FETCH,
-                    PROJECT_HOURLY,
-                    TALK_REVISIONS,
-                    ARTICLE_METADATA,
-                    ARTICLE_DATA,
-                )),
-                workloads=True,
-            ),
-        )
-    else:
-        services = {}
     return {
         "active_since": active_since.isoformat(),
-        "collections": collections,
+        "collections": schedules(
+            (
+                *COLLECTION_DEFINITIONS,
+                WEBSITE_FETCH,
+                TALK_REVISIONS,
+                ARTICLE_METADATA,
+                ARTICLE_DATA,
+            ),
+            workloads=True,
+        ),
         "routines": schedules(TASK_DEFINITIONS, workloads=True),
-        **({"services": services} if grouped else {}),
+        "services": schedules(CONTINUOUS_SERVICES),
     }

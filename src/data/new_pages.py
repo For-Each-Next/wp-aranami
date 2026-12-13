@@ -22,7 +22,6 @@ class LineFacts:
     identity: tuple[int, dt.datetime | None] | None = None
     title: str | None = None
     namespace: int | None = None
-    needs_identity: bool = False
 
 
 @dataclass(frozen=True)

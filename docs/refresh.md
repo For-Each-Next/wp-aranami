@@ -1,0 +1,149 @@
+# Refresh and recovery
+
+All schedules use UTC. A **cycle** names the quarter hour the worker
+is processing. An **observation** records when the source query actually
+completed. Each published result can also have a separate reporting
+date, calculation time and destination revision. Compare like clocks
+when deciding whether data is late.
+
+## What runs when
+
+| Window | Work admitted by the service |
+| --- | --- |
+| Startup | The hub checks refresh and Pageviews immediately. It rounds the actual time down to a quarter hour and reuses confirmed work. |
+| Every hour at 00, 15, 30 and 45 minutes | Capture both projects, refresh website and article evidence, recognition history, badges, query indexes and prepared views. Check DYK publication. |
+| Midnight and later hourly checks | Use the first successful daily project capture. Check assessment lists, log, English comparisons, PexBot and newsletter until each daily result is confirmed. |
+| Each hour at minute 0 | Check eligible new-page dates and website traffic. The separate Pageviews report has a daily boundary at 19:00 and hourly retries. |
+| 11:00 and 23:00 | Advance the talk history sweep and establish a new sweep target for each configured private revision archive. Unfinished work resumes in later slices. |
+| Hourly at minute 38 | Maintenance audits coverage, also checking on startup during minutes 38 through 57. |
+| Minutes 2–37 and 39–57 | Maintenance probes for free backfill capacity, skipping quarter boundaries and occupied slots. |
+
+The [hub clock](../src/runtime/services/hub.py) coalesces missed
+triggers, allows one instance per callback and accepts up to 300 seconds
+of trigger delay. A late start has only the time remaining in its
+cycle. The [job definitions](../src/shared/toolforge/jobs.py) describe
+four continuous services. Times shown for their internal workloads are
+eligibility estimates.
+
+Reserve **23:59 through 00:01:59** for midnight collection. Schedule
+deployments, cleanup and job changes outside this window, including
+enough time to finish any transition.
+
+## How a quarter runs
+
+1. The [coordinator](../src/runtime/services/refresh.py) acquires the
+   refresh lease, checks the active and grouped flags, reads audit
+   requests and reconciles interrupted runs. It records the cycle as
+   running.
+2. The project worker validates a current base and the daily snapshot for
+   each wiki. A failed wiki blocks consumers. A retry can reuse the
+   successful wiki's selection. Wikidata cross-project links have an
+   independent retry on the next refresh. The query index can fall back
+   to shared item IDs.
+3. Two worker slots serve eligible children, including the separate
+   Pageviews pass. Wiki publication is serialized. Workers acquire named
+   leases, and article collection and projection also share the
+   statistics writer lease with maintenance.
+4. The [workload plan](../src/runtime/services/workloads.py) separates
+   obtaining evidence from projecting saved results. Each successful
+   child earns a receipt. Independent work can finish while another
+   branch waits or fails.
+
+| Output | Prerequisites |
+| --- | --- |
+| Article statistics output | Article data. Wait for the newsletter history attempt to finish. A failed history attempt still allows projection of saved evidence. |
+| Article List query indexes | Article statistics output, with both project bases for this cycle |
+| Website dashboard | Website fetch with successful reviews, project alerts, consistency, recognized content, DYK and news/history at the same Chinese project observation |
+| Prepared pages | Website dashboard and query indexes |
+| DYK report | Prepared pages, then a fresh report fetch |
+| Daily newsletter | Successful newsletter history, then the daily source fetch |
+| Other scheduled wiki reports | Each report's own input bundle. Pageviews waits for the current project capture and daily snapshot outside worker slots. |
+
+A slow daily traffic or badge source can finish after the dashboard.
+Badges join fresh assessments to the available Wikidata coverage and can
+defer a new external title until a later base query. A successful worker
+can therefore leave a prior observation selected.
+
+## Boundaries and budgets
+
+The first complete capture on day D supplies the completed day D−1.
+A delayed capture keeps its actual time. For example, a first successful
+capture at 00:17 records that observation even if the cycle is 00:15.
+The daily membership stays fixed through later quarters. A dated
+consumer requires its saved boundary. The runtime cannot recreate
+missing past membership from today's rows.
+
+[Cycle deadlines](../src/shared/toolforge/state.py) leave five seconds
+before the next quarter and an extra minute before midnight. At 13:00,
+the normal deadline is 13:14:55. At 23:45 it is 23:58:55. Article
+acquisition ends five minutes earlier to leave time for projection,
+and the collector reserves another five seconds for checkpointing.
+When a history sweep is due, it reserves 55 seconds from the current
+article pass. The independent Pageviews workers have their own daily
+readiness gate and can span a quarter.
+
+The [article pass](../src/runtime/services/workloads.py) bounds current
+talk work at 70 seconds, English directory and history work at 60 seconds
+when a sweep is due or 90 otherwise, and Chinese metadata at 100 seconds,
+all subject to the remaining window. Changed heads and a rotating slice
+of stable histories share [reconciliation](../src/runtime/fetch/history_reconciliation.py).
+A cursor records progress. Oversized histories, unconfirmed dates and
+missing text can remain unresolved.
+
+## Reading the receipts
+
+Inspect the following files under `state/toolforge-jobs/` in the
+authorized runtime. A checkpoint belongs to the exact UTC cycle stored
+inside it. Most use schema 2. Daily wiki tasks and tasks marked for hourly
+retry use a cycle-only confirmation.
+
+| Evidence | What it establishes |
+| --- | --- |
+| `fetch-project-refresh.json`, `project-data.json` | A current project capture and the day's snapshot gate |
+| `refresh-active.json`, `fetch-status.json` | Foreground work in progress and the latest fetch outcome, cycle and elapsed seconds |
+| `data-fetch.json` | Required collection stages outside the individual wiki report fetches completed |
+| `report-update.json` | All planned analysis stages completed. Check Pageviews separately. |
+| `page-cache.json` | The preparation worker succeeded. Restart checks also validate the installed view selector, build, sources and visibility. |
+| `completeness.json`, `article-statistics-coverage.json` | Latest audit and separate backfill counters, observation times and rotation |
+
+A successful fetch can coexist with a failed report update. Check
+per-workload receipts and destination outcomes. Within the dispatch
+plan a failed non-writing stage gets at most two attempts. A failed
+wiki write waits for another pass. On a worker exception the coordinator
+invalidates that report's fetch receipt so a retry gets a new baseline.
+Failed prerequisites block only dependent stages. Confirmed stages can
+survive a same-cycle restart.
+
+## Maintenance and partial coverage
+
+[Maintenance](../src/runtime/services/maintenance.py) checks seven
+recent daily boundaries from activation onward, dashboard readability,
+recent service receipts and available evidence. Missing or invalid data
+can request repair of today's snapshot or the website. An unreadable
+file calls for investigation. The snapshot request expires at the end
+of the audited UTC day. The hub records the audit timestamp when it
+satisfies a request.
+
+Compare gaps against [retention](data/storage.md). The English raw
+membership list keeps the newest two captures, so older English gaps
+can appear in the seven-day audit after normal pruning.
+
+Idle work requires a confirmed current project capture and a settled
+foreground fetch outcome, either success or failure. The maintenance
+service disables backfill probes when the detected memory limit is below
+1,280 MiB. A configured [revision archive](data/project-revision-mirror.md)
+can receive a 55-second slice when at least 60 seconds remain for
+statistics, or the available window once statistics are checked. Workers
+yield before the next quarter, audit or minute 58.
+
+[Article statistics](../src/runtime/backfills/article_statistics.py)
+rotate among prose, assessment history and contributor evidence. Compare
+the cohort observation with the current Chinese source, then check
+measured, attributed, dated, charted, unavailable and unchecked counts.
+A checked target can still lack a measurement. The completion flag
+requires a nonempty current cohort and zero pending counts across
+groups. Maintenance results become visible through later projections.
+
+For operational diagnostics and recovery, use the [runbook](administration.md).
+For regression cases see the [service tests](../tests/unit/services/test_toolforge_jobs.py)
+and [offline two-wiki pipeline](../tests/integration/test_refresh_pipeline.py).

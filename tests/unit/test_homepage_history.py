@@ -296,6 +296,7 @@ class TestHomepageConsistency(TestCase):
         appearances: list[consistency._Expectation] | None = None,
         title: str = "Game",
         revision: int = 456,
+        allow_reads: bool = True,
     ) -> dict:
         """Prepare a source pass with known revision identities.
 
@@ -310,6 +311,13 @@ class TestHomepageConsistency(TestCase):
             "pa_class": ["Start"] * len(articles),
             "pa_importance": ["Low"] * len(articles),
         })
+        members = members.with_columns(
+            (pl.col("page_id") + 1).alias("talk_page_id"),
+            (pl.int_range(pl.len()) + revision).alias("talk_revision"),
+            pl.lit(_NOW).alias("talk_rev_timestamp"),
+            pl.lit(0).alias("talk_is_redirect"),
+            pl.lit(0).alias("talk_deleted"),
+        )
         observed = {
             f"Talk:{article}": consistency._Observation(
                 Evidence(
@@ -345,6 +353,7 @@ class TestHomepageConsistency(TestCase):
                 consistency,
                 "_observations",
                 return_value=observed,
+                side_effect=None if allow_reads else AssertionError,
             ),
             patch.object(
                 consistency,
@@ -389,6 +398,142 @@ class TestHomepageConsistency(TestCase):
             "dykdate" if entry else "maindateGA",
             day,
             entry,
+        )
+
+    def test_unchanged_heads_reuse_parsed_evidence_after_restart(self) -> None:
+        """Reuse revision evidence without rewriting it."""
+        source = "{{Article history|maindateGA=2026-11-01}}"
+        appearance = self._expected("2026-11-01")
+        first = self._collect(source, appearances=[appearance])
+        assert not first["items"]
+        previous = history_store.content_digest(self.path)
+        with (
+            patch.object(
+                consistency, "missing_metadata", side_effect=AssertionError
+            ),
+            patch.object(
+                consistency,
+                "prepare_history_suggestions",
+                side_effect=AssertionError,
+            ),
+            patch.object(
+                consistency,
+                "prepare_banner_parameter_repair",
+                side_effect=AssertionError,
+            ),
+            patch.object(
+                consistency.article_history,
+                "extract_events",
+                side_effect=AssertionError,
+            ),
+            patch.object(history_store, "_write", side_effect=AssertionError),
+            patch.object(
+                consistency.consistency_metadata,
+                "install_table",
+                side_effect=AssertionError,
+            ),
+        ):
+            assert (
+                self._collect(
+                    source,
+                    appearances=[appearance],
+                    allow_reads=False,
+                )
+                == first
+            )
+        assert history_store.content_digest(self.path) == previous
+        changed = self._collect(
+            "{{Article history}}", revision=457, appearances=[appearance]
+        )
+        assert changed["items"][0]["checked_revision"] == 457
+
+    def test_incomplete_pass_checkpoints_only_visible_heads(self) -> None:
+        """Resume live decisions after reaching the worker deadline."""
+        path = self.path.with_name("checks.parquet")
+        members = pl.DataFrame({
+            "page_id": [10],
+            "page_revision": [123],
+            "page_deleted": [1],
+            "talk_page_id": [11],
+            "talk_revision": [456],
+            "talk_deleted": [0],
+        })
+        context = consistency._Checks(
+            self.reader, members, _NOW, metadata_path=path
+        )
+        known = 11, 456, "a" * 64
+        fresh = 11, 456, "b" * 64
+        context.metadata.previous = {
+            known: True,
+            (10, 123, "c" * 64): False,
+            (11, 455, "d" * 64): True,
+        }
+        context.metadata.reconcile(members)
+        context.metadata.current[fresh] = False
+        self.reader.should_yield.return_value = True
+        with self.assertRaises(TimeoutError):
+            context.checkpoint()
+        resumed = consistency.consistency_metadata.load(path)
+        assert resumed.previous == {known: True, fresh: False}
+
+    def test_ga_parser_reuses_revision_across_day_boundaries(self) -> None:
+        """Filter immutable GA entries by each current display date."""
+        path = self.path.with_name("subjects.parquet")
+        source = (
+            "上次展示時間 次數 簡介頁面\n"
+            "| 1 || [[Game]] || 電子遊戲 || 2026年11月25日 || 1 || [[Intro]]"
+        )
+        with consistency.homepage.saved_subjects(path):
+            assert consistency.good_report_appearances(
+                source, dt.date(2026, 11, 24), revision=123
+            ).is_empty()
+        with (
+            consistency.homepage.saved_subjects(path),
+            patch.object(
+                consistency, "_good_report_pairs", side_effect=AssertionError
+            ),
+        ):
+            result = consistency.good_report_appearances(
+                source, _NOW.date(), revision=123
+            )
+            assert result.row(0) == ("Game", "2026-11-25")
+
+    def test_appearance_dependency_rechecks_a_stable_talk(self) -> None:
+        """Keep the parser result but reconsider a newly proven date."""
+        source = "{{Article history|maindateGA=2026-11-01}}"
+        self._collect(source, appearances=[self._expected("2026-11-01")])
+        with patch.object(
+            consistency.article_history,
+            "extract_events",
+            side_effect=AssertionError,
+        ):
+            changed = self._collect(
+                source, appearances=[self._expected("2026-11-02")]
+            )
+        assert changed["items"][0]["event_date"] == "2026-11-02"
+        assert changed["items"][0]["checked_revision"] == 456
+
+    def test_failed_or_damaged_display_checkpoint_replays_the_window(
+        self,
+    ) -> None:
+        """Overlap verified intervals and recover missing data."""
+        self._collect("", appearances=[self._expected("2026-11-01")])
+        self.reader.history.reset_mock()
+        self._collect("")
+        assert all(
+            call.args[1] == _NOW.date()
+            for call in self.reader.history.call_args_list
+        )
+        checks = self.path.with_name("zhwiki-consistency-metadata.parquet")
+        checks.write_bytes(b"damaged")
+        self.reader.history.reset_mock()
+        with self.assertLogs(
+            consistency.consistency_metadata.__name__, level="WARNING"
+        ):
+            self._collect("")
+        assert all(
+            call.args[1] == _NOW.date() - dt.timedelta(days=99)
+            for call in self.reader.history.call_args_list
         )
 
     def test_dates_survive_fixed_metadata_and_a_later_renamed_subject(

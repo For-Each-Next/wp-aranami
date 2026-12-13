@@ -6,19 +6,26 @@
 from __future__ import annotations
 
 import datetime as dt
+import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import TYPE_CHECKING
 from unittest import TestCase
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import polars as pl
 from wiki_fixtures import OfflineSite
 
-from data.articles import assessment_history as store
+from data.articles import (
+    assessment_facts,
+    assessment_history as store,
+    rating_history as proofs,
+)
+from shared.project_base import ALIASES_SCHEMA, ProjectBase
 from shared.sources import assessment_history as source_history
 from shared.sources.assessment_history import HistoricalRevision
-from tasks.articles import assessment_history as collector
+from shared.sources.cycle import source_cycle
+from tasks.articles import assessment_history as collector, rating_history
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -135,6 +142,219 @@ class ArticleAssessmentHistoryTests(TestCase):
             .sort("page_id")
             .rows()
         )
+
+    def test_shared_literal_grades_survive_restart_and_chart_repair(
+        self,
+    ) -> None:
+        """Recover a chart and derive a proof without parsing."""
+        revisions = [
+            (20, _revision(10, 9, 1, "{{VG|class=C}}")),
+            (20, _revision(9, 8, 2, "{{VG|class=C}}")),
+            (20, _revision(8, 0, 3, "{{VG|class=B}}")),
+        ]
+        members = _membership(10)
+        self._refresh(members, revisions, backfill=True)
+        history = store.load(self.runtime, 2)
+        assert history is not None
+        assert [span.source_revision_id for span in history.spans] == [8, 9]
+        path = store.path_for(self.runtime, 2)
+        tampered = json.loads(path.read_bytes())
+        tampered["spans"][0][1] = "优良"
+        path.write_text(json.dumps(tampered), encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "digest"):
+            store.load(self.runtime, 2)
+        with (
+            patch.object(
+                collector, "banner_class", side_effect=AssertionError
+            ),
+            self.assertLogs(collector.__name__, level="WARNING"),
+        ):
+            assert self._refresh(members, revisions, backfill=True) == (
+                {20: 10},
+                {20: None},
+            )
+        repaired = store.load(self.runtime, 2)
+        assert repaired is not None
+        assert repaired.spans == history.spans
+        with (
+            patch.object(
+                rating_history, "template_aliases", side_effect=_ALIASES
+            ),
+            patch.object(
+                rating_history,
+                "read_talk_revision_batches",
+                return_value=[revisions],
+            ),
+            patch.object(
+                rating_history, "banner_class", side_effect=AssertionError
+            ),
+        ):
+            rating_history.refresh_rating_history(
+                self.site,
+                members.rename({
+                    "talk_page_rev": "talk_revision"
+                }).with_columns(
+                    pl.lit("Game").alias("full_title"),
+                    pl.lit("Talk:Game").alias("talk_title"),
+                ),
+                runtime=self.runtime,
+                observed_at=_NOW,
+            )
+        result = proofs.load(self.runtime)["inference"].row(0, named=True)
+        assert result["banner_entry_talk_rev_id"] == 9
+        assert result["banner_prior_talk_rev_id"] == 8
+        assert result["parser_version"] == repaired.parser_contract
+
+    def test_corrupt_resume_boundary_replays_only_unparsed_facts(self) -> None:
+        """Reject a modified parent and resume from the head."""
+        members = _membership(10)
+        head = (20, _revision(10, 9, 1, "{{VG|class=C}}"))
+        self._refresh(members, [head])
+        path = self.runtime / "state/article-assessment-history/2.json"
+        damaged = json.loads(path.read_bytes())
+        damaged["next_revision"] = 8
+        path.write_text(json.dumps(damaged), encoding="utf-8")
+        with (
+            self.assertLogs(collector.__name__, level="WARNING"),
+            patch.object(
+                collector, "banner_class", wraps=collector.banner_class
+            ) as parse,
+        ):
+            assert self._refresh(
+                members,
+                [head, (20, _revision(9, 0, 2, "{{VG|class=B}}"))],
+            ) == ({20: 10}, {20: None})
+        parse.assert_called_once()
+        assert parse.call_args.args[0] == "{{VG|class=B}}"
+        history = store.load(self.runtime, 2)
+        assert history is not None
+        assert [span.source_revision_id for span in history.spans] == [9, 10]
+
+    def test_cache_cleanup_keeps_exact_proofs_and_charts(self) -> None:
+        """Rebuild the coverage index without another scan."""
+        members = _membership(10)
+        self._refresh(
+            members,
+            [(20, _revision(10, 0, 1, "{{VG|class=GA}}"))],
+            backfill=True,
+        )
+        index = self.runtime / "cache/article-assessment-backfill.parquet"
+        index.unlink()
+        with (
+            patch.object(
+                collector, "banner_class", side_effect=AssertionError
+            ),
+            patch.object(store, "commit", side_effect=AssertionError),
+        ):
+            assert self._refresh(
+                members,
+                observed_at=_NOW + dt.timedelta(minutes=15),
+                backfill=True,
+            ) == ({}, {})
+        assert self._checked() == [(2, 20, 10, True)]
+
+    def test_alias_inventory_scopes_parser_and_reopens_changed_head(
+        self,
+    ) -> None:
+        """Bind template revisions independently of row order."""
+        rows = [
+            (
+                "WikiProject_Video_games",
+                "WikiProject_Video_games",
+                100,
+                "VG",
+                10,
+            ),
+            (
+                "WikiProject_banner_shell",
+                "WikiProject_banner_shell",
+                200,
+                "WPBS",
+                20,
+            ),
+        ]
+        aliases = pl.DataFrame(rows, schema=ALIASES_SCHEMA, orient="row")
+        members = _membership(10)
+        base = ProjectBase(_NOW, members, pl.DataFrame(), aliases=aliases)
+        batch = [(20, _revision(10, 0, 1, "{{VG|class=C}}"))]
+        with (
+            source_cycle(base_reader=lambda _wiki: base),
+            patch.object(
+                collector.project_base,
+                "observed_table",
+                return_value=(_NOW, aliases.reverse()),
+            ),
+        ):
+            self._refresh(members, batch, backfill=True)
+            history = store.load(self.runtime, 2)
+            assert history is not None
+            assert history.parser_contract == collector.saved_parser_contract(
+                self.runtime
+            )
+            assert self._refresh(members, backfill=True) == ({}, {})
+        revised = ProjectBase(
+            _NOW,
+            members,
+            pl.DataFrame(),
+            aliases=aliases.with_columns(pl.col("revision_id") + 1),
+        )
+        with (
+            source_cycle(base_reader=lambda _wiki: revised),
+            patch.object(
+                collector, "banner_class", wraps=collector.banner_class
+            ) as parse,
+        ):
+            assert self._refresh(members, batch, backfill=True) == (
+                {20: 10},
+                {20: None},
+            )
+            parse.assert_called_once()
+        updated = store.load(self.runtime, 2)
+        assert updated is not None
+        assert updated.parser_contract != history.parser_contract
+
+    def test_revision_facts_scope_validate_and_restrict_independently(
+        self,
+    ) -> None:
+        """Bind per-revision grades to site, owner, parser and text."""
+        blank = ""
+        extract = Mock(side_effect=[blank, None, "GA", "C", "B", "FA", "FL"])
+        parser = "a" * 64
+        with assessment_facts.BannerFacts(
+            self.runtime, "enwiki", parser
+        ) as facts:
+            assert facts.grade(20, 9, "Blank", extract) == blank
+            assert facts.grade(20, 10, "Unknown", extract) is None
+            assert facts.grade(20, 9, "Blank", extract) == blank
+        with assessment_facts.BannerFacts(
+            self.runtime, "zhwiki", parser
+        ) as facts:
+            assert facts.grade(20, 9, "Blank", extract) == "GA"
+        with assessment_facts.BannerFacts(
+            self.runtime, "enwiki", parser
+        ) as facts:
+            assert facts.grade(20, 9, "Blank", extract) == blank
+            assert facts.grade(20, 10, "Unknown", extract) is None
+            assert facts.grade(30, 9, "Blank", extract) == "C"
+        assessment_facts.invalidate(
+            self.runtime,
+            "enwiki",
+            [20],
+            revision_ids=[9],
+        )
+        with assessment_facts.BannerFacts(
+            self.runtime, "enwiki", parser
+        ) as facts:
+            assert facts.grade(20, 9, "Blank", extract) == "B"
+            assert facts.grade(20, 10, "Unknown", extract) is None
+            assert facts.grade(30, 9, "Blank", extract) == "C"
+            assert facts.grade(20, 9, None, extract) is None
+        with assessment_facts.BannerFacts(
+            self.runtime, "enwiki", parser
+        ) as facts:
+            assert facts.grade(20, 9, "Blank", extract) == "FA"
+            assert facts.grade(20, 9, "Different", extract) == "FL"
+        assert extract.call_count == 7
 
     def test_historical_visibility_change_reopens_only_affected_talk(
         self,
@@ -402,7 +622,7 @@ class ArticleAssessmentHistoryTests(TestCase):
         ) == ({30: 11}, {30: None})
         assert self._checked() == []
 
-    def test_backfill_revalidates_saved_parser_scope_each_hour(self) -> None:
+    def test_backfill_revalidates_saved_parser_scope_daily(self) -> None:
         """Stamp retained results only after both alias sets resolve."""
         members = _membership(10)
         self._refresh(
@@ -449,8 +669,37 @@ class ArticleAssessmentHistoryTests(TestCase):
             _membership(15),
             [(20, _revision(15, 14, 4, "{{VG|class=C}}"))],
         )
-        with patch.object(collector, "revision_metadata", return_value={}):
-            assert self._refresh(_membership(15)) == ({20: 14}, {20: 10})
+
+        def disappeared(
+            _site: object,
+            starts: dict[int, int],
+            *,
+            missing: set[int],
+            **_options: object,
+        ) -> tuple:
+            """Confirm the pending parent is gone in the batch query.
+
+            Returns:
+                Empty evidence after a confirmed history change.
+            """
+            assert starts == {20: 14}
+            missing.add(20)
+            return ()
+
+        with (
+            patch.object(collector, "template_aliases", side_effect=_ALIASES),
+            patch.object(
+                collector,
+                "read_talk_revision_batches",
+                side_effect=disappeared,
+            ),
+        ):
+            collector.refresh(
+                self.site,
+                _membership(15),
+                runtime=self.runtime,
+                observed_at=_NOW,
+            )
         prior = store.load(self.runtime, 2)
         assert prior is not None
         assert prior.checked_head == 10

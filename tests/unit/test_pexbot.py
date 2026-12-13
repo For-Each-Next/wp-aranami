@@ -168,7 +168,13 @@ class TestPexbotEvents(TestCase):
         """Prepare source evidence without delegated writes."""
         site = _site()
         checked_at = dt.datetime(2026, 10, 20, 0, 5, tzinfo=dt.UTC)
+        observed = checked_at - dt.timedelta(minutes=3)
         with (
+            patch.object(
+                service,
+                "selected_base",
+                return_value=Mock(observed_at=observed),
+            ),
             patch.object(
                 service,
                 "edited_by_between",
@@ -181,6 +187,12 @@ class TestPexbotEvents(TestCase):
             "Report",
             checked_at,
             already_updated=True,
+            observed_at=observed,
+        )
+        result = job.action_result(report, wiki=site.dbName(), endpoint="/")
+        assert result.provenance["observed_at"] == observed.isoformat()
+        assert result.tables["actions"].item(0, "checked_at") == (
+            checked_at.isoformat()
         )
         read.assert_called_once_with(
             site,
@@ -343,8 +355,8 @@ class TestPexbotJob(TestCase):
         self.addCleanup(history.stop)
 
     @staticmethod
-    def test_action_cache_keeps_only_latest_generation() -> None:
-        """Replace disposable records without retaining predecessors."""
+    def test_action_store_keeps_only_latest_generation() -> None:
+        """Replace receipts without retaining predecessors."""
         store = service.action_store()
         key = cache_key("pexbot", "zhwiki", "Wikipedia:Report")
         bundles = [
@@ -377,7 +389,7 @@ class TestPexbotJob(TestCase):
 
         def inspect_saved_action(_site: object, _title: str) -> None:
             """Observe retained facts before the external write."""
-            directory = Path.cwd() / "cache" / "pexbot" / key
+            directory = Path.cwd() / "state" / "pexbot" / key
             selected = json.loads((directory / "latest.json").read_text())
             generation = directory / selected["latest"]
             manifest = json.loads((generation / "manifest.json").read_text())
@@ -399,6 +411,44 @@ class TestPexbotJob(TestCase):
         assert saved.manifest["publication"]["state"] == "delegated"
         assert saved.manifest["publication"]["confirmed_edits"] is None
         assert not (Path.cwd() / "reports").exists()
+
+    @staticmethod
+    def test_retry_migrates_and_reuses_completed_delegation() -> None:
+        """Keep successful delegations across retries."""
+        site = _site()
+        title = "WikiProject:电子游戏/数据库报告/列表"
+        key = cache_key("pexbot", site.dbName(), title)
+        start = dt.datetime(2026, 10, 3, tzinfo=dt.UTC)
+        with (
+            patch.object(job, "subscribed_titles", return_value=[title]),
+            patch.object(job, "_refresh") as refresh,
+            patch.object(job, "_utc_now", return_value=start) as clock,
+            patch.object(job, "job_run") as execute,
+        ):
+            execute.return_value = nullcontext(
+                JobContext(site, start.date(), dry=False),
+            )
+            job.run()
+            refresh.assert_called_once_with(site, title)
+            refresh.reset_mock()
+            old = Path.cwd() / "cache" / "pexbot" / key
+            old.parent.mkdir(parents=True, exist_ok=True)
+            service.action_store().data_path(key).rename(old)
+            clock.return_value = start + dt.timedelta(hours=1)
+            with patch.object(JobContext, "finish_report") as finish:
+                job.run()
+            refresh.assert_not_called()
+            finish.assert_called_once_with(
+                title, "unchanged", confirmed_edits=0
+            )
+            assert not old.exists()
+            assert service.action_store().read(key) is not None
+            clock.return_value = start + dt.timedelta(days=1)
+            execute.return_value = nullcontext(
+                JobContext(site, clock.return_value.date(), dry=False),
+            )
+            job.run()
+            refresh.assert_called_once_with(site, title)
 
     def test_individual_timings_include_request_completion_not_cooldown(
         self,

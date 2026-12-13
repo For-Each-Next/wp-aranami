@@ -99,57 +99,18 @@ class TestMembershipCycle(TestCase):
     @staticmethod
     def test_adapter_reuses_exact_database_and_project_rows() -> None:
         """Reuse Site instances while isolating caller changes."""
-        raw = _membership()
-        with patch("shared.sources.quarry.projects._replica") as replica:
-            query = replica.return_value.query
-
-            def collected() -> pl.DataFrame:
-                """Supply offline rows for the requested project.
-
-                Returns:
-                    Complete grouped source fixture rows.
-                """
-                names = (
-                    query.call_args
-                    .args[0]
-                    .compile()
-                    .params["pap_project_title_1"]
-                )
-                return raw.with_columns(
-                    pl.lit(names[0]).alias("membership_project"),
-                    pl.lit("20261114000000").alias("page_rev_timestamp"),
-                )
-
-            query.return_value.collect.side_effect = collected
-            with source_cycle():
-                first = projects.query_pages_by_wikiproject(
-                    OfflineSite("zh", "wikipedia"),
-                    "Video games",
-                )
-                first.drop_in_place("pa_class")
-                same = projects.query_pages_by_wikiproject(
-                    OfflineSite("zh", "wikipedia"),
-                    "Video games",
-                )
-                projects.query_pages_by_wikiproject(
-                    OfflineSite("en", "wikipedia"),
-                    "Video games",
-                )
-                projects.query_pages_by_wikiproject(
-                    OfflineSite("zh", "wikipedia"),
-                    "Films",
-                )
-                assert query.call_count == 3
-            projects.query_pages_by_wikiproject(
-                OfflineSite("zh", "wikipedia"),
-                "Video games",
+        selected = Mock(return_value=_membership())
+        zh = OfflineSite("zh", "wikipedia")
+        en = OfflineSite("en", "wikipedia")
+        with source_cycle(membership_reader=selected):
+            first = projects.query_pages_by_wikiproject(zh, "Video games")
+            first.drop_in_place("pa_class")
+            same = projects.query_pages_by_wikiproject(
+                OfflineSite("zh", "wikipedia"), "Video games"
             )
-            with source_cycle():
-                projects.query_pages_by_wikiproject(
-                    OfflineSite("zh", "wikipedia"),
-                    "Video games",
-                )
-            assert query.call_count == 5
+            projects.query_pages_by_wikiproject(en, "Video games")
+            projects.query_pages_by_wikiproject(zh, "Films")
+        assert selected.call_count == 3
         assert same["full_title"].to_list() == ["Video game"]
         assert same["pa_class"].to_list() == ["B"]
         assert same["talk_page_id"].to_list() == [None]
@@ -169,22 +130,18 @@ class TestMembershipCycle(TestCase):
         with (
             patch.object(
                 projects,
-                "_project_membership",
-                side_effect=[members, updated],
-            ) as lookup,
-            patch.object(
-                projects,
                 "_with_titles",
                 wraps=projects._with_titles,
             ) as titles,
         ):
             query = projects.query_pages_by_wikiproject
-            with source_cycle():
+            lookup = Mock(side_effect=[members, updated])
+            with source_cycle(membership_reader=lookup):
                 metadata = query(site, "Video games")
                 current = query(site, "Video games", include_titles=False)
                 history = query(site, "Video games", include_titles=False)
-                lookup.assert_called_once_with("zhwiki", "Video games")
-            with source_cycle():
+                lookup.assert_called_once_with(site, "Video games")
+            with source_cycle(membership_reader=lookup):
                 fresh = query(site, "Video games", include_titles=False)
         assert lookup.call_count == 2
         assert titles.call_count == 1
@@ -193,14 +150,15 @@ class TestMembershipCycle(TestCase):
         assert history.equals(members)
         assert fresh.equals(updated)
 
-    def test_failed_replica_read_is_retried_within_the_pass(self) -> None:
+    def test_failed_saved_read_is_retried_within_the_pass(self) -> None:
         """Retain successful retries after failed requests."""
-        read = Mock(side_effect=[ConnectionError("replica"), _membership()])
-        with source_cycle():
-            with self.assertRaises(ConnectionError):
-                read_membership("zhwiki", "Video games", read)
-            first = read_membership("zhwiki", "Video games", read)
-            second = read_membership("zhwiki", "Video games", read)
+        site = OfflineSite("zh", "wikipedia")
+        read = Mock(side_effect=[OSError("missing"), _membership()])
+        with source_cycle(membership_reader=read):
+            with self.assertRaises(OSError):
+                read_membership(site, "Video games")
+            first = read_membership(site, "Video games")
+            second = read_membership(site, "Video games")
         assert first.equals(second)
         assert read.call_count == 2
 
@@ -210,19 +168,25 @@ class TestMembershipCycle(TestCase):
         Raises:
             RuntimeError: Deliberately interrupt a nested source cycle.
         """
-        read = Mock(side_effect=_membership)
-        with source_cycle():
-            read_membership("zhwiki", "Video games", read)
-            with self.assertRaises(RuntimeError), source_cycle():
-                read_membership("zhwiki", "Video games", read)
+        site = OfflineSite("zh", "wikipedia")
+        read = Mock(return_value=_membership())
+        with source_cycle(membership_reader=read):
+            read_membership(site, "Video games")
+            with (
+                self.assertRaises(RuntimeError),
+                source_cycle(membership_reader=read),
+            ):
+                read_membership(site, "Video games")
                 message = "update interrupted"
                 raise RuntimeError(message)
-            read_membership("zhwiki", "Video games", read)
+            read_membership(site, "Video games")
             expired = copy_context()
             assert read.call_count == 2
-        expired.run(read_membership, "zhwiki", "Video games", read)
-        read_membership("zhwiki", "Video games", read)
-        assert read.call_count == 4
+        with self.assertRaisesRegex(RuntimeError, "selected source cycle"):
+            expired.run(read_membership, site, "Video games")
+        with self.assertRaisesRegex(RuntimeError, "selected source cycle"):
+            projects.query_pages_by_wikiproject(site, "Video games")
+        assert read.call_count == 2
 
 
 class TestTopPageviewsCycle(TestCase):

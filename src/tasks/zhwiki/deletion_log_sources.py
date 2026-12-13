@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import datetime as dt
+from functools import partial
 from typing import TYPE_CHECKING
 
 import mwparserfromhell
@@ -10,22 +11,23 @@ from pywikibot import Page
 from pywikibot.exceptions import InvalidTitleError, SiteDefinitionError
 from pywikibot.site import Namespace
 
+from shared.alert_sources import ACTIVE_LOGS
+from shared.review_sources import (
+    FILE_BACKLOG,
+    PAGE_BACKLOG,
+    RECENT_LOG_DAYS,
+    deletion_log_title,
+)
 from shared.sources.quarry.projects import category_members
 from shared.sources.wiki import read_current_pages
 from shared.support.dates import parse_iso_date
-from tasks.zhwiki.deletion_discussions import deletion_log_title
 
 if TYPE_CHECKING:
     from collections.abc import Collection, Iterator
 
     from pywikibot.site import BaseSite
 
-_ACTIVE_LOGS = "進行中的存廢討論"
-_BACKLOGS = (
-    "Wikipedia:頁面存廢討論/積壓討論",
-    "Wikipedia:檔案存廢討論/積壓討論",
-)
-_RECENT_DAYS = 8
+    from data.alert_metadata import AlertMetadata
 
 
 def _backlog_targets(text: str) -> Iterator[str]:
@@ -75,6 +77,8 @@ def deletion_log_titles(
     site: BaseSite,
     now: dt.datetime,
     tagged_dates: Collection[tuple[dt.date, bool]],
+    *,
+    facts: AlertMetadata | None = None,
 ) -> tuple[str, ...]:
     """Select local daily logs that can contain active nominations.
 
@@ -83,6 +87,7 @@ def deletion_log_titles(
         now: A timezone-aware report observation time.
         tagged_dates: Verified explicit dates on active nomination tags.
             Pair each date with whether it refers to the file board.
+        facts: Saved transclusion targets for checked board revisions.
 
     Returns:
         Distinct canonical titles in title order. Recent candidates can
@@ -97,16 +102,21 @@ def deletion_log_titles(
     today = now.astimezone(dt.UTC).date()
     dates = {
         (today - dt.timedelta(days=offset), files)
-        for offset in range(_RECENT_DAYS)
+        for offset in range(RECENT_LOG_DAYS)
         for files in (False, True)
     }
     dates.update((day, files) for day, files in tagged_dates if day <= today)
     titles = {deletion_log_title(day, files=files) for day, files in dates}
-    active = category_members(site, _ACTIVE_LOGS, namespace=Namespace.PROJECT)
+    active = category_members(site, ACTIVE_LOGS, namespace=Namespace.PROJECT)
     candidates = [f"Wikipedia:{title}" for title in active["page_title"]]
-    for page in read_current_pages(site, _BACKLOGS):
+    for page in read_current_pages(site, (PAGE_BACKLOG, FILE_BACKLOG)):
         if page.revision is not None and not page.redirect:
-            candidates.extend(_backlog_targets(page.revision.text))
+            parse = partial(_backlog_targets, page.revision.text)
+            candidates.extend(
+                parse()
+                if facts is None
+                else facts.titles(page.revision, "backlog:1", parse)
+            )
     for candidate in candidates:
         if title := _current_daily_title(site, candidate, today):
             titles.add(title)

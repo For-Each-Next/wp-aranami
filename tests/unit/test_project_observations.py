@@ -1,4 +1,4 @@
-"""Verify daily membership selection and temporary hourly isolation."""
+"""Verify daily membership selection and quarter-hour isolation."""
 
 # Assertions follow the project's unittest conventions.
 # ruff: file-ignore[pytest-unittest-raises-assertion]
@@ -48,7 +48,7 @@ def _snapshot(rows: pl.DataFrame) -> SimpleNamespace:
 
 
 class TestProjectObservations(TestCase):
-    """Keep temporary hourly reads separate from daily facts."""
+    """Keep current observations separate from completed-day facts."""
 
     @staticmethod
     def test_grade_comparison_accepts_cached_enum_membership() -> None:
@@ -74,6 +74,24 @@ class TestProjectObservations(TestCase):
         )
         observed = compare(members, categories)["pageassessments_grade"]
         assert observed.to_list() == ["Stub", ""]
+
+    def test_identical_assessment_input_skips_recalculation(self) -> None:
+        """Skip another comparison after the quarter has committed."""
+        runtime = Path(self.enterContext(TemporaryDirectory()))
+        stamp = dt.datetime(2026, 11, 3, tzinfo=dt.UTC)
+        result = pl.DataFrame(schema=assessment_comparison.SCHEMA)
+        with patch.object(
+            assessment_comparison, "compare", return_value=result
+        ) as compare_rows:
+            for _ in range(2):
+                assessment_comparison.save(
+                    result,
+                    result,
+                    category_observed_at=stamp,
+                    pageassessments_observed_at=stamp,
+                    runtime=runtime,
+                )
+        compare_rows.assert_called_once()
 
     def test_english_grade_comparison_keeps_latest_snapshot(self) -> None:
         """Retain the English comparison for the latest snapshot."""
@@ -161,7 +179,7 @@ class TestProjectObservations(TestCase):
             assert previous["identities"][name] != current["identities"][name]
 
     @staticmethod
-    def test_hourly_fetch_controls_its_own_report_retries() -> None:
+    def test_refresh_controls_its_own_report_retries() -> None:
         """Retry a recent failure on the hub's clock."""
         clock = dt.datetime(2026, 11, 22, 4, 20, tzinfo=dt.UTC)
         intervals = collect.report_intervals()
@@ -189,7 +207,7 @@ class TestProjectObservations(TestCase):
         assert "newsletter" in retry["due"]
 
     def test_popularity_retries_stale_days_across_midnight(self) -> None:
-        """Retry hourly until the latest eligible top list arrives."""
+        """Retry until the latest eligible top list arrives."""
         attempted = dt.datetime(2026, 11, 29, 19, 5, tzinfo=dt.UTC)
         plan = collect._report_plan  # ruff: ignore[private-member-access]
         intervals = collect.report_intervals()
@@ -232,19 +250,17 @@ class TestProjectObservations(TestCase):
         instant = dt.datetime(2026, 11, 3, tzinfo=dt.UTC)
         site = Mock()
         site.dbName.return_value = "zhwiki"
-        site.dbName.return_value = "zhwiki"
         rows = pl.DataFrame({"rev_id": [51], "talk_page_rev": [92]})
         snapshot = _snapshot(rows)
-        fetch = Mock(side_effect=AssertionError("Live fallback"))
         with (
             patch(
-                "runtime.fetch.project_observations.project_capture.capture",
+                "runtime.fetch.project_observations.project_data.read_snapshot",
                 return_value=snapshot,
             ) as capture,
-            project_cycle(now=instant, dry=True),
+            project_cycle(now=instant, daily=True, dry=True),
         ):
-            first = read_membership("zhwiki", "Games", fetch, site=site)
-            second = read_membership("zhwiki", "Games", fetch, site=site)
+            first = read_membership(site, "Games")
+            second = read_membership(site, "Games")
             assert membership_observed_at("zhwiki", "Games") == (
                 instant + dt.timedelta(seconds=4)
             )
@@ -259,44 +275,35 @@ class TestProjectObservations(TestCase):
         assert first["page_revision"].to_list() == [51]
         assert first["talk_revision"].to_list() == [92]
         capture.assert_called_once_with(
-            site,
+            "zhwiki",
             "Games",
             instant.date(),
             dry=True,
         )
-        fetch.assert_not_called()
         assert project_snapshot_references() == []
         assert expired.run(project_snapshot_references) == []
 
-    def test_hourly_and_pre_activation_passes_remain_temporary(self) -> None:
-        """Keep legacy and hourly reads temporary."""
-        for instant in (
-            dt.datetime(2026, 11, 2, tzinfo=dt.UTC),
-            dt.datetime(2026, 11, 3, 1, tzinfo=dt.UTC),
+    def test_no_current_capture_cannot_fall_back_to_another_query(
+        self,
+    ) -> None:
+        """A failed capture blocks dependent membership acquisition."""
+        site = Mock()
+        site.dbName.return_value = "zhwiki"
+        with (
+            patch(
+                "runtime.fetch.project_observations.project_base.read",
+                return_value=None,
+            ),
+            project_cycle(now=dt.datetime(2026, 11, 4, 0, 15, tzinfo=dt.UTC)),
+            self.assertRaises(FileNotFoundError),
         ):
-            with self.subTest(instant=instant):
-                fetch = Mock(return_value=pl.DataFrame({"page_id": [1]}))
-                with (
-                    patch(
-                        "runtime.fetch.project_observations.project_capture.capture",
-                    ) as capture,
-                    patch(
-                        "runtime.fetch.project_observations.collect_project_membership",
-                        side_effect=lambda *_, read=fetch, **__: read(),
-                    ),
-                    project_cycle(now=instant),
-                ):
-                    read_membership("zhwiki", "Games", fetch, site=Mock())
-                    read_membership("zhwiki", "Games", fetch, site=Mock())
-                fetch.assert_called_once()
-                capture.assert_not_called()
+            read_membership(site, "Games")
 
     def test_failed_daily_capture_has_no_live_fallback(self) -> None:
         """Defer failed daily work without a live fallback."""
-        fetch = Mock()
         with (
             patch(
-                "runtime.fetch.project_observations.project_capture.capture",
+                "runtime.fetch.project_observations.project_data.read_snapshot",
                 side_effect=ValueError("Incomplete daily snapshot"),
             ),
             project_cycle(
@@ -305,153 +312,79 @@ class TestProjectObservations(TestCase):
             ),
             self.assertRaises(ValueError),
         ):
-            read_membership("zhwiki", "Games", fetch, site=Mock())
-        fetch.assert_not_called()
+            read_membership(Mock(), "Games")
 
     def test_absent_historical_boundary_never_uses_live_rows(self) -> None:
         """Reject missing history without collecting new rows."""
         site = Mock()
         site.dbName.return_value = "zhwiki"
-        site.dbName.return_value = "zhwiki"
-        fetch = Mock()
         for boundary in (dt.date(2026, 11, 2), dt.date(2026, 11, 3)):
             with (
                 self.subTest(boundary=boundary),
                 TemporaryDirectory() as directory,
                 chdir(directory),
                 patch(
-                    "tasks.project_data.query_pages_by_wikiproject",
+                    "tasks.project_data.query_project_base",
                 ) as query,
                 project_cycle(
                     now=dt.datetime(2026, 11, 4, 20, tzinfo=dt.UTC),
                     boundary_date=boundary,
                 ),
-                self.assertRaisesRegex(ValueError, "Only today's activated"),
+                self.assertRaisesRegex(ValueError, "No complete daily"),
             ):
-                read_membership("zhwiki", "Games", fetch, site=site)
+                read_membership(site, "Games")
             query.assert_not_called()
-        fetch.assert_not_called()
-
-    @staticmethod
-    def test_capture_reads_current_source_outside_its_own_selector() -> None:
-        """Read current replica rows without recursing."""
-        site = Mock()
-        site.dbName.return_value = "zhwiki"
-        fetch = Mock(return_value=pl.DataFrame({"rev_id": [7]}))
-
-        def capture(*_args: object, **_kwargs: object) -> SimpleNamespace:
-            """Simulate the daily store's source adapter read.
-
-            Returns:
-                Snapshot created from a fresh raw source observation.
-            """
-            observed = read_membership("zhwiki", "Games", fetch, site=site)
-            return _snapshot(
-                observed.with_columns(
-                    pl.lit(None, dtype=pl.Int64).alias("talk_page_rev"),
-                ),
-            )
-
-        with (
-            patch(
-                "runtime.fetch.project_observations.project_capture.capture",
-                side_effect=capture,
-            ),
-            project_cycle(now=dt.datetime(2026, 11, 4, tzinfo=dt.UTC)),
-        ):
-            observed = read_membership("zhwiki", "Games", fetch, site=site)
-        assert observed["page_revision"].to_list() == [7]
-        fetch.assert_called_once()
 
 
 class TestProjectCollection(TestCase):
-    """Recover only today's snapshots and isolate project failures."""
+    """Recover each database independently at the current UTC date."""
 
     @staticmethod
     def test_before_activation_never_constructs_clients() -> None:
-        """Keep pre-activation source collection unchanged."""
-        clock = Mock(UTC=dt.UTC)
-        clock.datetime.now.return_value = dt.datetime(
-            2026,
-            11,
-            2,
-            tzinfo=dt.UTC,
-        )
-        with (
-            patch.object(collection_job, "dt", clock),
-            patch.object(collection_job.pywikibot, "Site") as site,
-        ):
-            collection_job.run()
-        site.assert_not_called()
+        """Skip pre-activation source collection."""
+        with patch.object(collection_job.project_capture, "refresh") as load:
+            collection_job.run(now=dt.datetime(2026, 11, 2, tzinfo=dt.UTC))
+        load.assert_not_called()
 
-    def test_restart_only_captures_today_and_continues_other_projects(
+    def test_restart_continues_other_databases_on_partial_failure(
         self,
     ) -> None:
-        """Keep successful projects when another source fails."""
+        """Commit a healthy database and defer dependent workers."""
         instant = dt.datetime(2026, 11, 5, 17, tzinfo=dt.UTC)
-        clock = Mock(UTC=dt.UTC)
-        clock.datetime.now.return_value = instant
+        captured = SimpleNamespace(observed_at=instant, members=pl.DataFrame())
         with (
-            patch.object(collection_job, "dt", clock),
-            patch.object(collection_job, "configure_pywikibot"),
+            patch.object(collection_job, "collection_run"),
             patch.object(
                 collection_job,
                 "PROJECT_DATA_SCOPES",
                 (
                     ("zh", "Games"),
-                    ("zh", "Games/Subproject"),
+                    ("zh", "Other"),
+                    ("en", "Video games"),
                 ),
             ),
-            patch.object(collection_job.pywikibot, "Site"),
-            patch.object(collection_job, "collect_project_membership"),
-            patch.object(collection_job, "collect_project_categories"),
             patch.object(
                 collection_job.project_capture,
-                "capture",
-                side_effect=[ConnectionError("replica"), Mock()],
-            ) as capture,
+                "refresh",
+                side_effect=[ConnectionError("replica"), captured],
+            ) as load,
+            patch.object(
+                collection_job.project_capture, "capture"
+            ) as snapshot,
+            patch.object(collection_job.project_links, "refresh") as links,
             patch.object(collection_job._LOGGER, "exception"),  # ruff: ignore[private-member-access]
             self.assertRaises(ExceptionGroup),
         ):
-            collection_job.run()
-        assert [call.args[1] for call in capture.call_args_list] == [
-            "Games",
-            "Games/Subproject",
+            collection_job.run(now=instant)
+        assert [call.args for call in load.call_args_list] == [
+            ("zhwiki", ("Games", "Other"), instant),
+            ("enwiki", ("Video games",), instant),
         ]
-        assert all(
-            call.args[2] == instant.date() and "observed_at" not in call.kwargs
-            for call in capture.call_args_list
-        )
-
-    @staticmethod
-    def test_delayed_snapshot_preserves_current_membership() -> None:
-        """Keep newer hourly observations during midnight recovery."""
-        instant = dt.datetime(2026, 11, 21, 7, tzinfo=dt.UTC)
-        with (
-            patch.object(collection_job, "configure_pywikibot"),
-            patch.object(
-                collection_job,
-                "PROJECT_DATA_SCOPES",
-                (("zh", "Games"),),
-            ),
-            patch.object(collection_job.pywikibot, "Site") as site,
-            patch.object(collection_job.project_capture, "capture") as capture,
-            patch.object(collection_job, "link_rollover_membership") as link,
-            patch.object(
-                collection_job,
-                "collect_project_membership",
-            ) as hourly,
-        ):
-            collection_job.run(now=instant, work="snapshot")
-        capture.assert_called_once_with(
-            site.return_value,
-            "Games",
+        snapshot.assert_called_once_with(
+            "enwiki",
+            "Video games",
             instant.date(),
+            observed_at=instant,
             repair_invalid=False,
         )
-        link.assert_called_once_with(
-            site.return_value,
-            "Games",
-            instant.date(),
-        )
-        hourly.assert_not_called()
+        links.assert_not_called()

@@ -18,13 +18,14 @@ from pywikibot import pagegenerators
 from pywikibot.exceptions import NoPageError
 from sqlalchemy.exc import SQLAlchemyError
 
-from shared.sources.quarry.projects import page_metadata
+from shared.sources.quarry.heads import current_heads
 from shared.sources.quarry.revisions import (
     current_page_revisions,
     current_title_revisions,
     page_info,
     source_history,
     source_revision,
+    source_revisions_at,
 )
 from shared.sources.revisions import (
     RevisionContent,
@@ -39,49 +40,11 @@ from shared.sources.template_aliases import read_aliases
 from shared.support.activity import report_activity
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Mapping
+    from collections.abc import Callable, Iterable, Mapping
 
     from pywikibot.site import BaseSite
 
-    from shared.sources.revisions import RevisionTextCache
     from shared.support.activity import SourcePurpose, SourceScope
-
-
-def title_variant_mappings(
-    site: BaseSite,
-    titles: Iterable[str],
-) -> dict[str, str]:
-    """Read MediaWiki title conversions independently of redirects.
-
-    Pywikibot has no high-level method returning variant mappings for
-    callers that resolve redirects separately.
-
-    Returns:
-        Entered titles mapped to their reported script alternatives.
-    """
-    selected = list(dict.fromkeys(titles))
-    mappings = {}
-    for offset in range(0, len(selected), 50):
-        batch = selected[offset : offset + 50]
-        response = site.simple_request(
-            action="query",
-            prop="info",
-            titles=batch,
-            converttitles=True,
-            formatversion=2,
-        ).submit()
-        query = response.get("query", {})
-        normalized = {
-            item["from"]: item["to"] for item in query.get("normalized", [])
-        }
-        converted = {
-            item["from"]: item["to"] for item in query.get("converted", [])
-        }
-        for entered in batch:
-            key = normalized.get(entered, entered)
-            if key in converted:
-                mappings[entered] = converted[key]
-    return mappings
 
 
 def read_pages(site: BaseSite, titles: Iterable[str]) -> list[pywikibot.Page]:
@@ -132,67 +95,6 @@ def preloaded_revision_id(page: pywikibot.Page) -> int | None:
     return revision if type(revision) is int and revision > 0 else None
 
 
-def read_page_ids(
-    site: BaseSite,
-    page_ids: Iterable[int],
-    *,
-    purpose: SourcePurpose | None = None,
-    scope: SourceScope | None = None,
-) -> list[pywikibot.Page]:
-    """Preload current pages selected by a replica query.
-
-    Args:
-        site: Existing authenticated site to read.
-        page_ids: Numeric page identifiers to preload.
-        purpose: Verified selection reason for the source observation.
-        scope: Public selection counts supplied by the caller.
-
-    Returns:
-        Preloaded pages in first-requested identifier order. Deleted or
-        nonexistent IDs are omitted by Pywikibot's identifier generator.
-    """
-    identifiers = tuple(dict.fromkeys(page_ids))
-    if not identifiers:
-        return []
-    report_activity(
-        "mediawiki",
-        "page_text",
-        wiki=site.dbName(),
-        target=", ".join(str(identifier) for identifier in identifiers),
-        references=[("page_id", identifier) for identifier in identifiers],
-        purpose=purpose,
-        scope=scope,
-    )
-    metadata = page_metadata(site, identifiers)
-    pages = [
-        pywikibot.Page(site, title)
-        for title in metadata["full_title"].to_list()
-    ]
-    loaded = {
-        page.pageid: page
-        for page in pagegenerators.PreloadingGenerator(pages, groupsize=50)
-    }
-    if all(identifier in loaded for identifier in identifiers):
-        report_activity(
-            "mediawiki",
-            "page_text",
-            wiki=site.dbName(),
-            target=", ".join(str(identifier) for identifier in identifiers),
-            kind="source_loaded",
-            references=[
-                ("page", loaded[identifier].title())
-                for identifier in identifiers
-            ],
-            purpose=purpose,
-            scope=scope,
-        )
-    return [
-        loaded[identifier]
-        for identifier in identifiers
-        if identifier in loaded
-    ]
-
-
 @dataclass(frozen=True, slots=True)
 class SourcePage:
     """Carry current source status and its exact wikitext revision.
@@ -219,10 +121,15 @@ def _retained_pages[Key](
     Returns:
         Verified page bodies and hidden outcomes keyed by the request.
     """
-    contents = read_retained_revision_contents(
-        site,
-        {row["revision_id"]: row for row in metadata.values()},
-        refresh_mirror=True,
+    selected = {row["revision_id"]: row for row in metadata.values()}
+    contents = (
+        read_revision_contents(
+            site, selected, metadata=selected, require_availability=True
+        )
+        if selected and current_heads(site) is not None
+        else read_retained_revision_contents(
+            site, selected, refresh_mirror=True
+        )
     )
     return {
         key: SourcePage(
@@ -313,17 +220,32 @@ def read_current_pages(
     Returns:
         One result per distinct input title, in first-requested order.
         Missing and hidden pages have no readable revision.
+
+    Raises:
+        OSError: A pinned observation is unreadable.
+        SQLAlchemyError: Supplemental metadata failed during a pass.
     """
     requested = list(dict.fromkeys(titles))
+    heads = current_heads(site) if requested else None
     try:
         metadata = (
             current_title_revisions(site, requested)
-            if requested and has_revision_cache()
+            if requested and (heads is not None or has_revision_cache())
             else {}
         )
     except OSError, SQLAlchemyError:
+        if heads is not None:
+            raise
         metadata = {}
     found = _retained_pages(site, metadata)
+    if heads is not None:
+        absent = heads.missing(
+            site, (title for title in requested if title not in found)
+        )
+        found.update({
+            title: SourcePage(title, namespace, redirect=False, revision=None)
+            for title, namespace in absent.items()
+        })
     pending = [title for title in requested if title not in found]
     if pending:
         read_started_ns = time_ns()
@@ -420,6 +342,10 @@ def read_current_page_ids(
     Returns:
         Readable pages in first-requested ID order. Deleted and hidden
         pages are omitted.
+
+    Raises:
+        OSError: A pinned observation is unreadable.
+        SQLAlchemyError: Supplemental metadata failed during a pass.
     """
     identifiers = tuple(dict.fromkeys(page_ids))
     if not identifiers:
@@ -427,6 +353,8 @@ def read_current_page_ids(
     try:
         metadata = current_page_revisions(site, identifiers)
     except OSError, SQLAlchemyError:
+        if current_heads(site) is not None:
+            raise
         metadata = {}
     found = _retained_pages(site, metadata)
     pending = tuple(key for key in identifiers if key not in found)
@@ -512,8 +440,8 @@ def template_aliases(site: BaseSite, title: str) -> tuple[str, ...]:
         title: Template title, optionally including its namespace.
 
     Returns:
-        Unique full titles from a bounded twenty-four-hour metadata
-        observation. No template, redirect or module bodies are read.
+        Unique full titles from the pinned project observation,
+        including local redirects and script variants.
     """
     return read_aliases(site, title)
 
@@ -543,6 +471,7 @@ class WikiReader:
         """
         self.site = site
         self.now = dt.datetime.now(dt.UTC)
+        self.should_yield: Callable[[], bool] = lambda: False
         self.sources: dict[str, dict[str, str]] = {}
         self.source_page_ids: dict[str, int | None] = {}
         self._texts: dict[tuple[str, dt.datetime | None], str] = {}
@@ -553,27 +482,107 @@ class WikiReader:
         ] = {}
         self._resolved: dict[str, str] = {}
         self._resolved_page_ids: dict[str, int | None] = {}
-        self.revision_cache: RevisionTextCache | None = None
+        self._unavailable: set[tuple[str, dt.datetime | None]] = set()
+        self._redirects: set[str] = set()
+        self._observed: dict[str, int] = {}
 
     def _remember(self, title: str, revision: int) -> None:
         """Keep one audited revision link per source page."""
+        self._observed[title] = revision
         self.sources[title] = {
             "label": title,
             "url": f"https://zh.wikipedia.org/w/index.php?oldid={revision}",
         }
 
+    def revision_id(self, title: str) -> int | None:
+        """Return the most recently read revision for a source title."""
+        return self._observed.get(title)
+
+    def prime(self, titles: Iterable[str]) -> None:
+        """Batch missing bodies for current monitored sources."""
+        if not has_revision_cache():
+            return
+        keys = {
+            (title, None)
+            for title in titles
+            if (title, None) not in self._texts
+            and (title, None) not in self._unavailable
+            and title not in self._redirects
+        }
+        if keys:
+            metadata = current_title_revisions(
+                self.site, sorted(title for title, _ in keys)
+            )
+            self._prime({key: metadata.get(key[0]) for key in keys})
+
+    def prime_history(
+        self, windows: Iterable[tuple[str, dt.datetime]]
+    ) -> None:
+        """Batch historical selections ahead of individual reads."""
+        if not has_revision_cache():
+            return
+        keys = {
+            (title, min(before.astimezone(dt.UTC), self.now))
+            for title, before in windows
+        }
+        pending = sorted(keys.difference(self._texts, self._unavailable))
+        if pending:
+            metadata = source_revisions_at(self.site, pending)
+            self._prime({key: metadata.get(key) for key in pending})
+
+    def _prime(
+        self,
+        records: Mapping[tuple[str, dt.datetime | None], dict | None],
+    ) -> None:
+        """Bind exact sources to the requested observations."""
+        metadata = {
+            row["revision_id"]: row
+            for row in records.values()
+            if row is not None
+        }
+        contents = (
+            read_revision_contents(
+                self.site,
+                metadata,
+                require_availability=True,
+                metadata=metadata,
+            )
+            if metadata
+            else {}
+        )
+        for key, row in records.items():
+            content = contents.get(row["revision_id"]) if row else None
+            if (
+                row is None
+                or content is None
+                or content.page_id != row["page_id"]
+            ):
+                self._unavailable.add(key)
+            elif key[1] is None and row.get("redirect"):
+                self._redirects.add(key[0])
+            else:
+                self._texts[key] = content.text
+                self._text_revisions[key] = content.revision_id
+                self._text_page_ids[key] = content.page_id
+
     @staticmethod
-    def summary(title: str, variant: str) -> str | None:
+    def summary(
+        title: str, variant: str, page_id: int, revision_id: int
+    ) -> str | None:
         """Read the plain-text first paragraph used by page previews.
 
         Args:
             title: Canonical Chinese Wikipedia article title.
             variant: Original or script-specific Chinese text.
+            page_id: Selected subject page.
+            revision_id: Exact visible article revision.
 
         Returns:
             Introductory text, or none for a confirmed absent extract.
         """
-        return fetch_summary(title, variant=variant)
+        return fetch_summary(
+            title, variant=variant, page_id=page_id, revision_id=revision_id
+        )
 
     def resolve(self, title: str) -> str:
         """Resolve a title using wiki normalization and redirects.
@@ -625,6 +634,8 @@ class WikiReader:
             for title in dict.fromkeys(titles)
             if title not in self._resolved
         ]
+        if not pending:
+            return
         if has_revision_cache():
             for row in page_info(self.site, pending):
                 if not row.get("missing") and not row.get("redirect"):
@@ -738,8 +749,18 @@ class WikiReader:
 
         Returns:
             Wikitext from its current revision.
+
+        Raises:
+            NoPageError: The selected source has no available text.
+            IsRedirectPageError: The current source is a redirect.
         """
         key = (title, None)
+        if key in self._unavailable:
+            raise NoPageError(pywikibot.Page(self.site, title))
+        if title in self._redirects:
+            raise pywikibot.exceptions.IsRedirectPageError(
+                pywikibot.Page(self.site, title)
+            )
         if key not in self._texts and has_revision_cache():
             self._replica_text(title, None)
         if key not in self._texts:
@@ -772,13 +793,20 @@ class WikiReader:
         metadata = source_revision(
             self.site,
             title,
-            at=cutoff - dt.timedelta(seconds=1) if cutoff else None,
+            at=(cutoff - dt.timedelta(microseconds=1)).replace(microsecond=0)
+            if cutoff
+            else None,
         )
         page = pywikibot.Page(self.site, title)
-        if metadata is None or not metadata["text_visible"]:
+        if metadata is None:
             raise pywikibot.exceptions.NoPageError(page)
         revision = metadata["revision_id"]
-        content = read_revision_contents(self.site, [revision])[revision]
+        content = read_revision_contents(
+            self.site,
+            [revision],
+            metadata={revision: metadata},
+            require_availability=True,
+        )[revision]
         if content is None or content.page_id != metadata["page_id"]:
             raise pywikibot.exceptions.NoPageError(page)
         if cutoff is None and self.redirect_target(content.text) is not None:
@@ -803,6 +831,8 @@ class WikiReader:
         """
         cutoff = min(before.astimezone(dt.UTC), self.now)
         key = (title, cutoff)
+        if key in self._unavailable:
+            raise NoPageError(pywikibot.Page(self.site, title))
         if key not in self._texts and has_revision_cache():
             self._replica_text(title, cutoff)
         if key not in self._texts:
@@ -819,10 +849,12 @@ class WikiReader:
                 iter(
                     page.revisions(
                         starttime=_revision_timestamp(
-                            cutoff - dt.timedelta(seconds=1),
+                            (cutoff - dt.timedelta(microseconds=1)).replace(
+                                microsecond=0
+                            ),
                         ),
                         total=1,
-                        content=self.revision_cache is None,
+                        content=True,
                     ),
                 ),
                 None,
@@ -830,15 +862,6 @@ class WikiReader:
             if revision is None:
                 raise pywikibot.exceptions.NoPageError(page)
             text = revision.text
-            if self.revision_cache is not None:
-                text = self.revision_cache.get(
-                    revision.revid,
-                    revision.sha1,
-                )
-                if text is None:
-                    text = page.getOldVersion(revision.revid)
-                if text is not None:
-                    self.revision_cache.put(revision.revid, text)
             if text is None:
                 raise pywikibot.exceptions.NoPageError(page)
             self._texts[key] = text
@@ -956,12 +979,18 @@ class WikiReader:
         metadata = source_history(self.site, title, begin, stop)
         contents = read_revision_contents(
             self.site,
-            [row["revision_id"] for row in metadata if row["text_visible"]],
+            [row["revision_id"] for row in metadata],
+            metadata={row["revision_id"]: row for row in metadata},
+            require_availability=True,
         )
         rows = []
         for row in metadata:
             content = contents.get(row["revision_id"])
-            if content is None or content.page_id != row["page_id"]:
+            if (
+                row is None
+                or content is None
+                or content.page_id != row["page_id"]
+            ):
                 message = f"A display revision is unavailable for {title}."
                 raise ValueError(message)
             rows.append({

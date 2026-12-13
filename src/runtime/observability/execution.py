@@ -17,10 +17,11 @@ from dataclasses import dataclass, field, replace
 from functools import partial
 from pathlib import Path
 from time import perf_counter
-from typing import TYPE_CHECKING, Protocol
+from typing import TYPE_CHECKING, Protocol, cast
 from uuid import uuid4
 
 from data.observations import page_input_keys, project_snapshot_references
+from data.paths import artifact_path
 from data.publication import PublicationOutcome
 from data.reports import ReportStore
 from data.runtime.events import (
@@ -46,7 +47,6 @@ from data.runtime.status import (
 )
 from runtime.observability.interrupted_runs import execution_lease
 from runtime.reporting.publication_status import PublicationAttempt
-from shared.sources.template_aliases import template_alias_cache
 from shared.support.activity import activity_observer
 from shared.toolforge.jobs import JOB_NAME_ENV
 
@@ -417,6 +417,34 @@ def _history_stage(
     )
 
 
+def _report_source(bundle: ReportBundle) -> dict[str, object] | None:
+    """Link a confirmed report check to the exact prepared observation.
+
+    Returns:
+        Bounded manifest metadata, absent for unclocked reports.
+    """
+    manifest = bundle.manifest
+    provenance = cast("dict", manifest["provenance"])
+    target = cast("dict", manifest["target"])
+    observed = provenance.get("observed_at")
+    if observed is None:
+        return None
+    return {
+        "provider": "saved",
+        "dataset": "report",
+        "wiki": target["site"],
+        "target": manifest["family"],
+        "date": "",
+        "metadata": {
+            "file": artifact_path(bundle.path, "manifest.json")
+            .relative_to(Path.cwd())
+            .as_posix(),
+            "observed_at": observed,
+            "finished_at": manifest["generated_at"],
+        },
+    }
+
+
 def _publication_date(edit: Publication) -> dt.date | None:
     """Read a report date without trusting arbitrary result metadata.
 
@@ -682,15 +710,28 @@ class RuntimeContext[EditT: Publication]:
             title=title,
         )
 
-    def record_stage(self, kind: str, *, title: str = "") -> None:
+    def record_stage(
+        self,
+        kind: str,
+        *,
+        title: str = "",
+        source: dict[str, object] | None = None,
+    ) -> None:
         """Retain an observed stage for the active invocation.
 
         Args:
             kind: Explicit stage from the runtime history contract.
             title: Optional destination being processed.
+            source: Saved generation and its Replica observation time.
         """
         if self._active_task is not None:
-            _history_stage(self._active_task, kind, dry=self.dry, title=title)
+            _history_stage(
+                self._active_task,
+                kind,
+                dry=self.dry,
+                title=title,
+                source=source,
+            )
 
     def confirm_report_date(self, day: dt.date | None) -> None:
         """Retain this routine's latest verified daily report date.
@@ -1005,6 +1046,7 @@ class RuntimeContext[EditT: Publication]:
                     previous_generation=self._report_generations.get(
                         generation_key,
                     ),
+                    repair_invalid=edit.result.family == "dyk",
                 )
                 if not bundle.selected:
                     self.notes.append(
@@ -1023,7 +1065,11 @@ class RuntimeContext[EditT: Publication]:
                 day = _publication_date(edit)
                 update.report_date = day.isoformat() if day else None
                 update.start()
-                self.record_stage("database_updated", title=edit.title)
+                self.record_stage(
+                    "database_updated",
+                    title=edit.title,
+                    source=_report_source(bundle),
+                )
                 if not self.dry:
                     store.set_publication(
                         bundle,
@@ -1152,13 +1198,6 @@ def routine_run[EditT: Publication](
         logger = _LOGGER
         task = active.start_task(name)
         resources.enter_context(execution_lease(task.run_id, dry=active.dry))
-        resources.enter_context(
-            template_alias_cache(
-                Path.cwd()
-                / ("dry-run/cache" if active.dry else "cache")
-                / "template-aliases",
-            ),
-        )
         resources.enter_context(
             logging_context(
                 run_id=task.run_id,

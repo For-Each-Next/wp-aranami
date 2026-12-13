@@ -274,7 +274,11 @@ class TestExecutionHistory(TestCase):
             "text",
             "summary",
             report_key="test-report",
-            result=ReportResult("dyks", {}),
+            result=ReportResult(
+                "dyks",
+                {},
+                provenance={"observed_at": "2026-11-03T00:00:04.814Z"},
+            ),
         )
 
         def save(_edit: ProposedEdit) -> str:
@@ -285,6 +289,9 @@ class TestExecutionHistory(TestCase):
             """
             stages = self.latest_run()["stages"]
             assert stages[-1]["kind"] == "database_updated"
+            saved = stages[-1]["source"]["metadata"]
+            assert saved["observed_at"] == "2026-11-03T00:00:04.814Z"
+            assert (self.runtime / saved["file"]).is_file()
             assert "saving" not in [stage["kind"] for stage in stages]
             return "saved"
 

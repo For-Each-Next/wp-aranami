@@ -25,10 +25,7 @@ from data.assessment_log import (
 )
 from data.project_assessments import read_previous_snapshot
 from data.reports import ReportResult, ReportStore, report_key
-from shared.sources.quarry.projects import (
-    page_identity_metadata,
-    page_metadata,
-)
+from shared.sources.quarry.projects import page_identity_metadata
 from shared.support.dates import parse_complete_date
 from shared.support.regions import (
     integer_option,
@@ -139,34 +136,7 @@ def compare_members(
     Returns:
         Typed changes preserving unknown old and new assessments.
     """
-    old = _validated_members(previous).rename(
-        {name: f"old_{name}" for name in _MEMBERS if name != "page_id"},
-    )
-    joined = old.join(
-        _validated_members(current),
-        on="page_id",
-        how="full",
-        coalesce=True,
-        validate="1:1",
-    )
-    matched = pl.col("old_title").is_not_null() & pl.col("title").is_not_null()
-    conditions = {
-        "removed": pl.col("title").is_null(),
-        "added": pl.col("old_title").is_null(),
-        "renamed": matched & (pl.col("old_title") != pl.col("title")),
-        "reassessed": matched
-        & (
-            pl.col("old_class").ne_missing(pl.col("class"))
-            | pl.col("old_importance").ne_missing(pl.col("importance"))
-        ),
-    }
-    return pl.concat(
-        joined
-        .filter(condition)
-        .with_columns(pl.lit(kind).alias("kind"))
-        .select(list(_CHANGES))
-        for kind, condition in conditions.items()
-    ).sort("kind", "title", "old_title", "page_id", nulls_last=True)
+    return _compare(previous, current, named=True)
 
 
 def compare_assessments(
@@ -183,21 +153,32 @@ def compare_assessments(
         Added, removed, and reassessed IDs with both observed grades.
         Names and revision references are resolved only for these IDs.
     """
+    return _compare(previous, current, named=False)
+
+
+def _compare(
+    previous: pl.DataFrame,
+    current: pl.DataFrame,
+    *,
+    named: bool,
+) -> pl.DataFrame:
+    """Compare the same dimensions for named and compact observations.
+
+    Returns:
+        One row per change. Presence flags distinguish a missing page
+        from a member with no known title or assessment.
+    """
+    columns = list(_MEMBERS if named else _ASSESSMENTS)
     old = (
         _validated_members(previous)
-        .select(list(_ASSESSMENTS))
-        .rename({
-            "class": "old_class",
-            "importance": "old_importance",
-        })
+        .select(columns)
+        .rename({name: f"old_{name}" for name in columns if name != "page_id"})
         .with_columns(pl.lit(value=True).alias("_old"))
     )
     joined = old.join(
         _validated_members(current)
-        .select(list(_ASSESSMENTS))
-        .with_columns(
-            pl.lit(value=True).alias("_new"),
-        ),
+        .select(columns)
+        .with_columns(pl.lit(value=True).alias("_new")),
         on="page_id",
         how="full",
         coalesce=True,
@@ -213,17 +194,22 @@ def compare_assessments(
             | pl.col("old_importance").ne_missing(pl.col("importance"))
         ),
     }
-    return pl.concat(
-        joined
-        .filter(condition)
-        .with_columns(
-            pl.lit(kind).alias("kind"),
+    if named:
+        conditions["renamed"] = matched & (
+            pl.col("old_title") != pl.col("title")
+        )
+    else:
+        joined = joined.with_columns(
             pl.lit(None, dtype=pl.String).alias("old_title"),
             pl.lit(None, dtype=pl.String).alias("title"),
         )
+    return pl.concat(
+        joined
+        .filter(condition)
+        .with_columns(pl.lit(kind).alias("kind"))
         .select(list(_CHANGES))
         for kind, condition in conditions.items()
-    ).sort("kind", "page_id")
+    ).sort("kind", "title", "old_title", "page_id", nulls_last=True)
 
 
 def _assessment_members(source: pl.DataFrame) -> pl.DataFrame:
@@ -252,6 +238,50 @@ def _assessment_members(source: pl.DataFrame) -> pl.DataFrame:
     )
 
 
+def _renames(
+    site: BaseSite,
+    previous: pl.DataFrame,
+    current: pl.DataFrame,
+) -> pl.DataFrame:
+    """Detect namespace or title moves between saved daily tables.
+
+    Returns:
+        Rename events for pages with both names recorded. Resolve
+        namespace labels only for moved pages.
+    """
+    keys = ["page_id", "page_namespace", "page_title"]
+    if not set(keys) <= set(previous.columns) & set(current.columns):
+        return pl.DataFrame(schema=_CHANGES)
+    moved = (
+        previous
+        .select(keys)
+        .drop_nulls()
+        .join(current.select(keys).drop_nulls(), on="page_id")
+        .filter(
+            (pl.col("page_namespace") != pl.col("page_namespace_right"))
+            | (pl.col("page_title") != pl.col("page_title_right"))
+        )
+        .select("page_id")
+    )
+    if moved.is_empty():
+        return pl.DataFrame(schema=_CHANGES)
+    named = []
+    for snapshot in (previous, current):
+        rows = snapshot.join(moved, on="page_id", how="semi")
+        names = page_identity_metadata(site, rows)
+        named.append(
+            _assessment_members(rows)
+            .join(names.select("page_id", "full_title"), on="page_id")
+            .select(
+                "page_id",
+                pl.col("full_title").alias("title"),
+                "class",
+                "importance",
+            )
+        )
+    return compare_members(*named).filter(pl.col("kind") == "renamed")
+
+
 def _resolve_changes(
     site: BaseSite,
     changes: pl.DataFrame,
@@ -259,18 +289,18 @@ def _resolve_changes(
     previous_source: pl.DataFrame,
     previous_members: pl.DataFrame,
 ) -> tuple[pl.DataFrame, pl.DataFrame]:
-    """Resolve captured identities or legacy current metadata.
+    """Resolve names and revisions from the two compared snapshots.
 
     Args:
-        site: Wiki supplying current identity metadata.
-        changes: Already compared assessment rows, without titles.
+        site: Wiki supplying namespace names.
+        changes: Compared assessment rows, without titles.
         source: Current saved page identities when available.
         previous_source: Previous identities, including removed pages.
         previous_members: Legacy identities with known full titles.
 
     Returns:
-        Captured names/revisions, or legacy current/deletion metadata.
-        Truly unknown identities retain stable Special:Redirect links.
+        Captured names and revisions. Unknown identities retain stable
+        Special:Redirect links without mixing in later page states.
     """
     if changes.is_empty():
         return changes.with_columns(
@@ -283,7 +313,7 @@ def _resolve_changes(
                 "talk_revision": pl.Int64,
             },
         )
-    identities = pl.concat(
+    metadata = pl.concat(
         _saved_identities(
             site,
             frame.join(
@@ -297,47 +327,6 @@ def _resolve_changes(
             (source, pl.col("kind") != "removed"),
         )
     ).unique("page_id", keep="first")
-    columns = [
-        "page_id",
-        "full_title",
-        "page_namespace",
-        "talk_title",
-        "page_revision",
-        "talk_revision",
-    ]
-    if {"rev_id", "talk_page_rev"}.issubset(source.columns):
-        metadata = identities
-    else:
-        current = page_metadata(
-            site,
-            changes.select("page_id").unique()["page_id"].to_list(),
-        )
-        metadata = pl.concat((
-            current.select(
-                pl.col(name)
-                if name in current.columns
-                else pl.lit(None, dtype=identities.schema[name]).alias(name)
-                for name in columns
-            ),
-            identities,
-        )).unique("page_id", keep="first")
-    missing = (
-        changes
-        .select("page_id")
-        .unique()
-        .join(
-            metadata.select("page_id"),
-            on="page_id",
-            how="anti",
-        )
-    )
-    if not missing.is_empty():
-        deleted = page_metadata(
-            site,
-            missing["page_id"].to_list(),
-            include_deleted=True,
-        )
-        metadata = pl.concat((metadata, deleted.select(columns)))
     resolved = (
         changes
         .join(
@@ -363,7 +352,7 @@ def _resolve_changes(
             .alias("title"),
             pl
             .when(pl.col("kind") != "added")
-            .then(pl.col("_title"))
+            .then(pl.coalesce("old_title", "_title"))
             .otherwise(None)
             .alias("old_title"),
         )
@@ -465,32 +454,17 @@ def _removed_link_repairs(
                 lines[line] = int(matched[1])
     if not lines:
         return {}
-    metadata = page_metadata(site, lines.values())
     identifiers = pl.DataFrame(
         {"page_id": list(set(lines.values()))},
         schema={"page_id": pl.Int64},
     )
-    columns = ["page_id", "full_title", "talk_title"]
-    metadata = pl.concat((
-        metadata.select(columns),
-        *(
-            _saved_identities(
-                site,
-                frame.join(identifiers, on="page_id"),
-            ).select(columns)
-            for frame in sources
-        ),
-    )).unique("page_id", keep="first")
-    missing = identifiers.join(metadata, on="page_id", how="anti")
-    if not missing.is_empty():
-        metadata = pl.concat((
-            metadata,
-            page_metadata(
-                site,
-                missing["page_id"].to_list(),
-                include_deleted=True,
-            ).select(columns),
-        ))
+    metadata = pl.concat(
+        _saved_identities(
+            site,
+            frame.join(identifiers, on="page_id"),
+        ).select("page_id", "full_title", "talk_title")
+        for frame in sources
+    ).unique("page_id", keep="first")
     titles = {
         identifier: (title, talk)
         for identifier, title, talk in metadata.select(
@@ -966,9 +940,8 @@ def _prepare_compact(  # ruff: ignore[too-many-arguments]
     pruned: bool,
     pending: bool,
     dry: bool,
-    comparison: ReportBundle | None = None,
 ) -> AssessmentLogData:
-    """Compare saved assessment IDs before resolving current metadata.
+    """Compare saved assessment IDs and resolve captured titles.
 
     Args:
         site: Source wiki identity.
@@ -983,7 +956,6 @@ def _prepare_compact(  # ruff: ignore[too-many-arguments]
         pruned: Whether expired log sections were removed.
         pending: Whether an unsaved proposal remains pending.
         dry: Keep preview observations isolated.
-        comparison: Saved predecessor for a transitional comparison.
 
     Returns:
         Complete compact baselines and enriched changed-page records.
@@ -997,17 +969,14 @@ def _prepare_compact(  # ruff: ignore[too-many-arguments]
     if members.is_empty():
         message = "An empty project snapshot cannot establish removals."
         raise ValueError(message)
-    retained = comparison
-    if retained is None:
-        retained = read_previous_snapshot(
-            site.dbName(),
-            project,
-            instant.date() - dt.timedelta(days=1),
-            dry=dry,
-        )
+    retained = read_previous_snapshot(
+        site.dbName(),
+        project,
+        instant.date() - dt.timedelta(days=1),
+        dry=dry,
+    )
     if (
-        comparison is None
-        and snapshot.manifest.get("family") == "project-data"
+        snapshot.manifest.get("family") == "project-data"
         and previous is not None
         and previous.observed_at.date() < instant.date()
     ):
@@ -1029,25 +998,6 @@ def _prepare_compact(  # ruff: ignore[too-many-arguments]
                 else None
             ),
         )
-    if (
-        comparison is not None
-        and previous is not None
-        and instant.date() - dt.timedelta(days=1) not in history
-    ):
-        # Preserve published membership and pending text while replacing
-        # the comparison seeded by the first formal capture.
-        prior_source = comparison.tables["members"]
-        previous = replace(
-            previous,
-            observed_source=prior_source,
-            observed_members=_assessment_members(prior_source),
-            observed_at=dt.datetime.fromisoformat(
-                comparison.manifest["calculated_at"],
-            ),
-            observed_totals=comparison.manifest["metadata"].get(
-                "article_totals",
-            ),
-        )
     state = _compact_baseline(
         source,
         instant,
@@ -1055,10 +1005,10 @@ def _prepare_compact(  # ruff: ignore[too-many-arguments]
         body=body,
         retained=retained,
     )
-    compared = compare_assessments(
-        _assessment_members(state.observed_source),
-        members,
-    )
+    compared = pl.concat([
+        compare_assessments(state.observed_members, members),
+        _renames(site, state.observed_source, source),
+    ])
     changes, metadata = _resolve_changes(
         site,
         compared,
@@ -1086,6 +1036,7 @@ def _prepare_compact(  # ruff: ignore[too-many-arguments]
         },
         provenance={
             "wiki": site.dbName(),
+            "observed_at": instant.isoformat(),
             "sources": [
                 snapshot.manifest.get("family", "project-assessments"),
             ],
@@ -1097,14 +1048,14 @@ def _prepare_compact(  # ruff: ignore[too-many-arguments]
             ),
             **(
                 {
-                    "comparison_key": comparison.manifest["report_key"],
-                    "comparison_generation": comparison.manifest["generation"],
-                    "comparison_sha256": comparison.manifest.get("sha256"),
-                    "comparison_observed_at": comparison.manifest[
+                    "comparison_key": retained.manifest["report_key"],
+                    "comparison_generation": retained.manifest["generation"],
+                    "comparison_sha256": retained.manifest.get("sha256"),
+                    "comparison_observed_at": retained.manifest[
                         "calculated_at"
                     ],
                 }
-                if comparison is not None
+                if retained is not None
                 else {}
             ),
         },
@@ -1141,6 +1092,7 @@ def _prepare_compact(  # ruff: ignore[too-many-arguments]
         removed_links=_removed_link_repairs(
             site,
             history,
+            source,
             state.observed_source,
             state.observed_members,
             state.source,
@@ -1158,7 +1110,6 @@ def prepare_data(  # ruff: ignore[too-many-arguments,too-many-locals]
     *,
     observed_at: dt.datetime | None = None,
     dry: bool = False,
-    snapshots: tuple[ReportBundle, ReportBundle] | None = None,
     snapshot: ReportBundle | None = None,
 ) -> AssessmentLogData:
     """Prepare assessment changes and retained daily log bodies.
@@ -1174,8 +1125,6 @@ def prepare_data(  # ruff: ignore[too-many-arguments,too-many-locals]
         original_text: Destination text with assessment-log markers.
         observed_at: Actual aware observation time, or current UTC time.
         dry: Isolate newly collected daily snapshots from production.
-        snapshots: Validated saved predecessor and current observations
-            for a transitional comparison without acquisition.
         snapshot: Current stored observation for scheduled analysis.
 
     Returns:
@@ -1190,7 +1139,11 @@ def prepare_data(  # ruff: ignore[too-many-arguments,too-many-locals]
         raise ValueError(message)
     options = region_options(original_text, "assessment-log")
     days = integer_option(options, "days", default=30, minimum=1, maximum=365)
-    instant = observed_at or dt.datetime.now(dt.UTC)
+    instant = (
+        dt.datetime.fromisoformat(snapshot.manifest["calculated_at"])
+        if snapshot is not None
+        else observed_at or dt.datetime.now(dt.UTC)
+    )
     if instant.tzinfo is None or instant.utcoffset() is None:
         message = "Assessment-log observation time must include a timezone."
         raise ValueError(message)
@@ -1206,11 +1159,8 @@ def prepare_data(  # ruff: ignore[too-many-arguments,too-many-locals]
             cutoff,
         )
         pruned = pruned or pending_pruned
-    snapshot = snapshot or (
-        snapshots[1]
-        if snapshots is not None
-        else get_snapshot(site, project, observed_at=instant, dry=dry)
-    )
+    if snapshot is None:
+        snapshot = get_snapshot(site, project, observed_at=instant, dry=dry)
     source = snapshot.tables["members"]
     if "full_title" not in source.columns:
         return _prepare_compact(
@@ -1226,7 +1176,6 @@ def prepare_data(  # ruff: ignore[too-many-arguments,too-many-locals]
             pruned=pruned,
             pending=pending,
             dry=dry,
-            comparison=snapshots[0] if snapshots is not None else None,
         )
     instant = dt.datetime.fromisoformat(snapshot.manifest["calculated_at"])
     members = _validated_members(
@@ -1287,6 +1236,7 @@ def prepare_data(  # ruff: ignore[too-many-arguments,too-many-locals]
         },
         provenance={
             "wiki": site.dbName(),
+            "observed_at": instant.isoformat(),
             "sources": ["project-assessments"],
             "snapshot_key": snapshot.manifest["report_key"],
             "snapshot_generation": snapshot.manifest["generation"],

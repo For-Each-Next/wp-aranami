@@ -1,120 +1,132 @@
-# Video Games project revision mirror
+# Project revision mirror
 
-The Toolforge mirror retains the public revision history of articles and
-their talk pages in the Chinese and English Video Games WikiProjects. Aranami reads
-saved source by exact revision ID. A refresh fetches the required revision,
-commits it to the mirror, and reads it back through the same interface.
+The mirror retains public MediaWiki revisions for
+[电子游戏 and Video games](../../src/shared/config.py). Its identity is **wiki plus
+revision ID**. Page ownership, title, visibility and attribution can change
+after the edit. The mirror keeps checking saved revisions even after their
+pages leave the project.
 
-## Page scope and retained records
+## Check whether the mirror is active
 
-Build the inventory from complete PageAssessments observations for
-`zhwiki` 电子游戏 and `enwiki` Video games. Select main-namespace articles
-with `page_is_redirect` false and their existing Article talk counterparts.
-De-duplicate by `(wiki, page_id)`. Keep known former article and talk identities
-for visibility reconciliation of revisions already retained.
+[Database selection](../../src/data/project_revision_database.py) reads
+`state/project-revision-database.json` under the runtime home. The only fields
+are integer `schema` equal to 1 and `database` matching
+`[su][0-9]+__aranami_project_revisions`. Absence leaves file storage available
+and skips mirror collection. Invalid configuration raises an error. Selecting a
+database creates a lazy engine, so the file alone cannot establish connectivity
+or coverage.
 
-Each `(wiki, revid)` has the page identity, parent ID, UTC timestamp,
-public editor and user ID, comment, flags, size, revision hash, tags, and
-visibility state. Each slot retains its role, origin where available,
-content model, format, byte length, hash, and exact public source. Retain
-other models such as JSON, Lua and CSS alongside wikitext. Use distinct states
-for an empty public body, hidden fields, confirmed source loss, and work
-awaiting another acquisition attempt. Page titles, current revision IDs,
-tags and visibility come from the latest accepted source observation. A
-history merge can change the owning page while the revision ID stays the
-same. [MediaWiki revisions][revisions] [Export schema][xsd]
+Activation is a live change requiring explicit maintainer authorization. The
+[service launcher](../../src/runtime/services/__main__.py) option
+`--activate-project-revisions PRIVATE_DATABASE` expects an already provisioned
+private database on `tools.db.svc.wikimedia.cloud` and the runtime's `.my.cnf`.
+It initializes tables and writer rows for both wikis before atomically saving
+the selection. It refuses to switch an existing selection to another name. Keep
+credentials and source files private.
 
-## Index and source storage
+## What a sweep covers
 
-Keep the queryable catalog in a private MariaDB database in Toolforge.
-Key revisions by `(wiki, revid)` and index history by
-`(wiki, page_id, timestamp, revid)`. Save per-slot metadata in the revision
-record. Page heads come from the saved project observations or an explicit
-source refresh. Toolforge recommends Trove for databases larger than 25 GB.
-[ToolsDB][toolsdb]
+[Project membership](../../src/data/project_revision_database.py) selects
+nonredirect namespace 0 members and their talk pages with positive page and
+head IDs. The [collector](../../src/runtime/fetch/project_revisions.py) takes a
+per-wiki collection lease and rotates through eligible phases until its
+deadline. The [replica queries](../../src/shared/sources/quarry/revisions.py)
+return up to 50 revisions per batch.
 
-Sort each backfill batch by page and source history order. Group adjacent
-versions into independent Zstandard frames. Keep the compressed source
-on the tool's shared filesystem under `data/project-revision-bodies/`.
-The index maps a slot to a stored frame and byte range with a digest.
-Exact reads fetch one frame. Metadata and history queries use the index
-without reading source. Start with 256 KiB of raw text per frame, with a
-separate bounded frame for a larger revision.
-[Toolforge shared storage][storage] [Python Zstandard][zstd]
+| Phase | Selection and progress |
+| --- | --- |
+| Heads | Check up to 50 saved heads in page ID order. Only matching replica owners enter reconciliation. |
+| History | Pin the sorted page IDs at the start of a pass. Drop departed members on resume. Visit up to 64 pages per query, continuing by page ID, UTC timestamp and revision ID so equal timestamps remain distinct. |
+| Visibility | Walk all catalog IDs in increasing order. Verify frames, compare public metadata, apply tighter restrictions and request fresh records for changes or missing replica rows. |
+| Retries | Revisit up to 50 due IDs. Drop a request if the page has left scope and the revision has no catalog record. |
 
-Install and sync compressed bytes before committing their references.
-Save the collector checkpoint after that commit. A retry uses `(wiki, revid)`
-and checked slot digests to reuse committed revisions. Changes to visibility
-commit replacement references before retiring the old compressed bytes.
+Under `state/toolforge-jobs/`, `project-revisions-<wiki>.scope.json` stores
+`page_ids`. The atomic `project-revisions-<wiki>.json` checkpoint stores
+`heads`, `history`, `stamp`, `revision`, `visibility`, the next `phase` and
+`pending`. Each pending revision ID maps to `[page_id, due_ns]`. An
+unverifiable source can wait an hour while verified siblings commit. The queue
+holds at most 20,000 entries. Overflow raises an error. Invalid checkpoints
+stop collection and need investigation.
 
-## Acquisition and local reads
+A failed phase keeps its unfinished range due. Independent phases can continue
+before the worker reports grouped errors. A full sweep succeeds when all three
+cursors are null and the queue is empty. Heads-only mode checks just the head
+cursor. The [worker](../../src/runtime/services/workloads.py) records a full
+sweep in `project-revisions-sweep-<wiki>.json` for the
+[11:00 or 23:00 UTC boundary](../../src/shared/toolforge/state.py). This
+records traversal of the selected scope. A new member can wait until the next
+history pass, and an explicitly hidden revision can count as checked. See
+[refresh scheduling](../refresh.md).
 
-1. Pin a project inventory and enumerate its histories from the Wiki Replicas
-   in bounded page and revision ranges. Use the page history index and a
-   stable `(page_id, timestamp, revid)` cursor. Start with recent heads and
-   run the history fill in resumable maintenance slices. The Chinese and
-   English scopes take turns starting first. Each scope advances consecutive
-   batches until its share of the idle window ends or its sweep runs out of
-   due work. The archive worker shares its supervisor's monotonic deadline
-   and leaves time to save the last checkpoint. Accept the snapshot reader's
-   `rev_id` and `talk_page_rev` aliases alongside live membership fields.
-   Each slice reports progress through its checkpoint and diagnostic log.
-2. Acquire missing complete records by exact revision ID with `rvslots=*`
-   in bounded public API batches. Existing verified file bodies can satisfy
-   source reads during the transition. Complete coverage requires slot
-   metadata and every available body. The mounted `mediawiki_content_history`
-   exports provide an option for a future bulk import with pinned dates,
-   verified manifests and scoped joins.
-   [File exports][exports] [Wiki Replicas][replicas] [API guidelines][api-use]
-3. In recurring collection, prioritize changed heads and newly observed scope.
-   Repeated bounded sweeps reconcile known histories and visibility even on
-   pages whose heads did not change. Advance the cursor only for committed
-   results. Unavailable source bytes and acquisition failures remain
-   separately observable. [Revision visibility][revdel]
-4. Switch exact, current and historical source consumers through the existing
-   `RevisionStore` and `revision_text_cache` boundary. A current read selects
-   the saved page head. A refresh verifies the desired revision upstream,
-   commits its metadata and public source, and returns a local read of that
-   exact revision. If refresh fails, the consumer receives an unavailable or
-   stale result according to its contract. Publication still checks the
-   authoritative base revision and records the wiki's confirmed new revision
-   before subsequent local reads. Derived extracts and rendered discussion
-   anchors keep their own saved-product contracts.
+## From an ID to verified source
 
-Visibility gates every read, including cached frames and copies migrated from
-the old archive. On restriction, invalidate the affected body and retire its
-bytes. Rebuild only the frames containing the affected revision. Redact editor and comment fields
-independently, and recheck visibility before restoring data from an older
-backup or replaying a baseline. A newer public observation is required for
-restoration. [Revision visibility][revdel]
+1.  The collector compares replica ownership, parent, timestamp, location and
+   visibility with the catalog. It can reuse unchanged records.
+   [Source readers](../../src/shared/sources/revisions.py) can also fill scoped
+   misses during normal acquisition and reopen the committed result.
+2.  The
+   [anonymous Action API reader](../../src/shared/sources/project_revision_records.py)
+   requests exact IDs with all slot roles, up to 50 per request. The collector
+   splits batches around 4 MiB of estimated source without splitting a
+   revision. A metadata-only request can validate retained single-slot wikitext
+   against both revision and slot sizes and hashes. Other misses need full
+   content.
+3.  Check the expected page, revision, advertised roles and public fields. A
+   continued response can leave IDs for another request. Explicit `badrevids`
+   absence yields `missing`. Unexpected owners, duplicates or unexplained
+   omissions fail validation. The
+   [transport](../../src/shared/sources/revision_transport.py) limits Action
+   API responses to 32 MiB decoded and allows three attempts for supported
+   throttling, lag and gateway errors.
+4.  Preserve exact UTF-8 bytes, including empty public text. A historical
+   main-wikitext SHA-1 mismatch needs matching public REST source, revision,
+   page and timestamp. Save the original as `reported_sha1`. Slot restrictions
+   apply independently. Hidden editor or comment fields are cleared. Older
+   observations cannot supersede newer ones, and a tie cannot lift
+   restrictions.
 
-## Sizing and cutover
+## Locate and recover stored records
 
-The 2026-12-12 UTC snapshots contained 13,189 Chinese and 44,928 English
-articles, with 116,234 distinct article and talk pages in total. A sample
-of 160 pages per wiki and namespace gave a preliminary estimate of about
-20 million revisions and 675 GB of original text. Measure actual frame and
-index sizes while backfill proceeds.
+The [archive](../../src/data/project_revision_archive.py) uses three InnoDB
+tables shared by both wikis.
 
-Measure revision count and raw length by wiki and namespace from scoped replica
-queries. Sample complete page histories across namespaces and include busy
-pages. Compare individually compressed text with grouped frames, measure
-catalog size separately, and record compressed bytes read per oldid, history
-throughput, and update latency on Toolforge. Size the archive for frames,
-the index, incoming edits and frame rewrites.
+| Table | Physical record |
+| --- | --- |
+| `project_revision_writers` | One `wiki` primary key per writer lock. Transactions serialize mutations within the wiki. |
+| `project_revisions` | Primary key `(wiki, revision_id)`, owner `page_id`, edit `timestamp`, request start `observed_ns`, `status`, JSON `attributes` and `slots`, nullable `frame_id`. The history index orders by wiki, page, timestamp and revision. |
+| `project_revision_frames` | Primary key `frame_id`, `wiki`, `raw_size`, unique `file_key`, `retired` and optional `payload`. Fixtures can store compressed bytes inline. |
 
-Prove exact-byte and metadata parity on a bounded cohort first. Reconcile
-known restrictions and compare complete page inventories before marking a
-wiki's baseline ready. Track scope, known revisions, verified slots,
-confirmed unavailable slots, pending work, and update lag for each wiki.
-Keep the current reports on their accepted inputs during the backfill.
+Runtime frames live at
+`data/project-revision-bodies/<wiki>/<first-two-key-characters>/<file_key>.zst`.
+Each key combines a 32-digit hexadecimal batch ID and a six-digit hexadecimal
+sequence with a hyphen. Whole revisions group by page, timestamp and ID into
+checksummed Zstandard frames targeting 256 KiB raw. A larger revision gets its
+own frame. Writes accept up to 32 slots and 16 MiB per revision, 2,000 distinct
+revisions and 64 MiB per batch. Reads check decompressed length, each available
+slot's offset and size, and its private SHA-256 digest. Metadata-only reads
+skip frame verification.
 
-[api-use]: https://foundation.wikimedia.org/wiki/Policy:Wikimedia_Foundation_API_Usage_Guidelines
-[exports]: https://wikitech.wikimedia.org/wiki/MediaWiki_Content_File_Exports
-[replicas]: https://wikitech.wikimedia.org/wiki/Help:Wiki_Replicas#Unavailable_tables
-[revdel]: https://www.mediawiki.org/wiki/Manual:RevisionDelete
-[revisions]: https://www.mediawiki.org/wiki/API:Revisions
-[storage]: https://wikitech.wikimedia.org/wiki/Help:Shared_storage
-[toolsdb]: https://wikitech.wikimedia.org/wiki/Help:Toolforge/ToolsDB
-[xsd]: https://www.mediawiki.org/xml/export-0.11.xsd
-[zstd]: https://docs.python.org/3.15/library/compression.zstd.html
+-  **Interrupted write.** Files sync before SQL commit. Recovery under the
+  writer lock compares `.pending/` batches with committed keys and removes
+  orphan files. Replaced frames retire before post-commit removal. Preserve the
+  catalog, frame tree and pending directories together.
+-  **Broken frame.** Exact reads retry a missing file once. Reconciliation
+  rechecks under lock, repacks verified siblings and marks unrecoverable rows
+  `damaged`. A matching verified loose copy can repair a sole main slot. Other
+  damage needs exact reacquisition. Permission and transient I/O errors
+  propagate.
+-  **Restricted source.** `hidden` and `missing` block reuse of older copies.
+  Text withdrawal retires affected bytes and preserves readable siblings.
+  [RevisionStore](../../src/data/revisions.py) clears restricted file copies
+  and removes verified duplicates while retaining conflicting metadata or
+  separate analyses for review. See
+  [dependency invalidation](storage.md#revision-invalidation).
+
+Obtain explicit maintainer authorization before any live recovery. Preserve
+checkpoints and receipts for replay. Never restore older public text over a
+restriction or infer absence from an I/O error.
+
+The [collection tests](../../tests/unit/test_project_revision_collection.py),
+[source validation tests](../../tests/unit/test_project_revision_records.py)
+and [archive recovery tests](../../tests/unit/test_project_revision_archive.py)
+exercise these boundaries offline.

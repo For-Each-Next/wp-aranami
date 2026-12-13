@@ -1,40 +1,40 @@
-"""Collect English directory facts from daily project membership."""
+"""Collect English directory facts from the published project cohort."""
 
 from __future__ import annotations
 
 import datetime as dt
 import logging
 from functools import partial
-from itertools import chain
 from time import monotonic
 from typing import TYPE_CHECKING, Literal
-from urllib.error import HTTPError
 
 import polars as pl
 from pywikibot.exceptions import Error
 from sqlalchemy.exc import SQLAlchemyError
 
-from data.articles import assessment_comparison, enwiki_directory as store
+from data.articles import (
+    assessment_comparison,
+    enwiki_directory as store,
+    prose_measurements,
+)
 from data.articles.authorship_store import SIGNIFICANT_SHARE_THRESHOLD
 from data.revisions import RevisionStore
 from shared.assessment_profiles import assessment_profile
 from shared.config import ARTICLE_REFRESH_MINUTES
 from shared.sources.assessment_history import HistoryBudget
-from shared.sources.quarry.assessment import first_revisions
-from shared.sources.quarry.enwp import chinese_counterparts
-from shared.sources.quarry.projects import category_observations
 from shared.sources.quarry.revisions import (
     ARTICLE_CREATOR_BATCH_SIZE,
     ARTICLE_TIMELINE_BATCH_SIZE,
-    article_revision_creators,
-    article_revision_editors,
-    revision_text_visibility,
 )
-from shared.sources.quarry.users import fetch_user_activity
-from shared.sources.revisions import read_revision_contents
 from shared.support.timestamps import parse_utc_timestamp
+from tasks import prose
 from tasks.articles import local_authorship, revision_timeline
-from tasks.articles.authorship_text import english_prose_words, score_tokens
+from tasks.articles.authorship_text import score_tokens
+from tasks.articles.source_history import (
+    creator_observations,
+    editor_observations,
+)
+lazy from data.articles import project_links
 lazy from tasks.articles.quality_history_annotations import (
     refresh as refresh_quality_annotations,
 )
@@ -56,32 +56,6 @@ _MAX_TEXT_BYTES = 4 * 1024 * 1024
 _LEADING_TITLES = 10
 _REVISION_KEY = ["page_id", "rev_id"]
 _TOTAL_FIELDS = ("words", "raw_bytes", "bytes")
-
-
-def _details(site: BaseSite, batch: pl.DataFrame) -> pl.DataFrame:
-    """Observe counterparts and current public revision identities.
-
-    Returns:
-        One row per requested page, including confirmed missing links.
-    """
-    ids = batch["page_id"].to_list()
-    links = chinese_counterparts(ids)
-    first = first_revisions(site, ids)
-    created = pl.DataFrame(
-        [(page, stamp) for page, (_, stamp) in first.items()],
-        schema={"page_id": pl.Int64, "created_at": store.STAMP},
-        orient="row",
-    )
-    visible = revision_text_visibility(
-        site, batch["rev_id"].drop_nulls()
-    ).rename({"revision_id": "rev_id"})
-    return (
-        batch
-        .select("page_id", "rev_id")
-        .join(links, on="page_id", how="left", validate="1:1")
-        .join(created, on="page_id", how="left", validate="1:1")
-        .join(visible, on=["page_id", "rev_id"], how="left", validate="1:1")
-    )
 
 
 def _totals(counts: pl.DataFrame) -> dict:
@@ -109,7 +83,7 @@ def _authorship(
     if len(local.text.encode()) > _MAX_TEXT_BYTES:
         message = "English attribution target exceeds the source size bound."
         raise ValueError(message)
-    scored = score_tokens(
+    scored, _ = score_tokens(
         local.tokens,
         local.text,
         site=site,
@@ -155,49 +129,6 @@ def _authorship(
     }
 
 
-def _measure_prose(
-    site: BaseSite,
-    batch: pl.DataFrame,
-    should_yield: Callable[[], bool],
-) -> list[dict]:
-    """Count words in visible revision bodies.
-
-    Returns:
-        Attempted rows with counts where source text was available.
-    """
-    bodies = read_revision_contents(site, batch["rev_id"])
-    rows = []
-    deadline = monotonic() + 12
-    for row in batch.iter_rows(named=True):
-        if should_yield() or monotonic() >= deadline:
-            break
-        observed = {}
-        body = bodies[row["rev_id"]]
-        if (
-            body is not None
-            and body.page_id == row["page_id"]
-            and body.revision_id == row["rev_id"]
-            and len(body.text.encode()) <= _MAX_TEXT_BYTES
-        ):
-            try:
-                observed["prose_words"] = english_prose_words(
-                    body.text,
-                    site,
-                    include_template_values=row["list_prose"],
-                )
-            except (HTTPError, ValueError) as error:
-                _LOG.info(
-                    "English prose pending for revision %s: %s",
-                    row["rev_id"],
-                    error,
-                )
-            except OSError as error:
-                _LOG.info("English prose source unavailable: %s", error)
-                break
-        rows.append({**{key: row[key] for key in store.KEY}, **observed})
-    return rows
-
-
 def _measure_attribution(
     site: BaseSite,
     batch: pl.DataFrame,
@@ -241,24 +172,56 @@ def _measure_attribution(
 
 
 def _details_checkpoint(
-    site: BaseSite, scope: pl.DataFrame, scope_at: dt.datetime, runtime: Path
+    scope: pl.DataFrame, scope_at: dt.datetime, runtime: Path
 ) -> None:
-    """Refresh due counterparts, creation dates, and text visibility."""
-    pending = (
+    """Save project heads, public visibility and counterparts."""
+    previous = store.read(runtime, "details")
+    links = project_links.counterparts(runtime, "enwiki", observed_at=scope_at)
+    rows = (
         scope
+        .select(
+            *_REVISION_KEY,
+            ((pl.col("page_deleted") & 1) == 0).alias("text_visible"),
+        )
+        .join(links, on="page_id", how="left", validate="1:1")
         .join(
-            store.read(runtime, "details").select("page_id", "scope_at"),
-            on="page_id",
-            how="left",
+            previous.select("page_id", "created_at"), on="page_id", how="left"
         )
-        .filter(pl.col("scope_at").is_null() | (pl.col("scope_at") < scope_at))
-        .sort("scope_at", "priority", "page_id")
-        .head(250)
+        .select(
+            "page_id",
+            "rev_id",
+            "zh_title",
+            "zh_class",
+            "created_at",
+            "text_visible",
+        )
     )
-    if pending.height:
-        store.checkpoint(
-            runtime, "details", _with_clock(_details(site, pending), scope_at)
+    changed = rows.join(
+        previous, on=rows.columns, how="anti", nulls_equal=True
+    )
+    if changed.height:
+        store.checkpoint(runtime, "details", _with_clock(changed, scope_at))
+
+
+def _restrict(scope: pl.DataFrame, runtime: Path) -> pl.DataFrame:
+    """Withdraw hidden heads before any collector can reuse them.
+
+    Returns:
+        The subset with confirmed public text and a positive revision.
+    """
+    hidden = scope.filter((pl.col("page_deleted") & 1) != 0)
+    if hidden.height:
+        store.invalidate_text(runtime, set(hidden["page_id"]))
+        prose_measurements.invalidate(
+            runtime,
+            "enwiki",
+            hidden.select(
+                "page_id", pl.col("rev_id").alias("revision_id")
+            ).drop_nulls(),
         )
+    return scope.filter(
+        pl.col("rev_id") > 0, (pl.col("page_deleted") & 1) == 0
+    )
 
 
 def _with_clock(rows: pl.DataFrame, scope_at: dt.datetime) -> pl.DataFrame:
@@ -312,14 +275,9 @@ def _measure_checkpoint(  # ruff: ignore[too-many-arguments] - The source, cohor
     should_yield: Callable[[], bool],
 ) -> None:
     """Measure counts for the exact public revision and prose policy."""
-    visible = store.read(runtime, "details").filter(
-        pl.col("text_visible"), pl.col("scope_at") <= scope_at
-    )
     saved = store.read(runtime, kind)
     field = "prose_words" if kind == "prose" else "contributors"
     public = scope.join(
-        visible.select(*_REVISION_KEY), on=_REVISION_KEY, how="semi"
-    ).join(
         saved.filter(pl.col(field).is_not_null()).select(*store.KEY),
         on=store.KEY,
         how="anti",
@@ -332,25 +290,43 @@ def _measure_checkpoint(  # ruff: ignore[too-many-arguments] - The source, cohor
     )
     if not pending.height or should_yield():
         return
-    measured = (
-        _measure_prose(site, pending, should_yield)
-        if kind == "prose"
-        else _measure_attribution(site, pending, runtime, should_yield)
-    )
-    schema = {
-        key: dtype
-        for key, dtype in store.empty(kind).schema.items()
-        if key not in {"scope_at", "checked_at"}
-    }
-    observed = _with_clock(pl.DataFrame(measured, schema=schema), scope_at)
-    if kind == "attribution":
-        legacy = observed.filter(pl.col("contributors").is_not_null()).select(
+    if kind == "prose":
+        deadline = monotonic() + 12
+        samples = pending.select(
+            "page_id",
+            pl.col("rev_id").alias("revision_id"),
+            "list_prose",
+            pl.col("page_rev_timestamp").alias("at"),
+        )
+        measured = prose.measure_batch(
+            site,
+            runtime,
+            samples,
+            stopped=lambda: should_yield() or monotonic() >= deadline,
+        )
+        observed = measured.select(
+            "page_id",
+            pl.col("revision_id").alias("rev_id"),
+            "list_prose",
+            pl.col("count").cast(pl.UInt32).alias("prose_words"),
+            pl.lit(scope_at).alias("scope_at"),
+            "checked_at",
+        )
+    else:
+        rows = _measure_attribution(site, pending, runtime, should_yield)
+        schema = {
+            key: dtype
+            for key, dtype in store.empty(kind).schema.items()
+            if key not in {"scope_at", "checked_at"}
+        }
+        observed = _with_clock(pl.DataFrame(rows, schema=schema), scope_at)
+        authors = observed.filter(pl.col("contributors").is_not_null()).select(
             *store.KEY,
             store.main_authors().alias("authors"),
             "scope_at",
             "checked_at",
         )
-        store.checkpoint(runtime, "credits", legacy)
+        store.checkpoint(runtime, "credits", authors)
     store.checkpoint(runtime, kind, observed)
 
 
@@ -362,82 +338,72 @@ def _participation_checkpoint(
     kind: Literal["creators", "editors"],
 ) -> None:
     """Retain a bounded replica observation through each exact head."""
-    if kind == "creators":
-        read, limit = article_revision_creators, ARTICLE_CREATOR_BATCH_SIZE
-    else:
-        read, limit = article_revision_editors, ARTICLE_TIMELINE_BATCH_SIZE
+    limit = (
+        ARTICLE_CREATOR_BATCH_SIZE
+        if kind == "creators"
+        else ARTICLE_TIMELINE_BATCH_SIZE
+    )
+    saved = store.read(runtime, kind)
+    field = "creator" if kind == "creators" else "public_editors"
     pending = _read_due(
-        scope.filter(pl.col("rev_id") > 0),
-        store.read(runtime, kind),
+        scope.join(
+            saved.filter(pl.col(field).is_not_null()),
+            on=_REVISION_KEY,
+            how="anti",
+        ),
+        saved,
         _REVISION_KEY,
         limit=limit,
     ).select(*_REVISION_KEY)
-    if pending.height:
-        rows = read(site, dict(pending.iter_rows())).rename({
-            "revision_id": "rev_id"
-        })
-        store.checkpoint(
-            runtime,
-            kind,
-            _with_clock(
-                pending.join(
-                    rows, on=_REVISION_KEY, how="left", validate="1:1"
-                ),
-                scope_at,
-            ),
+    if pending.is_empty():
+        return
+    if kind == "creators":
+        pending = pending.join(
+            store.read(runtime, "details"),
+            on=_REVISION_KEY,
+            how="semi",
         )
-
-
-def _author_activity_checkpoint(
-    site: BaseSite, scope: pl.DataFrame, runtime: Path
-) -> None:
-    """Save the latest public edit for a bounded set of due accounts."""
-    editor = pl.col("authors").struct
-    accounts = (
-        store
-        .read(runtime, "credits")
-        .join(scope.select(*store.KEY), on=store.KEY, how="semi")
-        .select("authors")
-        .explode("authors", empty_as_null=False)
-        .filter(editor.field("editor").str.contains(r"^[1-9][0-9]*$"))
-        .select(editor.field("name"))
-        .drop_nulls()
-        .unique()
-    )
-    now = dt.datetime.now(dt.UTC)
-    due = (
-        accounts
-        .join(
-            store.read_author_activity(runtime).select("name", "observed_at"),
-            on="name",
-            how="left",
-            validate="1:1",
-        )
-        .filter(
-            pl.col("observed_at").is_null()
-            | (
-                pl.col("observed_at")
-                < now.replace(minute=0, second=0, microsecond=0)
+        if pending.is_empty():
+            return
+    heads = dict(pending.iter_rows())
+    if kind == "creators":
+        rows = creator_observations(
+            site, heads, runtime=runtime, include_created_at=True
+        ).rename({"revision_id": "rev_id"})
+        created = (
+            store
+            .read(runtime, "details")
+            .join(rows, on=_REVISION_KEY, validate="1:1")
+            .filter(pl.col("created_at_right").is_not_null())
+            .select(
+                *_REVISION_KEY,
+                "zh_title",
+                "zh_class",
+                pl.col("created_at_right").alias("created_at"),
+                "text_visible",
             )
         )
-        .sort("observed_at", "name")
-        .head(50)
-        .select("name")
+        store.checkpoint(runtime, "details", _with_clock(created, scope_at))
+        rows = rows.drop("created_at")
+    else:
+        rows = editor_observations(site, heads, runtime=runtime).rename({
+            "revision_id": "rev_id"
+        })
+    store.checkpoint(
+        runtime,
+        kind,
+        _with_clock(
+            pending.join(rows, on=_REVISION_KEY, how="left", validate="1:1"),
+            scope_at,
+        ),
     )
-    if due.height:
-        observed = fetch_user_activity(site, due["name"].to_list())
-        store.checkpoint_author_activity(
-            runtime,
-            due.join(
-                observed, on="name", how="left", validate="1:1"
-            ).with_columns(
-                pl.lit(dt.datetime.now(dt.UTC)).alias("observed_at")
-            ),
-        )
 
 
 def _comparison_checkpoint(
-    site: BaseSite, members: pl.DataFrame, scope_at: dt.datetime, runtime: Path
+    categories: pl.DataFrame,
+    members: pl.DataFrame,
+    scope_at: dt.datetime,
+    runtime: Path,
 ) -> None:
     """Compare one English snapshot to current grade categories."""
     if members.is_empty():
@@ -446,26 +412,24 @@ def _comparison_checkpoint(
     observed = parse_utc_timestamp(current.get("pageassessments_observed_at"))
     if observed is not None and observed >= scope_at:
         return
-    categories = category_observations(
-        site, assessment_comparison.ENGLISH_ARTICLE_GRADE_CATEGORIES
-    )
     assessment_comparison.save(
         members,
         categories,
-        category_observed_at=dt.datetime.now(dt.UTC),
+        category_observed_at=scope_at,
         pageassessments_observed_at=scope_at,
         runtime=runtime,
         wiki="enwiki",
     )
 
 
-def refresh(
+def refresh(  # ruff: ignore[too-many-arguments] - Keep source frames and deadline explicit.
     site: BaseSite,
     members: pl.DataFrame,
     scope_at: dt.datetime,
     runtime: Path,
     *,
     should_yield: Callable[[], bool],
+    categories: pl.DataFrame,
 ) -> None:
     """Advance English directory observations within the article pass.
 
@@ -507,6 +471,7 @@ def refresh(
         )
         .alias("priority"),
     )
+    scope = _restrict(scope, runtime)
     measure = partial(
         _measure_checkpoint,
         site,
@@ -518,84 +483,75 @@ def refresh(
     participation = partial(
         _participation_checkpoint, site, scope, scope_at, runtime
     )
-    details = (
-        "details",
-        partial(_details_checkpoint, site, scope, scope_at, runtime),
-    )
     groups = (
-        (("creators", partial(participation, "creators")),),
-        (("editors", partial(participation, "editors")),),
-        (("prose", partial(measure, "prose")),),
+        ("creators", partial(participation, "creators")),
+        ("editors", partial(participation, "editors")),
+        ("prose", partial(measure, "prose")),
         (
-            (
-                "timeline",
-                partial(
-                    revision_timeline.refresh,
-                    site,
-                    members,
-                    runtime=runtime,
-                    should_yield=should_yield,
-                    batch_limit=1,
-                ),
+            "timeline",
+            partial(
+                revision_timeline.refresh,
+                site,
+                members,
+                runtime=runtime,
+                should_yield=should_yield,
+                batch_limit=1,
             ),
         ),
         (
-            (
-                "assessment dates",
-                partial(
-                    _assessment_dates_checkpoint,
-                    site,
-                    members,
-                    scope_at,
-                    runtime,
-                    should_yield,
-                ),
+            "assessment dates",
+            partial(
+                assessment_dates.refresh,
+                site,
+                members,
+                scope_at,
+                runtime,
+                should_yield=should_yield,
             ),
         ),
         (
-            (
-                "quality history",
-                partial(
-                    quality_history.refresh,
-                    site,
-                    members,
-                    scope_at,
-                    runtime,
-                    should_yield=should_yield,
-                ),
+            "quality history",
+            partial(
+                quality_history.refresh,
+                site,
+                members,
+                scope_at,
+                runtime,
+                categories=categories,
+                should_yield=should_yield,
             ),
         ),
-        (
-            ("attribution", partial(measure, "attribution")),
-            (
-                "author activity",
-                partial(_author_activity_checkpoint, site, scope, runtime),
-            ),
-        ),
-        (
-            (
-                "assessment comparison",
-                partial(
-                    _comparison_checkpoint, site, members, scope_at, runtime
-                ),
-            ),
-        ),
+        ("attribution", partial(measure, "attribution")),
     )
-    # Rotate independent groups after checking revision visibility.
-    now = dt.datetime.now(dt.UTC)
-    slot = int(now.timestamp()) // (60 * ARTICLE_REFRESH_MINUTES)
+    # Compute inexpensive local tables before rotating bounded scans.
+    slot = int(scope_at.timestamp()) // (60 * ARTICLE_REFRESH_MINUTES)
     first = slot % len(groups)
-    annotations = (
-        "quality history annotations",
-        partial(
-            refresh_quality_annotations,
-            site,
-            scope,
-            runtime=runtime,
-            should_yield=should_yield,
+    stages = (
+        ("details", partial(_details_checkpoint, scope, scope_at, runtime)),
+        (
+            "assessment comparison",
+            partial(
+                _comparison_checkpoint,
+                categories,
+                members,
+                scope_at,
+                runtime,
+            ),
         ),
+        (
+            "quality history annotations",
+            partial(
+                refresh_quality_annotations,
+                site,
+                scope,
+                observed_at=scope_at,
+                runtime=runtime,
+                should_yield=should_yield,
+            ),
+        ),
+        *groups[first:],
+        *groups[:first],
     )
-    stages = chain((details, annotations), *groups[first:], *groups[:first])
     for name, collect in stages:
         if should_yield():
             return
@@ -605,16 +561,3 @@ def refresh(
             _LOG.warning(
                 "Could not retain English directory %s.", name, exc_info=True
             )
-
-
-def _assessment_dates_checkpoint(
-    site: BaseSite,
-    members: pl.DataFrame,
-    scope_at: dt.datetime,
-    runtime: Path,
-    should_yield: Callable[[], bool],
-) -> None:
-    """Refresh verified English talk assessment dates."""
-    assessment_dates.refresh(
-        site, members, scope_at, runtime, should_yield=should_yield
-    )

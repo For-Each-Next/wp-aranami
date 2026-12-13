@@ -15,6 +15,7 @@ from unittest import TestCase
 from unittest.mock import Mock, call, patch
 
 import polars as pl
+from pywikibot.exceptions import NoPageError
 from wiki_fixtures import offline_site
 
 from data.articles.milestone_store import SCHEMA as MILESTONE_SCHEMA
@@ -22,8 +23,8 @@ from data.newsletter.schema import read_newsletter_data
 from data.website import (
     REPORT_KEYS,
     SNAPSHOT_SCHEMA,
+    dashboard_forecasts,
     read_dashboard,
-    read_homepage_forecasts,
     read_report_cache,
     read_snapshot,
     read_timestamp,
@@ -33,18 +34,19 @@ from data.website import (
 )
 from shared.config import HOMEPAGE_FORECAST_DAYS
 from shared.newsletter import Issue
-from shared.sources.wiki import SourcePage
 from tasks.website.collect import collect_dashboard, report_intervals
 from tasks.zhwiki.homepage import collect_upcoming
 
 
 class SectionTimestampTests(TestCase):
-    """Check the dashboard cache's existing exact UTC seconds format."""
+    """Check the canonical UTC dashboard timestamp format."""
 
     @staticmethod
-    def test_cache_timestamps_require_canonical_whole_seconds() -> None:
+    def test_cache_timestamps_preserve_canonical_utc_precision() -> None:
         """Keep the wire format narrower than general ISO parsing."""
         instant = dt.datetime(2026, 11, 22, 1, 14, 30, tzinfo=dt.UTC)
+        exact = instant.replace(microsecond=974355)
+        assert read_timestamp(exact.isoformat()) == exact
         assert read_timestamp("2026-11-22T01:14:30Z") == instant
         assert read_timestamp("2026-11-22T01:14:30+00:00") == instant
         for value in (
@@ -114,6 +116,10 @@ class DashboardFixture(TestCase):
             "tasks.website.collect.query_pages_by_wikiproject",
             return_value=pl.DataFrame({
                 "page_id": [11, 22],
+                "page_revision": [101, 102],
+                "page_touched": [self.clock, self.clock],
+                "page_deleted": [0, 0],
+                "page_is_redirect": [0, 0],
                 "page_namespace": [0, 14],
                 "full_title": ["Game", "Category:Games"],
                 "pa_class": ["GA", "NA"],
@@ -140,18 +146,7 @@ class DashboardFixture(TestCase):
                 "history",
             )
         }
-        self._patch(
-            "tasks.zhwiki.homepage.read_current_pages",
-            side_effect=lambda _site, titles: [
-                SourcePage(
-                    title=title,
-                    namespace=4,
-                    redirect=False,
-                    revision=None,
-                )
-                for title in titles
-            ],
-        )
+        self.reader.side_effect = NoPageError(Mock())
         self.forecasts = {
             key: self._patch(
                 f"tasks.website.collect.homepage.collect_{key}_forecast",
@@ -313,12 +308,12 @@ class TestDashboardReportCache(DashboardFixture):
         assert validate_dashboard_snapshot(failed)
         assert self.alerts.call_args.kwargs["now"] == self.clock + elapsed
 
-        cached = self._collect(dt.timedelta(hours=1), only_reports=only)
+        cached = self._collect(dt.timedelta(minutes=14), only_reports=only)
         assert cached[name] == legacy
         self.alerts.assert_called_once()
         self.alerts.side_effect = None
         recovered = self._collect(
-            elapsed + dt.timedelta(hours=1), only_reports=only
+            elapsed + dt.timedelta(minutes=15), only_reports=only
         )
         assert recovered[name] == {"items": []}
         assert not recovered["reports"][name]["failed"]
@@ -596,7 +591,7 @@ class TestDashboardReportCache(DashboardFixture):
             "failed": 1,
         }
         self.membership.reset_mock()
-        cached = self._collect(dt.timedelta(minutes=30))
+        cached = self._collect(dt.timedelta(minutes=12))
         self.membership.assert_not_called()
         assert cached["collection"] == {"attempted": 0, "failed": 0}
         assert cached["errors"] == failed["errors"]
@@ -625,6 +620,10 @@ class TestDashboardReportCache(DashboardFixture):
         self.reader.summary.return_value = "第一句。第二句。"
         self.membership.return_value = pl.DataFrame({
             "page_id": [11],
+            "page_revision": [101],
+            "page_touched": [self.clock],
+            "page_deleted": [0],
+            "page_is_redirect": [0],
             "full_title": ["Game"],
             "page_namespace": [0],
             "pa_class": ["C"],
@@ -681,7 +680,7 @@ class TestDashboardReportCache(DashboardFixture):
             assert rows[0]["extract"] == "第一句。第二句。"
             assert rows[0]["assessment_class"] == "C"
             assert rows[0]["assessment_importance"] == "Low"
-        forecasts = read_homepage_forecasts(self.cache, self.clock)["homepage"]
+        forecasts = dashboard_forecasts(first)["homepage"]
         assert forecasts["upcoming"][0]["date_kind"] == "scheduled"
         assert forecasts["dyk"][0]["date_kind"] == "estimated"
         for section in ("upcoming", "dyk"):
@@ -690,11 +689,8 @@ class TestDashboardReportCache(DashboardFixture):
         assert first["pageviews"]["items"][0]["views"] == 0
         assert first["pageviews"]["items"][0]["extract"] == "第一句。第二句。"
         assert self.reader.summary.call_args_list == [
-            call("Game", "zh-hans"),
-            call("Game", "zh-hant"),
-            call("Game", "zh"),
-            call("Game", "zh-tw"),
-            call("Game", "zh-hk"),
+            call("Game", variant, 11, 101)
+            for variant in ("zh-hans", "zh-hant", "zh", "zh-tw", "zh-hk")
         ]
         self.reader.summary.reset_mock()
         repeated = self._collect(dt.timedelta(hours=23))
@@ -706,13 +702,7 @@ class TestDashboardReportCache(DashboardFixture):
             refreshed["pageviews"]["items"][0]["extract"] == "第一句。第二句。"
         )
         assert not refreshed["reports"]["pageviews"]["failed"]
-        assert self.reader.summary.call_args_list == [
-            call("Game", "zh-hans"),
-            call("Game", "zh-hant"),
-            call("Game", "zh"),
-            call("Game", "zh-tw"),
-            call("Game", "zh-hk"),
-        ]
+        self.reader.summary.assert_not_called()
 
     def test_ended_displays_survive_the_history_window_and_restart(
         self,
@@ -797,7 +787,7 @@ class TestDashboardReportCache(DashboardFixture):
         assert first["homepage"]["dyk"] == []
         self.site.reset_mock()
         self.membership.reset_mock()
-        repeated = self._collect(dt.timedelta(minutes=30))
+        repeated = self._collect(dt.timedelta(minutes=12))
         self.site.assert_not_called()
         self.membership.assert_not_called()
         assert repeated["reports"] == first["reports"]
@@ -843,7 +833,7 @@ class TestDashboardReportCache(DashboardFixture):
         self.membership.reset_mock()
         self.page_projects.reset_mock()
         self.newsletter.reset_mock()
-        repeated = self._collect(dt.timedelta(minutes=30))
+        repeated = self._collect(dt.timedelta(minutes=12))
         assert repeated["newsletter"] is None
         assert self._newsletter_facts() == self.newsletter.return_value
         self.membership.assert_not_called()
@@ -877,18 +867,66 @@ class TestDashboardReportCache(DashboardFixture):
         assert self.newsletter.call_count == 1
 
 
+class TestDashboardCapture(DashboardFixture):
+    """Reconcile live reports from one selected observation."""
+
+    def test_live_reports_share_exact_capture_and_skip_repeated_pass(
+        self,
+    ) -> None:
+        """Pin retries and timestamps to the Replica clock."""
+        capture = self.clock + dt.timedelta(seconds=3, microseconds=91)
+        selected = self._patch(
+            "tasks.website.collect.membership_observed_at",
+            return_value=capture,
+        )
+        sources = self._patch("tasks.website.collect.observe_review_sources")
+        sources.return_value.reviews = {"Talk:Game": 101}
+        sources.return_value.discussions = {"Talk:Game": 101}
+        args = {
+            "only_reports": frozenset({"reviews", "project_alerts"}),
+            "source_observed_at": capture,
+        }
+        first = self._collect(dt.timedelta(minutes=4), **args)
+        assert first["updated_at"] == capture.isoformat()
+        for report in args["only_reports"]:
+            assert (
+                first["reports"][report]["last_success_at"]
+                == capture.isoformat()
+            )
+        assert self.reviews.call_args.kwargs["observed"] == {"Talk:Game": 101}
+        assert self.reviews.call_args.kwargs["now"] == capture
+        assert self.discussions.call_args.kwargs["now"] == capture
+        assert self.alerts.call_args.kwargs["now"] == capture
+        repeated = self._collect(dt.timedelta(minutes=9), **args)
+        assert repeated["collection"] == {"attempted": 0, "failed": 0}
+        self.membership.assert_called_once()
+        self.reviews.assert_called_once()
+        self.alerts.assert_called_once()
+        sources.assert_called_once()
+        # A new cycle may finish less than 15 minutes after a late one.
+        earlier = self.clock + dt.timedelta(minutes=15, seconds=1)
+        selected.return_value = earlier
+        args["source_observed_at"] = earlier
+        current = self._collect(dt.timedelta(minutes=16), **args)
+        assert current["updated_at"] == earlier.isoformat()
+        assert (
+            current["reports"]["reviews"]["last_success_at"]
+            == earlier.isoformat()
+        )
+
+
 class TestDashboardRefreshIntervals(DashboardFixture):
     """Refresh due reports while retaining independent observations."""
 
     def test_consistency_refresh_retains_prior_evidence_on_failure(
         self,
     ) -> None:
-        """Refresh hourly and preserve the last complete observation."""
+        """Refresh every 15 minutes and retain complete results."""
         first = self._collect()
         assert (
-            first["reports"]["consistency"]["refresh_interval_seconds"] == 3600
+            first["reports"]["consistency"]["refresh_interval_seconds"] == 900
         )
-        self._collect(dt.timedelta(minutes=59))
+        self._collect(dt.timedelta(minutes=14))
         assert self.consistency.call_count == 1
         self.consistency.side_effect = OSError("source unavailable")
         with self.assertLogs("tasks.website.collect", level="ERROR"):
@@ -937,10 +975,10 @@ class TestDashboardRefreshIntervals(DashboardFixture):
             != first["reports"]["pageviews"]["config_id"]
         )
 
-    def test_reviews_refresh_hourly_and_retain_success_on_failure(
+    def test_reviews_refresh_every_quarter_and_retain_success_on_failure(
         self,
     ) -> None:
-        """Refresh reviews independently and retry failures hourly."""
+        """Retry reviews while preserving the last confirmed data."""
         self.reviews.return_value = {
             "items": [
                 {
@@ -954,13 +992,13 @@ class TestDashboardRefreshIntervals(DashboardFixture):
         }
         self.reader.summary.return_value = "A saved introduction."
         first = self._collect()
-        assert first["reports"]["reviews"]["refresh_interval_seconds"] == 3600
+        assert first["reports"]["reviews"]["refresh_interval_seconds"] == 900
         assert (
             first["reviews"]["items"][0]["extract"] == "A saved introduction."
         )
         self.reader.summary.reset_mock()
         assert (
-            self._collect(dt.timedelta(minutes=59))["reviews"]
+            self._collect(dt.timedelta(minutes=14))["reviews"]
             == first["reviews"]
         )
         assert self.reviews.call_count == 1
@@ -986,7 +1024,7 @@ class TestDashboardRefreshIntervals(DashboardFixture):
             == second["reports"]["reviews"]["last_success_at"]
         )
         assert validate_dashboard_snapshot(failed)
-        self._collect(dt.timedelta(hours=2, minutes=59))
+        self._collect(dt.timedelta(hours=2, minutes=14))
         assert self.reviews.call_count == 3
 
         self.reviews.side_effect = None
@@ -1256,9 +1294,9 @@ class TestDashboardRefreshIntervals(DashboardFixture):
             == first["reports"]["pageviews"]["config_id"]
         )
         assert metadata["config_id"] != metadata["source_config_id"]
-        self._collect(dt.timedelta(minutes=30), refresh_intervals=options)
+        self._collect(dt.timedelta(minutes=12), refresh_intervals=options)
         assert self.popularity.call_count == 2
-        self._collect(dt.timedelta(minutes=61), refresh_intervals=options)
+        self._collect(dt.timedelta(minutes=16), refresh_intervals=options)
         assert self.popularity.call_count == 3
 
     def test_failure_preserves_one_group_without_rolling_back_other_success(
@@ -1294,17 +1332,17 @@ class TestDashboardRefreshIntervals(DashboardFixture):
         )
         assert persisted["failed"] is True
 
-    def test_failures_retry_hourly_even_when_healthy_interval_is_shorter(
+    def test_failed_sources_wait_a_quarter_before_retry(
         self,
     ) -> None:
-        """Delay failed reports for an hour before retrying."""
+        """Delay failed reports for fifteen minutes before retrying."""
         options = {"recognized": 60}
         self._collect(refresh_intervals=options)
         self.collectors["featured"].side_effect = RuntimeError("offline")
         self._collect(dt.timedelta(minutes=2), refresh_intervals=options)
-        self._collect(dt.timedelta(minutes=30), refresh_intervals=options)
+        self._collect(dt.timedelta(minutes=12), refresh_intervals=options)
         assert self.collectors["featured"].call_count == 2
-        self._collect(dt.timedelta(minutes=62), refresh_intervals=options)
+        self._collect(dt.timedelta(minutes=17), refresh_intervals=options)
         assert self.collectors["featured"].call_count == 3
 
     def test_missing_membership_retries_independently_and_survives_restart(
@@ -1326,7 +1364,7 @@ class TestDashboardRefreshIntervals(DashboardFixture):
         )
         assert failed["newsletter"] is None
         self.site.reset_mock()
-        self._collect(dt.timedelta(minutes=59))
+        self._collect(dt.timedelta(minutes=14))
         self.site.assert_not_called()
         self.membership.side_effect = None
         recovered = self._collect(dt.timedelta(hours=1))
@@ -1448,19 +1486,18 @@ class TestDashboardFutureWindow(DashboardFixture):
         assert snapshot["homepage"]["featured"][0]["title"] == "Game"
         assert "upcoming" not in snapshot["homepage"]
         assert not snapshot["reports"]["recognized"]["failed"]
-        stamp = self.clock + dt.timedelta(hours=1)
-        [retained] = read_homepage_forecasts(self.cache, stamp)["homepage"][
-            "upcoming"
-        ]
+        [retained] = dashboard_forecasts(snapshot)["homepage"]["upcoming"]
         assert {key: retained[key] for key in upcoming} == upcoming
 
     def test_upcoming_reads_only_two_days_across_year_boundary(self) -> None:
         """Read only the displayed future FA/GA sources."""
         self.clock = dt.datetime(2026, 12, 31, 19, tzinfo=dt.UTC)
         self.collectors["upcoming"].side_effect = collect_upcoming
+        self.reader.side_effect = None
         self.reader.return_value = ""
+        self.reader.revision_id.return_value = 1
         self._collect()
-        assert self.reader.call_args_list == [
+        assert self.reader.call_args_list[:4] == [
             call("Wikipedia:典范条目/2027年1月1日"),
             call("Wikipedia:典范条目/2027年1月2日"),
             call("Wikipedia:优良条目/2027年1月1日"),

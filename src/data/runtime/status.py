@@ -1095,7 +1095,9 @@ def record_dataset(
         "run_id": current_log_context().get("run_id"),
         "generation": manifest["generation"],
         "digest": manifest.get("sha256"),
-        "observed_at": manifest.get("calculated_at"),
+        "observed_at": manifest.get("provenance", {}).get("observed_at")
+        or metadata.get("observed_at")
+        or manifest.get("calculated_at"),
         "committed_at": committed,
         "coverage_start": metadata.get("coverage_start"),
         "coverage_end": end,

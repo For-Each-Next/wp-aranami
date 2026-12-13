@@ -8,14 +8,14 @@ import datetime as dt
 from contextlib import chdir, nullcontext
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from types import SimpleNamespace
 from unittest import TestCase
-from unittest.mock import Mock, patch
+from unittest.mock import patch
 
 import polars as pl
 
 from data.articles import badges
 from runtime.fetch import article_badges
+from shared.project_base import PAGES_SCHEMA
 from shared.sources import wikidata_badges
 from tasks.articles import badges as badge_source
 
@@ -60,29 +60,39 @@ class ArticleBadgeTests(TestCase):
         members = pl.DataFrame({
             "page_namespace": [0],
             "page_is_redirect": [0],
+            "page_deleted": [0],
             "page_title": ["Member"],
             "pa_class": [None],
         })
-        observed = pl.DataFrame({
-            "zh_title": ["No banner", "Redirect"],
-            "zh_is_redirect": [0, 1],
+        pages = pl.DataFrame({
+            "page_namespace": [0, 0],
+            "page_title": ["No_banner", "Redirect"],
+            "page_is_redirect": [0, 1],
+            "deleted": [0, 0],
         })
-        with (
-            patch.object(
-                wikidata_badges, "fetch_item_ids", return_value=set()
-            ),
-            patch.object(
-                wikidata_badges, "fetch_sitelinks", return_value=rows
-            ),
-            patch.object(
-                wikidata_badges, "fetch_language_usage", return_value=[]
-            ),
-            patch.object(
-                badge_source, "fetch_zh_page_states", return_value=observed
-            ) as read,
-        ):
-            links, _ = badge_source.collect(members)
-        assert set(read.call_args.args[0]) == set(titles[1:])
+        raw = badge_source.Coverage(
+            _OBSERVED.date(),
+            pl.DataFrame(schema=badges.ITEM_SCHEMA),
+            pl.DataFrame(rows, schema=badges.RAW_SCHEMA, orient="row"),
+            pl.DataFrame(schema=badges.LANGUAGE_SCHEMA),
+        )
+        with TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            project = badge_source.Project(
+                _OBSERVED,
+                members,
+                pages,
+                pl.DataFrame(schema={"page_title": pl.String}),
+            )
+            assert badge_source.project_observation(root, raw, project) is None
+            assert badges.external_titles(root)[0] == "Missing"
+            requested = pl.DataFrame({"page_title": ["Missing"]})
+            project = badge_source.Project(
+                _OBSERVED, members, pages, requested
+            )
+            result = badge_source.project_observation(root, raw, project)
+            assert result is not None
+            links = result.sitelinks
         assert links.filter(pl.col("edition") == "en").height == len(titles)
         assert dict(
             links
@@ -100,6 +110,7 @@ class ArticleBadgeTests(TestCase):
         first_batch = {
             "Q100": {
                 "id": "Q100",
+                "lastrevid": 1000,
                 "sitelinks": {
                     "jawiki": _link("ja.wikipedia.org", "ゲーム"),
                     "bewiki": _link(
@@ -131,6 +142,7 @@ class ArticleBadgeTests(TestCase):
         second_batch = {
             "Q150": {
                 "id": "Q150",
+                "lastrevid": 1500,
                 "sitelinks": {
                     "enwiki": _link(
                         "en.wikipedia.org", "Series list", _GOOD_LIST
@@ -141,9 +153,13 @@ class ArticleBadgeTests(TestCase):
         with patch.object(wikidata_badges.pywikibot, "Site") as site:
             load = site.return_value.loadcontent
             load.side_effect = [first_batch, second_batch]
-            rows = wikidata_badges.fetch_sitelinks(
-                f"Q{number}" for number in range(100, 151)
+            batches = list(
+                wikidata_badges.entity_batches(
+                    f"Q{number}" for number in range(100, 151)
+                )
             )
+            rows = [link for _, links in batches for link in links]
+            assert batches[1][0] == [("Q150", 1500)]
         assert {
             (qid, edition): badges for qid, edition, _, _, badges in rows
         } == {
@@ -156,7 +172,7 @@ class ArticleBadgeTests(TestCase):
             50,
             1,
         ]
-        assert load.call_args.args[1] == "sitelinks/urls"
+        assert load.call_args.args[1:] == ("info", "sitelinks/urls")
 
     def test_failed_refresh_retains_previous_complete_result(self) -> None:
         """Keep foreign-only topics through source failures."""
@@ -165,10 +181,12 @@ class ArticleBadgeTests(TestCase):
             "page_namespace": [0, 0, 4],
             "page_is_redirect": [0, 1, 0],
             "pa_class": ["乙", "优良", "专题"],
+            "page_deleted": [0, 0, 0],
         })
         entities = {
             "Q3": {
                 "id": "Q3",
+                "lastrevid": 3,
                 "sitelinks": {
                     "zhwiki": _link("zh.wikipedia.org", "遊戲 列表"),
                     "dewiki": _link("de.wikipedia.org", "Liste", _GOOD_LIST),
@@ -176,23 +194,29 @@ class ArticleBadgeTests(TestCase):
             },
             "Q4": {"id": "Q4", "missing": ""},
         }
-        clock = Mock(UTC=dt.UTC)
-        clock.datetime.now.side_effect = [
-            _OBSERVED,
-            _OBSERVED + dt.timedelta(days=2),
-        ]
         with (
             TemporaryDirectory() as temporary,
             chdir(temporary),
-            patch.object(article_badges, "dt", clock),
             patch.object(
                 article_badges, "collection_run", return_value=nullcontext()
             ),
             patch.object(
-                article_badges.project_data,
-                "read_snapshot",
-                return_value=SimpleNamespace(tables={"members": members}),
+                article_badges.project_base,
+                "project_members",
+                side_effect=lambda *_, cycle, **__: (
+                    cycle + dt.timedelta(microseconds=9),
+                    members,
+                ),
             ) as scope,
+            patch.object(
+                article_badges.project_base,
+                "table",
+                side_effect=lambda _wiki, name, **_: pl.DataFrame(
+                    schema=PAGES_SCHEMA
+                    if name == "pages"
+                    else {"page_title": pl.String}
+                ),
+            ),
             patch.object(wikidata_badges, "SparqlQuery") as sparql,
             patch.object(wikidata_badges.pywikibot, "Site") as site,
         ):
@@ -204,13 +228,19 @@ class ArticleBadgeTests(TestCase):
                 [{"edition": "de", "speakers": "100000000"}]
                 if "wdt:P1098" in query
                 else [
-                    {"item": "http://www.wikidata.org/entity/Q3"},
-                    {"item": "http://www.wikidata.org/entity/Q4"},
+                    {
+                        "item": "http://www.wikidata.org/entity/Q3",
+                        "version": "3",
+                    },
+                    {
+                        "item": "http://www.wikidata.org/entity/Q4",
+                        "version": "4",
+                    },
                 ]
             )
             article_badges.fetch(_OBSERVED)
             scope.assert_called_once_with(
-                "zhwiki", "电子游戏", _OBSERVED.date(), runtime=runtime
+                "zhwiki", "电子游戏", cycle=_OBSERVED, runtime=runtime
             )
             assert any(
                 "wd:Q7889" in call.args[0] for call in select.call_args_list
@@ -222,6 +252,7 @@ class ArticleBadgeTests(TestCase):
             sparql.assert_called_with(
                 endpoint="https://query.wikidata.org/sparql",
                 entity_url="http://www.wikidata.org/entity/",
+                max_retries=0,
             )
             assert load.call_args.args[0]["ids"] == ("Q3", "Q4")
 
@@ -235,18 +266,83 @@ class ArticleBadgeTests(TestCase):
             ]
             assert saved.languages.rows() == [("de", 100_000_000)]
 
+            assert saved.observed_at == _OBSERVED + dt.timedelta(
+                microseconds=9
+            )
+            later = _OBSERVED + dt.timedelta(minutes=15)
+            members = members.with_columns(pl.lit("甲").alias("pa_class"))
+            select.reset_mock()
+            load.reset_mock()
+            article_badges.fetch(later)
+            select.assert_not_called()
+            load.assert_not_called()
+            changed = badges.read(runtime)
+            assert changed is not None
+            assert changed.sitelinks["pa_class"].drop_nulls().to_list() == [
+                "甲"
+            ]
             load.return_value = {}
             with self.assertRaisesRegex(ValueError, "Invalid Wikidata"):
                 article_badges.fetch(_OBSERVED + dt.timedelta(days=1))
             previous = badges.read(runtime)
             assert previous is not None
-            assert previous.observed_at == _OBSERVED
+            assert previous.observed_at == later + dt.timedelta(microseconds=9)
+            assert load.call_args.args[0]["ids"] == ("Q4",)
+            select.reset_mock()
 
             load.return_value = {
                 qid: {"id": qid, "missing": ""}
                 for qid in load.call_args.args[0]["ids"]
             }
+            article_badges.fetch(_OBSERVED + dt.timedelta(days=1))
+            select.assert_not_called()
+            assert load.call_args.args[0]["ids"] == ("Q4",)
+            select.side_effect = None
+            select.return_value = []
             article_badges.fetch(_OBSERVED + dt.timedelta(days=2))
             empty = badges.read(runtime)
             assert empty is not None
             assert empty.sitelinks.is_empty()
+
+    @staticmethod
+    def test_deadline_checkpoint_skips_completed_queries_and_entities() -> (
+        None
+    ):
+        """Resume a daily scope without repeating checked items."""
+        with (
+            TemporaryDirectory() as temporary,
+            patch.object(
+                wikidata_badges,
+                "fetch_revisions",
+                return_value={"Q1": 1, "Q2": 2},
+            ) as queries,
+            patch.object(
+                wikidata_badges, "fetch_language_usage", return_value=[]
+            ) as languages,
+            patch.object(wikidata_badges, "entity_batches") as batches,
+            patch.object(badge_source, "monotonic", return_value=0) as clock,
+        ):
+            root = Path(temporary)
+            day = _OBSERVED.date()
+            first = [("Q1", 1)]
+            second = [("Q2", 2)]
+
+            def pause_after_first(_items: object) -> list:
+                clock.return_value = 10
+                return [(first, []), (second, [])]
+
+            batches.side_effect = pause_after_first
+            assert badge_source.collect(root, day, None, 10) is None
+            assert badges.read(root) is None
+            queries.reset_mock()
+            languages.reset_mock()
+            batches.reset_mock()
+            clock.return_value = 0
+            batches.side_effect = None
+            batches.return_value = [(second, [])]
+            coverage = badge_source.collect(root, day, None, 10)
+            assert coverage is not None
+            assert coverage.items.rows() == [*first, *second]
+            assert batches.call_args.args[0].to_list() == ["Q2"]
+            queries.assert_not_called()
+            languages.assert_not_called()

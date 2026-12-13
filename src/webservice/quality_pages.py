@@ -11,18 +11,73 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from pathlib import Path
 
-from data.articles import quality_history, quality_pages
+from data.articles import assessment_comparison, quality_history, quality_pages
 from data.articles.current_quality import (
     current_quality_identity,
     read_quality_presets,
 )
+from data.revision_invalidations import restriction_identity
 from data.runtime.status import read_status
-from shared.config import routine_configuration
-from shared.deployment import project_version
+from shared.deployment import project_revision, project_version
 from webservice import pages
 from webservice.presentation import local_url
 
 _LANGUAGES = {"en": "English", "zh-hans": "简体中文", "zh-hant": "繁體中文"}
+
+
+def _missing_presets(
+    runtime: Path, source: tuple
+) -> dict[tuple[str, bool], Path]:
+    """Validate all grade and language presets against their inputs.
+
+    Returns:
+        The path of each missing, stale or corrupt preset.
+    """
+    missing = {}
+    for locale in _LANGUAGES:
+        for all_grades in (False, True):
+            path = quality_pages.path_for(
+                runtime, locale, all_grades=all_grades
+            )
+            if not quality_pages.matches(path, source):
+                missing[locale, all_grades] = path
+    return missing
+
+
+def _saved_counts(runtime: Path, source: tuple[int, ...]) -> dict | None:
+    """Check the dashboard projection before reusing it.
+
+    Returns:
+        Valid article counts, or none when rebuilding is necessary.
+    """
+    try:
+        counts = quality_history.read_counts(runtime)
+    except OSError, ValueError, RecursionError:
+        return None
+    return counts if counts and counts.get("source") == list(source) else None
+
+
+def _navigation(locale: str, *, all_grades: bool) -> dict:
+    """Generate equivalent language links for one grade scope.
+
+    Returns:
+        The active language and its localized alternate routes.
+    """
+    query = {} if all_grades else {"all_grades": "0"}
+    return {
+        "path": "/article-list/",
+        "languages": [
+            {
+                "label": label,
+                "tag": {"zh-hans": "zh-Hans", "zh-hant": "zh-Hant"}.get(
+                    language, language
+                ),
+                "url": local_url("/article-list/", **query, lang=language),
+                "current": language == locale,
+            }
+            for language, label in _LANGUAGES.items()
+        ],
+    }
 
 
 def prepare_quality_pages(runtime: Path) -> None:
@@ -31,68 +86,62 @@ def prepare_quality_pages(runtime: Path) -> None:
     Each file replaces its predecessor only after successful rendering.
     Source acquisition and calculations have already finished.
     """
-    source = current_quality_identity(runtime)
-    if source == (None,):
+    version = project_version()
+    build = project_revision() or version
+    epoch = restriction_identity(runtime)
+
+    def inputs() -> tuple:
+        return (
+            current_quality_identity(runtime),
+            assessment_comparison.identity(runtime, wiki="zhwiki"),
+            build,
+        )
+
+    source = inputs()
+    if source[0] == (None,):
+        return
+    missing = _missing_presets(runtime, source)
+    counts = _saved_counts(runtime, source[0])
+    if not missing and counts is not None:
         return
     status = read_status(runtime)
-    config = {
-        "version": project_version(),
-        "routines": routine_configuration(),
-    }
     totals = {}
     for all_grades, data in read_quality_presets(runtime):
         coverage = data.get("analysis", {}).get("coverage") or {}
         if type(total := coverage.get("total")) is int:
             totals[all_grades] = total
-        query = {} if all_grades else {"all_grades": "0"}
         for locale in _LANGUAGES:
-            navigation = {
-                "path": "/article-list/",
-                "languages": [
-                    {
-                        "label": label,
-                        "tag": {
-                            "zh-hans": "zh-Hans",
-                            "zh-hant": "zh-Hant",
-                        }.get(language, language),
-                        "url": local_url(
-                            "/article-list/",
-                            **query,
-                            lang=language,
-                        ),
-                        "current": language == locale,
-                    }
-                    for language, label in _LANGUAGES.items()
-                ],
-            }
+            path = missing.get((locale, all_grades))
+            if path is None:
+                continue
             cohort = "all" if all_grades else "0"
             client, resources = pages.prepare_quality_view(
                 data,
                 status,
-                config,
+                {"version": version},
                 locale,
-                navigation=navigation,
+                navigation=_navigation(locale, all_grades=all_grades),
                 resource_prefix=(
                     f"/article-list/resources/{locale}/{cohort}/current/"
                 ),
             )
-            if current_quality_identity(runtime) != source:
+            if inputs() != source:
                 return
             quality_pages.save(
-                quality_pages.path_for(
-                    runtime,
-                    locale,
-                    all_grades=all_grades,
-                ),
-                None,
-                source,
-                resources=resources,
-                browser=client,
+                path, client, source, resources=resources, expected_epoch=epoch
             )
     if (
         totals.keys() == {False, True}
-        and current_quality_identity(runtime) == source
+        and (
+            not counts
+            or counts["total"] != totals[True]
+            or counts["high_quality"] != totals[False]
+        )
+        and inputs() == source
     ):
         quality_history.save_counts(
-            runtime, total=totals[True], high_quality=totals[False]
+            runtime,
+            total=totals[True],
+            high_quality=totals[False],
+            source=source[0],
         )

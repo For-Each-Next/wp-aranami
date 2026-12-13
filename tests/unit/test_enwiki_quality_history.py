@@ -53,7 +53,7 @@ def _members() -> pl.DataFrame:
             )
         ],
         schema=project_data.SCHEMA,
-    )
+    ).with_columns(talk_deleted=pl.lit(0, dtype=pl.Int64))
 
 
 def _body(page: int, revision: int, text: str) -> RevisionContent:
@@ -125,17 +125,15 @@ class TestEnglishQualityHistory(TestCase):
                 ),
             )
         )
-        categories = self.enterContext(
-            patch.object(
-                collector,
-                "category_observations",
-                return_value=pl.DataFrame({
-                    "page_namespace": [1, 1],
-                    "article_page_id": [2, 5000],
-                    "page_id": [102, 6000],
-                }),
-            )
-        )
+        categories = pl.DataFrame({
+            "page_namespace": [1, 1],
+            "article_page_id": [2, 5000],
+            "page_id": [102, 6000],
+            "name": [
+                "Delisted_good_articles",
+                "Wikipedia_former_featured_lists",
+            ],
+        })
         reads = self.enterContext(
             patch.object(
                 collector,
@@ -152,7 +150,12 @@ class TestEnglishQualityHistory(TestCase):
         )
         members = _members()
         collector.refresh(
-            site, members, _CLOCK, runtime, should_yield=lambda: False
+            site,
+            members,
+            _CLOCK,
+            runtime,
+            categories=categories,
+            should_yield=lambda: False,
         )
         source = history_store.load(runtime / ENGLISH_HISTORY_PATH)
         assert source["page_id"].to_list() == [1, 2, 3]
@@ -173,9 +176,14 @@ class TestEnglishQualityHistory(TestCase):
             .alias("talk_page_rev")
         )
         collector.refresh(
-            site, changed, _NEW_SCOPE, runtime, should_yield=lambda: False
+            site,
+            changed,
+            _NEW_SCOPE,
+            runtime,
+            categories=categories,
+            should_yield=lambda: False,
         )
-        assert categories.call_count == 1
+        assert source["observed_at"].unique().to_list() == [_CLOCK]
         assert [call.args[1].to_list() for call in reads.call_args_list] == [
             [
                 _CURRENT_HEAD,

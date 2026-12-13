@@ -2,19 +2,24 @@
 
 from __future__ import annotations
 
+import datetime as dt
+import logging
 from bisect import bisect_left, bisect_right
 from dataclasses import asdict, dataclass, field
 from itertools import islice
 from re import fullmatch
 from time import time_ns
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
+from data import revision_invalidations
+from data.articles import revision_history
 from data.collection_leases import collection_lease
 from data.project_revision_database import project_article_heads
 from shared.sources.project_revision_records import (
     ProjectRevisionUnavailableError,
     read_project_revision_records,
 )
+from shared.sources.quarry.heads import revision_heads
 from shared.sources.quarry.revisions import (
     PROJECT_HISTORY_PAGE_BATCH_SIZE,
     PROJECT_REVISION_BATCH_SIZE,
@@ -35,6 +40,7 @@ if TYPE_CHECKING:
     from data.project_revision_archive import ProjectRevisionArchive
     from shared.sources.quarry.revisions import ProjectRevisionObservation
 
+_LOG = logging.getLogger(__name__)
 _CHECKPOINT_BYTES = 2 * 1024 * 1024
 _SCOPE_BYTES = 4 * 1024 * 1024
 _RETRY_LIMIT = 20_000
@@ -118,7 +124,7 @@ def _load_progress(path: Path) -> _Progress:
         message = "Invalid project revision collection checkpoint."
         raise ValueError(message)
     deferred = {}
-    for identifier, value in pending.items():
+    for identifier, value in cast("dict", pending).items():
         if (
             fullmatch(r"[1-9][0-9]{0,18}", identifier) is None
             or not _integer(int(identifier), minimum=1)
@@ -130,7 +136,7 @@ def _load_progress(path: Path) -> _Progress:
             raise ValueError(message)
         deferred[int(identifier)] = tuple(value)
     data["pending"] = deferred
-    return _Progress(**data)
+    return _Progress(**cast("dict", data))
 
 
 def _scope(
@@ -159,7 +165,7 @@ def _scope(
     ):
         message = "Invalid project revision history scope."
         raise ValueError(message)
-    return [page for page in selected if page in heads]
+    return [page for page in cast("list[int]", selected) if page in heads]
 
 
 def _check(should_yield: Callable[[], bool]) -> None:
@@ -172,6 +178,23 @@ def _check(should_yield: Callable[[], bool]) -> None:
         raise _PausedError
 
 
+def _same_revision(row: dict, observed: ProjectRevisionObservation) -> bool:
+    """Compare exact owner and source boundary through one observation.
+
+    Returns:
+        Whether the public history still places this edit at that point.
+    """
+    return (
+        row["page_id"] == observed.page_id
+        and row.get("parent_id") == observed.parent_id
+        and isinstance(row.get("timestamp"), str)
+        and dt.datetime.fromisoformat(row["timestamp"]).strftime(
+            "%Y%m%d%H%M%S"
+        )
+        == observed.timestamp
+    )
+
+
 def _same_location(
     previous: dict,
     observed: ProjectRevisionObservation,
@@ -182,7 +205,7 @@ def _same_location(
         Whether the archived record has the current page identity.
     """
     if (
-        previous["page_id"] != observed.page_id
+        not _same_revision(previous, observed)
         or previous.get("namespace") != observed.namespace
         or not isinstance(previous.get("title"), str)
     ):
@@ -227,12 +250,45 @@ class _Collector:
     history_pages: list[int]
     progress: _Progress
     should_yield: Callable[[], bool]
-    discard_legacy: Callable[[int], None]
+    archive: RevisionStore
+    runtime: Path
     head_pages: list[int] = field(init=False)
 
     def __post_init__(self) -> None:
         """Keep one ordered head inventory for this collection slice."""
         self.head_pages = list(self.scope)
+
+    def _withdraw(
+        self,
+        previous: Mapping[int, dict],
+        changes: Mapping[int, frozenset[str]],
+    ) -> None:
+        """Purge old evidence before committing restrictions."""
+        if not changes:
+            return
+        runtime, wiki = self.runtime, self.archive.wiki
+        articles = set()
+        restricted = {}
+        talks = {}
+        for identifier, fields in changes.items():
+            row = previous[identifier]
+            owner = row["page_id"]
+            if row["namespace"] == 0 and fields.intersection({"text", "user"}):
+                articles.add(owner)
+                if "text" in fields:
+                    restricted[identifier] = owner
+            elif row["namespace"] == 1 and "text" in fields:
+                talks[identifier] = owner
+        for page_id in articles:
+            revision_history.discard(runtime, wiki, page_id)
+        revision_invalidations.invalidate(
+            runtime,
+            wiki,
+            articles,
+            restricted=restricted,
+            reset=any("user" in fields for fields in changes.values()),
+        )
+        revision_invalidations.invalidate_talks(runtime, wiki, talks)
 
     def _acquire(
         self,
@@ -254,39 +310,107 @@ class _Collector:
         for batch in _source_batches(eligible, observed):
             self._commit(batch, observed, known)
 
+    def _fetch(
+        self,
+        requested: dict[int, int],
+        observed: Mapping[int, ProjectRevisionObservation],
+        known: Mapping[int, dict],
+    ) -> dict[int, dict]:
+        """Verify retained bodies and retry only unverified identities.
+
+        Returns:
+            Exact verified public observations, including missing IDs.
+
+        Raises:
+            ProjectRevisionUnavailableError: The retry queue is full.
+            ValueError: Response coverage does not match the request.
+        """
+        eligible = {
+            identifier: page
+            for identifier, page in requested.items()
+            if identifier in observed
+            and "text" not in observed[identifier].hidden_fields
+        }
+        retained = self.archive.public_file_texts({
+            key: page for key, page in eligible.items() if key not in known
+        })
+        covered = {
+            key: page
+            for key, page in eligible.items()
+            if key in known and known[key]["status"] == "available"
+        }
+        if covered:
+            retained.update({
+                key: text
+                for key, text in self.archive.mirrored_texts(covered).items()
+                if text is not None
+            })
+        _check(self.should_yield)
+        deferred = set()
+        records = read_project_revision_records(
+            self.site,
+            requested,
+            retained=retained,
+            deferred=deferred,
+        )
+        if (
+            records.keys() | deferred != requested.keys()
+            or deferred.intersection(records)
+        ):
+            message = "Inconsistent project revision response coverage."
+            raise ValueError(message)
+        for identifier, record in records.items():
+            source = observed.get(identifier)
+            if (
+                source is not None
+                and record["status"] != "missing"
+                and (
+                    not _same_revision(record, source)
+                    or not source.hidden_fields.issubset(
+                        record["hidden_fields"]
+                    )
+                )
+            ):
+                deferred.add(identifier)
+        for identifier in deferred:
+            records.pop(identifier, None)
+            if (
+                identifier not in self.progress.pending
+                and len(self.progress.pending) >= _RETRY_LIMIT
+            ):
+                raise ProjectRevisionUnavailableError(identifier)
+            self.progress.pending[identifier] = (
+                requested[identifier],
+                time_ns() + _RETRY_DELAY_NS,
+            )
+        if deferred:
+            _LOG.warning(
+                "%s deferred %d unverifiable revisions in a batch of %d.",
+                self.store.wiki,
+                len(deferred),
+                len(requested),
+            )
+        return records
+
     def _commit(
         self,
         requested: dict[int, int],
         observed: Mapping[int, ProjectRevisionObservation],
         known: Mapping[int, dict],
     ) -> None:
-        """Fetch and persist one source batch and its exact pending IDs.
-
-        Raises:
-            ProjectRevisionUnavailableError: The retry queue is full.
-            ValueError: A response contradicts confirmed restrictions.
-        """
-        pending = self.progress.pending
-        while requested:
-            _check(self.should_yield)
-            try:
-                records = read_project_revision_records(self.site, requested)
-            except ProjectRevisionUnavailableError as error:
-                if error.revision_id not in requested or (
-                    error.revision_id not in pending
-                    and len(pending) >= _RETRY_LIMIT
-                ):
-                    raise
-                page = requested.pop(error.revision_id)
-                pending[error.revision_id] = (
-                    page,
-                    time_ns() + _RETRY_DELAY_NS,
-                )
-                continue
-            break
-        else:
-            return
-
+        """Fetch and persist one batch and its exact pending IDs."""
+        _check(self.should_yield)
+        records = self._fetch(requested, observed, known)
+        self._withdraw(
+            known,
+            {
+                identifier: _FIELDS
+                for identifier, record in records.items()
+                if record["status"] == "missing"
+                and identifier in known
+                and known[identifier]["status"] != "missing"
+            },
+        )
         writes = []
         for identifier, record in records.items():
             if record["status"] == "missing" and identifier in known:
@@ -296,23 +420,17 @@ class _Collector:
                     observed_ns=record["observed_ns"],
                     missing=True,
                 )
+                self.archive.discard_restricted_legacy(
+                    identifier,
+                    observed_ns=record["observed_ns"],
+                )
                 continue
-            source = observed.get(identifier)
-            if (
-                source is not None
-                and record["status"] != "missing"
-                and not source.hidden_fields.issubset(record["hidden_fields"])
-            ):
-                message = "Revision content disagrees with replica visibility."
-                raise ValueError(message)
             writes.append(record)
         if writes:
             _check(self.should_yield)
-            self.store.put_batch(writes)
-        for identifier, record in records.items():
-            if record["status"] != "available":
-                self.discard_legacy(identifier)
-            pending.pop(identifier, None)
+            self.archive.retain_mirrored(writes)
+        for identifier in records:
+            self.progress.pending.pop(identifier, None)
 
     def _reconcile(
         self,
@@ -325,20 +443,41 @@ class _Collector:
         if not selected:
             return
         _check(self.should_yield)
-        known = self.store.metadata_many(selected)
+        known = (
+            self.archive.reconcile_mirrored(selected)
+            if request_missing
+            else self.store.metadata_many(selected)
+        )
+        self._withdraw(
+            known,
+            {
+                identifier: changed
+                for identifier, source in selected.items()
+                if source is not None
+                and identifier in known
+                and (
+                    changed := source.hidden_fields
+                    - set(known[identifier]["hidden_fields"])
+                )
+            },
+        )
         observed = {}
         requested = {}
         for identifier, source in selected.items():
             previous = known.get(identifier)
             if source is None:
-                if request_missing and previous is not None:
-                    if previous["status"] == "missing":
-                        self.discard_legacy(identifier)
-                    else:
-                        requested[identifier] = previous["page_id"]
+                if (
+                    request_missing
+                    and previous is not None
+                    and previous["status"] != "missing"
+                ):
+                    requested[identifier] = previous["page_id"]
                 continue
             observed[identifier] = source
-            if previous is None or previous["status"] == "missing":
+            if previous is None or previous["status"] in {
+                "missing",
+                "damaged",
+            }:
                 requested[identifier] = source.page_id
             else:
                 hidden = _FIELDS.intersection(previous["hidden_fields"])
@@ -355,7 +494,9 @@ class _Collector:
                 ):
                     requested[identifier] = source.page_id
             if "text" in source.hidden_fields:
-                self.discard_legacy(identifier)
+                self.archive.discard_restricted_legacy(
+                    identifier, observed_ns=observed_ns
+                )
         self._acquire(requested, observed, known)
 
     def advance_heads(self) -> None:
@@ -526,6 +667,9 @@ def refresh(  # ruff: ignore[too-many-arguments] - Runtime, deadline and mode ar
             if historical
             else []
         )
+        archive = RevisionStore.for_wiki(runtime, wiki)
+        archive.project_archive = store
+        archive.drain_invalidations()
         collector = _Collector(
             store,
             site,
@@ -533,9 +677,20 @@ def refresh(  # ruff: ignore[too-many-arguments] - Runtime, deadline and mode ar
             pages,
             progress,
             should_yield,
-            RevisionStore.for_wiki(runtime, wiki).discard_restricted_legacy,
+            archive,
+            runtime,
         )
-        return _advance(path, collector, historical=historical)
+        with revision_heads(
+            lambda requested: (
+                members
+                if requested == wiki and "talk_deleted" in members.columns
+                else None
+            ),
+        ):
+            try:
+                return _advance(path, collector, historical=historical)
+            finally:
+                archive.drain_invalidations()
 
 
 def _advance(path: Path, collector: _Collector, *, historical: bool) -> bool:

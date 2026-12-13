@@ -8,6 +8,7 @@ from unittest.mock import patch
 import polars as pl
 import test_assessment_log as fixtures
 
+from shared.sources.quarry import Replica
 from tasks.zhwiki import assessment_log as source
 
 
@@ -36,8 +37,8 @@ class TestAssessmentSnapshotReferences(fixtures._AssessmentLogFixture):
             source._assessment_members(current),
         )
         with patch.object(
-            source,
-            "page_metadata",
+            Replica,
+            "query",
             side_effect=AssertionError("Live read"),
         ) as lookup:
             resolved, metadata = source._resolve_changes(

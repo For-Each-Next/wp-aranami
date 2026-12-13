@@ -6,10 +6,10 @@ from typing import TYPE_CHECKING
 
 from data.reports import report_key
 from runtime.reporting import ProposedEdit, job_run
+from runtime.reporting.context import read_destination
 from shared.config import TASK_DEFINITIONS
 from shared.sources.wiki import (
     preloaded_revision_id,
-    read_current_pages,
     read_pages,
 )
 from tasks.zhwiki import dyks as data
@@ -20,6 +20,7 @@ from updater.edit_summary import (
     summary_change,
 )
 from updater.services.zhwiki.dyks import update_text
+lazy from data import project_base
 
 if TYPE_CHECKING:
     import datetime as dt
@@ -76,22 +77,16 @@ def _collect(
     title: str,
     *,
     dry: bool,
-    reuse_revision: bool = False,
+    observed_at: dt.datetime | None = None,
 ) -> Inputs:
     """Collect DYK source observations.
 
     Returns:
         The original report text, revision and normalized data.
-
-    Raises:
-        ValueError: The scheduled destination has no readable wikitext.
     """
-    if reuse_revision:
-        source = read_current_pages(site, [title])[0]
-        if source.revision is None or source.redirect:
-            message = f"Missing readable DYK destination: {title}."
-            raise ValueError(message)
-        original, revision = source.revision.text, source.revision.revision_id
+    if observed_at is not None:
+        source = read_destination(site, title)
+        original, revision = source.text, source.revision_id
     else:
         page = read_pages(site, [title])[0]
         original, revision = page.text, preloaded_revision_id(page)
@@ -106,17 +101,36 @@ def _collect(
             report_title=title,
             original_revision=revision,
             persist=not dry,
+            **({"observed_at": observed_at} if observed_at else {}),
         ),
     )
 
 
-def fetch(site: BaseSite, now: dt.datetime) -> Inputs:
+def fetch(
+    site: BaseSite,
+    now: dt.datetime,
+    *,
+    cycle: dt.datetime,
+) -> Inputs:
     """Read observations for the scheduled DYK report.
 
     Returns:
         The destination baseline and prepared DYK facts.
+
+    Raises:
+        ValueError: The selected cycle has no committed observation.
     """
-    return _collect(site, now.date(), _TARGET, dry=False, reuse_revision=True)
+    observed = project_base.observed_at(site.dbName(), cycle=cycle)
+    if observed is None or observed > now:
+        message = "DYK requires a committed observation for its source cycle."
+        raise ValueError(message)
+    return _collect(
+        site,
+        observed.date(),
+        _TARGET,
+        dry=False,
+        observed_at=observed,
+    )
 
 
 def run(
@@ -132,7 +146,10 @@ def run(
         title: Destination with managed lists and chart data.
         dry: Write proposed edits locally without wiki publication.
         context: Shared context, or ``None`` for a standalone run.
-        inputs: Source observations retained by the hourly fetch job.
+        inputs: Source observations retained for this refresh cycle.
+
+    Raises:
+        ValueError: The retained cycle has since been superseded.
     """
     with (
         job_run("dyks", dry=dry, context=context) as active,
@@ -143,6 +160,15 @@ def run(
             if inputs is not None
             else _collect(active.site, active.today, title, dry=active.dry)
         )
+        if inputs is not None:
+            selected = project_base.observed_at(active.site.dbName())
+            if (
+                selected is None
+                or report.result.provenance.get("observed_at")
+                != selected.isoformat()
+            ):
+                message = "Superseded DYK input cycle."
+                raise ValueError(message)
         text = (
             original_text
             if report.content_unchanged is True

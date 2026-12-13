@@ -1,23 +1,16 @@
-# Wikitext projection instructions
+# Renderers
 
-Services turn complete prepared facts into report rows and wikitext. They
-accept concrete report settings and original destination text from the caller.
+Render supplied, validated data into wikitext, summaries or proposed
+repairs. Keep these functions deterministic. They receive their facts,
+dates, destination text and context from the caller. Leave file I/O,
+API requests, wiki clients and publication to their owning layers.
 
-- Do not choose or load destinations, collect sources, create publication
-  proposals, save pages or manage runtime files.
-- Keep source parsing, membership comparisons, dates and reusable calculations
-  in tasks; keep validation and persistence in data. Read typed contracts
-  without importing an acquisition implementation.
-- Use Polars expressions for tabular projections; ordinary Python is clearer
-  for small mappings. Preserve complete stored results independently of limits.
-- Use central assessment metadata for aliases, labels, order and grade colors.
-  A report may select its own displayed series without redefining grades.
-- Build templates with `mwparserfromhell` where useful. Verify the actual wiki
-  template contract before changing calls. Preserve unknown values, measured
-  zeroes and all text outside paired managed ranges.
-- Use updater summary and formatting helpers for output mechanics. Generic
-  comment-range handling belongs in shared support.
+Protect headings, managed boundaries, comments, multilingual template
+names and editor-supplied text. A missing or ambiguous boundary should
+withhold the unsafe proposal. Retain source references and visibly
+incomplete fields for editorial review.
 
-See [Architecture](../../../docs/architecture.md), the
-[Polars API](https://docs.pola.rs/api/python/stable/reference/index.html) and
-[mwparserfromhell](https://mwparserfromhell.readthedocs.io/en/latest/).
+Use exact input and output fixtures for unchanged text, updates,
+missing evidence and human edits. Check [report destinations](../../../docs/tasks/project-activity.md),
+[newsletter layout](../../../docs/tasks/newsletter.md) and the
+[import and side-effect tests](../../../tests/unit/deployment/test_source_deployment.py).

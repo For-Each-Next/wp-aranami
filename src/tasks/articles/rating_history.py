@@ -7,12 +7,10 @@ talks reuse proof across article edits; unknown history stays pending.
 from __future__ import annotations
 
 import datetime as dt
-import hashlib
-import json
 import logging
 import re
-from copy import deepcopy
 from dataclasses import asdict, replace
+from functools import partial
 from pathlib import Path
 from time import monotonic
 from typing import TYPE_CHECKING
@@ -21,6 +19,7 @@ import polars as pl
 from sqlalchemy.exc import SQLAlchemyError
 
 from data.articles import rating_history as store
+from data.articles.assessment_facts import BannerFacts
 from data.revisions import RevisionStore
 from shared.assessment_profiles import assessment_profile
 from shared.sources.assessment_history import (
@@ -28,6 +27,7 @@ from shared.sources.assessment_history import (
     read_talk_revision_batches,
     read_talk_revisions,
 )
+from shared.sources.cycle import selected_base
 from shared.sources.wiki import template_aliases
 from tasks.articles.b_entry import (
     AssessmentRevision,
@@ -36,10 +36,13 @@ from tasks.articles.b_entry import (
     begin,
 )
 from tasks.zhwiki.assessment_banner import (
+    BANNER_TEMPLATE,
     CONTRACT,
     LIST_TITLE_PATTERN,
+    SHELL_TEMPLATE,
     banner_class,
-    has_blank_banner_class,
+    parser_identity as _parser_identity,
+    resolved_class,
 )
 
 if TYPE_CHECKING:
@@ -50,50 +53,6 @@ if TYPE_CHECKING:
     from shared.sources.assessment_history import HistoricalRevision
 
 _LOG = logging.getLogger(__name__)
-# Preserve completed proofs for grades unaffected by parser updates.
-_CONTRACT_PREFIX = (
-    "zh-vg-b-listing:92848131:92848137:95173241:91444890:"
-    "95284439:95173400:95173398:"
-)
-_COMPLETED_PROOF_PREVIOUS_CONTRACT = _CONTRACT_PREFIX + "2"
-_COMPLETED_PROOF_CURRENT_CONTRACT = _CONTRACT_PREFIX + "3"
-_PREVIOUS_CLASS_PRECEDENCE_CONTRACT = _CONTRACT_PREFIX + "4"
-_PREVIOUS_CHECKLIST_CONTRACT = _CONTRACT_PREFIX + "5"
-_COMPLETED_PROOF_MIGRATIONS = {
-    _COMPLETED_PROOF_CURRENT_CONTRACT: (
-        _COMPLETED_PROOF_PREVIOUS_CONTRACT,
-        (),
-    ),
-    _PREVIOUS_CHECKLIST_CONTRACT: (
-        _PREVIOUS_CLASS_PRECEDENCE_CONTRACT,
-        ("B", "C"),
-    ),
-    _CONTRACT_PREFIX + "6": (
-        _PREVIOUS_CHECKLIST_CONTRACT,
-        ("B", "Unassessed"),
-    ),
-}
-
-
-def _parser_identity(
-    contract: str,
-    metadata: tuple,
-) -> str:
-    """Bind parser semantics while ignoring importance display colors.
-
-    Returns:
-        The complete identity used for current and compatible old facts.
-        Importance colors retain their pre-theme defaults in the key,
-        preserving existing completed and partial history evidence.
-    """
-    metadata = deepcopy(metadata)
-    for dimension in ("importance", "compatibility_importance"):
-        for label in metadata[2].get(dimension, ()):
-            label["color"] = None
-            label["color_variants"] = ()
-    return hashlib.sha256(
-        json.dumps([contract, *metadata]).encode(),
-    ).hexdigest()
 
 
 def _members(
@@ -149,7 +108,7 @@ def _members(
             "talk_title",
             pl.lit(now).alias("observed_at"),
         )
-        .cast(store.MEMBER_SCHEMA)
+        .cast(pl.Schema(store.MEMBER_SCHEMA))
     )
 
 
@@ -173,73 +132,45 @@ def _initial_progress(member: dict) -> EntryProgress:
     return state
 
 
-def _advance_revision(  # ruff: ignore[too-many-arguments] - Keep the exact revision and its wiki context together.
+def _advance_revision(
     state: EntryProgress,
     revision: HistoricalRevision,
     title: str,
-    site: BaseSite,
-    aliases: tuple[str, ...],
-    *,
-    shell_aliases: tuple[str, ...],
+    grade: str | None,
 ) -> EntryProgress:
     """Advance the proof and explain an automatic List mismatch.
 
     Returns:
-        The new proof state, with a reason when the observed List grade
-        comes from the title and the banner grade is blank.
+        The proof state after applying title-specific rules.
     """
-    grade = banner_class(
-        revision.text,
-        site,
-        aliases,
-        shell_aliases=shell_aliases,
-    )
     state = advance(
         state,
         AssessmentRevision(
             revision.revision_id,
             revision.parent_id,
             revision.timestamp,
-            grade,
+            resolved_class(grade),
         ),
     )
     if (
-        state.reason != "cohort_mismatch"
-        or state.target != "列表"
-        or not re.search(LIST_TITLE_PATTERN, title)
+        state.reason == "cohort_mismatch"
+        and state.target == "列表"
+        and re.search(LIST_TITLE_PATTERN, title)
     ):
-        return state
-    blank = has_blank_banner_class(
-        revision.text,
-        site,
-        aliases,
-        shell_aliases=shell_aliases,
-    )
-    return replace(
-        state,
-        reason="automatic_list" if blank else "list_cohort_mismatch",
-    )
-
-
-def _legacy_list_mismatch() -> pl.Expr:
-    """Find List mismatches from before automatic grade detection.
-
-    Returns:
-        A filter for unresolved title-based candidates.
-    """
-    return (
-        (pl.col("reason") == "cohort_mismatch")
-        & (pl.col("class") == "列表")
-        & pl.col("title").str.contains(LIST_TITLE_PATTERN)
-    )
+        return replace(
+            state,
+            reason="automatic_list"
+            if grade is not None and not grade
+            else "list_cohort_mismatch",
+        )
+    return state
 
 
 def _attempt(
     site: BaseSite,
     member: dict,
-    aliases: tuple[str, ...],
     budget: HistoryBudget,
-    shell_aliases: tuple[str, ...],
+    parse: Callable[[int, HistoricalRevision], str | None],
 ) -> dict:
     """Use the bounded SDK fallback when replica history is unavailable.
 
@@ -261,9 +192,7 @@ def _attempt(
             state,
             revision,
             member["title"],
-            site,
-            aliases,
-            shell_aliases=shell_aliases,
+            parse(member["talk_page_id"], revision),
         )
         if state.stopped:
             break
@@ -317,12 +246,14 @@ def _progress_row(member: dict, state: EntryProgress) -> dict:
     }
 
 
-def _attempt_batch(
+def _attempt_batch(  # ruff: ignore[too-many-arguments] - Keep source, proof scope and facts explicit.
     site: BaseSite,
     pending: pl.DataFrame,
     aliases: tuple[str, ...],
     budget: HistoryBudget,
     shell_aliases: tuple[str, ...],
+    *,
+    facts: BannerFacts | None = None,
 ) -> list[dict]:
     """Advance selected talks through shared fifty-content API requests.
 
@@ -332,6 +263,35 @@ def _attempt_batch(
     """
     if pending.is_empty():
         return []
+    extract = partial(
+        banner_class,
+        site=site,
+        aliases=aliases,
+        shell_aliases=shell_aliases,
+        preserve_blank=True,
+    )
+
+    def parse(page: int, revision: HistoricalRevision) -> str | None:
+        """Return the exact grade for a verified talk revision."""
+        if facts is None:
+            return extract(revision.text)
+        return facts.grade(
+            page,
+            revision.revision_id,
+            revision.text,
+            extract,
+        )
+
+    return _scan(site, pending, budget, parse)
+
+
+def _scan(
+    site: BaseSite,
+    pending: pl.DataFrame,
+    budget: HistoryBudget,
+    parse: Callable[[int, HistoricalRevision], str | None],
+) -> list[dict]:
+    """Return bounded progress for every admitted exact owner."""
     members = {
         row["talk_page_id"]: row for row in pending.iter_rows(named=True)
     }
@@ -341,7 +301,11 @@ def _attempt_batch(
     try:
         for batch in read_talk_revision_batches(
             site,
-            {page: state.expected_revision for page, state in states.items()},
+            {
+                page: state.expected_revision
+                for page, state in states.items()
+                if state.expected_revision is not None
+            },
             budget=budget,
             stops={
                 page: row["anchor_talk_rev_id"]
@@ -366,14 +330,12 @@ def _attempt_batch(
                     state,
                     revision,
                     member["title"],
-                    site,
-                    aliases,
-                    shell_aliases=shell_aliases,
+                    parse(page, revision),
                 )
     except OSError, ValueError, SQLAlchemyError:
-        if attempted:
+        if attempted or selected_base(site.dbName()) is not None:
             _LOG.warning(
-                "Rating-history batch failed; retained parsed progress.",
+                "Rating-history batch failed. Retained valid progress.",
             )
         else:
             _LOG.warning(
@@ -385,7 +347,7 @@ def _attempt_batch(
                     break
                 try:
                     rows.append(
-                        _attempt(site, row, aliases, budget, shell_aliases),
+                        _attempt(site, row, budget, parse),
                     )
                 except Exception as error:  # ruff: ignore[blind-except] - Preserve independent source coverage.
                     _LOG.warning(
@@ -433,15 +395,21 @@ def refresh_rating_history(  # ruff: ignore[too-many-arguments] - Explicit sourc
         time_budget: Seconds admitting further paced source operations.
         should_yield: Existing foreground-work priority callback.
         observed_at: Actual UTC observation of the supplied membership.
+
+    Raises:
+        ValueError: The site belongs to a different project.
     """
+    if site.dbName() != "zhwiki":
+        message = "Rating history requires Chinese Wikipedia."
+        raise ValueError(message)
     budget = HistoryBudget(monotonic() + time_budget, should_yield)
-    if max_requests <= 0 or not budget.admit():
+    if max_requests <= 0 or not budget.admit(local=True):
         return
     try:  # ruff: ignore[too-many-statements-in-try-clause] - One optional pass preserves independent products.
-        aliases = template_aliases(site, "Template:WikiProject Video games")
+        aliases = template_aliases(site, BANNER_TEMPLATE)
         shell_aliases = template_aliases(
             site,
-            "Template:WikiProject banner shell",
+            SHELL_TEMPLATE,
         )
         profile = assessment_profile("zhwiki", "电子游戏")
         metadata = (
@@ -449,19 +417,7 @@ def refresh_rating_history(  # ruff: ignore[too-many-arguments] - Explicit sourc
             sorted(shell_aliases),
             asdict(profile),
         )
-        parser = _parser_identity(CONTRACT, metadata)
-        migration = None
-        if previous := _COMPLETED_PROOF_MIGRATIONS.get(CONTRACT):
-            previous_contract, changed_grades = previous
-            migration = (
-                _parser_identity(previous_contract, metadata),
-                parser,
-                tuple(
-                    label.raw_value
-                    for label in profile.classes
-                    if label.code in changed_grades
-                ),
-            )
+        parser = _parser_identity(CONTRACT, metadata, site=site)
         versions = RevisionStore.for_wiki(
             runtime,
             "zhwiki",
@@ -479,7 +435,6 @@ def refresh_rating_history(  # ruff: ignore[too-many-arguments] - Explicit sourc
         frame = store.checkpoint(
             runtime,
             members=members,
-            completed_parser_migration=migration,
             persist=False,
         )
         pending = (
@@ -499,7 +454,6 @@ def refresh_rating_history(  # ruff: ignore[too-many-arguments] - Explicit sourc
                         "list_cohort_mismatch",
                         "automatic_list",
                     ])
-                    | _legacy_list_mismatch()
                 ).fill_null(value=True)
                 & pl.col("talk_page_id").is_not_null()
                 & pl.col("scanned_talk_rev_id").is_not_null(),
@@ -507,17 +461,18 @@ def refresh_rating_history(  # ruff: ignore[too-many-arguments] - Explicit sourc
             .sort("attempted_at", "page_id", nulls_last=False)
             .head(max_requests)
         )
-        rows = _attempt_batch(
-            site,
-            pending,
-            aliases,
-            budget,
-            shell_aliases,
-        )
+        with BannerFacts(runtime, "zhwiki", parser) as facts:
+            rows = _attempt_batch(
+                site,
+                pending,
+                aliases,
+                budget,
+                shell_aliases,
+                facts=facts,
+            )
         store.checkpoint(
             runtime,
             members=members,
-            completed_parser_migration=migration,
             update=pl.DataFrame(rows, schema=store.INFERENCE_SCHEMA)
             if rows
             else None,

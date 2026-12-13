@@ -18,6 +18,18 @@ from webservice.pages import prepare_quality_view, render_prepared_quality
 from webservice.presentation import Interface
 
 
+def _inline_model(document: str) -> dict:
+    """Decode the bootstrap data in a complete browser preview.
+
+    Returns:
+        The model consumed by the frontend on initial load.
+    """
+    marker = '<script type="application/json" id="aranami-page">'
+    return read_quality_data(
+        document.partition(marker)[2].partition("</script>")[0]
+    )
+
+
 def _prepared_model(locale: str) -> dict:
     """Prepare the Article List model with its usual shared context.
 
@@ -60,7 +72,7 @@ class ArticleListBrowserPayloadTests(unittest.TestCase):
             in native
         )
 
-        vue = read_quality_data(render_prepared_quality(saved, "?render=html"))
+        vue = _inline_model(render_prepared_quality(saved, "?render=html"))
         assert vue["context"]["heading"] == "專題條目"
         assert (
             vue["context"]["t"]["nav"]["enwiki_articles"] == "英語維基百科條目"
@@ -184,7 +196,7 @@ class ArticleListBrowserPayloadTests(unittest.TestCase):
         assert '<span id="live-uptime"' in footer
         assert delivered["context"]["footer"]["label"] in footer
         assert (
-            read_quality_data(
+            _inline_model(
                 render_document(
                     model,
                     "?render=html",

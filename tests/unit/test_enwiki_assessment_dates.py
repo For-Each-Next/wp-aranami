@@ -14,8 +14,10 @@ from unittest.mock import patch
 import polars as pl
 from wiki_fixtures import OfflineSite
 
-from data.articles import enwiki_assessment_dates as store
-from data.caching import quality_dates
+from data.articles import (
+    enwiki_assessment_dates as store,
+    enwiki_listing_dates as quality_dates,
+)
 from shared.sources.assessment_history import HistoricalRevision, HistoryBudget
 from tasks.enwiki import assessment_dates as collector
 
@@ -214,10 +216,52 @@ class EnglishAssessmentDatesTests(TestCase):
         ):
             aliases = collector._aliases(site, collector.HistoryBudget())
         assert aliases is not None
-        assert aliases.grade(_INHERITED, "B") == "B"
-        assert aliases.grade("<!-- {{WPVG|class=C}} -->", "B") == "not-listed"
-        assert (
-            aliases.grade("{{WPBS|class=B|1={{WPVG|class=C}}}}", "B") is None
+        assert aliases.grade(_INHERITED) == "B"
+        assert aliases.grade("<!-- {{WPVG|class=C}} -->") == "not-listed"
+        assert aliases.grade("{{WPBS|class=B|1={{WPVG|class=C}}}}") is None
+        assert aliases.grade("{{WPVG|class={{example}}}}") is None
+        assert aliases.grade("{{WPVG}}") is not None
+        assert not aliases.grade("{{WPVG}}")
+
+    def test_history_repair_reuses_only_public_banner_facts(self) -> None:
+        """Reuse unchanged grades after a checkpoint is withdrawn."""
+        runtime = Path(self.enterContext(TemporaryDirectory()))
+        site = OfflineSite("en", "wikipedia")
+        batch = [_revision(10, _INHERITED), _revision(9, "{{WPVG|class=C}}")]
+        self.enterContext(
+            patch.object(collector, "template_aliases", side_effect=_redirects)
         )
-        assert aliases.grade("{{WPVG|class={{example}}}}", "B") is None
-        assert aliases.grade("{{WPVG}}", "List") is None
+        reads = self.enterContext(
+            patch.object(
+                collector, "read_talk_revision_batches", return_value=(batch,)
+            )
+        )
+        collector.refresh(
+            site, _members(), _SCOPE, runtime, should_yield=lambda: False
+        )
+        with patch.object(
+            collector._Banners, "grade", side_effect=AssertionError
+        ):
+            collector.refresh(
+                site, _members(), _SCOPE, runtime, should_yield=lambda: False
+            )
+            reads.assert_called_once()
+            store.invalidate(runtime, {11: _TALK})
+            assert store.read(runtime).height == 1
+            store.invalidate(runtime, {9: _TALK})
+            assert store.read(runtime).is_empty()
+            collector.refresh(
+                site, _members(), _SCOPE, runtime, should_yield=lambda: False
+            )
+            assert store.read(runtime).height == 1
+        assert reads.call_count == 2
+        versions = pl.DataFrame({
+            "talk_page_id": [_TALK],
+            "visibility_version": ["changed"],
+        })
+        with patch.object(
+            store.RevisionStore,
+            "talk_visibility_versions",
+            return_value=versions,
+        ):
+            assert store.read_progress(runtime).is_empty()

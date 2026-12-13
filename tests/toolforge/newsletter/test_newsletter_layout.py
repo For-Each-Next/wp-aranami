@@ -70,6 +70,14 @@ class SourceReader:
     """Supply actual layouts and synthetic numeric sources."""
 
     @staticmethod
+    def prime(_titles: list[str]) -> None:
+        """Keep the synthetic current pages ready for one pass."""
+
+    @staticmethod
+    def prime_history(_windows: object) -> None:
+        """Keep the synthetic historical pages ready for one pass."""
+
+    @staticmethod
     def resolve(title: str) -> str:
         """Return the unchanged canonical fixture title."""
         return title

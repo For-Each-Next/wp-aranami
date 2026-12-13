@@ -13,17 +13,16 @@ from typing import TYPE_CHECKING
 from unittest import TestCase
 from unittest.mock import patch
 
-import polars as pl
-
 from data.articles import quality_pages as pages
-from shared.support.cache import ParquetCache
-from shared.support.files import atomic_json
+from data.revision_invalidations import notify
 
 if TYPE_CHECKING:
     from typing import BinaryIO
 
 _AUTHOR = "author-1.html"
 _TIMEOUT = 5
+_MODEL = '{"model":1}'
+_UPDATED = '{"model":2}'
 
 
 def _resource(content: str) -> str:
@@ -57,25 +56,22 @@ class TestPreparedQualityPages(TestCase):
         ) as decode:
             pages.save(
                 self.path,
-                "<main>Saved</main>",
+                _MODEL,
                 (1,),
                 resources={old: "old catalog", _AUTHOR: "old author"},
-                browser='{"model":1}',
             )
-            assert pages.read(self.path) == "<main>Saved</main>"
-            assert pages.read(self.path, browser=True) == '{"model":1}'
+            assert pages.read(self.path) == _MODEL
             assert pages.read_resource(self.path, old) == "old catalog"
             assert pages.read_resource(self.path, _AUTHOR) == "old author"
             decode.assert_called_once()
 
             pages.save(
                 self.path,
-                None,
+                _UPDATED,
                 (2,),
                 resources={fresh: "new catalog"},
-                browser='{"model":2}',
             )
-            assert pages.read(self.path, browser=True) == '{"model":2}'
+            assert pages.read(self.path) == _UPDATED
             assert pages.read_resource(self.path, fresh) == "new catalog"
             assert pages.read_resource(self.path, old) == "old catalog"
             assert pages.read_resource(self.path, _AUTHOR) is None
@@ -85,7 +81,9 @@ class TestPreparedQualityPages(TestCase):
         self,
     ) -> None:
         """Keep in-flight results tied to their open file."""
-        pages.save(self.path, "old", (), resources={_AUTHOR: "old author"})
+        pages.save(self.path, _MODEL, (), resources={_AUTHOR: "old author"})
+        updated = pages.path_for(self.root / "updated", "en")
+        pages.save(updated, _UPDATED, (), resources={_AUTHOR: "new author"})
         entered, release = Event(), Event()
         decode_bundle = pages._decode_bundle
 
@@ -102,15 +100,7 @@ class TestPreparedQualityPages(TestCase):
             old = pool.submit(pages.read_resource, self.path, _AUTHOR)
             try:
                 assert entered.wait(_TIMEOUT)
-                atomic_json(
-                    self.path,
-                    {
-                        "schema": 3,
-                        "browser": "new",
-                        "resources": {_AUTHOR: "new author"},
-                    },
-                    max_bytes=pages.MAX_BYTES,
-                )
+                updated.replace(self.path)
                 new = pool.submit(pages.read_resource, self.path, _AUTHOR)
                 assert new.result(_TIMEOUT) == "new author"
             finally:
@@ -120,7 +110,7 @@ class TestPreparedQualityPages(TestCase):
 
     def test_same_generation_shares_an_in_flight_decode(self) -> None:
         """Join an active decode when another reader opens the file."""
-        pages.save(self.path, "saved", ())
+        pages.save(self.path, _MODEL, ())
         entered, waiting, release = Event(), Event(), Event()
         decode_bundle = pages._decode_bundle
         pending: Future[pages._Bundle] = Future()
@@ -152,14 +142,14 @@ class TestPreparedQualityPages(TestCase):
                 assert waiting.wait(_TIMEOUT)
             finally:
                 release.set()
-            assert first.result(_TIMEOUT) == second.result(_TIMEOUT) == "saved"
+            assert first.result(_TIMEOUT) == second.result(_TIMEOUT) == _MODEL
             decode.assert_called_once()
 
     def test_absence_and_invalid_generation_can_be_retried(self) -> None:
         """Retry validation and observe a subsequent valid write."""
         assert pages.read(self.path) is None
         self.path.parent.mkdir(parents=True)
-        self.path.write_text('{"schema":3,"browser":[]}', encoding="utf-8")
+        self.path.write_text('{"schema":4,"model":[]}', encoding="utf-8")
         with patch.object(
             pages,
             "_decode_bundle",
@@ -167,11 +157,12 @@ class TestPreparedQualityPages(TestCase):
         ) as decode:
             for _ in range(2):
                 with self.assertRaisesRegex(ValueError, "Invalid prepared"):
-                    pages.read(self.path, browser=True)
+                    pages.read(self.path)
             assert decode.call_count == 2
-            pages.save(self.path, None, (1,), browser="valid")
-            assert pages.read(self.path, browser=True) == "valid"
-            assert decode.call_count == 3
+            pages.save(self.path, _MODEL, (1,))
+            decode.reset_mock()
+            assert pages.read(self.path) == _MODEL
+            decode.assert_called_once()
 
     def test_full_directory_has_its_own_bounded_payload(self) -> None:
         """Read private directories within their own size limit."""
@@ -184,21 +175,19 @@ class TestPreparedQualityPages(TestCase):
         ):
             pages.save(
                 self.path,
-                None,
+                _MODEL,
                 (1,),
                 resources={name: content},
-                browser="saved",
             )
             assert pages.read_resource(self.path, name) == content
             with self.assertRaisesRegex(ValueError, "resource exceeds"):
                 pages.save(
                     self.path,
-                    None,
+                    _UPDATED,
                     (2,),
                     resources={_resource(content): content},
-                    browser="replacement",
                 )
-            assert pages.read(self.path, browser=True) == "saved"
+            assert pages.read(self.path) == _MODEL
         with (
             patch.object(pages, "_MAX_DIRECTORY_BYTES", 128),
             self.assertRaisesRegex(ValueError, "Invalid compressed"),
@@ -208,19 +197,17 @@ class TestPreparedQualityPages(TestCase):
     def test_entry_and_byte_budgets_evict_oldest_bundles(self) -> None:
         """Enforce both cache limits and favor recent entries."""
         paths = [self.root / f"{index}.json" for index in range(3)]
+        model = dumps({"content": "a" * 1500})
         for path in paths:
-            atomic_json(
-                path,
-                {"schema": 3, "browser": "a" * 1500},
-                max_bytes=pages.MAX_BYTES,
-            )
-        for limits in (
-            {"_MAX_CACHED_BUNDLES": 2},
-            {"_MAX_CACHED_BYTES": 4096},
+            pages.save(path, model, (1,))
+        for limit, maximum in (
+            ("_MAX_CACHED_BUNDLES", 2),
+            ("_MAX_CACHED_BYTES", 4096),
         ):
             with (
-                self.subTest(limits=limits),
-                patch.multiple(pages, _BUNDLES=pages._BundleCache(), **limits),
+                self.subTest(limit=limit),
+                patch.object(pages, "_BUNDLES", pages._BundleCache()),
+                patch.object(pages, limit, maximum),
                 patch.object(
                     pages,
                     "_decode_bundle",
@@ -228,30 +215,79 @@ class TestPreparedQualityPages(TestCase):
                 ) as decode,
             ):
                 for index in (0, 1, 0, 2, 0, 1):
-                    assert pages.read(paths[index], browser=True) == "a" * 1500
+                    assert pages.read(paths[index]) == model
                 assert decode.call_count == 4
 
     def test_cache_hit_still_requires_a_safe_parent(self) -> None:
         """Reject a symlink to a previously read file's parent."""
-        pages.save(self.path, "saved", ())
-        assert pages.read(self.path) == "saved"
+        pages.save(self.path, _MODEL, ())
+        assert pages.read(self.path) == _MODEL
         moved = self.path.parent.rename(self.root / "moved")
         self.path.parent.symlink_to(moved, target_is_directory=True)
         with self.assertRaises(OSError):
             pages.read(self.path)
 
-    def test_legacy_parquet_yields_to_a_json_generation(self) -> None:
-        """Continue serving retained presets while JSON has priority."""
-        self.path.parent.mkdir(parents=True)
-        ParquetCache(
-            schema={"payload": pl.String},
-            contract="prepared-values:1",
-            max_rows=1,
-            max_bytes=pages.MAX_BYTES,
-        ).write(
-            self.path.with_suffix(".parquet"),
-            pl.DataFrame({"payload": ['{"schema":1,"html":"legacy"}']}),
-        )
-        assert pages.read(self.path, browser=True) == "legacy"
-        pages.save(self.path, None, (), browser="fresh")
-        assert pages.read(self.path, browser=True) == "fresh"
+    def test_corrupt_or_different_generation_requires_rebuild(self) -> None:
+        """Validate content before considering a preset reusable."""
+        pages.save(self.path, _MODEL, (12,))
+        assert pages.matches(self.path, (12,))
+        assert not pages.matches(self.path, (13,))
+        self.path.write_bytes(self.path.read_bytes().replace(b":1", b":8"))
+        assert not pages.matches(self.path, (12,))
+        with self.assertRaisesRegex(ValueError, "digest"):
+            pages.read(self.path)
+        pages.save(self.path, _UPDATED, (13,))
+        assert pages.matches(self.path, (13,))
+
+    def test_restriction_retires_prior_resources_and_views(self) -> None:
+        """Expire warm directory URLs when visibility changes."""
+        prior = _resource("prior")
+        fresh = _resource("fresh")
+        pages.save(self.path, _MODEL, (), resources={prior: "prior"})
+        before = pages.identity(self.path)
+        assert pages.read_resource(self.path, prior) == "prior"
+        notify(self.root)
+        assert pages.identity(self.path) != before
+        assert pages.read_resource(self.path, prior) is None
+        assert pages.read(self.path) is None
+        assert not pages.matches(self.path, ())
+        with self.assertRaisesRegex(ValueError, "visibility changed"):
+            pages.save(self.path, _MODEL, (), expected_epoch=())
+        pages.save(self.path, _UPDATED, (), resources={fresh: "fresh"})
+        assert pages.read_resource(self.path, prior) is None
+        assert pages.read_resource(self.path, fresh) == "fresh"
+
+    def test_other_preset_cannot_replace_a_generation(self) -> None:
+        """Reject intact files copied from a different cohort."""
+        alternate = pages.path_for(self.root, "en", all_grades=False)
+        pages.save(alternate, _MODEL, (1,))
+        alternate.replace(self.path)
+        assert not pages.matches(self.path, (1,))
+        with self.assertRaisesRegex(ValueError, "preset"):
+            pages.read(self.path)
+
+    def test_reuse_immutable_packed_resources(self) -> None:
+        """Preserve exact bytes without compressing stable resources."""
+        content = "zlib:abc"
+        name = _resource(content)
+        pages.save(self.path, _MODEL, (1,), resources={name: content})
+        with patch.object(
+            pages, "_pack_resource", wraps=pages._pack_resource
+        ) as pack:
+            pages.save(self.path, _UPDATED, (2,), resources={name: content})
+            pack.assert_called_once_with(_UPDATED, pages._MAX_RESOURCE_BYTES)
+        assert pages.read_resource(self.path, name) == content
+
+    def test_invalid_replacement_keeps_complete_preset(self) -> None:
+        """Check new payloads and digests before selecting a model."""
+        pages.save(self.path, _MODEL, ())
+        with self.assertRaises(ValueError):
+            pages.save(self.path, "<html>", ())
+        with self.assertRaisesRegex(ValueError, "digest mismatch"):
+            pages.save(
+                self.path,
+                _UPDATED,
+                (),
+                resources={_resource("expected"): "actual"},
+            )
+        assert pages.read(self.path) == _MODEL

@@ -12,12 +12,12 @@ sources produce unavailable checks, never inferred defects.
 from __future__ import annotations
 
 import datetime as dt
-import hashlib
 import json
 import logging
 import re
 from dataclasses import dataclass, field
 from functools import partial
+from itertools import batched
 from typing import TYPE_CHECKING
 
 import mwparserfromhell
@@ -30,26 +30,42 @@ from pywikibot.exceptions import (
 )
 from pywikibot.site import Namespace
 
+from data import consistency_metadata
 from data.articles import history_store, homepage_archive, homepage_data
 from data.consistency import (
-    ELECTRONIC_GAMES_BANNER,
     MAX_REPAIR_INPUT_BYTES,
     MAX_REPAIR_INPUTS,
-    VIDEO_GAMES_BANNER,
-    VIDEO_GAMES_BANNER_PARAMETERS,
     Evidence,
     repair_identity,
     valid_repair_input,
 )
+from data.consistency_metadata import RevisionChecks, signature
 from shared.assessment_profiles import assessment_profile
+from shared.review_sources import (
+    CHALLENGE_TITLE,
+    COMMUNITY_SOURCES,
+    GOOD_REPORT,
+)
+from shared.sources.template_aliases import canonical_revision
 from shared.sources.wiki import read_current_pages, template_aliases
 from shared.support.dates import parse_complete_date
+from shared.support.parquet import frame_digest
 from shared.support.titles import page_url
-from tasks.consistency_evidence import issue, source_evidence
-from tasks.zhwiki import article_history, homepage, homepage_archives, reviews
-from tasks.zhwiki.consistency_lists import collect_list_checks
-from tasks.zhwiki.homepage_parameters import (
+from shared.template_sources import (
+    BANNER_SHELL,
     HISTORY_BANNER_TEMPLATES,
+    VIDEO_GAMES_BANNER,
+)
+from tasks.articles.history import parser_contract
+from tasks.consistency_evidence import (
+    assessment_evidence,
+    issue,
+    source_evidence,
+    talk_page,
+)
+from tasks.zhwiki import article_history, homepage, homepage_archives, reviews
+from tasks.zhwiki.consistency_lists import LIST_CONTRACTS, collect_list_checks
+from tasks.zhwiki.homepage_parameters import (
     AmbiguousArticleHistoryError,
     HomepageAppearance,
     HomepageSuggestions,
@@ -59,10 +75,12 @@ from tasks.zhwiki.homepage_parameters import (
     prepare_history_suggestions,
     prepare_section0_repair,
 )
+from tasks.zhwiki.review_cache import cached_community
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable
+    from collections.abc import Callable, Iterable, Iterator
     from pathlib import Path
+    from typing import TypeGuard
 
     from mwparserfromhell.nodes import Template
     from pywikibot.site import BaseSite
@@ -89,11 +107,12 @@ _HISTORY_FIELDS = {
     "news": "itndate",
     "history": "otddate",
 }
-_GOOD_REPORT = "Wikipedia:首頁/優良條目展示報告"
 _QUOTED_TAGS = {"nowiki", "pre", "source", "syntaxhighlight", "code"}
 _GOOD_REPORT_COLUMNS = 6
 _MAX_DAYS = 365
-_MAX_BANNER_SEARCH_MATCHES = 2048
+_BANNER_BATCH = 500
+_CHECK_BATCH = 50
+_RECONCILE_DAYS = 7
 _BANNER_TEMPLATE_REVISION = 92848131
 _HOMEPAGE_CHECKS = {
     "homepage_featured": "maindateFA",
@@ -133,6 +152,13 @@ class _Observation:
     text: str
     page_id: int | None = None
 
+    def key(self, rule: str) -> consistency_metadata.Key | None:
+        """Return a reusable key only for complete source identities."""
+        revision = self.evidence.revision
+        if not self.page_id or not revision:
+            return None
+        return self.page_id, revision, rule
+
 
 @dataclass(slots=True)
 class _Checks:
@@ -149,6 +175,94 @@ class _Checks:
     unavailable_checks: set[str] = field(default_factory=set)
     repair_inputs: dict[str, dict] = field(default_factory=dict)
     repair_input_bytes: int = 0
+    metadata: RevisionChecks = field(default_factory=RevisionChecks)
+    requested: set[str] = field(default_factory=set)
+    revisions: dict[str, int | None] = field(default_factory=dict)
+    metadata_path: Path | None = None
+    history: pl.DataFrame = field(
+        default_factory=lambda: pl.DataFrame(schema=history_store.SCHEMA)
+    )
+
+    def yielding(self) -> bool:
+        """Return whether to commit before the worker deadline."""
+        callback = getattr(self.read, "should_yield", None)
+        return callback is not None and callback() is True
+
+    def checkpoint(self) -> None:
+        """Preserve completed checks before returning the worker lease.
+
+        Raises:
+            TimeoutError: The website worker is near its deadline.
+        """
+        if self.yielding():
+            if self.metadata_path is not None:
+                self.metadata.save(self.metadata_path, partial=True)
+            message = "Project consistency collection paused at a checkpoint."
+            raise TimeoutError(message)
+
+    def observe(self, titles: Iterable[str]) -> None:
+        """Read each selected page at most once, including absences."""
+        pending = set(titles) - self.observations.keys() - self.requested
+        for batch in batched(sorted(pending), _CHECK_BATCH, strict=False):
+            if self.yielding():
+                break
+            self.requested.update(batch)
+            self.observations.update(_observations(self.read.site, batch))
+
+    def aliases_for(self, name: str) -> tuple[str, ...]:
+        """Read each template's aliases once per refresh.
+
+        Returns:
+            The exact alias set shared by all checks in this pass.
+        """
+        if name not in self.aliases:
+            self.aliases[name] = template_aliases(self.read.site, name)
+        if name not in self.revisions:
+            self.revisions[name] = canonical_revision(self.read.site, name)
+        return self.aliases[name]
+
+
+def _visible(member: dict, *, talk: bool) -> bool:
+    """Check the text visibility bit of the selected public source.
+
+    Returns:
+        Whether a present head is readable in the Replica observation.
+    """
+    prefix = "talk" if talk else "page"
+    flags = member.get(f"{prefix}_deleted", 0)
+    return (
+        type(flags) is int
+        and not flags & 1
+        and member.get(f"{prefix}_is_redirect", 0) == 0
+    )
+
+
+def _matches(
+    observation: _Observation | None, member: dict, *, talk: bool
+) -> TypeGuard[_Observation]:
+    """Bind a result to the exact Replica head and owning page.
+
+    Returns:
+        Whether source and membership agree on all supplied identities.
+    """
+    if (
+        observation is None
+        or not _visible(member, talk=talk)
+        or not observation.evidence.revision
+    ):
+        return False
+    page_field = "talk_page_id" if talk else "page_id"
+    revision_field = "talk_revision" if talk else "page_revision"
+    return (
+        page_field not in member
+        or (
+            observation.page_id is not None
+            and member[page_field] == observation.page_id
+        )
+    ) and (
+        revision_field not in member
+        or member[revision_field] == observation.evidence.revision
+    )
 
 
 def _name(value: str, site: BaseSite) -> str | None:
@@ -337,23 +451,37 @@ def _nomination_expectations(
     read: WikiReader,
     members: pl.DataFrame,
     kind: str,
+    saved: tuple[int, list[str]] | None = None,
 ) -> list[_Expectation]:
     """Read authoritative current nominations independently of banners.
 
     Returns:
         Project nominations with the source revision that lists them.
+
+    Raises:
+        ValueError: A nomination lacks a usable article title.
     """
-    text, source = _source(read, reviews.COMMUNITY_SOURCES[kind])
-    rows = reviews.community_reviews(
-        text,
-        kind,
-        url=partial(page_url, read.site),
-    )
-    read.resolve_many(row["title"] for row in rows)
+    text, source = _source(read, COMMUNITY_SOURCES[kind])
+    if saved is not None and source.revision == saved[0]:
+        titles = saved[1]
+    else:
+        rows = reviews.community_reviews(
+            text,
+            kind,
+            url=partial(page_url, read.site),
+        )
+        titles = []
+        for row in rows:
+            title = row["title"]
+            if not isinstance(title, str) or not title:
+                message = "A nomination is missing its article title."
+                raise ValueError(message)
+            titles.append(title)
+    read.resolve_many(titles)
     candidates = (
         pl
         .DataFrame(
-            {"title": [read.resolve(row["title"]) for row in rows]},
+            {"title": [read.resolve(title) for title in titles]},
             schema={"title": pl.String},
         )
         .join(members.select("title"), on="title", how="semi")
@@ -371,16 +499,39 @@ def _nomination_expectations(
     ]
 
 
-def good_report_appearances(text: str, through: dt.date) -> pl.DataFrame:
+def good_report_appearances(
+    text: str, through: dt.date, *, revision: int | None = None
+) -> pl.DataFrame:
     """Read proven GA displays from the audited generated report table.
 
     Args:
         text: Successfully read GA homepage display report.
         through: Latest actual UTC display date permitted.
+        revision: Public GA report revision selected in this cycle.
 
     Returns:
         Article titles and observed display dates. Never-displayed and
         future scheduled rows are excluded even when a counter is set.
+    """
+    values = homepage.parsed_titles(
+        GOOD_REPORT + ":displays-1", revision, text, _good_report_pairs
+    )
+    return (
+        pl
+        .DataFrame(
+            {"title": values[::2], "date": values[1::2]},
+            schema={"title": pl.String, "date": pl.String},
+        )
+        .filter(pl.col("date") <= through.isoformat())
+        .unique()
+    )
+
+
+def _good_report_pairs(text: str) -> list[str]:
+    """Extract GA pairs independently of today's display cutoff.
+
+    Returns:
+        Alternating article links and their display dates.
 
     Raises:
         ValueError: The generated table format cannot be fully verified.
@@ -414,16 +565,11 @@ def good_report_appearances(text: str, through: dt.date) -> pl.DataFrame:
             message = "A GA display report appearance has no exact date."
             raise ValueError(message)
         day = dt.date(*(int(value) for value in dates[0]))
-        if day <= through:
-            rows.append((str(links[0].title).strip(), day.isoformat()))
+        rows.extend((str(links[0].title).strip(), day.isoformat()))
     if not parsed:
         message = "The GA display report contains no verified rows."
         raise ValueError(message)
-    return pl.DataFrame(
-        rows,
-        schema={"title": pl.String, "date": pl.String},
-        orient="row",
-    ).unique()
+    return rows
 
 
 def _good_expectations(
@@ -436,8 +582,10 @@ def _good_expectations(
     Returns:
         Missing-field candidates carrying the exact report revision.
     """
-    text, source = _source(read, _GOOD_REPORT)
-    appearances = good_report_appearances(text, now.date())
+    text, source = _source(read, GOOD_REPORT)
+    appearances = good_report_appearances(
+        text, now.date(), revision=source.revision
+    )
     read.resolve_many(appearances["title"])
     appearances = appearances.with_columns(
         pl.Series(
@@ -583,21 +731,21 @@ def _timeline_expectations(
         history=history,
         url=partial(page_url, read.site),
     )
-    # Reuse the verified private source parsers called above.
-    parsers = {
-        "Template:Dyk": homepage._dyk_subjects,  # ruff: ignore[private-member-access]
-        "Template:Itn": homepage._headline_subjects,  # ruff: ignore[private-member-access]
-        "Template:Itn/Ongoing": homepage._separated_subjects,  # ruff: ignore[private-member-access]
-        "Template:Itn/Recentdeaths": homepage._separated_subjects,  # ruff: ignore[private-member-access]
-    }
     revisions = {}
     # Only the final revision at a given second has a display interval.
     for title, revision in ledger:
         stamp = revision["timestamp"].replace(microsecond=0)
         revisions[title, stamp] = revision
     sources = {}
+    starts = {
+        dt.datetime.fromisoformat(row["appeared_at"])
+        for row in rows
+        if row.get("date_kind") == "appearance"
+    }
     for (title, stamp), revision in revisions.items():
-        for linked in parsers[title](revision["text"]):
+        if stamp not in starts:
+            continue
+        for linked in homepage.bulletin_subjects(title, revision):
             candidate = homepage._title(linked)  # ruff: ignore[private-member-access]
             subject = homepage._title(read.resolve(candidate))  # ruff: ignore[private-member-access]
             sources.setdefault(
@@ -752,6 +900,112 @@ def _retained_expectations(
     ]
 
 
+def _known_head(
+    context: _Checks,
+    member: dict,
+    target: str,
+    rule: str,
+    *,
+    talk: bool,
+) -> tuple[Evidence, bool] | None:
+    """Bind a prior decision directly to a verified public Replica head.
+
+    Returns:
+        Exact evidence and measurement or none when a read is required.
+    """
+    prefix = "talk" if talk else "page"
+    page = member.get("talk_page_id" if talk else "page_id")
+    revision = member.get(prefix + "_revision")
+    stamp = member.get(prefix + "_rev_timestamp")
+    if not isinstance(page, int) or not isinstance(revision, int):
+        return None
+    if (
+        not isinstance(stamp, dt.datetime)
+        or member.get(prefix + "_deleted") is None
+        or member.get(prefix + "_is_redirect") != 0
+        or not _visible(member, talk=talk)
+    ):
+        return None
+    decision = context.metadata.known((page, revision, rule))
+    if decision is None:
+        return None
+    evidence = Evidence(
+        target,
+        f"https://zh.wikipedia.org/w/index.php?oldid={revision}",
+        revision,
+        stamp.isoformat(),
+    )
+    return evidence, decision
+
+
+def _checked_metadata(
+    context: _Checks,
+    selected: pl.DataFrame,
+    expectations: list[_Expectation],
+    equivalents: tuple[str, ...],
+) -> Iterator[tuple[dict, _Expectation, Evidence, bool]]:
+    """Read only unmatched public heads, measuring one batch at a time.
+
+    Yields:
+        Current member, expected fact, checked source and missing flag.
+    """
+    for batch in batched(
+        selected.iter_rows(named=True), _CHECK_BATCH, strict=False
+    ):
+        if context.yielding():
+            break
+        pending = []
+        for member in batch:
+            item = expectations[member["_index"]]
+            talk = item.kind != "award_template"
+            if not _visible(member, talk=talk):
+                continue
+            target = (
+                talk_page(Page(context.read.site, member["title"])).title()
+                if talk
+                else member["title"]
+            )
+            rule = signature(
+                "metadata:1",
+                context.revisions[item.template],
+                context.revisions.get(
+                    "DYKtalk" if item.check_id == "homepage_dyk" else "ITNtalk"
+                )
+                if equivalents
+                else None,
+                sorted(context.aliases[item.template]),
+                sorted(equivalents),
+                item.field,
+                item.event_date,
+            )
+            known = _known_head(context, member, target, rule, talk=talk)
+            if known is None:
+                pending.append((member, item, target, rule, talk))
+            else:
+                yield member, item, *known
+        context.observe(row[2] for row in pending)
+        for member, item, target, rule, talk in pending:
+            observation = context.observations.get(target)
+            if not _matches(observation, member, talk=talk):
+                continue
+            key = observation.key(rule)
+            missing = context.metadata.known(key) if key is not None else None
+            if missing is None:
+                missing = missing_metadata(
+                    observation.text,
+                    context.aliases[item.template],
+                    site=context.read.site,
+                    field=item.field,
+                    equivalents=equivalents,
+                    event_date=dt.date.fromisoformat(item.event_date)
+                    if item.event_date
+                    else None,
+                )
+                if key is not None:
+                    context.metadata.current[key] = missing
+            yield member, item, observation.evidence, missing
+
+
 def _check(
     context: _Checks,
     expectations: list[_Expectation],
@@ -763,26 +1017,12 @@ def _check(
         Findings and an independent check availability outcome.
     """
     read, members, now = context.read, context.members, context.now
-    observation_cache, alias_cache = context.observations, context.aliases
     findings = []
-    titles = {
-        item.title
-        if item.kind == "award_template"
-        else Page(read.site, item.title).toggleTalkPage().title()
-        for item in expectations
-    }
-    observation_cache.update(
-        _observations(
-            read.site,
-            titles - observation_cache.keys(),
-        ),
-    )
-    for name in {item.template for item in expectations} - alias_cache.keys():
-        alias_cache[name] = template_aliases(read.site, name)
+    for name in {item.template for item in expectations}:
+        context.aliases_for(name)
     equivalents = ()
     if check_id in {"homepage_dyk", "homepage_news"} and expectations:
-        equivalents = template_aliases(
-            read.site,
+        equivalents = context.aliases_for(
             "DYKtalk" if check_id == "homepage_dyk" else "ITNtalk",
         )
     selected = pl.DataFrame(
@@ -792,33 +1032,17 @@ def _check(
         },
         schema={"title": pl.String, "_index": pl.Int64},
     ).join(
-        members.select("title", "page_id", "pa_class", "pa_importance"),
+        members,
         on="title",
         how="inner",
         validate="m:1",
     )
     checked = 0
-    for member in selected.iter_rows(named=True):
-        item = expectations[member["_index"]]
-        title = (
-            item.title
-            if item.kind == "award_template"
-            else Page(read.site, item.title).toggleTalkPage().title()
-        )
-        observation = observation_cache.get(title)
-        if observation is None:
-            continue
+    for member, item, evidence, missing in _checked_metadata(
+        context, selected, expectations, equivalents
+    ):
         checked += 1
-        if not missing_metadata(
-            observation.text,
-            alias_cache[item.template],
-            site=read.site,
-            field=item.field,
-            equivalents=equivalents,
-            event_date=dt.date.fromisoformat(item.event_date)
-            if item.event_date
-            else None,
-        ):
+        if not missing:
             continue
         findings.append(
             issue(
@@ -828,7 +1052,7 @@ def _check(
                 title=item.title,
                 page_id=member["page_id"],
                 source=item.source,
-                checked=observation.evidence,
+                checked=evidence,
                 observed_at=now.isoformat(),
                 expected_template=item.template,
                 expected_field=item.field,
@@ -845,25 +1069,6 @@ def _check(
         "checked_count": checked,
         "issue_count": len(findings),
     }
-
-
-def _assessment_evidence(row: dict, site: BaseSite) -> Evidence:
-    """Retain the known talk revision beside the assessed class.
-
-    Returns:
-        Original project observation reference without invented dates.
-    """
-    title = Page(site, row["title"]).toggleTalkPage().title()
-    revision = row.get("talk_revision", row.get("talk_page_rev"))
-    known = type(revision) is int and revision > 0
-    return Evidence(
-        title,
-        f"https://zh.wikipedia.org/w/index.php?oldid={revision}"
-        if known
-        else page_url(site, title),
-        revision if known else None,
-        None,
-    )
 
 
 def _quality_history_grades(
@@ -904,13 +1109,92 @@ def _quality_history_grades(
         (),
     )
     return {
-        event["grade"]
+        grade
         for event in events
-        if event["kind"] == "quality" and event["action"] == "added"
+        if event["kind"] == "quality"
+        and event["action"] == "added"
+        and isinstance(grade := event["grade"], str)
     }
 
 
-def _quality_history_check(  # ruff: ignore[complex-structure]
+def _quality_match(
+    context: _Checks, observation: _Observation, rule: str, grade: str
+) -> bool | None:
+    """Evaluate a grade against one verified article-history source.
+
+    Returns:
+        The saved decision or none for unverified or malformed source.
+    """
+    key = observation.key(rule)
+    known = context.metadata.known(key) if key is not None else None
+    if known is not None:
+        return known
+    try:
+        grades = _quality_history_grades(
+            observation.text,
+            context.aliases["Article history"],
+            context.read.site,
+        )
+    except Exception:
+        _LOGGER.warning(
+            "Project quality history parse unavailable: %s",
+            observation.evidence.title,
+            exc_info=True,
+        )
+        return None
+    if grades is None:
+        return None
+    matched = grade in grades
+    if key is not None:
+        context.metadata.current[key] = matched
+    return matched
+
+
+def _quality_results(
+    context: _Checks, candidates: pl.DataFrame, aliases: tuple[str, ...]
+) -> Iterator[tuple[dict, Evidence, str, bool]]:
+    """Validate grade checks against the current public heads.
+
+    Yields:
+        Member, exact checked source, action and successful grade match.
+    """
+    rules = {
+        grade: signature(
+            "quality-history:1",
+            context.revisions["Article history"],
+            sorted(aliases),
+            grade,
+        )
+        for grade, _ in _PROJECT_ACTIONS.values()
+    }
+    for batch in batched(
+        candidates.iter_rows(named=True), _CHECK_BATCH, strict=False
+    ):
+        if context.yielding():
+            return
+        pending = []
+        for member in batch:
+            if not _visible(member, talk=True):
+                continue
+            talk = talk_page(Page(context.read.site, member["title"])).title()
+            grade, action = _PROJECT_ACTIONS[member["_grade"]]
+            known = _known_head(context, member, talk, rules[grade], talk=True)
+            if known is None:
+                pending.append((member, talk, grade, action))
+            else:
+                evidence, matched = known
+                yield member, evidence, action, matched
+        context.observe(row[1] for row in pending)
+        for member, talk, grade, action in pending:
+            observation = context.observations.get(talk)
+            if not _matches(observation, member, talk=True):
+                continue
+            matched = _quality_match(context, observation, rules[grade], grade)
+            if matched is not None:
+                yield member, observation.evidence, action, matched
+
+
+def _quality_history_check(
     context: _Checks,
 ) -> tuple[list[dict], dict]:
     """Check current project grades against successful history actions.
@@ -941,57 +1225,21 @@ def _quality_history_check(  # ruff: ignore[complex-structure]
     outcome["status"] = "unavailable" if unknown_redirects else "complete"
     if candidates.is_empty():
         return [], outcome
-    talks = {
-        Page(context.read.site, title).toggleTalkPage().title()
-        for title in candidates["title"]
-    }
     try:
-        context.observations.update(
-            _observations(
-                context.read.site,
-                talks - context.observations.keys(),
-            ),
-        )
-        if "Article history" not in context.aliases:
-            context.aliases["Article history"] = template_aliases(
-                context.read.site,
-                "Article history",
-            )
+        aliases = context.aliases_for("Article history")
+        if not aliases:
+            return [], {**outcome, "status": "unavailable"}
+        results = list(_quality_results(context, candidates, aliases))
     except Exception:
         _LOGGER.warning(
             "Project quality history source unavailable.",
             exc_info=True,
         )
         return [], {**outcome, "status": "unavailable"}
-    aliases = context.aliases["Article history"]
-    if not aliases:
-        return [], {**outcome, "status": "unavailable"}
     findings = []
-    for member in candidates.iter_rows(named=True):
-        talk = (
-            Page(context.read.site, member["title"]).toggleTalkPage().title()
-        )
-        observation = context.observations.get(talk)
-        if observation is None:
-            continue
-        try:
-            grades = _quality_history_grades(
-                observation.text,
-                aliases,
-                context.read.site,
-            )
-        except Exception:
-            _LOGGER.warning(
-                "Project quality history parse unavailable: %s",
-                talk,
-                exc_info=True,
-            )
-            continue
-        if grades is None:
-            continue
+    for member, evidence, action, matched in results:
         outcome["checked_count"] += 1
-        grade, action = _PROJECT_ACTIONS[member["_grade"]]
-        if grade not in grades:
+        if not matched:
             findings.append(
                 issue(
                     site=context.read.site,
@@ -999,8 +1247,8 @@ def _quality_history_check(  # ruff: ignore[complex-structure]
                     check_id="quality_history",
                     title=member["title"],
                     page_id=member["page_id"],
-                    source=_assessment_evidence(member, context.read.site),
-                    checked=observation.evidence,
+                    source=assessment_evidence(member, context.read.site),
+                    checked=evidence,
                     observed_at=context.now.isoformat(),
                     expected_template="Article history",
                     expected_field=action,
@@ -1014,17 +1262,14 @@ def _quality_history_check(  # ruff: ignore[complex-structure]
     return findings, outcome
 
 
-def _migration_candidates(context: _Checks, path: Path | None) -> pl.DataFrame:
+def _migration_candidates(context: _Checks) -> pl.DataFrame:
     """Select retained notices without scanning every talk page.
 
     Returns:
         Current members with DYK history or standalone ITN notices.
     """
-    if path is None:
-        return context.members.head(0)
-    talks = history_store.load(path)
     identities = (
-        talks
+        context.history
         .select("page_id", "events")
         .explode("events", empty_as_null=False)
         .unnest("events")
@@ -1060,6 +1305,8 @@ def _talk_snapshot(
     context: _Checks,
     member: dict,
     observation: _Observation,
+    existing: set[tuple],
+    contract: str,
 ) -> dict | None:
     """Prepare actual checked talk metadata without synthetic revisions.
 
@@ -1068,23 +1315,15 @@ def _talk_snapshot(
     """
     if not observation.page_id or not observation.evidence.revision:
         return None
-    if "ITNtalk" not in context.aliases:
-        context.aliases["ITNtalk"] = template_aliases(
-            context.read.site,
-            "ITNtalk",
-        )
-    contract = hashlib.sha256(
-        json.dumps(
-            {
-                "parser": "consistency-homepage:dyk-questions",
-                "aliases": {
-                    name: list(context.aliases[name])
-                    for name in ("Article history", "DYKtalk", "ITNtalk")
-                },
-            },
-            sort_keys=True,
-        ).encode(),
-    ).hexdigest()
+    identity = (
+        member["page_id"],
+        member["title"],
+        observation.page_id,
+        observation.evidence.revision,
+        contract,
+    )
+    if identity in existing:
+        return None
     return {
         "page_id": member["page_id"],
         "title": member["title"],
@@ -1292,7 +1531,7 @@ def _retain_section0_repair(  # ruff: ignore[too-many-arguments] - Combine plans
     if (
         not findings
         or len(context.repair_inputs) >= MAX_REPAIR_INPUTS
-        or member.get("talk_page_id") not in {None, observation.page_id}
+        or not _matches(observation, member, talk=True)
     ):
         return
     history_plan = (
@@ -1351,98 +1590,64 @@ def _retain_section0_repair(  # ruff: ignore[too-many-arguments] - Combine plans
         finding["repair_id"] = record["id"]
 
 
-def _banner_search_query(site: BaseSite, aliases: Iterable[str]) -> str:
-    """Find arbitrary unused literal keys in indexed Video games calls.
+def _banner_rule(context: _Checks) -> str:
+    """Identify the audited banner parser and its resolved aliases.
 
     Returns:
-        A CirrusSearch prefilter. The lead parser verifies template
-        ownership, active markup and exact parameter syntax.
+        The same rule for all project talk pages in this cycle.
     """
-    names = set()
-    for alias in (VIDEO_GAMES_BANNER, *aliases):
-        name = Page(site, alias, ns=Namespace.TEMPLATE).title(with_ns=False)
-        first = re.escape(name[0])
-        if name[0].lower() != name[0]:
-            first = f"[{first}{re.escape(name[0].lower())}]"
-        names.add(
-            first
-            + re.escape(name[1:]).replace(r"\ ", "[ _]+").replace("/", r"\/"),
-        )
-    templates = "|".join(sorted(names))
-    allowed = "|".join(map(re.escape, sorted(VIDEO_GAMES_BANNER_PARAMETERS)))
-    space = r"[ \t\n]*"
-    namespace = rf"(:?([Tt]emplate|模板|模版|樣板|样板):{space})?"
-    prefix = rf"\{{\{{{space}{namespace}({templates}){space}\|"
-    preceding = r"(([^{}]|\{\{[^{}]*\}\})*\|)?"
-    name = r"[^|={} \t\n]([^|={}]*[^|={} \t\n])?"
-    unused = rf"({name}&~({allowed})){space}="
-    positional = r"[^|={}]+[|}]"
-    return (
-        f'hastemplate:"{VIDEO_GAMES_BANNER}" '
-        rf"insource:/{prefix}{preceding}{space}({unused}|{positional})/"
+    return signature(
+        "banner-parameters:1",
+        _BANNER_TEMPLATE_REVISION,
+        sorted(context.aliases_for(VIDEO_GAMES_BANNER)),
+        sorted(context.aliases_for(BANNER_SHELL)),
+        context.revisions[VIDEO_GAMES_BANNER],
+        context.revisions[BANNER_SHELL],
     )
 
 
-def _indexed_banner_candidates(context: _Checks) -> tuple[pl.DataFrame, bool]:
-    """Find indexed candidates for exact banner repairs.
+def _banner_candidates(
+    context: _Checks, rule: str
+) -> tuple[pl.DataFrame, bool]:
+    """Resume a bounded pass through the public Replica talk heads.
 
     Returns:
-        Saved project members matching search results and whether the
-        bounded search exhausted its results. Current wikitext supplies
-        actual proof for every repair.
+        Current positive matches and the next batch of unevaluated
+        revisions. A prior negative needs neither a body nor a parse.
+        Partial coverage remains explicit until the backlog clears.
     """
     members = context.members
-    search = getattr(context.read.site, "search", None)
     if members.is_empty():
         return members, True
-    if "talk_page_id" not in members.columns or not callable(search):
+    if not {"talk_page_id", "talk_revision"} <= set(members.columns):
         return members.head(0), False
-    queries = [f'insource:"{ELECTRONIC_GAMES_BANNER}"']
-    complete = True
-    try:
-        if VIDEO_GAMES_BANNER not in context.aliases:
-            context.aliases[VIDEO_GAMES_BANNER] = template_aliases(
-                context.read.site,
-                VIDEO_GAMES_BANNER,
-            )
-        queries.append(
-            _banner_search_query(
-                context.read.site,
-                context.aliases[VIDEO_GAMES_BANNER],
-            ),
+    available = members.filter(pl.col("talk_page_id").is_not_null())
+    if "talk_is_redirect" in members.columns:
+        available = available.filter(pl.col("talk_is_redirect") == 0)
+    if "talk_deleted" in members.columns:
+        visible = available.filter(pl.col("talk_deleted").and_(1) == 0)
+    else:
+        visible = available
+    visible = visible.filter(pl.col("talk_revision") > 0)
+    matches = []
+    pending = []
+    for page_id, revision in visible.select(
+        "talk_page_id", "talk_revision"
+    ).iter_rows():
+        key = page_id, revision, rule
+        value = context.metadata.current.get(
+            key, context.metadata.previous.get(key)
         )
-    except WikiError, OSError, RuntimeError:
-        complete = False
-        _LOGGER.warning(
-            "Could not verify aliases for the banner parameter search.",
-            exc_info=True,
-        )
-    matches = {}
-    for query in queries:
-        try:
-            matches.update(
-                dict.fromkeys(
-                    page.pageid
-                    for page in search(
-                        query,
-                        namespaces=[Namespace.TALK],
-                        total=_MAX_BANNER_SEARCH_MATCHES + 1,
-                    )
-                ),
-            )
-        except WikiError, OSError, RuntimeError:
-            complete = False
-            _LOGGER.warning(
-                "Could not search for a banner repair.",
-                exc_info=True,
-            )
+        if value is None:
+            pending.append(page_id)
+        elif value:
+            matches.append(page_id)
+        else:
+            context.metadata.current[key] = False
+    selected = [*matches, *pending[:_BANNER_BATCH]]
     return (
-        members.filter(
-            pl.col("talk_page_id").is_in(
-                list(matches)[:_MAX_BANNER_SEARCH_MATCHES],
-            ),
-        ),
-        complete and len(matches) <= _MAX_BANNER_SEARCH_MATCHES,
+        visible.filter(pl.col("talk_page_id").is_in(selected)),
+        visible.height == available.height and len(pending) <= _BANNER_BATCH,
     )
 
 
@@ -1457,6 +1662,9 @@ def _banner_parameter_finding(
     Returns:
         One finding for all changed keys on this talk page.
     """
+    revision = (
+        context.revisions.get(VIDEO_GAMES_BANNER) or _BANNER_TEMPLATE_REVISION
+    )
     names = {
         f"{edit['name']} → {edit['replacement']}"
         if edit["replacement"]
@@ -1471,8 +1679,8 @@ def _banner_parameter_finding(
         page_id=member["page_id"],
         source=Evidence(
             "Template:" + VIDEO_GAMES_BANNER,
-            f"https://zh.wikipedia.org/w/index.php?oldid={_BANNER_TEMPLATE_REVISION}",
-            _BANNER_TEMPLATE_REVISION,
+            f"https://zh.wikipedia.org/w/index.php?oldid={revision}",
+            revision,
             None,
         ),
         checked=observation.evidence,
@@ -1484,15 +1692,15 @@ def _banner_parameter_finding(
     )
 
 
-def _prefetch_repair_talks(
+def _repair_candidates(
     context: _Checks,
     homepage: pl.DataFrame,
-    indexed: pl.DataFrame,
-) -> bool:
-    """Prefetch checked talk pages and isolate indexed read failures.
+    additional: pl.DataFrame,
+) -> Iterator[dict]:
+    """Read and process one bounded repair batch before fetching more.
 
-    Returns:
-        Whether the additional banner candidate reads completed.
+    Yields:
+        Members whose public talk revisions may need a suggestion.
 
     Raises:
         Error: A homepage talk-page read failed at the source.
@@ -1500,23 +1708,50 @@ def _prefetch_repair_talks(
         RuntimeError: A homepage talk-page response omitted evidence.
     """
     site = context.read.site
-    for members in (homepage, indexed):
-        titles = {
-            Page(site, title).toggleTalkPage().title()
-            for title in members["title"]
-        } - context.observations.keys()
-        if titles:
+    for members in (homepage, additional):
+        for batch in batched(
+            members.iter_rows(named=True), _CHECK_BATCH, strict=False
+        ):
+            if context.yielding():
+                return
             try:
-                context.observations.update(_observations(site, titles))
+                context.observe(
+                    talk_page(Page(site, row["title"])).title()
+                    for row in batch
+                    if _visible(row, talk=True)
+                )
             except WikiError, OSError, RuntimeError:
                 if members is homepage:
                     raise
                 _LOGGER.warning(
-                    "Could not read indexed banner candidates.",
+                    "Could not read additional banner candidates.",
                     exc_info=True,
                 )
-                return False
-    return True
+                return
+            yield from batch
+
+
+def _suggestion_rule(rule: str, title: str, rows: list[dict]) -> str:
+    """Identify mutable dependencies of a suggestion for a talk head.
+
+    Returns:
+        The parser, target, display and companion evidence signature.
+    """
+    return signature(
+        rule,
+        title,
+        [
+            (
+                row["field"],
+                row["date"].isoformat(),
+                row["entry"],
+                row["article_revision"],
+                row["link"],
+            )
+            for row in rows
+            if row["source_kind"] == "homepage"
+        ],
+    )
 
 
 # Keep checks, suggestions and retention in one article transaction.
@@ -1536,22 +1771,26 @@ def _attach_homepage_details(  # ruff: ignore[complex-structure, too-many-branch
         Independent coverage results for history and banner parameters.
     """
     read, members = context.read, context.members
+    existing = set(
+        context.history.select(
+            "page_id", "title", "talk_page_id", "revision_id", "contract"
+        ).iter_rows()
+    )
     homepage = members.join(
         pl.concat([
             context.appearances.select("page_id"),
-            _migration_candidates(context, history_path).select("page_id"),
+            _migration_candidates(context).select("page_id"),
         ]).unique(),
         on="page_id",
         how="semi",
     )
-    indexed, index_complete = _indexed_banner_candidates(context)
-    candidates = pl.concat([homepage, indexed]).unique(
-        subset="page_id",
-        maintain_order=True,
+    banner_rule = "" if members.is_empty() else _banner_rule(context)
+    additional, banner_complete = _banner_candidates(context, banner_rule)
+    additional = additional.join(
+        homepage.select("page_id"), on="page_id", how="anti"
     )
     homepage_ids = set(homepage["page_id"])
-    read_complete = _prefetch_repair_talks(context, homepage, indexed)
-    if not candidates.is_empty():
+    if homepage_ids or not additional.is_empty():
         names = (
             (
                 "Article history",
@@ -1561,11 +1800,10 @@ def _attach_homepage_details(  # ruff: ignore[complex-structure, too-many-branch
                 *HISTORY_BANNER_TEMPLATES,
             )
             if homepage_ids
-            else (VIDEO_GAMES_BANNER, "WikiProject banner shell")
+            else (VIDEO_GAMES_BANNER, BANNER_SHELL)
         )
         for name in names:
-            if name not in context.aliases:
-                context.aliases[name] = template_aliases(read.site, name)
+            context.aliases_for(name)
     grouped = dict(
         context.appearances
         .sort("date", "observed_at", descending=[True, True])
@@ -1573,26 +1811,86 @@ def _attach_homepage_details(  # ruff: ignore[complex-structure, too-many-branch
         .agg(pl.struct(pl.exclude("page_id")).alias("appearances"))
         .iter_rows(),
     )
+    contract = (
+        parser_contract(
+            tuple(
+                context.aliases_for(name)
+                for name in ("Article history", "DYKtalk", "ITNtalk")
+            ),
+            site=context.read.site,
+        )
+        if homepage_ids
+        else ""
+    )
+    history_rule = signature(
+        "homepage-suggestions:1",
+        contract,
+        context.revisions.get("DYKEntry/archive"),
+        {
+            name: sorted(context.aliases[name])
+            for name in (
+                "Article history",
+                "DYKtalk",
+                "ITNtalk",
+                "DYKEntry/archive",
+            )
+            if name in context.aliases
+        },
+    )
+    homepage_findings: dict[int, list[dict]] = {}
+    for finding in items:
+        if finding["kind"] == "homepage_history":
+            homepage_findings.setdefault(finding["page_id"], []).append(
+                finding
+            )
+    covered = []
+    for member in homepage.iter_rows(named=True):
+        page_id, title = member["page_id"], member["title"]
+        talk = member.get("talk_page_id")
+        revision = member.get("talk_revision")
+        if not isinstance(talk, int) or not isinstance(revision, int):
+            continue
+        if (
+            page_id not in homepage_findings
+            and (page_id, title, talk, revision, contract) in existing
+            and context.metadata.current.get((talk, revision, banner_rule))
+            is False
+            and context.metadata.known((
+                talk,
+                revision,
+                _suggestion_rule(
+                    history_rule, title, grouped.get(page_id, [])
+                ),
+            ))
+        ):
+            covered.append(page_id)
+    pending = homepage.filter(~pl.col("page_id").is_in(covered))
     recorded = []
     talk_snapshots = []
-    checked = banner_checked = banner_count = 0
+    checked = len(covered)
+    banner_checked = banner_count = 0
     original_count = len(items)
-    for member in candidates.iter_rows(named=True):
+    for member in _repair_candidates(context, pending, additional):
         page_id, title = member["page_id"], member["title"]
         observation = context.observations.get(
-            Page(read.site, title).toggleTalkPage().title(),
+            talk_page(Page(read.site, title)).title(),
         )
-        if observation is None or member.get("talk_page_id") not in {
-            None,
-            observation.page_id,
-        }:
+        if not _matches(observation, member, talk=True):
             continue
         banner_checked += 1
-        banner_plan = prepare_banner_parameter_repair(
-            observation.text,
-            site=read.site,
-            aliases=context.aliases,
-        )
+        banner_key = observation.key(banner_rule)
+        banner_plan = None
+        if (
+            banner_key is None
+            or context.metadata.known(banner_key) is not False
+        ):
+            banner_plan = prepare_banner_parameter_repair(
+                observation.text,
+                site=read.site,
+                aliases=context.aliases,
+            )
+            if banner_key is not None:
+                context.metadata.current[banner_key] = banner_plan is not None
         banner_findings = []
         if banner_plan is not None:
             banner_findings.append(
@@ -1627,14 +1925,31 @@ def _attach_homepage_details(  # ruff: ignore[complex-structure, too-many-branch
             for row in rows
             if row["source_kind"] == "homepage"
         ]
-        snapshot = _talk_snapshot(context, member, observation)
+        snapshot = _talk_snapshot(
+            context, member, observation, existing, contract
+        )
         if snapshot is not None:
             talk_snapshots.append(snapshot)
-        findings = [
-            row
-            for row in items
-            if row["kind"] == "homepage_history" and row["page_id"] == page_id
-        ]
+        findings = homepage_findings.get(page_id, [])
+        unchanged_key = observation.key(
+            _suggestion_rule(history_rule, title, rows)
+        )
+        if (
+            not findings
+            and snapshot is None
+            and unchanged_key is not None
+            and context.metadata.known(unchanged_key)
+        ):
+            checked += 1
+            _retain_section0_repair(
+                context,
+                member,
+                observation,
+                None,
+                banner_findings,
+                banner_plan=banner_plan,
+            )
+            continue
         suggestions = None
         try:
             suggestions = prepare_history_suggestions(
@@ -1667,6 +1982,8 @@ def _attach_homepage_details(  # ruff: ignore[complex-structure, too-many-branch
                     rows,
                 )
                 items.extend(findings)
+            if not findings and unchanged_key is not None:
+                context.metadata.current[unchanged_key] = True
             for finding in findings:
                 finding.update(
                     suggested_parameters=suggestions.parameters,
@@ -1706,11 +2023,7 @@ def _attach_homepage_details(  # ruff: ignore[complex-structure, too-many-branch
             ]
     if recorded:
         observed = pl.DataFrame(recorded, schema=homepage_data.SCHEMA).unique()
-        context.appearances = (
-            history_store.merge_homepage(history_path, observed)
-            if history_path is not None
-            else homepage_data.merge(context.appearances, observed)
-        )
+        _retain_appearances(context, history_path, observed)
     if talk_snapshots and history_path is not None:
         history_store.merge_save(
             history_path,
@@ -1728,14 +2041,83 @@ def _attach_homepage_details(  # ruff: ignore[complex-structure, too-many-branch
         {
             "check_id": "banner_parameters",
             "status": "complete"
-            if index_complete
-            and read_complete
-            and banner_checked == candidates.height
+            if banner_complete
+            and banner_checked == pending.height + additional.height
             else "unavailable",
-            "checked_count": banner_checked,
+            "checked_count": max(
+                banner_checked,
+                sum(
+                    rule == banner_rule
+                    for _, _, rule in context.metadata.current
+                ),
+            ),
             "issue_count": banner_count,
         },
     )
+
+
+def _retain_appearances(
+    context: _Checks,
+    history_path: Path | None,
+    observed: pl.DataFrame,
+    news: homepage_data.NewsCoverage | None = None,
+) -> None:
+    """Commit new or corrected evidence, retaining first observation.
+
+    A complete ITN read also reconciles removals within its own scope.
+    Unchanged observations keep their original capture times.
+    """
+    columns = [name for name in homepage_data.SCHEMA if name != "observed_at"]
+    prior = context.appearances
+    if news is not None:
+        prior = prior.filter(
+            pl.col("field") == "itndate",
+            pl.col("source_kind") == "homepage",
+            pl.col("date").is_between(news.start, news.end, closed="left"),
+            pl.col("page_id").is_in(list(news.page_ids)),
+        )
+    changed = observed.join(prior, on=columns, how="anti", nulls_equal=True)
+    if changed.is_empty() and (
+        news is None or observed.height == prior.height
+    ):
+        return
+    updates = observed if news is not None else changed
+    context.appearances = (
+        history_store.merge_homepage(history_path, updates, news=news)
+        if history_path is not None
+        else homepage_data.merge(context.appearances, updates, news=news)
+    )
+
+
+def _display_checkpoint(
+    context: _Checks, history_path: Path | None, days: int
+) -> tuple[str, dt.date]:
+    """Select the overlap with the last successful display observation.
+
+    Returns:
+        Scope identity and first UTC date to reconcile. A changed
+        cohort, damaged archive or weekly boundary restores the full
+        historical window, including verified empty intervals.
+    """
+    today = context.now.date()
+    start = today - dt.timedelta(days=days - 1)
+    scope = signature(
+        "display-window:1",
+        days,
+        today.toordinal() // _RECONCILE_DAYS,
+        frame_digest(
+            context.members.select("page_id", "title").sort("page_id")
+        ),
+    )
+    through = context.metadata.coverage.get(scope)
+    if (
+        history_path is not None
+        and history_path.exists()
+        and through is not None
+        and start <= through <= today
+    ):
+        start = through
+    return scope, start
 
 
 # One pass coordinates independent checks and their source coverage.
@@ -1783,9 +2165,47 @@ def collect_consistency(  # ruff: ignore[complex-structure, too-many-arguments, 
     items, checks = [], []
     context = _Checks(read, members, now)
     if history_path is not None:
-        context.appearances = history_store.read_homepage(history_path)
+        if {"talk_page_id", "talk_revision", "talk_deleted"} <= set(
+            members.columns
+        ):
+            hidden = members.filter(
+                pl.col("talk_deleted").and_(1) != 0,
+                pl.col("talk_page_id") > 0,
+                pl.col("talk_revision") > 0,
+            ).select(
+                pl.col("talk_page_id").cast(pl.Int64).alias("page_id"),
+                pl.col("talk_revision").cast(pl.Int64).alias("revision_id"),
+            )
+            history_store.invalidate(
+                history_path,
+                hidden,
+                observed_at=now,
+            )
+        context.history, context.appearances = (
+            history_store.current_with_homepage(history_path)
+        )
+        metadata_path = history_path.with_name(
+            "zhwiki-consistency-metadata.parquet"
+        )
+        context.metadata_path = metadata_path
+        context.metadata = consistency_metadata.load(metadata_path)
+        context.metadata.reconcile(members)
+    context.checkpoint()
     end = now.date() + dt.timedelta(days=1)
-    start = end - dt.timedelta(days=days)
+    scope, start = _display_checkpoint(context, history_path, days)
+    displays_complete = True
+    try:
+        read.prime([
+            *(COMMUNITY_SOURCES[name] for name in _NOMINATIONS),
+            GOOD_REPORT,
+            *(contract.title for contract in LIST_CONTRACTS),
+            CHALLENGE_TITLE,
+        ])
+    except Exception:
+        _LOGGER.warning(
+            "Could not batch consistency source pages. Checking individually.",
+            exc_info=True,
+        )
     archive = pl.DataFrame(schema=homepage_archive.SCHEMA)
     archive_available = True
     if archive_path is not None:
@@ -1797,8 +2217,16 @@ def collect_consistency(  # ruff: ignore[complex-structure, too-many-arguments, 
                 exc_info=True,
             )
             archive_available = False
-    builders = {
-        kind: lambda kind=kind: _nomination_expectations(read, members, kind)
+    context.checkpoint()
+    nominations = (
+        cached_community(read.site, history_path.parent, now)
+        if history_path is not None
+        else {}
+    )
+    builders: dict[str, Callable[[], list[_Expectation]]] = {
+        kind: lambda kind=kind: _nomination_expectations(
+            read, members, kind, nominations.get(kind)
+        )
         for kind in _NOMINATIONS
     }
     for kind, template in _AWARDS.items():
@@ -1813,7 +2241,7 @@ def collect_consistency(  # ruff: ignore[complex-structure, too-many-arguments, 
                     "award_" + kind,
                     "award_template",
                     template,
-                    _assessment_evidence(row, read.site),
+                    assessment_evidence(row, read.site),
                 )
                 for row in rows.iter_rows(named=True)
             ]
@@ -1848,6 +2276,7 @@ def collect_consistency(  # ruff: ignore[complex-structure, too-many-arguments, 
             )
         )
     for check_id, build in builders.items():
+        context.checkpoint()
         acquired = True
         try:
             expectations = build()
@@ -1860,6 +2289,7 @@ def collect_consistency(  # ruff: ignore[complex-structure, too-many-arguments, 
             acquired = False
             expectations = []
         if check_id in _HOMEPAGE_CHECKS:
+            displays_complete = displays_complete and acquired
             observed = _appearance_rows(expectations, members, now)
             news = (
                 homepage_data.NewsCoverage(
@@ -1872,19 +2302,7 @@ def collect_consistency(  # ruff: ignore[complex-structure, too-many-arguments, 
                 else None
             )
             if observed.height or news is not None:
-                context.appearances = (
-                    history_store.merge_homepage(
-                        history_path,
-                        observed,
-                        news=news,
-                    )
-                    if history_path is not None
-                    else homepage_data.merge(
-                        context.appearances,
-                        observed,
-                        news=news,
-                    )
-                )
+                _retain_appearances(context, history_path, observed, news)
             expectations = _retained_expectations(
                 context.appearances,
                 members,
@@ -1914,14 +2332,22 @@ def collect_consistency(  # ruff: ignore[complex-structure, too-many-arguments, 
             outcome["status"] = "unavailable"
         items.extend(findings)
         checks.append(outcome)
+    if displays_complete and history_path is not None:
+        context.metadata.coverage = {scope: now.date()}
+    context.checkpoint()
     findings, outcome = _quality_history_check(context)
     items.extend(findings)
     checks.append(outcome)
+    context.checkpoint()
     findings, outcomes = collect_list_checks(read, membership, now=now)
     items.extend(findings)
     checks.extend(outcomes)
     items = list({row["id"]: row for row in items}.values())
+    context.checkpoint()
     checks.extend(_attach_homepage_details(context, items, history_path))
+    context.checkpoint()
+    if context.metadata_path is not None:
+        context.metadata.save(context.metadata_path)
     checks = [
         {**check, "status": "unavailable"}
         if check["check_id"] in context.unavailable_checks

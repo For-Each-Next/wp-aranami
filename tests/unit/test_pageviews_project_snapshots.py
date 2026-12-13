@@ -21,7 +21,6 @@ from data.pageview_types import ReportPeriod, ReportSettings, TaskForce
 from runtime.fetch.project_observations import project_cycle
 from runtime.reporting import JobContext, pageviews as job
 from shared.sources.quarry import projects
-from tasks import project_data as acquisition
 from tasks.zhwiki import pageviews
 from updater.services.zhwiki import pageviews as rendering
 
@@ -55,7 +54,41 @@ def _members() -> pl.DataFrame:
             "page_is_redirect": [0, 0],
             "page_length": [100, 200],
         },
-        schema=projects._PAGE_SCHEMA,
+        schema={
+            "page_id": pl.Int64,
+            "page_namespace": pl.Int64,
+            "page_title": pl.String,
+            "page_revision": pl.Int64,
+            "talk_revision": pl.Int64,
+            "pa_class": pl.String,
+            "pa_importance": pl.String,
+            "talk_page_id": pl.Int64,
+            "page_is_redirect": pl.Int64,
+            "page_length": pl.Int64,
+        },
+    )
+
+
+def _capture(
+    boundary: dt.date,
+    parent: pl.DataFrame,
+    team: pl.DataFrame,
+) -> None:
+    """Save the selected day with a distinct Replica completion."""
+    members = parent.with_columns(
+        pl
+        .when(pl.col("page_id").is_in(team["page_id"].implode()))
+        .then(pl.lit(["Games/Team"]))
+        .otherwise(pl.lit([]))
+        .alias("taskforces"),
+    ).rename({"page_revision": "rev_id", "talk_revision": "talk_page_rev"})
+    instant = dt.datetime.combine(boundary, dt.time(second=7), dt.UTC)
+    project_data.ensure_snapshot(
+        "zhwiki",
+        "Games",
+        boundary,
+        observed_at=instant + dt.timedelta(minutes=5),
+        load_members=lambda _: (members, instant),
     )
 
 
@@ -91,9 +124,61 @@ def _traffic(
 class TestPageviewsMidnightCohort(TestCase):
     """Use frozen names and assessments when traffic arrives later."""
 
-    def setUp(self) -> None:
-        """Keep source fixtures independent of replica availability."""
-        self.enterContext(patch("tasks.project_data.require_boundary"))
+    @staticmethod
+    def test_midnight_retry_finishes_the_preceding_cycle_only() -> None:
+        """Finish November 2 before November 3 traffic is eligible."""
+        now = dt.datetime(2026, 11, 4, 1, tzinfo=dt.UTC)
+        day = dt.date(2026, 11, 2)
+        text = (
+            '<!-- aranami begin="page_views" -->'
+            "<!-- report date 2026-11-01 -->"
+            '<!-- aranami end="page_views" -->'
+        )
+        report = SimpleNamespace(data_date=day)
+        with (
+            patch.object(job, "completed_until", return_value=None),
+            patch.object(
+                job,
+                "read_destination",
+                return_value=SimpleNamespace(text=text, revision_id=4),
+            ),
+            patch.object(
+                pageviews, "prepare_downloads", return_value=day
+            ) as downloads,
+            patch.object(pageviews, "prepare_report", return_value=report),
+        ):
+            inputs = job.fetch(OfflineSite("zh", "wikipedia"), now)
+        assert inputs == (text, 4, dt.date(2026, 11, 1), (report,), day)
+        assert downloads.call_args.args[1:] == (day, day)
+
+    def test_incomplete_sequence_fails_before_publication(self) -> None:
+        """Reject saved reports that skip an intermediate date."""
+        report = SimpleNamespace(data_date=_DAY)
+        inputs = ("", 4, dt.date(2026, 11, 1), (report,), _DAY)
+        with (
+            patch.object(job, "job_run") as publish,
+            self.assertRaisesRegex(ValueError, "sequence"),  # ruff: ignore[pytest-unittest-raises-assertion]
+        ):
+            job.run(inputs=inputs)
+        publish.assert_not_called()
+
+    @staticmethod
+    def test_current_marker_needs_live_confirmation() -> None:
+        """Leave completion due if the selected baseline is stale."""
+        context = JobContext(OfflineSite("zh", "wikipedia"), _DAY, dry=False)
+        text = "<!-- report date 2026-11-03 -->"
+        inputs = (text, 9, _DAY, (), _DAY)
+        with (
+            TemporaryDirectory() as directory,
+            chdir(directory),
+            patch.object(JobContext, "publish", return_value=False) as publish,
+            patch.object(job, "record_completion") as complete,
+        ):
+            assert job.run(inputs=inputs, context=context) is None
+        complete.assert_not_called()
+        proposal = publish.call_args.args[0]
+        assert proposal.original_text == proposal.text == text
+        assert proposal.original_revision == inputs[1]
 
     @staticmethod
     def test_evening_traffic_uses_project_and_taskforce_snapshots() -> None:
@@ -106,27 +191,6 @@ class TestPageviewsMidnightCohort(TestCase):
             pl.lit("C").alias("pa_class"),
             pl.lit("Low").alias("pa_importance"),
         )
-        changed = parent.with_columns(
-            pl.Series("page_id", [1, 3]),
-            pl.Series("page_title", ["Renamed_now", "New_member"]),
-            pl.lit("FA").alias("pa_class"),
-            pl.lit("Top").alias("pa_importance"),
-        )
-
-        def source(_database: str, project: str) -> pl.DataFrame:
-            """Provide each scope's midnight metadata.
-
-            Returns:
-                Parent or task-force rows with independent assessments.
-            """
-            return (
-                parent.with_columns(
-                    pl.Series("taskforces", [["Games/Team"], []]),
-                )
-                if project == "Games"
-                else team
-            )
-
         with (
             TemporaryDirectory() as directory,
             chdir(directory),
@@ -135,24 +199,9 @@ class TestPageviewsMidnightCohort(TestCase):
                 {("zhwiki", "Games"): ("Games/Team",)},
             ),
         ):
-            with patch.object(
-                projects,
-                "_project_membership",
-                side_effect=source,
-            ):
-                for project in ("Games",):
-                    acquisition.capture(
-                        site,
-                        project,
-                        _DAY,
-                        observed_at=midnight,
-                    )
+            _capture(_DAY, parent, team)
             with (
-                patch.object(
-                    projects,
-                    "_project_membership",
-                    return_value=changed,
-                ) as live,
+                patch.object(projects, "_replica") as live,
                 patch.object(
                     pageviews,
                     "aggregate_views",
@@ -185,6 +234,10 @@ class TestPageviewsMidnightCohort(TestCase):
                 )
                 references = project_snapshot_references()
             live.assert_not_called()
+        assert prepared.result.provenance["observed_at"] == (
+            "2026-11-03T00:00:07.000000+00:00"
+        )
+        assert prepared.result.provenance["project_snapshots"] == references
         rows = prepared.result.tables["rankings"]
         parent_rows = rows.filter(pl.col("project") == "Games").sort("page_id")
         team_rows = rows.filter(pl.col("project") == "Games/Team")
@@ -247,7 +300,7 @@ class TestPageviewsMidnightCohort(TestCase):
 
         def downloads(
             selected_site: object,
-            _first: dt.date,
+            first: dt.date,
             target: dt.date,
             **_options: object,
         ) -> dt.date:
@@ -256,7 +309,11 @@ class TestPageviewsMidnightCohort(TestCase):
             Returns:
                 The healthy requested traffic endpoint.
             """
-            pageviews._project_articles(selected_site, "Games")
+            pageviews._project_articles(
+                selected_site,
+                "Games",
+                boundary=first + dt.timedelta(days=1),
+            )
             return target
 
         def render(prepared: object, **options: object) -> object:
@@ -276,41 +333,10 @@ class TestPageviewsMidnightCohort(TestCase):
                 {("zhwiki", "Games"): ("Games/Team",)},
             ),
         ):
-            for boundary, parent, team in (
-                (_DAY, original, original.head(1)),
-                (_DAY + dt.timedelta(days=1), changed, changed.tail(1)),
-            ):
-                sources = {
-                    "Games": parent.with_columns(
-                        pl
-                        .when(
-                            pl.col("page_id").is_in(team["page_id"].to_list()),
-                        )
-                        .then(pl.lit(["Games/Team"]))
-                        .otherwise(pl.lit([]))
-                        .alias("taskforces"),
-                    ),
-                    "Games/Team": team,
-                }
-                with patch.object(
-                    projects,
-                    "_project_membership",
-                    side_effect=lambda _database, name, sources=sources: (
-                        sources[name]
-                    ),
-                ):
-                    acquisition.capture(
-                        site,
-                        "Games",
-                        boundary,
-                        observed_at=dt.datetime.combine(
-                            boundary,
-                            dt.time(),
-                            dt.UTC,
-                        ),
-                    )
+            _capture(_DAY, original, original.head(1))
+            _capture(_DAY + dt.timedelta(days=1), changed, changed.tail(1))
             with (
-                patch.object(projects, "_project_membership") as live,
+                patch.object(projects, "_replica") as live,
                 patch.object(
                     pageviews,
                     "aggregate_views",
@@ -347,7 +373,32 @@ class TestPageviewsMidnightCohort(TestCase):
                 project_cycle(now=now, daily=True),
             ):
                 job.run(context=context, settings=settings)
+                with (
+                    patch.object(job, "REPORT_SETTINGS", settings),
+                    patch.object(
+                        job,
+                        "read_destination",
+                        return_value=SimpleNamespace(text=text, revision_id=4),
+                    ),
+                ):
+                    _, _, _, pending, _ = job.fetch(site, now)
             live.assert_not_called()
+        assert [
+            report.result.provenance["observed_at"] for report in pending
+        ] == [
+            "2026-11-03T00:00:07.000000+00:00",
+            "2026-11-04T00:00:07.000000+00:00",
+        ]
+        assert [
+            report.result.tables["source-pages"]["page_id"].to_list()
+            for report in pending
+        ] == [[1, 2], [1, 3]]
+        assert all(
+            report.result.tables["rankings"].equals(
+                edit.result.tables["rankings"]
+            )
+            for report, edit in zip(pending, context.edits, strict=True)
+        )
         assert [edit.tags[-1] for edit in context.edits] == [
             "2026-11-02",
             "2026-11-03",

@@ -7,6 +7,7 @@ request parameters, credentials, or local filesystem paths.
 
 from __future__ import annotations
 
+from collections import Counter
 from contextlib import contextmanager
 from contextvars import ContextVar
 from pathlib import PurePosixPath
@@ -21,6 +22,10 @@ if TYPE_CHECKING:
 
 _OBSERVER: ContextVar[Callable[[str, dict[str, object]], None] | None] = (
     ContextVar("source_activity_observer", default=None)
+)
+_COUNTS: ContextVar[Counter[str] | None] = ContextVar(
+    "source_counts",
+    default=None,
 )
 _SOURCE_FIELDS = {"provider", "dataset", "wiki", "target", "date"}
 _MAX_SOURCE_TEXT = 512
@@ -280,6 +285,22 @@ def validate_source(value: object) -> dict[str, object]:
 
 
 @contextmanager
+def source_counts() -> Iterator[Counter[str]]:
+    """Count source operations across nested execution observers.
+
+    Yields:
+        Counts by provider, plus revision batches and requested bodies.
+        A batched read is one operation regardless of internal retries.
+    """
+    counts: Counter[str] = Counter()
+    token = _COUNTS.set(counts)
+    try:
+        yield counts
+    finally:
+        _COUNTS.reset(token)
+
+
+@contextmanager
 def activity_observer(
     callback: Callable[[str, dict[str, object]], None],
 ) -> Iterator[None]:
@@ -336,6 +357,12 @@ def report_activity(  # ruff: ignore[too-many-arguments]
         purpose: Known reason for reading this source.
         scope: Public selection supplied by the source caller.
     """
+    counts = _COUNTS.get()
+    if counts is not None:
+        counts[provider] += 1
+        if dataset == "revision_text":
+            counts["revision_batches"] += 1
+            counts["revision_ids"] += len(references)
     callback = _OBSERVER.get()
     if callback is not None:
         callback(

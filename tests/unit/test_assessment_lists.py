@@ -14,10 +14,12 @@ from unittest import TestCase
 from unittest.mock import MagicMock, patch
 
 import polars as pl
+from wiki_fixtures import OfflineSite
 
 from data.runtime.report_membership import MembershipReport
 from data.runtime.status import read_status
 from runtime.reporting import JobContext, assessment_lists as job
+from shared.project_base import category_names
 from tasks.zhwiki import assessment_lists as source
 from updater.edit_summary import MAX_EDIT_SUMMARY_BYTES
 from updater.services.zhwiki import assessment_lists as service
@@ -183,6 +185,7 @@ class TestAssessmentContent(TestCase):
         """Keep content configuration independent of output pages."""
         assert {field.name for field in fields(source.AssessmentList)} == {
             "category_title",
+            "category_key",
             "icon_template",
             "review_grade",
         }
@@ -240,6 +243,34 @@ class TestAssessmentContent(TestCase):
 
 class TestReviewSources(TestCase):
     """Verify review matching and replica-based member selection."""
+
+    @staticmethod
+    def test_all_scheduled_categories_are_captured_in_full() -> None:
+        """Include every report list in the shared project query."""
+        configured = {
+            config.category_title.removeprefix("Category:").replace(" ", "_")
+            for _, config in job.ASSESSMENT_LISTS
+        }
+        assert configured <= set(category_names("zhwiki"))
+
+    @staticmethod
+    def test_lists_share_only_membership_and_grades() -> None:
+        """Skip title expansion and avoid copying unused columns."""
+        site = MagicMock()
+        members = pl.DataFrame({
+            "page_id": [1],
+            "pa_class": ["A"],
+            "pa_importance": ["High"],
+            "talk_page_id": [7],
+        })
+        with patch.object(
+            source,
+            "query_pages_by_wikiproject",
+            return_value=members,
+        ) as read:
+            selected = source.read_assessments(site, "电子游戏")
+        read.assert_called_once_with(site, "电子游戏", include_titles=False)
+        assert selected.equals(members.drop("talk_page_id"))
 
     @staticmethod
     def test_prepared_changes_and_rows_render_without_source_reads() -> None:
@@ -361,7 +392,7 @@ class TestReviewSources(TestCase):
             '<!-- aranami begin="assessment-list" '
             'category="分类:自定义电子游戏条目" -->',
         )
-        site = MagicMock()
+        site = OfflineSite("zh", "wikipedia")
         empty = pl.DataFrame(
             schema={
                 "page_title": pl.String,
@@ -374,9 +405,11 @@ class TestReviewSources(TestCase):
             "category_members",
             return_value=empty,
         ) as query:
-            first = _render_source(site, _BPLUS_CONFIG, text).text
+            report = _render_source(site, _BPLUS_CONFIG, text)
+            first = report.text
             second = _render_source(site, _BPLUS_CONFIG, first).text
         query.assert_called_with(site, "分类:自定义电子游戏条目", namespace=1)
+        assert report.result.metadata["category_key"] == "自定义电子游戏条目"
         assert 'category="分类:自定义电子游戏条目"' in first
         assert first == second
 
@@ -800,6 +833,48 @@ class TestAssessmentJob(TestCase):
             call.args[0].summary for call in context.publish.call_args_list
         ]
         assert summaries == ["2 articles (+1). Add «[[New]]»."] * previews
+
+    def test_grouped_confirmation_restores_only_verified_identities(
+        self,
+    ) -> None:
+        """Restore only verified membership records."""
+        context = MagicMock(dry=False)
+        context.site.dbName.return_value = "zhwiki"
+        context.confirmed_revision.return_value = _PUBLISHED_REVISION
+        context.publish_unchanged.return_value = (
+            {"First"},
+            {"Second": OSError("request failed")},
+        )
+        current = {"Old": 11}
+        observed = {
+            title: (
+                _TEXT,
+                _ORIGINAL_REVISION,
+                (_A_CONFIG, current, {}, "zhwiki"),
+            )
+            for title in ("First", "Second")
+        }
+        with (
+            patch.object(job, "job_run", return_value=nullcontext(context)),
+            patch.object(job, "load_membership", return_value={}),
+            patch.object(job, "save_membership") as save,
+            self.assertLogs(job.logger, level="ERROR"),
+            self.assertRaises(ExceptionGroup),
+        ):
+            job.run(
+                lists=(("First", _A_CONFIG), ("Second", _A_CONFIG)),
+                context=context,
+                inputs=(self.assessments, observed),
+            )
+        context.publish.assert_not_called()
+        context.publish_unchanged.assert_called_once()
+        save.assert_called_once_with(
+            context.site,
+            "First",
+            _PUBLISHED_REVISION,
+            current,
+        )
+        context.confirm_report_date.assert_not_called()
 
     def test_daily_coverage_requires_every_destination(self) -> None:
         """Confirm coverage after every destination succeeds."""

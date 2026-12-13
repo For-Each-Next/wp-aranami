@@ -1,227 +1,138 @@
-# Consistency checks
+# Review maintenance findings
 
-Use `/checks/` to review disagreements between saved wiki sources. The header's
-Tools menu links to this page. Opening and filtering worklists reads saved
-results from background collection. Review the evidence and make any edits in
-Wikipedia.
+Choose **Tools → Maintenance tag checks** at `/checks/`. Each row groups
+findings for one page within a check. Open **Repair summary** for the talk
+page, evidence, appearance dates and any checked revision links. Compare
+the observation time with the source before deciding whether a change
+is still needed. Obtain explicit maintainer authorization before making
+any live change.
 
-The checks page groups findings by issue type in numbered tables, with update
-times and independently known coverage. Select a linked article to visit
-Wikipedia or its summary to open the evidence and proposed changes. Large
-worklists show the first ten articles with a link to browse the full worklist.
+The coverage line distinguishes complete, unavailable and unsupported
+checks. “No discrepancies in completed checks” applies only to completed
+checks. A filter with no matches says nothing about other groups.
 
-| Worklist | What the evidence establishes |
-|---|---|
-| Nomination banners | A current FA, FL, GA, DYK or peer-review discussion names a project article whose talk page lacks the corresponding verified banner |
-| Recognition templates | A project FA, FL or GA assessment disagrees with the article's award-template presence |
-| Project review history | A current A, AL or Bplus article lacks a matching successful action in its literal Article history template |
-| Homepage history | A proven FA/GA, DYK, ITN or today-in-history appearance lacks the corresponding recorded talk-page date |
-| Missing project-list entries | A certified article is absent from its manual project list |
-| Extra project-list entries | A listed article has a different or unknown observed certified class |
-| Quarterly statistics | The basic article expansion challenge lacks a completed quarter's static statistics row |
+## Find a worklist
 
-Project lists are checked in quality order: FA/FL, A/AL, GA, then Bplus.
-The sources are the pages reached through `PJ:VG/FA`, `PJ:VG/ACC`,
-`WP:VG/GA` and `PJ:VG/BPCA`. BPCA is the certified Bplus list.
-Use nomination pages as evidence for the nomination checks.
+The overview shows up to ten rows per group with a link to longer lists.
+**Talk-page banner fixes** has its own filters and pager. The full lists
+use `/checks/?task=` followed by one of these values.
 
-Project review history checks current mainspace, nonredirect members using
-their stable page IDs and normalized assessments. A and AL require a
-successful WAR action, and Bplus requires BPAR. The Article history extractor
-supplies the local success vocabulary. A successful action qualifies even
-when its date or author is unknown. The check relies on the applicable history
-action in the literal template. Missing source pages, failed reads, malformed
-calls and multiple active history templates leave coverage unavailable.
+| Task | What to compare |
+| --- | --- |
+| `consistency_nomination` | Recorded nominations and their talk-page banners. |
+| `consistency_award` | Recognized featured articles, featured lists and good articles and their article markers. |
+| `consistency_history` | Main Page appearances in `Article history`, old notices and project banner names or parameters. |
+| `consistency_quality_history` | Current project grades and successful review actions recorded in the history template. |
+| `consistency_project_list_missing`, `consistency_project_list_extra` | Graded articles and the project lists that should contain them. |
+| `consistency_quarterly` | Completed UTC quarters and challenge table rows. Each result represents a project page. |
 
-Each finding retains the target, relevant article/talk links, expected metadata,
-source and checked revisions when known, observation time and proven event date.
-Pywikibot normalizes source titles and builds page links using the collector's
-existing site instance. A missing page, failed request or unsupported source
-layout produces an unavailable check.
+[Quarterly suggestions](../../src/tasks/zhwiki/consistency_quarters.py)
+use quarter-end snapshots. Leave unknown values unresolved. The quality
+index is the weighted mean of six grade groups, from FA/FL/A/AL at 10
+through GA/B+ at 8, B/BL at 7, C/CL at 5, Start/List at 3 and
+Stub/SL/Unassessed at 1.
 
-A homepage-history check requires a confirmed past appearance. A GA display
-report row qualifies with a positive display count and one exact date no later
-than the scan cutoff. Repeated DYK/ITN/anniversary dates must cover the proven
-event. The live FA/GA template
-accepts one active date. Use the latest appearance as that value, and retain
-earlier dates in a date-only comment. Legacy comma-separated dates remain
-readable. Verified legacy dated notices can satisfy the equivalent history
-evidence. ITN notices use the same six date slots and named-parameter
-precedence as retained talk history. A recorded date with only an optional
-link or revision missing stays off the worklist. A repair for another issue
-can include that metadata when its source is verified. Use the reported
-coverage and configured scan window to interpret recent DYK, ITN and
-anniversary results.
+### Filter talk-page fixes
 
-Use the issue checkboxes to narrow Talk-page banner fixes. Findings describe
-the issue and retain the article's evidence and repair. Homepage appearances
-use a numbered list, with the date, expected field and linked source together
-on each row. Findings without appearance records link the pages or revisions
-used in their check. The footer shows the current result range and lets you
-jump to another page.
+For example, `/checks/?issue=dyk&issue=news&size=20#consistency_history`
+shows articles with either kind of issue. Matching articles retain **all**
+their evidence. The newest affected appearance comes first, with undated
+results last. Select **Apply filters** after changing the checkboxes.
 
-The filters and pager use ordinary GETs. The browser can request just the
-Talk-page banner fixes section from the same URL with
-`Accept: application/vnd.aranami.checks-history+html`. The server validates
-the same controls and renders the same section as a full document. The
-returned range, links and language choices describe the selected page.
-The browser warms fragments covering up to 200 findings on either side of
-the displayed page and reuses fresh fragments on a jump. A recently visited
-selection can be revalidated with a conditional GET. The saved validator
-includes the selected findings, talk heads, exact revision metadata for
-visible proposals and localized title inputs. An unchanged selection can
-return a bodyless 304 without preparing any proposals or evidence.
-An invalid or unavailable fragment leaves the current findings visible for retry.
+- Repeat `issue` with distinct values from `featured`, `good`, `dyk`,
+  `news`, `anniversary`, `banner` and `other`. Omit the field for all
+  issues. A single blank `issue=` represents no checked options.
+- Use a positive `page` and `size=10`, `20` or `50`. The first page
+  and ten results are the defaults. Oversized page numbers select the last
+  page. These controls affect only this section.
 
-Each web worker reuses one validated, grouped projection and the current
-compact talk heads. Atomic replacements invalidate the affected inputs.
-Only visible articles resolve their proposals or format evidence. Each
-representation checks saved talk-head and exact revision metadata before
-including a prepared proposal. A new restriction removes the proposal
-from all representations while keeping the finding and its evidence links.
+The [browser pager](../../src/webservice/public_html/consistency_history.js)
+requests the same route with `Accept: application/vnd.aranami.checks-history+html`.
+It checks the language, generation and ETag before replacing the section
+and language links. A matching validator returns 304. A changed source
+during rendering or unavailable history can return 503. Reload the whole
+page to get a consistent set of results. The forms also work as ordinary
+GET requests.
 
-Repeated FA/GA dates use a date-only comment with a trailing comma before the
-active date, as in `maindateGA = <!-- 2015-04-08, --> 2026-06-26`.
-Older comments without a trailing comma are accepted. DYK, ITN and anniversary
-entries use numbered slots. A history repair can move legacy DYK fields
-together into a free slot. The collector reports missing appearance data and
-supported notice conversions. Copying existing DYK values to numbered alias
-fields is optional cleanup within a history repair. The worklist also
-suppresses older saved findings that only propose copying these aliases.
-Archive hooks can fill missing entries when the subject and dated round
-match. Ambiguous matches stay empty.
+### Search a full list
 
-Standalone DYK notices can produce a complete Article history suggestion when
-no active history call exists. A removal count appears only when the known
-legacy dates, hooks and populated metadata can be preserved safely. Select the
-source text manually when Clipboard API access is unavailable.
-The prepared repair removes a standalone ITN notice once its dates and any
-revision links are represented in Article history.
+For example, `/checks/?task=consistency_award&q=Mario&limit=20` searches
+titles without case sensitivity. The [selection parser](../../src/webservice/presentation.py)
+also supports the following scalar URL parameters. Use `limit` on a task
+and `size` on the overview.
 
-Multiple active history templates require manual review for that article.
-The collector retains its evidence and marks affected checks incomplete while
-withholding suggested code; other articles continue refreshing normally.
+| Parameters | Values and behavior |
+| --- | --- |
+| `q`, `regex` | Up to 200 characters, literal by default. `regex=1` enables case-insensitive Rust regular expressions. |
+| `page`, `limit` | Positive page number and 10, 20 or 50 rows. Defaults are 1 and 10. |
+| `sort`, `order`, `seed` | `oldest`, `title`, `class`, `importance`, `size` or `random`. Order is `asc` or `desc`, defaulting to descending for class and importance. Keep the generated 16-digit lowercase hexadecimal seed for stable random pages. History keeps its date order. |
+| `quality`, `importance`, `genre` | Use [project grade codes](../../src/shared/profiles/assessments/zhwiki.json) and `all`, `article` or `list`. List grades are grouped with the corresponding article grade for comparison. |
+| `quality_op`, `importance_op` | `eq` by default, or `gte`, `lte`, `range`. Supply the other inclusive endpoint in `quality_to` or `importance_to`. |
 
-Appearance evidence is retained in the shared durable article-history
-Parquet alongside talk-page snapshots, with distinct source identities. The
-timestamped `consistency/` projection holds the page's current findings. The
-initial scan inventories every dated FA/GA archive page through the previous
-UTC day and retains a separate wiki-wide archive with stable subject IDs and
-exact source revisions. Daily passes append newly completed dates. The durable
-ledgers record confirmed past appearances. The homepage showcase uses recorded
-displays. The newsletter preview uses separately saved schedules for the next
-two UTC dates. Other homepage source scans retain their documented bounds.
+Malformed controls return 400. An unknown `consistency_` task returns 404.
+A task with unavailable saved observations returns 503.
 
-ITN uses the first revision of each continuous display of a bold subject.
-After reading the complete configured window, the check replaces superseded
-ITN homepage evidence for the current project members in that window. A failed
-read leaves retained evidence available for the next pass.
+## Review a proposed change
 
-The dated archive reader accepts verified introduction transclusions,
-historical simplified/traditional roots and project-namespace aliases,
-the old `/s` and `/摘要` positional subject wrappers, direct introductions,
-and redirects to introduction pages. In direct prose, read the explicitly
-bold subject after introductory text, image captions and conversion metadata.
-Later links belong to the body. The corrected Cleopatra display source retains
-its unlinked bold title even though a later editor disputed its GA selection.
-Award status and a recorded homepage display remain separate observations.
+1. Expand **Homepage appearances** or **Sources used in this check**.
+   Check the relevant dates, hooks, links and revision IDs. A finding
+   can include several appearances of the same article.
+2. Inspect **Source changes** when available. It compares fields or
+   literal lines of `Article history`. The preview distinguishes a missing
+   parameter from a blank one. For shortened excerpts follow **View complete
+   Article history comparison**. Banner-only edits can have no template
+   comparison. The Wikipedia diff covers the entire proposed lead.
+3. For **Suggested manual edit**, compare the suggested wikitext with
+   section 0, the text before the first heading. **Copy wikicode** is
+   available for complete suggestions. Check numbered replacements before
+   removing obsolete fields or standalone `DYKtalk` and `ITNtalk` notices.
+   Multiple active history templates need manual review.
+4. For **Prepared edit**, use **Install / download script** to install or
+   update the Tampermonkey script from `/consistency-repair.user.js`, then
+   reload checks. **Repair** opens one Chinese Wikipedia source editor.
+   **Open repairs on this page** opens background tabs for eligible rows
+   on the displayed history page only. Review each diff separately.
+5. Check the article, talk page, complete diff and attributed summary.
+   The script presses MediaWiki's **Show changes** button. Publication
+   requires a separate decision in Wikipedia. Close the tab to discard
+   a proposal. If the source changed or the proposal expired, return to
+   the latest checks and compare the evidence again.
 
-Daily sources can reuse another dated source. The reader follows at most
-eight references, rejects cycles and retains the outer source's display
-date and revision. Existing text from the same inventory is reused before
-another read. Unsupported or ambiguous sources fail the inventory without
-advancing its coverage or replacing its previous complete generation.
+[The userscript](../../frontend/consistency-repair.js) reads a compressed
+packet embedded in the selected button. It stores the packet under a
+single-use ticket for under ten minutes and passes the ticket in the URL
+fragment. The target is the Chinese Wikipedia section 0 source editor
+with MonoBook and safe mode. The script checks the talk namespace, title,
+revision, timestamp, available page IDs, original text and empty summary
+before filling fields. A stale base, existing draft, missing editor or
+invalid ticket stops the handoff. Preserve any draft and use the manual
+review link if needed.
 
-Alternate dated roots redirect to the same canonical dates. Reference
-revisions include the
-[former featured root](https://zh.wikipedia.org/w/index.php?oldid=52642498),
-[featured summary wrapper](https://zh.wikipedia.org/w/index.php?oldid=52777241),
-[good summary wrapper](https://zh.wikipedia.org/w/index.php?oldid=31145059),
-[bold formula lead](https://zh.wikipedia.org/w/index.php?oldid=19446787),
-[line-boundary bold lead](https://zh.wikipedia.org/w/index.php?oldid=10868644),
-[dated source reuse](https://zh.wikipedia.org/w/index.php?oldid=22181271),
-and [the delinked title](https://zh.wikipedia.org/w/index.php?oldid=92425867),
-corroborated by its
-[display-day source](https://zh.wikipedia.org/w/index.php?oldid=15181986).
-The format adapter in `tasks.zhwiki.legacy` returns the standard
-archive schema used by HTML and report rendering.
+## Trace a missing action
 
-## Review a prepared talk-header repair
+[Collection](../../src/tasks/zhwiki/consistency.py) records evidence.
+[The updater](../../src/updater/services/zhwiki/consistency_repairs.py)
+constructs the proposed text from checked template spans.
+[Snapshot preparation](../../src/runtime/fetch/consistency_repairs.py)
+retains complete input and output pairs in
+`data/parsed/consistency-repairs.parquet` before saving the bounded
+`data/parsed/dashboard.json`. Checks use the fuller result only if
+`checked_at` matches. A compact dashboard can carry only a summary.
+[Revision metadata](../../src/data/caching/repair_metadata.py) lets the
+web service withhold actions for changed heads, hidden revisions and
+ownership mismatches while retaining the findings.
 
-Open the `/checks/` finding's **Homepage appearances** or **Sources used in
-this check** to review its sources alongside the current talk page.
-[Wiki repair review skill](../../.agents/skills/aranami-review-wiki-repairs/SKILL.md)
+- `/checks/?repair=<id>` returns the native comparison. The ID is a
+  64-character lowercase hexadecimal digest from a prepared proposal.
+- `/api/consistency-repair?aranami-action-id=<id>` accepts exactly that
+  selector. It returns schema 2 with an `action` containing `type=edit_section`,
+  `section=0`, `id`, `title`, `talk_page_id`, `revision_id`, `timestamp`,
+  `original_text`, `text` and `edit_summary`. The endpoint reads a saved
+  proposal and accepts no replacement text.
+- Both routes return 400 for invalid selectors, 404 for absent proposals
+  and 410 for proposals whose source is no longer eligible.
 
-Each repair dialog describes which template to edit in the opening section
-of the talk page and displays suggested wikitext when available. **Edit manually**
-opens the source editor as a secondary action. Expand **Source changes** to
-compare the checked and proposed `Article history` source. The comparison
-shows individual changed parameter values when the fields are
-unambiguous, or changed source lines within that template. Both comparisons
-use the dialog width. The dialog labels missing parameters and empty values
-separately. Long excerpts are bounded. **View complete Article history
-comparison** opens the full checked and proposed template in Aranami.
-Other template changes and ordering appear in Wikipedia's native diff.
-
-Install or update the Aranami Tampermonkey script from the message at the top
-of `/checks/`. **Repair** opens section 0 in a new tab and hands the complete
-proposal to it through the script's local storage. **Open repairs on this page**
-opens the prepared repairs on the current filtered page in background tabs.
-The script verifies each talk revision and the editor's original text, fills
-the complete source and edit summary, and opens Wikipedia's native diff. A missing or expired handoff
-can be retried from the worklist.
-Review the full diff before deciding whether to publish in Wikipedia. The
-prepared summary ends with ` [[toolforge:aranami|🌊]]`.
-
-A finding with a newer or restricted source revision waits for a fresh
-check. Findings without a complete proposal can still show suggested
-wikitext from saved evidence. Suggested fields omit unknown values such as
-unverified Did You Know hooks. Compare those suggestions with the live talk
-page before using them. The manual source editor, evidence and suggestions
-are available without the script.
-
-The collector resolves Chinese banner names and redirects, including simplified
-and traditional forms, and orders recognized top-level source slots using
-[Wikipedia:讨论页版面布局](https://zh.wikipedia.org/w/index.php?title=Wikipedia:讨论页版面布局&oldid=95581636).
-The repair renames a lone literal `WikiProject Electronic games` banner to
-`WikiProject Video games` and preserves every parameter.
-Nominations and navigation precede talk headers, notices and content guidelines;
-history and milestones precede project banners, requests, contributor notices,
-tasks, attribution, metadata and archives. Biography banners lead other
-standalone project banners, and manual categories follow the banners. Verified
-`DC8/talk` through `DC24/talk` notices follow Article history, retaining every
-literal parameter and their independent category behavior. Equal-rank
-calls retain their source order. Unknown templates, comments and prose stay in
-their source slots. The cleanup removes unsupported literal parameters
-from verified standalone or nested Video games banners, and migrates
-`Genshin` to `MiHoYo` using the effective taskforce value. It also checks
-project talk pages without homepage appearances.
-The corrected Article history follows this order even when an existing layout
-has conflicting known groups. New ordering plans require a normal source
-collection; older saved plans retain their checked insertion boundaries.
-
-## Quarterly fill suggestions
-
-The challenge checker recognizes static completed-quarter rows and ignores the
-automatic today row. Missing rows show the fields to fill: six quality groups,
-Top/High counts, total, Start-or-better percentage, quality index and English
-comparison count.
-
-Suggested Chinese counts require an exact quarter-end project observation.
-FA/FL/A/AL share the top group; GA/Bplus share the next group; B/BL, C/CL,
-Start/List and Stub/SL/Unassessed form the remaining groups. Their quality
-weights are 10, 8, 7, 5, 3 and 1. Only Top/High importance contributes.
-
-Suggestions identify their saved data date and actual observation time. They
-are snapshot-derived figures; the wiki's live category-count module can differ.
-Only counts from the quarter's own boundary can fill its row. The display marks
-missing historical membership or an absent independent English count as unknown.
-
-## Freshness and availability
-
-Consistency checks run in the background on their own hourly freshness cycle.
-Daily collection uses the committed project observation; later hourly checks
-may use temporary current membership. Each check reports its own coverage.
-Findings that fresh evidence resolves leave the worklist on collection.
-The last complete dataset remains visible if a later refresh fails. Follow the
-source links to check for changes since collection before editing.
+See the [saved-result tests](../../tests/toolforge/test_consistency_repair_sidecar.py),
+[preview tests](../../tests/toolforge/test_consistency_preview.py) and
+[browser handoff tests](../../tests/toolforge/test_consistency_userscript.cjs)
+for offline examples.

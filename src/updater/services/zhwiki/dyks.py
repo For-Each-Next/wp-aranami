@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import datetime as dt
 from typing import TYPE_CHECKING
 
 from mwparserfromhell.nodes import Template
@@ -40,7 +41,12 @@ def render_reports(
         Completed-DYK and current-nomination wikitext sections.
     """
     completed, nominations = prepared.completed, prepared.nominations
-    items = [f"共計{completed.height:,}篇條目"]
+    total = f"共計{completed.height:,}篇條目"
+    observed = prepared.result.provenance.get("observed_at")
+    if isinstance(observed, str):
+        instant = dt.datetime.fromisoformat(observed).astimezone(dt.UTC)
+        total += f"\uff08資料更新於 {instant:%Y-%m-%d %H:%M:%S} UTC\uff09"
+    items = [total]
     heading = ""
     for row in completed.iter_rows(named=True):
         row_heading = (

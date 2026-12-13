@@ -40,7 +40,7 @@ from tasks.zhwiki.newsletter.annual import (
 )
 from tasks.zhwiki.newsletter.homepage import collect_newsletter_homepage
 from tasks.zhwiki.newsletter.layout import prepare_main_layout
-from tasks.zhwiki.newsletter.newpages import collect_new_pages
+from tasks.zhwiki.newsletter.newpages import collect_new_pages, register_titles
 from tasks.zhwiki.newsletter.publication import (
     read_publication_plan,
     reporting_start,
@@ -53,8 +53,8 @@ from tasks.zhwiki.newsletter.subpages import prepare_subpage_layout
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
-    from pathlib import Path
 
+    from data.homepage_metadata import NewsletterMetadata
     from shared.sources.wiki import WikiReader
 
 _DYK_PAGE = "WikiProject:电子游戏/新条目推荐"
@@ -413,7 +413,6 @@ def _year_assessment_options(
     now: dt.datetime,
     current: pl.DataFrame | None,
     lookup: Callable[[dt.date], tuple[pl.DataFrame, str] | None] | None,
-    current_observed_at: dt.datetime,
 ) -> dict[str, object]:
     """Select grades without rewriting closed-quarter history.
 
@@ -422,10 +421,7 @@ def _year_assessment_options(
         An unavailable closed-quarter snapshot stays unavailable.
     """
     if now.date() < issue.end:
-        assessments, observed_at = (
-            current,
-            current_observed_at.isoformat(timespec="seconds"),
-        )
+        assessments, observed_at = current, now.isoformat()
     else:
         assessments, observed_at = (
             lookup(issue.end) or (None, None)
@@ -448,7 +444,6 @@ def _year_review(  # ruff: ignore[too-many-arguments]
     quality_history: pl.DataFrame | None,
     current_counts: Mapping[str, int] | None,
     current_assessments: pl.DataFrame | None,
-    current_observed_at: dt.datetime,
     dyk_projects: pl.DataFrame | None,
     assessments_at: (
         Callable[[dt.date], tuple[pl.DataFrame, str] | None] | None
@@ -457,6 +452,7 @@ def _year_review(  # ruff: ignore[too-many-arguments]
         Callable[[dt.date], tuple[Mapping[str, int | None], str] | None] | None
     ),
     provenance: dict,
+    metadata: tuple[WikiReader, NewsletterMetadata] | None,
     revision_counts: Callable[[dt.date, dt.date], pl.DataFrame] | None,
     source_for: Callable[[str], Mapping | None],
     annual_pageviews: Callable[[int, dt.date], dict | None] | None = None,
@@ -488,7 +484,6 @@ def _year_review(  # ruff: ignore[too-many-arguments]
         now,
         current_assessments,
         assessments_at,
-        current_observed_at,
     )
     history = prepare_year_history(
         article_history,
@@ -546,15 +541,14 @@ def _year_review(  # ruff: ignore[too-many-arguments]
             result[f"{key}_observed_at"] = observed
     if through < issue.end and current_counts:
         result["overview"].update(current_counts)
-        result["overview_observed_at"] = current_observed_at.isoformat(
-            timespec="seconds",
-        )
+        result["overview_observed_at"] = now.isoformat()
     if historical is not None:
         boundary = dt.datetime.combine(through, dt.time.min, dt.UTC)
         result["new_pages_quarters"] = collect_year_new_pages(
             historical,
             issue,
             through,
+            metadata=metadata,
         )
         result["awards"], result["newcomers"] = _awards(
             _read_optional(
@@ -587,6 +581,7 @@ def _year_review(  # ruff: ignore[too-many-arguments]
         through,
         assessment_options["assessments"],
         projects=dyk_projects,
+        releases=(metadata[0], metadata[1].games) if metadata else None,
     )
     result["dyk_assessments_observed_at"] = (
         assessment_options["assessment_observed_at"]
@@ -634,7 +629,7 @@ def _year_review(  # ruff: ignore[too-many-arguments]
             ),
         )
     result["dyk_projects_observed_at"] = (
-        now.isoformat(timespec="seconds") if dyk_projects is not None else None
+        now.isoformat() if dyk_projects is not None else None
     )
     return result
 
@@ -649,7 +644,7 @@ def _issue_facts(  # ruff: ignore[complex-structure, too-many-arguments, too-man
     member_ids: set[int] | None,
     article_history: pl.DataFrame | None,
     quality_history: pl.DataFrame | None,
-    today_history_path: Path | None,
+    metadata: NewsletterMetadata | None,
     homepage_appearances: pl.DataFrame | None,
     homepage_archive_through: dt.date | None,
     homepage_anniversaries: pl.DataFrame | None,
@@ -659,7 +654,6 @@ def _issue_facts(  # ruff: ignore[complex-structure, too-many-arguments, too-man
         Callable[[dt.date], tuple[Mapping[str, int | None], str] | None] | None
     ),
     current_assessments: pl.DataFrame | None,
-    current_observed_at: dt.datetime,
     dyk_projects: pl.DataFrame | None,
     assessments_at: (
         Callable[[dt.date], tuple[pl.DataFrame, str] | None] | None
@@ -762,7 +756,7 @@ def _issue_facts(  # ruff: ignore[complex-structure, too-many-arguments, too-man
     facts = {
         "issue": issue.value,
         "period": f"{issue.start.isoformat()}/{issue.end.isoformat()}",
-        "updated_at": now.isoformat(timespec="seconds"),
+        "updated_at": now.isoformat(),
         "observation_end": observation_end.isoformat(),
         "complete": observation_end == issue.end,
         "available": False,
@@ -797,9 +791,7 @@ def _issue_facts(  # ruff: ignore[complex-structure, too-many-arguments, too-man
             facts["overview_observed_at"] = observed
         if not facts["complete"] and current_counts:
             facts["overview"].update(current_counts)
-            facts["overview_observed_at"] = current_observed_at.isoformat(
-                timespec="seconds",
-            )
+            facts["overview_observed_at"] = now.isoformat()
         facts["previous_overview"].update(
             _wiki_overview_counts(historical, start),
         )
@@ -817,11 +809,10 @@ def _issue_facts(  # ruff: ignore[complex-structure, too-many-arguments, too-man
             historical,
             issue,
             through=observation_end,
+            metadata=(read, metadata) if metadata else None,
             observed_at=now,
             assessments=current_assessments,
-            assessment_observed_at=current_observed_at.isoformat(
-                timespec="seconds",
-            ),
+            assessment_observed_at=now.isoformat(),
             resolve=read.resolve,
             resolve_many=read.resolve_many,
             resolve_page_id=read.resolve_page_id,
@@ -856,20 +847,16 @@ def _issue_facts(  # ruff: ignore[complex-structure, too-many-arguments, too-man
                 dt.datetime.combine(issue.start, dt.time.min, dt.UTC),
             ),
         )
-        facts["overview_observed_at"] = current_observed_at.isoformat(
-            timespec="seconds",
-        )
+        facts["overview_observed_at"] = now.isoformat()
         facts["available"] = True
     if members is not None and now.date() >= issue.start:
         facts.update(
             collect_newsletter_homepage(
-                read,
                 issue,
                 through=observation_end,
                 members=members,
                 member_ids=member_ids,
                 now=now,
-                history_path=today_history_path,
                 appearances=homepage_appearances,
                 archive_through=homepage_archive_through,
                 anniversary_sources=homepage_anniversaries,
@@ -900,11 +887,11 @@ def _issue_facts(  # ruff: ignore[complex-structure, too-many-arguments, too-man
             quality_history=quality_history,
             current_counts=current_counts,
             current_assessments=current_assessments,
-            current_observed_at=current_observed_at,
             dyk_projects=dyk_projects,
             assessments_at=assessments_at,
             overview_at=overview_at,
             provenance=provenance,
+            metadata=(read, metadata) if metadata is not None else None,
             revision_counts=revision_counts,
             annual_pageviews=annual_pageviews,
             source_for=source_for,
@@ -925,6 +912,41 @@ def _issue_facts(  # ruff: ignore[complex-structure, too-many-arguments, too-man
     return facts
 
 
+def _prime_issues(
+    read: WikiReader,
+    issues: list[Issue],
+    now: dt.datetime,
+) -> None:
+    """Batch current drafts and dated sources at their exact cutoffs."""
+    targets = []
+    windows = []
+    for issue in issues:
+        prefix = f"{ROOT}/{issue.value}"
+        targets.extend(
+            f"{prefix}/{suffix}" if suffix else prefix for suffix in SUFFIXES
+        )
+        start = dt.datetime.combine(issue.start, dt.time.min, dt.UTC)
+        end = dt.datetime.combine(
+            min(issue.end, now.date()), dt.time.min, dt.UTC
+        )
+        if end > start:
+            windows.extend(
+                (title, boundary)
+                for title in (_DYK_PAGE, _TOPICS_PAGE, _AWARDS_PAGE)
+                for boundary in (start, end)
+            )
+            windows.extend((title, now) for title in register_titles(issue))
+        if issue.month == 1:
+            year = dt.datetime(issue.year - 1, 1, 1, tzinfo=dt.UTC)
+            windows.extend((_AWARDS_PAGE, point) for point in (year, end))
+            if end > year:
+                windows.extend(
+                    (title, end) for title in register_titles(issue)
+                )
+    read.prime(targets)
+    read.prime_history(dict.fromkeys(windows))
+
+
 def collect_source_facts(  # ruff: ignore[too-many-arguments]
     read: WikiReader,
     *,
@@ -934,7 +956,7 @@ def collect_source_facts(  # ruff: ignore[too-many-arguments]
     member_ids: set[int] | None = None,
     article_history: pl.DataFrame | None = None,
     quality_history: pl.DataFrame | None = None,
-    today_history_path: Path | None = None,
+    metadata: NewsletterMetadata | None = None,
     homepage_appearances: pl.DataFrame | None = None,
     homepage_archive_through: dt.date | None = None,
     homepage_anniversaries: pl.DataFrame | None = None,
@@ -967,7 +989,7 @@ def collect_source_facts(  # ruff: ignore[too-many-arguments]
         quality_history: Full Parquet-backed milestone inventory for
             annual recognition counts, including former project members.
             Defaults to supplied article_history for existing callers.
-        today_history_path: Legacy shared anniversary cache location.
+        metadata: Retained article and register measurements.
         homepage_appearances: Already retained actual homepage ledger.
         homepage_archive_through: Completed shared FA/GA archive date.
         homepage_anniversaries: Saved daily anniversary subjects.
@@ -988,7 +1010,7 @@ def collect_source_facts(  # ruff: ignore[too-many-arguments]
         assessments_at: Read retained assessment rows for an exact UTC
             date with their actual observation time. Missing historical
             snapshots leave historical annual statistics unavailable.
-        revision_counts: Replica ranking for an explicit annual
+        revision_counts: Exact history ranking for an annual
             UTC interval. Missing readers leave revisions unavailable.
         annual_pageviews: Read prepared calendar-year Pageviews through
             an exclusive date boundary. Missing observations remain
@@ -1022,8 +1044,10 @@ def collect_source_facts(  # ruff: ignore[too-many-arguments]
     ):
         message = "Membership observations must precede draft preparation."
         raise ValueError(message)
-    observed = observed.astimezone(dt.UTC)
+    now = observed.astimezone(dt.UTC)
     lifecycle = read_publication_plan(read, now.date())
+    active = [Issue.parse(key) for key in lifecycle["active"]]
+    _prime_issues(read, active, now)
     prior = (prior_facts or {}).get("issues", {})
     result = {
         "lifecycle": lifecycle,
@@ -1040,16 +1064,16 @@ def collect_source_facts(  # ruff: ignore[too-many-arguments]
         },
     }
     result["issues"].update({
-        key: _issue_facts(
+        issue.value: _issue_facts(
             read,
-            Issue.parse(key),
+            issue,
             now,
             current_counts,
             members=members,
             member_ids=member_ids,
             article_history=article_history,
             quality_history=quality_history,
-            today_history_path=today_history_path,
+            metadata=metadata,
             homepage_appearances=homepage_appearances,
             homepage_archive_through=homepage_archive_through,
             homepage_anniversaries=homepage_anniversaries,
@@ -1057,14 +1081,13 @@ def collect_source_facts(  # ruff: ignore[too-many-arguments]
             homepage_list_titles=homepage_list_titles,
             overview_at=overview_at,
             current_assessments=current_assessments,
-            current_observed_at=observed,
             dyk_projects=dyk_projects,
             assessments_at=assessments_at,
-            prior=prior.get(key),
+            prior=prior.get(issue.value),
             revision_counts=revision_counts,
             annual_pageviews=annual_pageviews,
         )
-        for key in lifecycle["active"]
+        for issue in active
     })
     if not valid_newsletter(result):
         message = "Newsletter facts failed bounded snapshot validation."

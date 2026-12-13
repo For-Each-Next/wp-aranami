@@ -48,7 +48,7 @@ def _tagged(
 class QualityHistoryAnnotationTests(TestCase):
     """Keep category observations scoped and independently refreshed."""
 
-    def test_collector_queries_the_recognized_cohort(self) -> None:
+    def test_collector_projects_the_recognized_cohort(self) -> None:
         """Use each wiki's own classifications and category titles."""
         fixtures = (
             (
@@ -68,23 +68,35 @@ class QualityHistoryAnnotationTests(TestCase):
                 site.dbName.return_value = wiki
                 runtime = Path(directory)
                 members = _members(grades)
+                stamp = dt.datetime(2026, 12, 13, 4, 15, 8, tzinfo=dt.UTC)
                 observed = pl.DataFrame({
-                    "page_id": [1, 2],
-                    "tags": [[expected[0]], []],
+                    "page_id": [11, 11, 13],
+                    "name": [
+                        expected[3].replace(" ", "_"),
+                        "Unrelated",
+                        expected[3].replace(" ", "_"),
+                    ],
                 })
-                with patch.object(
-                    sources, "query_tags", return_value=observed
-                ) as query:
+                with (
+                    patch.object(
+                        sources.project_base,
+                        "observed_table",
+                        return_value=(stamp, observed),
+                    ),
+                    patch.object(store, "save", wraps=store.save) as save,
+                ):
                     for _ in range(2):
                         sources.refresh(
                             site,
                             members,
                             runtime=runtime,
+                            observed_at=stamp,
                             should_yield=lambda: False,
                         )
-                query.assert_called_once()
-                assert query.call_args.args[1].rows() == [(1, 11), (2, 12)]
-                assert expected in query.call_args.args[2]
+                save.assert_called_once()
+                assert store.read(runtime, wiki)[
+                    "observed_at"
+                ].unique().to_list() == [stamp]
                 assert store.read(runtime, wiki)["tags"].to_list() == [
                     [expected[0]],
                     [],
@@ -101,14 +113,16 @@ class QualityHistoryAnnotationTests(TestCase):
         members = _members(["FA", "GA", "Stub", "FA", "FA"])
         with (
             TemporaryDirectory() as directory,
-            patch.object(sources, "_BATCH", 1),
             patch.object(
-                sources,
-                "query_tags",
-                return_value=pl.DataFrame({
-                    "page_id": [1],
-                    "tags": [["vital"]],
-                }),
+                sources.project_base,
+                "observed_table",
+                return_value=(
+                    dt.datetime.now(dt.UTC),
+                    pl.DataFrame({
+                        "page_id": [11],
+                        "name": ["All_Wikipedia_vital_articles"],
+                    }),
+                ),
             ) as query,
         ):
             runtime = Path(directory)

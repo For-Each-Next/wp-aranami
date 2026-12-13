@@ -9,7 +9,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import chdir
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from threading import Event
+from threading import Event, Lock
 from unittest import TestCase, mock
 
 import polars as pl
@@ -17,9 +17,8 @@ import polars as pl
 from data.collection_leases import collection_lease
 from data.runtime import completion as report_completion
 from data.runtime.status import read_status
-from runtime.fetch.website import REVIEWS_OUTPUT
-from runtime.reporting import website
-from runtime.services import hourly, hub, lifecycle, maintenance, workloads
+from runtime.services import hub, lifecycle, maintenance, refresh, workloads
+from runtime.services.__main__ import main as launch
 from runtime.services.maintenance import (
     _run_backfill,  # ruff: ignore[import-private-name] - Exercise scheduled admission.
     _run_due,  # ruff: ignore[import-private-name] - Exercise scheduled admission.
@@ -40,8 +39,9 @@ from shared.toolforge.jobs import (
     MAINTENANCE,
     MAINTENANCE_CPU,
     MAINTENANCE_MEMORY,
+    PAGE_CACHE,
     PAGEVIEWS,
-    PROJECT_HOURLY,
+    PROJECT_REFRESH,
     PROJECT_REVISIONS,
     PROJECT_SNAPSHOT,
     REPORT_UPDATE,
@@ -54,7 +54,6 @@ from shared.toolforge.jobs import (
     WEBSITE_BADGES,
     WEBSITE_FETCH,
     WEBSITE_PAGEVIEWS,
-    WEBSITE_REVIEWS,
     WORKLOAD_SERVICES,
     job_definitions,
     job_name,
@@ -63,16 +62,17 @@ from shared.toolforge.jobs import (
 from shared.toolforge.state import (
     ACTIVE_PATH,
     GROUPED_PATH,
-    HOURLY_ACTIVE,
+    REFRESH_ACTIVE,
     STATE_DIRECTORY,
+    article_data_cycle,
     article_source_deadline,
     completed,
     fetch_outcome,
-    hour,
     midnight,
     pageviews_cycle,
     record_completion,
     record_fetch,
+    workload_receipt_path,
 )
 
 
@@ -122,8 +122,15 @@ class TestJobDefinitions(TestCase):
         assert JOB_DEFINITIONS.keys() <= WORKLOAD_SERVICES.keys()
         assert WORKLOAD_SERVICES[ARTICLE_STATISTICS] == MAINTENANCE
         assert WORKLOAD_SERVICES[ARTICLE_ASSESSMENT_HISTORY] == MAINTENANCE
-        assert WORKLOAD_SERVICES["quality-analysis"] == DATA_FETCH
-        assert WORKLOAD_SERVICES["quality-authorship"] == DATA_FETCH
+        for name in (
+            "quality-analysis",
+            "quality-authorship",
+            PROJECT_REFRESH,
+            ARTICLE_DATA,
+            WEB_QUERY,
+            PAGE_CACHE,
+        ):
+            assert WORKLOAD_SERVICES[name] == HUB
 
     @staticmethod
     def test_scheduled_workers_fit_with_maintenance() -> None:
@@ -143,19 +150,24 @@ class TestJobDefinitions(TestCase):
 class _ServiceRuntime(TestCase):
     """Provide an isolated runtime for service admission tests."""
 
+    minute = 4
+
     def setUp(self) -> None:
-        """Select an isolated runtime and a fixed UTC hour."""
+        """Select an isolated runtime and a fixed UTC quarter."""
         self.runtime = Path(self.enterContext(TemporaryDirectory())).resolve()
         self.enterContext(chdir(self.runtime))
-        self.now = dt.datetime(2026, 11, 21, 0, 12, tzinfo=dt.UTC)
-        self.cycle = hour(self.now)
+        self.now = dt.datetime(2026, 11, 21, 0, self.minute, tzinfo=dt.UTC)
+        self.cycle = article_data_cycle(self.now)
         self.clock = mock.Mock(wraps=dt)
         self.clock.UTC = dt.UTC
         self.clock.datetime.now.return_value = self.now
-        self.enterContext(mock.patch.object(hourly, "dt", self.clock))
+        self.enterContext(mock.patch.object(refresh, "dt", self.clock))
         self.enterContext(mock.patch.object(maintenance, "dt", self.clock))
+        self.prepared = self.enterContext(
+            mock.patch.object(refresh, "prepared_for", return_value=True),
+        )
         self.worker = self.enterContext(
-            mock.patch.object(hourly, "_run_child"),
+            mock.patch.object(refresh, "_run_child"),
         )
 
     @staticmethod
@@ -165,49 +177,139 @@ class _ServiceRuntime(TestCase):
         ACTIVE_PATH.touch()
         GROUPED_PATH.touch()
 
+    def phases(self) -> list[tuple[str, str]]:
+        """Return dispatched worker phases and names in launch order."""
+        return [call.args[:2] for call in self.worker.call_args_list]
+
+    def fail_dispatch(self, phase: str, name: str) -> None:
+        """Simulate one unavailable workload throughout this pass."""
+
+        def fail(action: str, task: str, *_args: object) -> None:
+            """Reject worker requests for the selected phase.
+
+            Raises:
+                OSError: The simulated workload cannot complete.
+            """
+            if (action, task) == (phase, name):
+                raise OSError(name)
+
+        self.worker.side_effect = fail
+        with (
+            self.assertLogs(refresh.__name__, level="ERROR"),
+            self.assertRaisesRegex(RuntimeError, name),
+        ):
+            refresh.run_refresh()
+
+    def confirm_project(self, cycle: dt.datetime) -> None:
+        """Seed exact live and daily receipts for the traffic job."""
+        record_completion(self.runtime, f"fetch-{PROJECT_REFRESH}", cycle)
+        record_completion(self.runtime, PROJECT_SNAPSHOT, midnight(cycle))
+
 
 class TestArticleDirectoryScheduling(_ServiceRuntime):
     """Verify both directories refresh under a loaded hub."""
 
-    def test_directories_run_before_slow_talk_collection(self) -> None:
-        """Refresh both directories before the talk scan."""
+    def test_missing_live_evidence_blocks_reconciliation(self) -> None:
+        """Require current Replica observations for both cohorts."""
         self.enable()
-        poll = self.cycle.replace(hour=11, minute=5)
+        members = pl.DataFrame({"page_id": [10]})
+        with (
+            mock.patch.object(workloads, "dt", self.clock),
+            mock.patch.object(workloads, "configure_pywikibot"),
+            mock.patch.object(workloads.pywikibot, "Site"),
+            mock.patch.object(
+                workloads, "query_pages_by_wikiproject", return_value=members
+            ),
+            mock.patch.object(
+                workloads.project_base, "observed_at", return_value=None
+            ),
+            mock.patch.object(
+                workloads, "current_snapshot", return_value=None
+            ),
+            mock.patch.object(
+                workloads.history_reconciliation, "reconcile_history"
+            ) as reconcile,
+            mock.patch.object(workloads.talk_revisions, "refresh_inputs"),
+            self.assertLogs(workloads.__name__, level="ERROR"),
+            self.assertRaises(ExceptionGroup) as failures,
+        ):
+            self.clock.datetime.now.return_value = self.cycle
+            workloads.run_workload("fetch", ARTICLE_DATA, self.cycle)
+        assert [type(error) for error in failures.exception.exceptions] == [
+            ValueError,
+            ValueError,
+        ]
+        reconcile.assert_not_called()
+
+    def test_talk_heads_and_histories_bracket_the_directories(self) -> None:
+        """Bound live talk checks and retain each source instant."""
+        self.enable()
+        poll = self.cycle.replace(hour=11, minute=15)
         self.clock.datetime.now.return_value = poll
         chinese_members = pl.DataFrame({"page_id": [10]})
+        chinese_query = poll + dt.timedelta(seconds=1)
+        english_query = poll + dt.timedelta(seconds=2)
         stages = mock.Mock()
 
         def spend_metadata_window(*_args: object, **options: object) -> None:
-            """Continue to the talk scan at the live metadata cutoff."""
+            """Reach the live metadata cutoff after the talk scan."""
             should_yield = options["should_yield"]
             assert callable(should_yield)
             assert not should_yield()
-            self.clock.datetime.now.return_value = poll + dt.timedelta(
-                seconds=100,
-            )
+            self.clock.datetime.now.return_value += dt.timedelta(seconds=100)
             assert should_yield()
 
-        def exhaust_interval(*_args: object, **_options: object) -> None:
-            self.clock.datetime.now.return_value = article_source_deadline(
-                poll
-            )
+        def spend_talk_window(*_args: object, **options: object) -> bool:
+            """Exercise the separate talk and history cutoffs.
+
+            Returns:
+                A complete pass after the source window expires.
+            """
+            should_yield = options["should_yield"]
+            assert callable(should_yield)
+            assert not should_yield()
+            if options.get("historical"):
+                self.clock.datetime.now.return_value = article_source_deadline(
+                    poll
+                )
+            else:
+                self.clock.datetime.now.return_value += dt.timedelta(
+                    seconds=70
+                )
+            assert should_yield()
+            return True
 
         snapshot = mock.Mock(
-            manifest={"calculated_at": poll.isoformat()},
-            tables={"members": pl.DataFrame({"page_id": [17]})},
+            manifest={"calculated_at": english_query.isoformat()},
+            tables={
+                "members": pl.DataFrame({
+                    "page_id": [17],
+                    "rev_id": [42],
+                    "talk_page_rev": [50],
+                }),
+                "categories": pl.DataFrame({"page_id": [17]}),
+            },
         )
         with (
             mock.patch.object(workloads, "dt", self.clock),
             mock.patch.object(workloads, "configure_pywikibot"),
             mock.patch.object(workloads.pywikibot, "Site"),
             mock.patch.object(
-                workloads, "latest_snapshot", return_value=snapshot
+                workloads, "current_snapshot", return_value=snapshot
             ),
             mock.patch.object(
+                workloads.history_reconciliation, "reconcile_history"
+            ) as reconcile,
+            mock.patch.object(
                 workloads,
-                "_live_article_observation",
-                return_value=(mock.Mock(), chinese_members, poll),
+                "query_pages_by_wikiproject",
+                return_value=chinese_members,
             ),
+            mock.patch.object(
+                workloads.project_base,
+                "observed_at",
+                return_value=chinese_query,
+            ) as read,
             mock.patch.object(
                 workloads.english_directory, "refresh"
             ) as directory,
@@ -219,226 +321,37 @@ class TestArticleDirectoryScheduling(_ServiceRuntime):
             mock.patch.object(
                 workloads.talk_revisions,
                 "refresh_inputs",
-                side_effect=exhaust_interval,
+                side_effect=spend_talk_window,
             ) as talk_revisions,
         ):
+            stages.attach_mock(reconcile, "reconcile")
             stages.attach_mock(directory, "english")
             stages.attach_mock(metadata, "chinese")
             stages.attach_mock(talk_revisions, "talk_revisions")
             workloads.run_workload("fetch", ARTICLE_DATA, poll)
         assert [call[0] for call in stages.mock_calls] == [
+            "talk_revisions",
+            "reconcile",
             "english",
+            "reconcile",
             "chinese",
             "talk_revisions",
         ]
+        read.assert_called_once_with("zhwiki", cycle=poll)
         assert directory.call_args.args[1] is snapshot.tables["members"]
+        assert directory.call_args.args[2] == english_query
+        assert (
+            directory.call_args.kwargs["categories"]
+            is snapshot.tables["categories"]
+        )
         assert metadata.call_args.args[1] is chinese_members
-
-
-class TestHandoff(_ServiceRuntime):
-    """Simulate scheduled phases without any wiki requests."""
-
-    def test_paused_services_make_no_requests(self) -> None:
-        """Staged CronJobs cannot dispatch while admission is paused."""
-        hourly.run_service(PROJECT_SNAPSHOT)
-        self.worker.assert_not_called()
-
-    @staticmethod
-    def test_hub_checks_both_workflows_at_startup() -> None:
-        """Start both UTC callbacks and drain them on shutdown."""
-        fetch_started, pageviews_started = Event(), Event()
-
-        def wait_for_start(*_args: object) -> None:
-            """Stop the hub after both callbacks start."""
-            assert fetch_started.wait(5)
-            assert pageviews_started.wait(5)
-
-        with (
-            mock.patch.object(
-                hub,
-                "run_hourly",
-                side_effect=lambda _stopped: fetch_started.set(),
-            ),
-            mock.patch.object(hub, "run_article_data"),
-            mock.patch.object(
-                hub,
-                "run_service",
-                side_effect=lambda _name, _stopped: pageviews_started.set(),
-            ) as pageviews,
-            mock.patch.object(
-                lifecycle,
-                "_wait_for_stop",
-                side_effect=wait_for_start,
-            ),
-        ):
-            hub.run()
-        pageviews.assert_called_once_with(PAGEVIEWS, mock.ANY)
-
-    def test_live_owner_is_exclusive(self) -> None:
-        """Skip a launch while another worker owns the service."""
-        self.enable()
-        with collection_lease(
-            self.runtime,
-            f"{PROJECT_SNAPSHOT}-service",
-        ) as acquired:
-            assert acquired
-            hourly.run_service(PROJECT_SNAPSHOT)
-        self.worker.assert_not_called()
-
-    def test_query_job_defers_during_routine_fetch(self) -> None:
-        """Dispatch the query worker separately from routine fetch."""
-        self.enable()
-        record_fetch(self.runtime, self.cycle, "running")
-        hourly.run_service(WEB_QUERY)
-        self.worker.assert_not_called()
-        assert not completed(self.runtime, WEB_QUERY, self.cycle)
-        record_fetch(self.runtime, self.cycle, "succeeded")
-        hourly.run_service(WEB_QUERY)
-        self.worker.assert_called_once_with(
-            "fetch",
-            WEB_QUERY,
-            self.cycle,
-            mock.ANY,
-        )
-        assert completed(self.runtime, WEB_QUERY, self.cycle)
-        assert fetch_outcome(self.runtime, self.cycle) == "succeeded"
-
-    def test_fetch_and_analysis_follow_the_same_hour(self) -> None:
-        """Run the snapshot, fetch and publication in one pass."""
-        self.enable()
-        with mock.patch.object(hourly, "sleep") as wait:
-            hourly.run_hourly()
-        wait.assert_not_called()
-        assert fetch_outcome(self.runtime, self.cycle) == "succeeded"
-        assert mock.call("fetch", PAGEVIEWS, mock.ANY, mock.ANY) not in (
-            self.worker.call_args_list
-        )
-        assert completed(
-            self.runtime, f"fetch-{WEBSITE_PAGEVIEWS}", self.cycle
-        )
-        hourly.run_service(PAGEVIEWS)
-        phases = [call.args[:2] for call in self.worker.call_args_list]
-        assert phases[0] == ("fetch", PROJECT_SNAPSHOT)
-        assert phases.index(("fetch", PROJECT_HOURLY)) < phases.index((
-            "fetch",
-            "dyks",
-        ))
-        assert all(("fetch", task) in phases for task in TASK_DEFINITIONS)
-        assert phases.index(("fetch", "dyks")) < phases.index((
-            "analyze",
-            "dyks",
-        ))
-        assert phases[-2:] == [("fetch", PAGEVIEWS), ("analyze", PAGEVIEWS)]
-        assert self.worker.call_args.args[-1] is None
-        assert completed(self.runtime, REPORT_UPDATE, self.cycle)
-
-    def test_ready_report_publishes_while_unrelated_source_is_busy(
-        self,
-    ) -> None:
-        """Refill an available slot without waiting for every source."""
-        self.enable()
-        published = Event()
-
-        def work(phase: str, name: str, *_args: object) -> None:
-            """Keep the website source active until DYK publishes."""
-            if (phase, name) == ("fetch", "website-fetch"):
-                assert published.wait(5)
-            elif (phase, name) == ("analyze", "dyks"):
-                published.set()
-
-        self.worker.side_effect = work
-        hourly.run_hourly()
-        assert published.is_set()
-        assert completed(self.runtime, "website", self.cycle)
-
-    def test_website_pageviews_can_publish_while_website_fetch_is_busy(
-        self,
-    ) -> None:
-        """Publish top lists during the general website fetch."""
-        with (
-            collection_lease(self.runtime, job_name(WEBSITE_FETCH)) as fetch,
-            mock.patch.object(workloads.sources, "fetch_pageviews") as refresh,
-            mock.patch.object(
-                workloads.output, "pageviews_pending", return_value=True
-            ),
-            mock.patch.object(workloads.output, "publish") as publish,
-        ):
-            assert fetch
-            workloads.run_workload("fetch", WEBSITE_PAGEVIEWS, self.cycle)
-        refresh.assert_called_once_with(self.cycle)
-        publish.assert_called_once_with(self.cycle)
-
-    def test_website_pageviews_projects_saved_data_when_refresh_fails(
-        self,
-    ) -> None:
-        """Publish accepted data after a failed source refresh."""
-        with (
-            mock.patch.object(
-                workloads.sources,
-                "fetch_pageviews",
-                side_effect=OSError("source unavailable"),
-            ),
-            mock.patch.object(
-                workloads.output, "pageviews_pending", return_value=True
-            ),
-            mock.patch.object(workloads.output, "publish") as publish,
-            self.assertRaisesRegex(OSError, "source unavailable"),
-        ):
-            workloads.run_workload("fetch", WEBSITE_PAGEVIEWS, self.cycle)
-        publish.assert_called_once_with(self.cycle)
-
-    def test_article_refresh_uses_only_an_idle_slot(self) -> None:
-        """Start the five-minute job when the article writer is idle."""
-        self.enable()
-        stop = Event()
-        self.clock.datetime.now.return_value = self.cycle
-        hourly.run_article_data(stop)
-        self.worker.assert_not_called()
-        self.clock.datetime.now.return_value = self.now
-        lease = job_name(ARTICLE_STATISTICS)
-        with collection_lease(self.runtime, lease) as acquired:
-            assert acquired
-            hourly.run_article_data(stop)
-            self.worker.assert_not_called()
-        hourly.run_article_data(stop)
-        poll = self.cycle.replace(minute=10)
-        expected = [
-            mock.call("fetch", ARTICLE_DATA, poll, 115, stopped=stop),
-            mock.call(
-                "analyze", workloads.ARTICLE_OUTPUT, poll, 175, stopped=stop
-            ),
+        assert metadata.call_args.kwargs["observed_at"] == chinese_query
+        assert [call.args[3] for call in reconcile.call_args_list] == [
+            english_query,
+            chinese_query,
         ]
-        assert self.worker.call_args_list == expected
-        stop.set()
-        hourly.run_article_data(stop)
-        assert self.worker.call_args_list == expected
-
-    def test_article_output_runs_after_a_source_timeout(self) -> None:
-        """Give web publication a separate deadline."""
-        self.enable()
-        poll = self.cycle.replace(hour=11, minute=5)
-        deadline = article_source_deadline(poll)
-        self.clock.datetime.now.return_value = poll
-
-        def work(phase: str, *_args: object, **_options: object) -> None:
-            """Consume the entire fetch budget before yielding.
-
-            Raises:
-                TimeoutExpired: The source work ran out of time.
-            """
-            if phase == "fetch":
-                self.clock.datetime.now.return_value = deadline
-                raise subprocess.TimeoutExpired(ARTICLE_DATA, 235)
-
-        self.worker.side_effect = work
-        stop = Event()
-        with self.assertLogs(hourly.__name__, level="ERROR"):
-            hourly.run_article_data(stop)
-        assert self.worker.call_args_list == [
-            mock.call("fetch", ARTICLE_DATA, poll, 235, stopped=stop),
-            mock.call(
-                "analyze", workloads.ARTICLE_OUTPUT, poll, 60, stopped=stop
-            ),
+        assert reconcile.call_args_list[0].args[2].to_dicts() == [
+            {"page_id": 17, "page_revision": 42, "talk_revision": 50}
         ]
 
     def test_article_refresh_resumes_history_after_current_failures(
@@ -446,7 +359,7 @@ class TestHandoff(_ServiceRuntime):
     ) -> None:
         """Resume the due sweep after current source errors."""
         self.enable()
-        poll = self.cycle.replace(hour=11, minute=5)
+        poll = self.cycle.replace(hour=11, minute=15)
         boundary = poll.replace(minute=0)
         membership = pl.DataFrame({"page_id": [10]})
         with (
@@ -459,8 +372,12 @@ class TestHandoff(_ServiceRuntime):
             ),
             mock.patch.object(
                 workloads,
-                "query_pages_by_wikiproject",
-                return_value=membership,
+                "_live_article_observation",
+                return_value=(mock.Mock(), membership, poll),
+            ),
+            mock.patch.object(workloads, "_refresh_english_directory"),
+            mock.patch.object(
+                workloads.history_reconciliation, "reconcile_history"
             ),
             mock.patch.object(
                 workloads.talk_revisions,
@@ -485,19 +402,19 @@ class TestHandoff(_ServiceRuntime):
             ):
                 workloads.run_workload("fetch", ARTICLE_DATA, poll)
             errors = failures.exception.exceptions
-            assert [type(error) for error in errors] == [OSError, ValueError]
+            assert [type(error) for error in errors] == [ValueError, OSError]
             assert not completed(self.runtime, ARTICLE_HISTORY, boundary)
             self.clock.datetime.now.return_value = poll + dt.timedelta(
-                minutes=3,
+                minutes=8,
                 seconds=40,
             )
             assert metadata.call_args.kwargs["should_yield"]()
             assert not revisions.call_args.kwargs["should_yield"]()
-            self.clock.datetime.now.return_value = poll.replace(minute=10)
+            self.clock.datetime.now.return_value = poll.replace(minute=30)
             workloads.run_workload(
                 "fetch",
                 ARTICLE_DATA,
-                poll.replace(minute=10),
+                poll.replace(minute=30),
             )
         polls = 2
         assert metadata.call_count == polls
@@ -513,25 +430,382 @@ class TestHandoff(_ServiceRuntime):
         ]
         assert completed(self.runtime, ARTICLE_HISTORY, boundary)
 
-    @staticmethod
-    def test_article_refresh_starts_at_the_next_poll_after_restart() -> None:
-        """Favor the next full poll slot after an off-boundary start."""
+
+class TestHubStartup(_ServiceRuntime):
+    """Verify the hub's admission, UTC clocks and launch behavior."""
+
+    def test_hub_starts_now_then_on_utc_quarters(self) -> None:
+        """Schedule a coalesced pass alongside daily traffic checks."""
         scheduler = mock.Mock()
-        started = dt.datetime(2026, 11, 21, 11, 32, tzinfo=dt.UTC)
+        started = self.now.replace(hour=11, minute=32)
         hub._schedule(scheduler, started, Event())  # ruff: ignore[private-member-access]
-        article = next(
-            call
+        jobs = {
+            call.kwargs["id"]: call
             for call in scheduler.add_job.call_args_list
-            if call.kwargs["id"] == ARTICLE_DATA
-        )
-        assert "next_run_time" not in article.kwargs
-        trigger = article.args[1]
-        assert trigger.get_next_fire_time(None, started) == started.replace(
-            minute=35,
+        }
+        assert set(jobs) == {"refresh", PAGEVIEWS}
+        for job in jobs.values():
+            assert job.kwargs["next_run_time"] == started
+            assert job.kwargs["max_instances"] == 1
+            assert job.kwargs["coalesce"]
+        trigger = jobs["refresh"].args[1]
+        previous = started
+        for hour_value, minute in ((11, 45), (12, 0), (12, 15), (12, 30)):
+            boundary = started.replace(hour=hour_value, minute=minute)
+            assert trigger.get_next_fire_time(previous, previous) == boundary
+            previous = boundary
+        traffic = jobs[PAGEVIEWS].args[1]
+        assert traffic.get_next_fire_time(started, started) == started.replace(
+            hour=12, minute=0
         )
 
+    def test_launcher_validates_service_phase_and_utc_slot(self) -> None:
+        """Reject invalid launches before entering the worker."""
+        cycle = self.cycle.replace(minute=15)
+        arguments = ["--worker", "fetch", PROJECT_REFRESH]
+        invalid = [
+            [DATA_FETCH],
+            [REPORT_UPDATE],
+            [PROJECT_SNAPSHOT],
+            [WEB_QUERY],
+            ["--worker", "unknown", PROJECT_REFRESH, cycle.isoformat()],
+            [*arguments, "invalid"],
+            [*arguments, cycle.replace(tzinfo=None).isoformat()],
+            [*arguments, cycle.replace(minute=16).isoformat()],
+            [*arguments, cycle.replace(second=1).isoformat()],
+            [
+                *arguments,
+                cycle.astimezone(
+                    dt.timezone(dt.timedelta(hours=8))
+                ).isoformat(),
+            ],
+        ]
+        with (
+            mock.patch.object(workloads, "run_workload") as run,
+            mock.patch("sys.stderr"),
+        ):
+            for args in invalid:
+                with self.subTest(args=args), self.assertRaises(SystemExit):
+                    launch(args)
+            run.assert_not_called()
+            launch([*arguments, cycle.isoformat()])
+        run.assert_called_once_with("fetch", PROJECT_REFRESH, cycle)
+
+    def test_phase_rejects_invalid_workloads_before_the_lease(self) -> None:
+        """Disallow unknown work and incompatible phase selections."""
+        with mock.patch.object(workloads, "collection_lease") as lease:
+            for phase, name in (
+                ("fetch", "unknown"),
+                ("fetch", PAGE_CACHE),
+                ("analyze", PROJECT_REFRESH),
+                ("audit", "dyks"),
+            ):
+                with self.subTest(name=name), self.assertRaises(ValueError):
+                    workloads.run_workload(phase, name, self.cycle)
+        lease.assert_not_called()
+
+    def test_paused_services_make_no_requests(self) -> None:
+        """Keep the hub idle when admission is paused or draining."""
+        refresh.run_refresh()
+        refresh.run_pageviews()
+        self.enable()
+        stopped = Event()
+        stopped.set()
+        refresh.run_refresh(stopped)
+        refresh.run_pageviews(stopped)
+        self.worker.assert_not_called()
+
+    def test_hub_checks_both_workflows_at_startup(self) -> None:
+        """Start both UTC callbacks and drain them on shutdown."""
+        fetch_started, pageviews_started = Event(), Event()
+
+        def wait_for_start(runtime: Path, _stopped: Event) -> None:
+            """Stop the hub after both callbacks start."""
+            assert runtime == self.runtime
+            assert fetch_started.wait(5)
+            assert pageviews_started.wait(5)
+
+        with (
+            mock.patch.object(
+                hub,
+                "run_refresh",
+                side_effect=lambda _stopped: fetch_started.set(),
+            ) as capture,
+            mock.patch.object(
+                hub,
+                "run_pageviews",
+                side_effect=lambda _stopped: pageviews_started.set(),
+            ) as pageviews,
+            mock.patch.object(
+                lifecycle,
+                "_wait_for_stop",
+                side_effect=wait_for_start,
+            ),
+        ):
+            hub.run()
+        capture.assert_called_once_with(mock.ANY)
+        pageviews.assert_called_once_with(mock.ANY)
+
+    def test_live_owner_is_exclusive(self) -> None:
+        """Skip a launch while another worker owns the pass."""
+        self.enable()
+        with collection_lease(self.runtime, "refresh-service") as acquired:
+            assert acquired
+            refresh.run_refresh()
+        self.worker.assert_not_called()
+
+    def test_late_start_respects_the_remaining_worker_budget(self) -> None:
+        """Protect views when acquisition can no longer fit."""
+        self.enable()
+        self.clock.datetime.now.return_value = article_source_deadline(
+            self.cycle
+        )
+        with self.assertRaisesRegex(RuntimeError, ARTICLE_DATA):
+            refresh.run_refresh()
+        phases = self.phases()
+        assert phases[0] == ("fetch", PROJECT_REFRESH)
+        assert ("fetch", ARTICLE_DATA) not in phases
+        assert ("analyze", PAGE_CACHE) not in phases
+        assert ("analyze", "dyks") not in phases
+        assert completed(self.runtime, "assessment_log", self.cycle)
+        self.clock.datetime.now.return_value = self.cycle.replace(minute=15)
+        refresh.run_refresh()
+        assert completed(
+            self.runtime, PAGE_CACHE, self.cycle.replace(minute=15)
+        )
+
+
+class TestHandoff(_ServiceRuntime):
+    """Simulate scheduled phases without any wiki requests."""
+
+    def test_unreadable_fetch_result_is_unknown(self) -> None:
+        """Keep maintenance blocked by a malformed outcome."""
+        self.enable()
+        atomic_json(
+            self.runtime / STATE_DIRECTORY / "fetch-status.json",
+            {"cycle": self.cycle.isoformat(), "outcome": []},
+            max_bytes=512,
+        )
+        assert fetch_outcome(self.runtime, self.cycle) is None
+
+    def test_input_receipts_require_the_active_schema(self) -> None:
+        """Recover live data and preserve daily publication facts."""
+        self.enable()
+        for name in (
+            f"fetch-{PROJECT_REFRESH}",
+            "fetch-dyks",
+            "dyks",
+            PAGE_CACHE,
+            "fetch-assessment_lists",
+            "assessment_log",
+        ):
+            atomic_json(
+                workload_receipt_path(self.runtime, name),
+                {"cycle": self.cycle.isoformat()},
+                max_bytes=512,
+            )
+        refresh.run_refresh()
+        phases = self.phases()
+        assert phases.count(("fetch", PROJECT_REFRESH)) == 1
+        assert ("fetch", "dyks") in phases
+        assert ("analyze", "dyks") in phases
+        assert ("analyze", PAGE_CACHE) in phases
+        assert ("fetch", "assessment_lists") in phases
+        assert ("fetch", "assessment_log") not in phases
+        assert ("analyze", "assessment_log") not in phases
+        assert completed(self.runtime, "assessment_log", self.cycle)
+
+    def test_base_and_page_preparation_receive_one_cycle(self) -> None:
+        """Give acquisition and page precomputation the same slot."""
+        cycle = self.cycle.replace(minute=30)
+        with (
+            mock.patch.object(workloads.project_data, "run") as capture,
+            mock.patch.object(workloads, "prepare_pages") as prepare,
+        ):
+            workloads.run_workload("fetch", PROJECT_REFRESH, cycle)
+            workloads.run_workload("analyze", PAGE_CACHE, cycle)
+        capture.assert_called_once_with(now=cycle, repair_invalid=True)
+        prepare.assert_called_once_with(self.runtime, cycle)
+
+    def test_capture_and_publication_share_one_cycle(self) -> None:
+        """Build the shared views before the report edits the wiki."""
+        self.enable()
+        refresh.run_refresh()
+        phases = self.phases()
+        assert phases[0] == ("fetch", PROJECT_REFRESH)
+        assert phases.count(("fetch", PROJECT_REFRESH)) == 1
+        assert ("fetch", PROJECT_SNAPSHOT) not in phases
+        assert ("fetch", PAGEVIEWS) not in phases
+        assert ("fetch", WEBSITE_PAGEVIEWS) in phases
+        for name in TASK_DEFINITIONS.keys() - {PAGEVIEWS}:
+            assert phases.index(("fetch", name)) < phases.index((
+                "analyze",
+                name,
+            ))
+        assert all(
+            call.args[2] == self.cycle for call in self.worker.call_args_list
+        )
+        for chain in (
+            [
+                ("fetch", ARTICLE_DATA),
+                ("analyze", workloads.ARTICLE_OUTPUT),
+                ("fetch", WEB_QUERY),
+                ("analyze", PAGE_CACHE),
+                ("fetch", "dyks"),
+                ("analyze", "dyks"),
+            ],
+            [
+                ("fetch", WEBSITE_FETCH),
+                ("analyze", "website"),
+                ("analyze", PAGE_CACHE),
+            ],
+        ):
+            positions = [phases.index(step) for step in chain]
+            assert positions == sorted(positions)
+        assert completed(self.runtime, PROJECT_SNAPSHOT, self.cycle)
+        assert completed(self.runtime, PAGE_CACHE, self.cycle)
+        assert completed(self.runtime, REPORT_UPDATE, self.cycle)
+        assert fetch_outcome(self.runtime, self.cycle) == "succeeded"
+        assert not completed(self.runtime, REFRESH_ACTIVE, self.cycle)
+
+    def test_repeat_and_quarter_rollover(self) -> None:
+        """Reuse a completed pass until the next UTC quarter."""
+        self.enable()
+        refresh.run_refresh()
+        self.worker.reset_mock()
+        with mock.patch.object(refresh, "record_fetch") as telemetry:
+            refresh.run_refresh()
+            telemetry.assert_not_called()
+        self.worker.assert_not_called()
+        for minute in (15, 30, 45):
+            cycle = self.cycle.replace(minute=minute)
+            self.clock.datetime.now.return_value = cycle
+            refresh.run_refresh()
+            phases = self.phases()
+            assert phases[0] == ("fetch", PROJECT_REFRESH)
+            assert phases.count(("fetch", PROJECT_REFRESH)) == 1
+            assert phases.count(("analyze", PAGE_CACHE)) == 1
+            assert phases.count(("analyze", "dyks")) == 1
+            assert ("fetch", WEBSITE_PAGEVIEWS) not in phases
+            assert ("fetch", WEBSITE_BADGES) in phases
+            assert ("fetch", "newsletter-history") in phases
+            assert {name for _, name in phases}.isdisjoint(
+                TASK_DEFINITIONS.keys() - {"dyks"}
+            )
+            assert completed(self.runtime, PROJECT_SNAPSHOT, self.cycle)
+            assert completed(self.runtime, PAGE_CACHE, cycle)
+            assert completed(self.runtime, REPORT_UPDATE, cycle)
+            self.worker.reset_mock()
+
+    def test_missing_pages_rebuild_from_current_receipts(self) -> None:
+        """Rebuild the current slot after a restart or cache loss."""
+        self.enable()
+        refresh.run_refresh()
+        self.worker.reset_mock()
+        self.prepared.return_value = False
+        refresh.run_refresh()
+        self.worker.assert_called_once_with(
+            "analyze", PAGE_CACHE, self.cycle, mock.ANY
+        )
+        assert completed(self.runtime, "dyks", self.cycle)
+
+    def test_midnight_rolls_both_clocks(self) -> None:
+        """Refresh live views with the new daily boundary."""
+        self.enable()
+        previous = self.cycle - dt.timedelta(minutes=15)
+        self.clock.datetime.now.return_value = previous
+        refresh.run_refresh()
+        assert completed(self.runtime, PAGE_CACHE, previous)
+        self.clock.datetime.now.return_value = self.cycle
+        self.worker.reset_mock()
+        refresh.run_refresh()
+        assert self.worker.call_args_list[0].args[:3] == (
+            "fetch",
+            PROJECT_REFRESH,
+            self.cycle,
+        )
+        for name in (PROJECT_SNAPSHOT, "assessment_log", "dyks", PAGE_CACHE):
+            assert completed(self.runtime, name, self.cycle)
+
+    def test_website_pageviews_collects_without_publishing(self) -> None:
+        """Give dashboard publication one owner after the fetch."""
+        with (
+            mock.patch.object(workloads.sources, "fetch_pageviews") as fetch,
+            mock.patch.object(workloads.output, "publish") as publish,
+        ):
+            workloads.run_workload("fetch", WEBSITE_PAGEVIEWS, self.cycle)
+        fetch.assert_called_once_with(self.cycle)
+        publish.assert_not_called()
+
+    def test_article_refresh_respects_backfill_lease(self) -> None:
+        """Prevent overlapping writes while preserving daily reports."""
+        self.enable()
+        with collection_lease(
+            self.runtime, job_name(ARTICLE_STATISTICS)
+        ) as acquired:
+            assert acquired
+            with self.assertRaises(RuntimeError):
+                refresh.run_refresh()
+        phases = self.phases()
+        assert ("fetch", ARTICLE_DATA) not in phases
+        assert ("analyze", PAGE_CACHE) not in phases
+        assert ("analyze", "dyks") not in phases
+        assert completed(self.runtime, "assessment_log", self.cycle)
+        self.worker.reset_mock()
+        refresh.run_refresh()
+        phases = self.phases()
+        assert ("fetch", PROJECT_REFRESH) not in phases
+        assert ("analyze", "assessment_log") not in phases
+        assert ("fetch", ARTICLE_DATA) in phases
+        assert ("analyze", "dyks") in phases
+
+    def test_failed_cache_generation_keeps_the_previous_receipts(self) -> None:
+        """Retry cache generation without repeating successful work."""
+        self.enable()
+        previous = self.cycle - dt.timedelta(minutes=15)
+        for name in (PAGE_CACHE, "dyks"):
+            record_completion(self.runtime, name, previous)
+
+        self.fail_dispatch("analyze", PAGE_CACHE)
+        for name in (PAGE_CACHE, "dyks"):
+            assert completed(self.runtime, name, previous)
+        assert all(
+            call.args[1] != "dyks" for call in self.worker.call_args_list
+        )
+        assert completed(self.runtime, "assessment_log", self.cycle)
+        self.worker.reset_mock(side_effect=True)
+        refresh.run_refresh()
+        phases = self.phases()
+        assert ("fetch", PROJECT_REFRESH) not in phases
+        assert ("analyze", "assessment_log") not in phases
+        assert phases.index(("analyze", PAGE_CACHE)) < phases.index((
+            "analyze",
+            "dyks",
+        ))
+
+    def test_same_cycle_repair_rechecks_the_affected_stages(self) -> None:
+        """Honor audit requests after earlier success in this slot."""
+        self.enable()
+        refresh.run_refresh()
+        self.worker.reset_mock()
+        atomic_json(
+            self.runtime / STATE_DIRECTORY / "completeness.json",
+            {
+                "observed_at": self.now.isoformat(),
+                "repair_requests": [PROJECT_SNAPSHOT, "website"],
+            },
+            max_bytes=16 * 1024,
+        )
+        refresh.run_refresh()
+        phases = self.phases()
+        assert ("fetch", PROJECT_REFRESH) in phases
+        assert ("analyze", "website") in phases
+        assert ("analyze", PAGE_CACHE) in phases
+        assert not any(name in TASK_DEFINITIONS for _, name in phases)
+        assert maintenance.pending_repairs(self.runtime, self.now) == {}
+
     def test_hub_retries_failed_audit_repairs(self) -> None:
-        """Acknowledge repairs after they succeed."""
+        """Acknowledge repairs after the corresponding stage commits."""
         self.enable()
         dashboard = self.runtime / "data/parsed/dashboard.json"
         dashboard.parent.mkdir(parents=True)
@@ -547,33 +821,19 @@ class TestHandoff(_ServiceRuntime):
             max_bytes=16 * 1024,
         )
 
-        def fail_dashboard(phase: str, name: str, *_args: object) -> None:
-            """Fail the first attempt to rebuild the dashboard.
-
-            Raises:
-                OSError: The dashboard has not been rebuilt.
-            """
-            if (phase, name) == ("repair", "website"):
-                message = "Dashboard unavailable"
-                raise OSError(message)
-
-        self.worker.side_effect = fail_dashboard
-        hourly.run_hourly()
+        self.fail_dispatch("analyze", "website")
         assert self.worker.call_args_list[0].args[:2] == (
-            "repair",
-            PROJECT_SNAPSHOT,
+            "fetch",
+            PROJECT_REFRESH,
         )
         assert maintenance.pending_repairs(self.runtime, self.now) == {
             "website": self.now,
         }
         self.worker.reset_mock(side_effect=True)
-        hourly.run_hourly()
-        self.worker.assert_called_once_with(
-            "repair",
-            "website",
-            self.cycle,
-            mock.ANY,
-        )
+        refresh.run_refresh()
+        phases = self.phases()
+        assert ("fetch", PROJECT_REFRESH) not in phases
+        assert ("analyze", "website") in phases
         assert maintenance.pending_repairs(self.runtime, self.now) == {}
 
     def test_refresh_failure_retries_without_republishing(self) -> None:
@@ -600,8 +860,8 @@ class TestHandoff(_ServiceRuntime):
                 raise OSError(message)
 
         self.worker.side_effect = fetch
-        hourly.run_hourly()
-        calls = [call.args[:2] for call in self.worker.call_args_list]
+        refresh.run_refresh()
+        calls = self.phases()
         assert calls.count(("analyze", "dyks")) == 1
         initial_and_retry = 2
         assert (
@@ -614,6 +874,55 @@ class TestHandoff(_ServiceRuntime):
         assert completed(self.runtime, DATA_FETCH, self.cycle)
         assert completed(self.runtime, REPORT_UPDATE, self.cycle)
 
+
+class TestPublicationRecovery(_ServiceRuntime):
+    """Check publication preconditions, retries and daily cutoffs."""
+
+    def test_pageviews_waits_for_a_daily_snapshot(self) -> None:
+        """Defer traffic without a confirmed daily project snapshot."""
+        self.enable()
+        start = self.cycle.replace(hour=PAGEVIEWS_START_HOUR)
+        self.clock.datetime.now.return_value = start
+        self.confirm_project(start - dt.timedelta(minutes=15))
+        record_fetch(self.runtime, start, "failed")
+        with mock.patch.object(
+            refresh, "sleep", side_effect=AssertionError
+        ) as wait:
+            refresh.run_pageviews()
+        wait.assert_not_called()
+        self.worker.assert_not_called()
+
+        def finish_capture(_seconds: float) -> None:
+            self.confirm_project(start)
+
+        record_fetch(self.runtime, start, "running")
+        with mock.patch.object(
+            refresh, "sleep", side_effect=finish_capture
+        ) as wait:
+            refresh.run_pageviews()
+        wait.assert_called_once()
+        assert completed(self.runtime, PAGEVIEWS, start)
+
+    def test_pageviews_save_failure_requires_a_fresh_baseline(self) -> None:
+        """Fetch new destination text after a failed traffic edit."""
+        self.enable()
+        start = self.cycle.replace(hour=PAGEVIEWS_START_HOUR)
+        slot = start.replace(minute=30)
+        self.clock.datetime.now.return_value = slot.replace(minute=32)
+        self.confirm_project(slot)
+        self.worker.side_effect = [None, OSError("Edit conflict")]
+        with self.assertRaises(RuntimeError):
+            refresh.run_pageviews()
+        assert not completed(self.runtime, "fetch-pageviews", slot)
+        assert not completed(self.runtime, PAGEVIEWS, start)
+        self.worker.reset_mock(side_effect=True)
+        refresh.run_pageviews()
+        assert [call.args[:3] for call in self.worker.call_args_list] == [
+            ("fetch", PAGEVIEWS, slot),
+            ("analyze", PAGEVIEWS, slot),
+        ]
+        assert completed(self.runtime, PAGEVIEWS, start)
+
     def test_pageviews_retries_until_the_daily_cycle_succeeds(self) -> None:
         """Start at 19:00 and retry across midnight if needed."""
         self.enable()
@@ -621,25 +930,27 @@ class TestHandoff(_ServiceRuntime):
         record_completion(
             self.runtime,
             PAGEVIEWS,
-            start - dt.timedelta(hours=7),
+            start - dt.timedelta(days=1),
         )
-        hourly.dt.datetime.now.return_value = start - dt.timedelta(hours=1)
-        hourly.run_service(PAGEVIEWS)
+        self.clock.datetime.now.return_value = start - dt.timedelta(hours=1)
+        refresh.run_pageviews()
         self.worker.assert_not_called()
 
         for elapsed in (0, 1):
-            hourly.dt.datetime.now.return_value = start + dt.timedelta(
+            self.clock.datetime.now.return_value = start + dt.timedelta(
                 hours=elapsed,
             )
+            self.confirm_project(self.clock.datetime.now.return_value)
             self.worker.side_effect = OSError("Pageviews unavailable")
             with self.assertRaisesRegex(RuntimeError, "needs a retry"):
-                hourly.run_service(PAGEVIEWS)
+                refresh.run_pageviews()
         assert not completed(self.runtime, PAGEVIEWS, start)
 
         retry = midnight(start + dt.timedelta(days=1))
-        hourly.dt.datetime.now.return_value = retry
+        self.confirm_project(retry)
+        self.clock.datetime.now.return_value = retry
         self.worker.side_effect = None
-        hourly.run_service(PAGEVIEWS)
+        refresh.run_pageviews()
         assert self.worker.call_args.args == (
             "analyze",
             PAGEVIEWS,
@@ -648,69 +959,92 @@ class TestHandoff(_ServiceRuntime):
         )
         assert completed(self.runtime, PAGEVIEWS, start)
         self.worker.reset_mock()
-        hourly.dt.datetime.now.return_value = retry + dt.timedelta(hours=1)
-        hourly.run_service(PAGEVIEWS)
+        self.clock.datetime.now.return_value = retry + dt.timedelta(hours=1)
+        refresh.run_pageviews()
         self.worker.assert_not_called()
 
-    def test_hourly_fetch_recovers_a_missing_daily_snapshot(self) -> None:
+    def test_refresh_recovers_a_missing_daily_snapshot(self) -> None:
         """Recover the day's capture after a missed launch."""
         self.enable()
-        hourly.dt.datetime.now.return_value = self.now.replace(hour=6)
-        cycle = hour(hourly.dt.datetime.now(dt.UTC))
-        record_completion(self.runtime, DATA_FETCH, cycle)
-        hourly.run_service(DATA_FETCH)
+        cycle = self.cycle.replace(hour=6, minute=15)
+        self.clock.datetime.now.return_value = cycle
+        refresh.run_refresh()
         assert completed(self.runtime, PROJECT_SNAPSHOT, midnight(cycle))
-        assert completed(self.runtime, f"fetch-{PROJECT_HOURLY}", cycle)
-        phases = [call.args[:2] for call in self.worker.call_args_list]
-        assert phases[0] == ("fetch", PROJECT_SNAPSHOT)
-        assert ("fetch", PROJECT_HOURLY) in phases
+        assert completed(self.runtime, f"fetch-{PROJECT_REFRESH}", cycle)
+        phases = self.phases()
+        assert phases[0] == ("fetch", PROJECT_REFRESH)
+        assert phases.count(("fetch", PROJECT_REFRESH)) == 1
 
     def test_daily_failure_retries_and_preserves_success(self) -> None:
         """Retry failed daily output while preserving successes."""
         self.enable()
-        hourly.run_service(PROJECT_SNAPSHOT)
-        hourly.run_service(DATA_FETCH)
 
-        def analyze(phase: str, name: str, *_args: object) -> None:
-            """Fail a single workload.
-
-            Raises:
-                OSError: The assessment list publication is unavailable.
-            """
-            if phase == "analyze" and name == "assessment_lists":
-                message = "Publication unavailable"
-                raise OSError(message)
-
-        self.worker.side_effect = analyze
-        with self.assertRaises(RuntimeError):
-            hourly.run_service(REPORT_UPDATE)
+        self.fail_dispatch("analyze", "assessment_lists")
         assert not completed(self.runtime, "assessment_lists", self.cycle)
         assert completed(self.runtime, "assessment_log", self.cycle)
-        self.worker.reset_mock(side_effect=True)
-        hourly.run_service(REPORT_UPDATE)
-        calls = [call.args[:2] for call in self.worker.call_args_list]
-        assert ("analyze", "assessment_lists") in calls
-        assert ("analyze", "assessment_log") not in calls
-
-    def test_stale_fetch_cannot_release_analysis(self) -> None:
-        """Wait for this hour even when the prior hour succeeded."""
-        self.enable()
-        record_completion(self.runtime, PROJECT_SNAPSHOT, self.cycle)
-        record_fetch(
-            self.runtime,
-            self.cycle - dt.timedelta(hours=1),
-            "succeeded",
+        assert not completed(
+            self.runtime, "fetch-assessment_lists", self.cycle
         )
-        with (
-            mock.patch.object(hourly, "sleep", side_effect=TimeoutError),
-            self.assertRaises(TimeoutError),
-        ):
-            hourly.run_service(REPORT_UPDATE)
-        self.worker.assert_not_called()
+        self.worker.reset_mock(side_effect=True)
+        refresh.run_refresh()
+        calls = self.phases()
+        assert calls == [
+            ("fetch", "assessment_lists"),
+            ("analyze", "assessment_lists"),
+        ]
+
+    def test_failed_capture_blocks_every_consumer(self) -> None:
+        """Reject stale success receipts after a failed base query."""
+        self.enable()
+        previous = self.cycle - dt.timedelta(minutes=15)
+        record_completion(self.runtime, f"fetch-{PROJECT_REFRESH}", previous)
+        record_fetch(self.runtime, previous, "succeeded")
+        self.worker.side_effect = OSError("Replica unavailable")
+        with self.assertRaises(RuntimeError):
+            refresh.run_refresh()
+        self.worker.assert_called_once_with(
+            "fetch", PROJECT_REFRESH, self.cycle, mock.ANY
+        )
+        assert fetch_outcome(self.runtime, self.cycle) == "failed"
+        assert completed(self.runtime, f"fetch-{PROJECT_REFRESH}", previous)
+        assert not completed(self.runtime, REFRESH_ACTIVE, self.cycle)
+        for name in (PROJECT_SNAPSHOT, PAGE_CACHE, REPORT_UPDATE, "dyks"):
+            assert not completed(self.runtime, name, self.cycle)
+
+    def test_report_fetch_failure_preserves_successful_publication(
+        self,
+    ) -> None:
+        """Keep web receipts when the destination read fails."""
+        self.check_publication_recovery("fetch")
+
+    def test_report_save_failure_preserves_successful_publication(
+        self,
+    ) -> None:
+        """Keep published web receipts after a failed save."""
+        self.check_publication_recovery("analyze")
+
+    def check_publication_recovery(self, failure_phase: str) -> None:
+        """Retry the report without refreshing committed data again."""
+        self.enable()
+
+        self.fail_dispatch(failure_phase, "dyks")
+        assert completed(self.runtime, PAGE_CACHE, self.cycle)
+        assert completed(self.runtime, DATA_FETCH, self.cycle)
+        assert not completed(self.runtime, REPORT_UPDATE, self.cycle)
+        assert not completed(self.runtime, "fetch-dyks", self.cycle)
+        assert fetch_outcome(self.runtime, self.cycle) == "succeeded"
+        self.worker.reset_mock(side_effect=True)
+        refresh.run_refresh()
+        assert self.phases() == [
+            ("fetch", "dyks"),
+            ("analyze", "dyks"),
+        ]
+        assert completed(self.runtime, REPORT_UPDATE, self.cycle)
 
     def test_newsletter_reads_data_committed_after_hour_start(self) -> None:
         """Read the source record using the publication clock."""
-        observed = self.cycle + dt.timedelta(minutes=8)
+        website = workloads.output
+        observed = self.cycle + dt.timedelta(minutes=2)
         record = {"observed_at": observed.isoformat(), "data": {}}
         clock = mock.Mock(wraps=dt)
         clock.datetime.now.return_value = self.now
@@ -781,19 +1115,21 @@ class TestHandoff(_ServiceRuntime):
             "job_name"
         ] == job_name(HUB)
         query = plan["collections"][WEB_QUERY]
-        assert query["job_name"] == job_name(WEBSERVICE)
-        assert query["next_run_at"] is None
-        assert query["memory_limit_bytes"] == WEBSERVICE_MEMORY * 1024**2
+        assert query["job_name"] == job_name(HUB)
+        assert (
+            query["next_run_at"] == self.cycle.replace(minute=15).isoformat()
+        )
+        assert query["memory_limit_bytes"] == HUB_MEMORY * 1024**2
         assert "queued_since" not in plan["collections"]["website"]
-        record_completion(self.runtime, HOURLY_ACTIVE, self.cycle)
-        record_completion(self.runtime, "fetch-project-hourly", self.cycle)
+        record_completion(self.runtime, REFRESH_ACTIVE, self.cycle)
+        record_completion(self.runtime, f"fetch-{PROJECT_REFRESH}", self.cycle)
         queued = read_status(self.runtime, as_of=self.now)[
             "toolforge_schedules"
         ]
         assert queued["collections"]["website"]["queued_since"] == (
             self.cycle.isoformat()
         )
-        assert "queued_since" not in queued["collections"][PROJECT_HOURLY]
+        assert "queued_since" not in queued["collections"][PROJECT_REFRESH]
         assert queued["collections"][WEBSITE_BADGES]["queued_since"] == (
             self.cycle.isoformat()
         )
@@ -808,7 +1144,7 @@ class TestHandoff(_ServiceRuntime):
         assert "queued_since" not in badge_schedule
         assert (
             badge_schedule["next_run_at"]
-            == (midnight(self.now) + dt.timedelta(days=1)).isoformat()
+            == self.cycle.replace(minute=15).isoformat()
         )
         assert plan["routines"][PAGEVIEWS]["next_run_at"] == (
             self.cycle.replace(hour=PAGEVIEWS_START_HOUR).isoformat()
@@ -818,30 +1154,61 @@ class TestHandoff(_ServiceRuntime):
 class TestWorkerAdmission(_ServiceRuntime):
     """Exercise real worker sharing between scheduled callbacks."""
 
-    def test_daily_newsletter_finishes_during_dashboard_fetch(self) -> None:
-        """Publish the draft while the dashboard is busy."""
+    def test_slow_badge_source_leaves_publication_available(self) -> None:
+        """Publish current pages while a Wikidata check is busy."""
         self.enable()
-        dashboard_started, draft_published = Event(), Event()
+        page_cache = Event()
 
         def work(phase: str, name: str, *_args: object) -> None:
-            if (phase, name) == ("fetch", "newsletter-history"):
-                assert dashboard_started.wait(5)
-            elif (phase, name) == ("fetch", WEBSITE_FETCH):
-                dashboard_started.set()
-                assert draft_published.wait(5)
-            elif (phase, name) == ("fetch", "newsletter-daily"):
+            if (phase, name) == ("fetch", WEBSITE_BADGES):
+                assert page_cache.wait(5)
+            elif (phase, name) == ("analyze", PAGE_CACHE):
+                page_cache.set()
+
+        self.worker.side_effect = work
+        refresh.run_refresh()
+        assert completed(self.runtime, f"fetch-{WEBSITE_BADGES}", self.cycle)
+        assert completed(self.runtime, PAGE_CACHE, self.cycle)
+
+    def test_slow_daily_sources_leave_live_updates_available(self) -> None:
+        """Allow live pages to use earlier complete daily inputs."""
+        self.enable()
+        ready = Event()
+
+        def work(phase: str, name: str, *_args: object) -> None:
+            if (phase, name) == ("fetch", delayed):
+                assert ready.wait(5)
+            elif (phase, name) == ("analyze", PAGE_CACHE):
+                ready.set()
+
+        self.worker.side_effect = work
+        for index, delayed in enumerate((
+            WEBSITE_PAGEVIEWS,
+            workloads.NEWSLETTER,
+        )):
+            ready.clear()
+            cycle = self.cycle + dt.timedelta(days=index)
+            self.clock.datetime.now.return_value = cycle
+            refresh.run_refresh()
+            assert completed(self.runtime, f"fetch-{delayed}", cycle)
+            assert completed(self.runtime, PAGE_CACHE, cycle)
+
+    def test_newsletter_consumes_saved_daily_inputs(self) -> None:
+        """Keep the completed-day newsletter behind its fetch."""
+        self.enable()
+
+        def work(phase: str, name: str, *_args: object) -> None:
+            if (phase, name) == ("fetch", "newsletter-daily"):
                 assert completed(
                     self.runtime, "fetch-newsletter-history", self.cycle
                 )
-                assert completed(self.runtime, "fetch-dyks", self.cycle)
             elif (phase, name) == ("analyze", "newsletter-daily"):
                 assert completed(
                     self.runtime, "fetch-newsletter-daily", self.cycle
                 )
-                draft_published.set()
 
         self.worker.side_effect = work
-        hourly.run_hourly()
+        refresh.run_refresh()
         assert completed(self.runtime, "newsletter-daily", self.cycle)
 
     def test_midnight_report_publishes_during_prior_cycle_pageviews(
@@ -852,6 +1219,7 @@ class TestWorkerAdmission(_ServiceRuntime):
         traffic_started, finish_traffic = Event(), Event()
         midnight_report, dashboard_started = Event(), Event()
         prior = pageviews_cycle(self.cycle)
+        self.confirm_project(prior)
         self.clock.datetime.now.return_value = prior
 
         def work(
@@ -865,17 +1233,17 @@ class TestWorkerAdmission(_ServiceRuntime):
                 assert not finish_traffic.is_set()
                 midnight_report.set()
             elif (phase, name) == ("fetch", WEBSITE_FETCH):
-                assert midnight_report.is_set()
                 dashboard_started.set()
 
         self.worker.side_effect = work
         with ThreadPoolExecutor(max_workers=1) as pool:
-            traffic = pool.submit(hourly.run_service, PAGEVIEWS)
+            traffic = pool.submit(refresh.run_pageviews)
             try:
                 assert traffic_started.wait(5)
                 self.clock.datetime.now.return_value = self.now
-                hourly.run_hourly()
+                refresh.run_refresh()
                 assert dashboard_started.is_set()
+                assert midnight_report.is_set()
                 assert completed(self.runtime, "assessment_log", self.cycle)
                 assert not completed(self.runtime, PAGEVIEWS, prior)
             finally:
@@ -883,26 +1251,92 @@ class TestWorkerAdmission(_ServiceRuntime):
             traffic.result(timeout=5)
         assert completed(self.runtime, PAGEVIEWS, prior)
 
-    def test_assessment_log_can_publish_while_hourly_inputs_are_busy(
-        self,
-    ) -> None:
-        """Run the assessment phases from the daily snapshot."""
+    def test_wiki_edits_serialize_without_blocking_web_data(self) -> None:
+        """Continue preparing pages while one wiki edit is in flight."""
         self.enable()
-        assessment_published = Event()
+        slot = self.cycle.replace(hour=PAGEVIEWS_START_HOUR, minute=15)
+        self.confirm_project(slot)
+        self.clock.datetime.now.return_value = slot
+        editing, waiting, finish = Event(), Event(), Event()
+        writer = Lock()
+
+        def acquire(*, timeout: float) -> bool:
+            """Detect a competing publisher at the shared lock.
+
+            Returns:
+                Whether the caller obtained the publication lease.
+            """
+            if writer.locked():
+                waiting.set()
+            return writer.acquire(timeout=timeout)
 
         def work(phase: str, name: str, *_args: object) -> None:
-            if (phase, name) == ("fetch", PROJECT_HOURLY):
-                assert assessment_published.wait(5)
-            elif (phase, name) == ("analyze", "assessment_log"):
-                assert completed(self.runtime, PROJECT_SNAPSHOT, self.cycle)
-                assert not completed(
-                    self.runtime, f"fetch-{PROJECT_HOURLY}", self.cycle
-                )
-                assessment_published.set()
+            if (phase, name) == ("analyze", PAGEVIEWS):
+                editing.set()
+                assert finish.wait(5)
+            if (phase, name) == ("analyze", "dyks"):
+                assert finish.is_set()
 
         self.worker.side_effect = work
-        hourly.run_hourly()
-        assert assessment_published.is_set()
+        with (
+            mock.patch.object(refresh, "_PUBLICATION") as publication,
+            ThreadPoolExecutor(max_workers=2) as pool,
+        ):
+            publication.acquire.side_effect = acquire
+            publication.release.side_effect = writer.release
+            traffic = pool.submit(refresh.run_pageviews)
+            try:
+                assert editing.wait(5)
+                update = pool.submit(refresh.run_refresh)
+                assert waiting.wait(5)
+                assert completed(self.runtime, PAGE_CACHE, slot)
+                assert not completed(self.runtime, "dyks", slot)
+            finally:
+                finish.set()
+            traffic.result(timeout=5)
+            update.result(timeout=5)
+        assert completed(self.runtime, PAGEVIEWS, pageviews_cycle(slot))
+        assert completed(self.runtime, "dyks", slot)
+
+    def test_overlapping_start_does_not_run_another_capture(self) -> None:
+        """Block the second invocation while the first owns the pass."""
+        self.enable()
+        started, finish = Event(), Event()
+
+        def work(phase: str, name: str, *_args: object) -> None:
+            if (phase, name) == ("fetch", PROJECT_REFRESH):
+                started.set()
+                assert finish.wait(5)
+
+        self.worker.side_effect = work
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            first = pool.submit(refresh.run_refresh)
+            try:
+                assert started.wait(5)
+                assert completed(self.runtime, REFRESH_ACTIVE, self.cycle)
+                refresh.run_refresh()
+                assert self.worker.call_count == 1
+            finally:
+                finish.set()
+            first.result(timeout=5)
+        assert completed(self.runtime, PAGE_CACHE, self.cycle)
+
+    def test_refresh_drains_after_committed_capture(self) -> None:
+        """Resume after a clean stop without recapturing the slot."""
+        self.enable()
+        stopped = Event()
+        self.worker.side_effect = lambda *_args, **_options: stopped.set()
+        refresh.run_refresh(stopped)
+        self.worker.assert_called_once_with(
+            "fetch", PROJECT_REFRESH, self.cycle, mock.ANY, stopped=stopped
+        )
+        assert completed(self.runtime, f"fetch-{PROJECT_REFRESH}", self.cycle)
+        assert not completed(self.runtime, PAGE_CACHE, self.cycle)
+        self.worker.reset_mock(side_effect=True)
+        refresh.run_refresh()
+        phases = self.phases()
+        assert ("fetch", PROJECT_REFRESH) not in phases
+        assert completed(self.runtime, PAGE_CACHE, self.cycle)
 
     def test_pageviews_drain_keeps_fetch_receipt_and_does_not_publish(
         self,
@@ -911,10 +1345,11 @@ class TestWorkerAdmission(_ServiceRuntime):
         self.enable()
         stopped = Event()
         cycle = pageviews_cycle(self.now)
+        self.confirm_project(cycle)
         self.clock.datetime.now.return_value = cycle
         self.worker.side_effect = lambda *_args, **_options: stopped.set()
 
-        hourly.run_service(PAGEVIEWS, stopped)
+        refresh.run_pageviews(stopped)
 
         self.worker.assert_called_once_with(
             "fetch", PAGEVIEWS, cycle, None, stopped=stopped
@@ -922,7 +1357,7 @@ class TestWorkerAdmission(_ServiceRuntime):
         assert completed(self.runtime, "fetch-pageviews", cycle)
         assert not completed(self.runtime, PAGEVIEWS, cycle)
         self.worker.reset_mock(side_effect=True)
-        hourly.run_service(PAGEVIEWS, Event())
+        refresh.run_pageviews(Event())
         assert self.worker.call_count == 1
         assert self.worker.call_args.args[:3] == ("analyze", PAGEVIEWS, cycle)
         assert completed(self.runtime, PAGEVIEWS, cycle)
@@ -1020,34 +1455,33 @@ class TestReportEligibility(_ServiceRuntime):
             "routines"
         ]
 
-    def test_confirmed_new_pages_skips_both_hourly_phases_until_midnight(
+    def test_confirmed_new_pages_skips_both_phases_until_midnight(
         self,
     ) -> None:
-        """Show the next day's launch and preserve hourly work."""
+        """Show the next day's launch and preserve live updates."""
         self.enable()
         self.install_hub()
-        now = dt.datetime(2026, 11, 28, 14, 12, tzinfo=dt.UTC)
+        now = dt.datetime(2026, 11, 28, 14, 4, tzinfo=dt.UTC)
         tomorrow = dt.datetime(2026, 11, 29, tzinfo=dt.UTC)
         self.clock.datetime.now.return_value = now
         assert self.confirm_new_pages(now) == tomorrow
 
-        hourly.run_hourly()
-        calls = [call.args[:2] for call in self.worker.call_args_list]
+        refresh.run_refresh()
+        calls = self.phases()
         assert ("fetch", "new_pages") not in calls
         assert ("analyze", "new_pages") not in calls
         assert ("analyze", "dyks") in calls
 
-        record_completion(self.runtime, HOURLY_ACTIVE, hour(now))
+        record_completion(
+            self.runtime, REFRESH_ACTIVE, article_data_cycle(now)
+        )
         local = now.astimezone(dt.timezone(dt.timedelta(hours=8)))
         schedules = self.report_schedules(local)
         assert schedules["new_pages"]["next_run_at"] == tomorrow.isoformat()
         assert "queued_since" not in schedules["new_pages"]
         assert (
             schedules["dyks"]["next_run_at"]
-            == now.replace(
-                hour=15,
-                minute=0,
-            ).isoformat()
+            == now.replace(minute=15).isoformat()
         )
 
         self.install_hub(replicas=0)
@@ -1068,20 +1502,8 @@ class TestReportEligibility(_ServiceRuntime):
         now = midnight_run + dt.timedelta(minutes=6)
         self.clock.datetime.now.return_value = now
 
-        def unconfirmed(phase: str, name: str, *_args: object) -> None:
-            """Fail the report after the source phase retains inputs.
-
-            Raises:
-                OSError: The report publication did not confirm.
-            """
-            if (phase, name) == ("analyze", "new_pages"):
-                message = "Report confirmation unavailable"
-                raise OSError(message)
-
-        self.worker.side_effect = unconfirmed
-        with self.assertRaisesRegex(RuntimeError, "new_pages"):
-            hourly.run_hourly()
-        assert completed(self.runtime, "fetch-new_pages", midnight_run)
+        self.fail_dispatch("analyze", "new_pages")
+        assert not completed(self.runtime, "fetch-new_pages", midnight_run)
         assert not completed(self.runtime, "new_pages", midnight_run)
         retry = midnight_run + dt.timedelta(hours=1)
         assert (
@@ -1089,11 +1511,18 @@ class TestReportEligibility(_ServiceRuntime):
             == retry.isoformat()
         )
 
+        self.clock.datetime.now.return_value = now.replace(minute=15)
+        self.worker.reset_mock()
+        refresh.run_refresh()
+        calls = self.phases()
+        assert ("fetch", "new_pages") not in calls
+        assert ("analyze", "dyks") in calls
+
         later = now + dt.timedelta(days=3)
         self.clock.datetime.now.return_value = later
         self.worker.reset_mock(side_effect=True)
-        hourly.run_hourly()
-        calls = [call.args[:2] for call in self.worker.call_args_list]
+        refresh.run_refresh()
+        calls = self.phases()
         assert ("fetch", "new_pages") in calls
         assert ("analyze", "new_pages") in calls
         # A workload receipt alone leaves the hourly retry eligible.
@@ -1135,6 +1564,8 @@ class TestReportEligibility(_ServiceRuntime):
 class TestMaintenance(_ServiceRuntime):
     """Verify maintenance admission and independent recovery."""
 
+    minute = 12
+
     def test_audit_runs_without_waiting_for_revision_collection(self) -> None:
         """Audit at :38 even when the daily snapshot is missing."""
         self.enable()
@@ -1171,6 +1602,23 @@ class TestMaintenance(_ServiceRuntime):
         ]
         assert completed(self.runtime, MAINTENANCE, self.cycle)
 
+    def test_audit_checks_the_previous_quarter(self) -> None:
+        """Accept a one-cycle delay and flag older results."""
+        previous = self.cycle - dt.timedelta(minutes=15)
+        record_completion(self.runtime, f"fetch-{PROJECT_REFRESH}", self.cycle)
+        record_completion(self.runtime, DATA_FETCH, previous)
+        record_completion(
+            self.runtime, REPORT_UPDATE, previous - dt.timedelta(minutes=15)
+        )
+        audit = maintenance.audit(self.runtime, self.now)
+        assert audit["previous_cycle"] == previous.isoformat()
+        assert audit["services"] == {
+            PROJECT_SNAPSHOT: False,
+            f"fetch-{PROJECT_REFRESH}": True,
+            DATA_FETCH: True,
+            REPORT_UPDATE: False,
+        }
+
     def test_backfill_schedule_requires_its_allocation(self) -> None:
         """Keep archive and audit scheduled on a smaller container."""
         for limit, expected in (
@@ -1189,22 +1637,22 @@ class TestMaintenance(_ServiceRuntime):
                 call.kwargs["id"] for call in scheduler.add_job.call_args_list
             ] == expected
 
-    def test_backfill_waits_for_current_hour_fetch(self) -> None:
+    def test_backfill_waits_for_current_refresh(self) -> None:
         """Wait for current membership and fetch before a slice."""
         self.enable()
         stop = Event()
-        previous = self.cycle - dt.timedelta(hours=1)
+        previous = self.cycle - dt.timedelta(minutes=15)
         with mock.patch.object(maintenance, "run_worker") as worker:
             record_completion(
                 self.runtime,
-                f"fetch-{PROJECT_HOURLY}",
+                f"fetch-{PROJECT_REFRESH}",
                 previous,
             )
             record_fetch(self.runtime, self.cycle, "succeeded")
             _run_backfill(stop)
             record_completion(
                 self.runtime,
-                f"fetch-{PROJECT_HOURLY}",
+                f"fetch-{PROJECT_REFRESH}",
                 self.cycle,
             )
             record_fetch(self.runtime, previous, "succeeded")
@@ -1219,20 +1667,40 @@ class TestMaintenance(_ServiceRuntime):
             ARTICLE_STATISTICS,
             self.cycle,
             175,
+            stopped=stop,
         )
 
-    def test_revision_backfill_can_use_the_saved_daily_snapshot(self) -> None:
-        """Use the idle window when statistics has no work ready."""
+    def test_revision_backfill_requires_settled_project_inputs(self) -> None:
+        """Resume an unfinished sweep after the hub releases it."""
         self.enable()
         stop = Event()
         with (
             mock.patch.object(maintenance, "run_worker") as worker,
+            mock.patch.object(
+                maintenance, "backfill_complete", return_value=True
+            ),
             mock.patch.object(
                 maintenance,
                 "database_name",
                 return_value="s12345__aranami_project_revisions",
             ),
         ):
+            record_fetch(self.runtime, self.cycle, "failed")
+            _run_backfill(stop)
+            record_completion(
+                self.runtime, f"fetch-{PROJECT_REFRESH}", self.cycle
+            )
+            record_fetch(self.runtime, self.cycle, "running")
+            _run_backfill(stop)
+            worker.assert_not_called()
+            record_fetch(self.runtime, self.cycle, "succeeded")
+            _run_backfill(stop)
+            for wiki in ("enwiki", "zhwiki"):
+                record_completion(
+                    self.runtime,
+                    f"{PROJECT_REVISIONS}-sweep-{wiki}",
+                    self.cycle - dt.timedelta(hours=1),
+                )
             _run_backfill(stop)
         worker.assert_called_once_with(
             "fetch",
@@ -1246,7 +1714,7 @@ class TestMaintenance(_ServiceRuntime):
         """Keep both workers eligible when statistics is also due."""
         self.enable()
         stop = Event()
-        record_completion(self.runtime, f"fetch-{PROJECT_HOURLY}", self.cycle)
+        record_completion(self.runtime, f"fetch-{PROJECT_REFRESH}", self.cycle)
         record_fetch(self.runtime, self.cycle, "succeeded")
         with (
             mock.patch.object(maintenance, "run_worker") as worker,
@@ -1261,8 +1729,27 @@ class TestMaintenance(_ServiceRuntime):
             mock.call(
                 "fetch", PROJECT_REVISIONS, self.cycle, 55, stopped=stop
             ),
-            mock.call("fetch", ARTICLE_STATISTICS, self.cycle, 120),
+            mock.call(
+                "fetch", ARTICLE_STATISTICS, self.cycle, 120, stopped=stop
+            ),
         ]
+
+    def test_invalid_revision_configuration_leaves_statistics_due(
+        self,
+    ) -> None:
+        """Isolate archive failure from eligible article maintenance."""
+        self.enable()
+        record_completion(self.runtime, f"fetch-{PROJECT_REFRESH}", self.cycle)
+        record_fetch(self.runtime, self.cycle, "succeeded")
+        with (
+            mock.patch.object(maintenance, "run_worker") as worker,
+            mock.patch.object(
+                maintenance, "database_name", side_effect=ValueError
+            ),
+            self.assertLogs(maintenance.__name__, level="ERROR"),
+        ):
+            _run_backfill(Event())
+        assert worker.call_args.args[:2] == ("fetch", ARTICLE_STATISTICS)
 
     def test_revision_worker_shares_its_deadline_between_wikis(self) -> None:
         """Share the window and alternate the first wiki."""
@@ -1273,10 +1760,12 @@ class TestMaintenance(_ServiceRuntime):
             mock.patch.object(workloads, "configure_pywikibot"),
             mock.patch.object(workloads.pywikibot, "Site"),
             mock.patch.object(workloads, "project_archive") as archive,
-            mock.patch.object(workloads, "latest_snapshot"),
+            mock.patch.object(workloads.project_base, "members"),
             mock.patch.object(workloads, "monotonic") as now,
             mock.patch.object(lifecycle, "worker_deadline", return_value=170),
-            mock.patch.object(workloads.project_revisions, "refresh") as fill,
+            mock.patch.object(
+                workloads.project_revisions, "refresh", return_value=False
+            ) as fill,
         ):
             for minute, order in (
                 (12, ["zhwiki", "enwiki"]),
@@ -1301,12 +1790,59 @@ class TestMaintenance(_ServiceRuntime):
                 fill.reset_mock()
                 archive.reset_mock()
 
+    def test_completed_wiki_sweep_waits_for_next_boundary(self) -> None:
+        """Resume only unfinished wikis in the history window."""
+        self.enable()
+        with (
+            mock.patch.object(workloads, "dt", self.clock),
+            mock.patch.object(workloads, "configure_pywikibot"),
+            mock.patch.object(workloads.pywikibot, "Site"),
+            mock.patch.object(workloads, "project_archive"),
+            mock.patch.object(workloads.project_base, "members") as members,
+            mock.patch.object(
+                workloads.project_revisions,
+                "refresh",
+                side_effect=[True, False, True, True, True],
+            ),
+        ):
+            for _ in range(3):
+                workloads.run_workload("fetch", PROJECT_REVISIONS, self.cycle)
+            assert [call.args[0] for call in members.call_args_list] == [
+                "zhwiki",
+                "enwiki",
+                "enwiki",
+            ]
+            assert all(
+                call.kwargs["cycle"] == self.cycle
+                for call in members.call_args_list
+            )
+            boundary = self.cycle.replace(hour=11)
+            self.clock.datetime.now.return_value = boundary
+            members.reset_mock()
+            workloads.run_workload("fetch", PROJECT_REVISIONS, boundary)
+            assert {call.args[0] for call in members.call_args_list} == {
+                "zhwiki",
+                "enwiki",
+            }
+
     def test_backfill_uses_free_slots_until_complete(self) -> None:
         """Keep incomplete work due in each eligible window."""
         self.enable()
         stop = Event()
-        record_completion(self.runtime, f"fetch-{PROJECT_HOURLY}", self.cycle)
-        record_fetch(self.runtime, self.cycle, "succeeded")
+
+        def ready(minute: int) -> dt.datetime:
+            """Prepare project and foreground receipts for one slot.
+
+            Returns:
+                The UTC cycle of the test clock.
+            """
+            now = self.cycle.replace(minute=minute)
+            self.clock.datetime.now.return_value = now
+            cycle = article_data_cycle(now)
+            record_completion(self.runtime, f"fetch-{PROJECT_REFRESH}", cycle)
+            record_fetch(self.runtime, cycle, "succeeded")
+            return cycle
+
         with (
             mock.patch.object(maintenance, "run_worker") as worker,
             mock.patch.object(
@@ -1315,35 +1851,38 @@ class TestMaintenance(_ServiceRuntime):
                 return_value=False,
             ) as done,
         ):
-            for minute in (8, 29, 30, 37, 38, 39, 40, 49, 50, 57, 58):
-                self.clock.datetime.now.return_value = self.cycle.replace(
-                    minute=minute,
-                )
+            for minute in (0, 1, 14, 15, 29, 30, 37, 38, 44, 45, 57, 58):
+                ready(minute)
                 _run_backfill(stop)
             worker.assert_not_called()
-            eligible_minutes = (28, 36, 43, 48, 56)
+            eligible_minutes = (13, 28, 36, 43, 56)
+            expected = []
             for minute in eligible_minutes:
-                self.clock.datetime.now.return_value = self.cycle.replace(
-                    minute=minute,
+                cycle = ready(minute)
+                expected.append(
+                    mock.call(
+                        "fetch", ARTICLE_STATISTICS, cycle, 115, stopped=stop
+                    )
                 )
                 _run_backfill(stop)
-            assert worker.call_args_list == [
-                mock.call("fetch", ARTICLE_STATISTICS, self.cycle, 115),
-            ] * len(eligible_minutes)
+            assert worker.call_args_list == expected
             done.return_value = True
             _run_backfill(stop)
             done.return_value = False
             stop.set()
             _run_backfill(stop)
             assert worker.call_count == len(eligible_minutes)
-            done.assert_called_with(self.runtime, self.cycle)
+            done.assert_called_with(
+                self.runtime, self.cycle.replace(minute=45)
+            )
 
     def test_backfill_skips_an_occupied_worker_slot(self) -> None:
         """Run at most one isolated maintenance worker at a time."""
         self.enable()
         stop = Event()
-        record_completion(self.runtime, f"fetch-{PROJECT_HOURLY}", self.cycle)
-        record_fetch(self.runtime, self.cycle, "succeeded")
+        cycle = self.cycle.replace(minute=30)
+        record_completion(self.runtime, f"fetch-{PROJECT_REFRESH}", cycle)
+        record_fetch(self.runtime, cycle, "succeeded")
         self.clock.datetime.now.return_value = self.cycle.replace(minute=38)
 
         def audit(_phase: str, name: str, *_args: object) -> None:
@@ -1373,7 +1912,7 @@ class TestMaintenance(_ServiceRuntime):
     def test_article_slice_uses_the_existing_backfill_lease(self) -> None:
         """Acquire the shared article writer lease before a slice."""
         self.enable()
-        record_completion(self.runtime, f"fetch-{PROJECT_HOURLY}", self.cycle)
+        record_completion(self.runtime, f"fetch-{PROJECT_REFRESH}", self.cycle)
         record_fetch(self.runtime, self.cycle, "succeeded")
         lease = job_name(ARTICLE_STATISTICS)
         with (
@@ -1446,7 +1985,7 @@ class TestMaintenance(_ServiceRuntime):
             maintenance.run_service()
         assert finished.is_set()
 
-    def test_talk_backfill_uses_the_hourly_archive_lease(self) -> None:
+    def test_talk_backfill_uses_the_archive_lease(self) -> None:
         """Serialize manual recovery with the archive writer."""
         boundary = self.now.date()
         with mock.patch.object(maintenance.talk_revisions, "run") as collect:
@@ -1459,7 +1998,7 @@ class TestMaintenance(_ServiceRuntime):
                     maintenance.run(talk_backfill=boundary)
                 collect.assert_not_called()
             maintenance.run(talk_backfill=boundary)
-        collect.assert_called_once_with(mock.ANY, backfill=boundary)
+        collect.assert_called_once_with(boundary)
 
     def test_audit_worker_uses_one_off_audit_lease(self) -> None:
         """Use the existing audit lease and persist repairs."""
@@ -1475,136 +2014,3 @@ class TestMaintenance(_ServiceRuntime):
                 self.now,
             ),
         ) == {PROJECT_SNAPSHOT, "website"}
-
-
-class TestWebsiteReviews(_ServiceRuntime):
-    """Cover idle website review scheduling and ownership."""
-
-    def test_web_review_check_needs_saved_inputs_and_an_idle_worker(
-        self,
-    ) -> None:
-        """Use one bounded, idle slot for live review acquisition."""
-        self.enable()
-        stop = Event()
-        poll = self.now.replace(hour=12)
-        self.clock.datetime.now.return_value = poll
-        hourly.run_website_reviews(stop)
-        self.worker.assert_not_called()
-        record_completion(self.runtime, f"fetch-{PROJECT_HOURLY}", hour(poll))
-        with mock.patch.object(hourly, "_WORKER_SLOTS") as slots:
-            slots.acquire.return_value = False
-            hourly.run_website_reviews(stop)
-            self.worker.assert_not_called()
-        hourly.run_website_reviews(stop)
-        self.worker.assert_called_once_with(
-            "fetch",
-            WEBSITE_REVIEWS,
-            hour(poll),
-            90,
-            stopped=stop,
-        )
-
-    def test_web_review_check_skips_midnight(self) -> None:
-        """Use the frozen cohort for midnight website results."""
-        self.enable()
-        record_completion(self.runtime, f"fetch-{PROJECT_HOURLY}", self.cycle)
-        hourly.run_website_reviews(Event())
-        self.worker.assert_not_called()
-
-    def test_web_review_worker_uses_the_hourly_website_leases(self) -> None:
-        """Avoid overlapping website fetch and snapshot writes."""
-        with (
-            mock.patch.object(workloads.sources, "refresh_reviews") as refresh,
-            mock.patch.object(workloads.output, "publish_reviews") as publish,
-        ):
-            with (
-                collection_lease(
-                    self.runtime, job_name(WEBSITE_FETCH)
-                ) as fetch,
-                self.assertRaisesRegex(RuntimeError, "already owns"),
-            ):
-                assert fetch
-                workloads.run_workload("fetch", WEBSITE_REVIEWS, self.cycle)
-            with collection_lease(self.runtime, job_name("website")) as output:
-                assert output
-                workloads.run_workload("fetch", WEBSITE_REVIEWS, self.cycle)
-            refresh.assert_not_called()
-            publish.assert_not_called()
-            refresh.return_value = True
-            workloads.run_workload("fetch", WEBSITE_REVIEWS, self.cycle)
-            refresh.assert_called_once_with(self.cycle)
-            publish.assert_called_once_with(self.cycle)
-
-    def test_review_receipt_requires_the_saved_dashboard(self) -> None:
-        """Keep source and dashboard completion independent on retry."""
-        snapshot = {
-            "reports": {
-                "reviews": {
-                    "failed": False,
-                    "last_success_at": self.now.isoformat(),
-                },
-            },
-        }
-        with (
-            mock.patch.object(
-                website, "collect_dashboard", return_value=snapshot
-            ),
-            mock.patch.object(
-                website, "validate_dashboard_snapshot", return_value=True
-            ),
-            mock.patch.object(website, "save_dashboard_snapshot") as save,
-        ):
-            save.side_effect = OSError("dashboard writer unavailable")
-            with self.assertRaises(OSError):
-                website.publish(self.cycle)
-            assert not completed(self.runtime, REVIEWS_OUTPUT, self.now)
-            save.side_effect = None
-            website.publish(self.cycle)
-        assert completed(self.runtime, REVIEWS_OUTPUT, self.now)
-
-    def test_live_projection_preserves_other_saved_reports(self) -> None:
-        """Update review data and metadata in the existing dashboard."""
-        website.publish(self.cycle)
-        before = website.read_dashboard(website.DEFAULT_OUTPUT)
-        observation = self.now.isoformat()
-        report = {
-            "config_id": "a" * 64,
-            "attempt_config_id": "a" * 64,
-            "observed_at": observation,
-            "attempted_at": observation,
-            "failed": False,
-            "data": {"items": [], "discussions": []},
-        }
-        with (
-            mock.patch.object(
-                website, "read_report_cache", return_value=report
-            ),
-            mock.patch.object(website, "save_dashboard_snapshot") as full_save,
-        ):
-            website.publish_reviews(self.cycle)
-        full_save.assert_not_called()
-        after = website.read_dashboard(website.DEFAULT_OUTPUT)
-        assert after["reviews"] == report["data"]
-        assert after["reports"]["reviews"]["last_success_at"] == observation
-        for key in ("consistency", "pageviews", "homepage"):
-            assert after[key] == before[key]
-        assert completed(self.runtime, REVIEWS_OUTPUT, self.now)
-
-    @staticmethod
-    def test_web_reviews_use_ten_minute_offsets_after_midnight() -> None:
-        """Run web checks between the daily and hourly jobs."""
-        scheduler = mock.Mock()
-        started = dt.datetime(2026, 11, 21, 0, 12, tzinfo=dt.UTC)
-        hub._schedule(scheduler, started, Event())  # ruff: ignore[private-member-access]
-        review = next(
-            call
-            for call in scheduler.add_job.call_args_list
-            if call.kwargs["id"] == WEBSITE_REVIEWS
-        )
-        assert review.kwargs["max_instances"] == 1
-        trigger = review.args[1]
-        first = trigger.get_next_fire_time(None, started)
-        assert first == started.replace(hour=1, minute=2)
-        assert trigger.get_next_fire_time(first, first) == first.replace(
-            minute=12,
-        )

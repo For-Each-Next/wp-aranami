@@ -1,11 +1,10 @@
-"""Store frontend JSON and read compatible legacy dashboard files."""
+"""Verify publication and conditional reads of dashboard generations."""
 
 # The repository uses unittest exception assertions.
 # ruff: file-ignore[pytest-unittest-raises-assertion]
 
 from __future__ import annotations
 
-import copy
 import datetime as dt
 import json
 import re
@@ -15,7 +14,6 @@ from tempfile import TemporaryDirectory
 from unittest import TestCase
 from unittest.mock import patch
 
-import polars as pl
 from starlette.testclient import TestClient
 
 from data.articles.quality_history import save_counts
@@ -29,20 +27,8 @@ from data.website import (
     save_snapshot,
     validate_dashboard_snapshot,
 )
-from shared.support.cache import ParquetCache
-from shared.support.files import encode_json
 from webservice import pages, reader_observations
 from webservice.server import create_app
-
-
-def _write_legacy(path: Path, value: dict) -> None:
-    """Create a prepared file using the pre-JSON storage contract."""
-    ParquetCache(
-        schema={"payload": pl.String},
-        contract="prepared-values:1",
-        max_rows=1,
-        max_bytes=8 * 1024 * 1024,
-    ).write(path, pl.DataFrame({"payload": [encode_json(value).decode()]}))
 
 
 def _document(stamp: str = "2026-11-14T12:00:00Z") -> dict:
@@ -255,14 +241,14 @@ class ReaderObservationTests(TestCase):
         assert "Latest subject" in result.json()["html"]
         assert "Superseded subject" not in result.json()["html"]
 
-    def test_private_forecast_changes_only_affect_home(self) -> None:
-        """Retain displayed rows when a saved forecast is invalid."""
+    def test_staged_forecasts_leave_both_readers_unchanged(self) -> None:
+        """Keep serving the selected generation during a refresh."""
         home = self.initial_headers("/")
         archive = self.initial_headers("/discussions/")
         (self.path.parent / "recognized.json").write_text("{}")
         assert (
             self.client.get("/?locale=en", headers=home).status_code
-            == HTTPStatus.SERVICE_UNAVAILABLE
+            == HTTPStatus.NOT_MODIFIED
         )
         result = self.client.get("/discussions/?locale=en", headers=archive)
         assert result.status_code == HTTPStatus.NOT_MODIFIED
@@ -299,14 +285,12 @@ class DashboardDocumentTests(TestCase):
                 assert "upcoming" not in response.json()["homepage"]
             assert read_snapshot(path) == legacy
 
-    def test_json_is_preferred_and_legacy_data_remains_readable(self) -> None:
-        """Prefer current JSON and reject an invalid replacement."""
+    def test_invalid_or_absent_json_remains_unpublished(self) -> None:
+        """Reject missing or malformed data without source reads."""
         with TemporaryDirectory() as directory:
             runtime = Path(directory)
             root = runtime / "data/parsed"
-            legacy = _document()
             current = _document("2026-11-14T13:00:00Z")
-            _write_legacy(root / "dashboard.parquet", legacy)
             save_snapshot(root / "dashboard.json", current)
             before = sorted(runtime.rglob("*"))
             client = TestClient(create_app(runtime))
@@ -324,8 +308,7 @@ class DashboardDocumentTests(TestCase):
                 )
                 (root / "dashboard.json").unlink()
                 response = client.get("/api/dashboard")
-                assert response.status_code == HTTPStatus.OK
-                assert response.json() == legacy
+                assert response.status_code == HTTPStatus.SERVICE_UNAVAILABLE
                 current_path = root / "dashboard.json"
                 current_path.symlink_to(root / "missing-document.json")
                 assert client.get("/api/dashboard").status_code == (
@@ -337,41 +320,20 @@ class DashboardDocumentTests(TestCase):
             ]
 
     @staticmethod
-    def test_migration_removes_retired_payload_and_metadata() -> None:
-        """Clean legacy data while retaining its original file."""
+    def test_validate_forecast_against_its_source_period() -> None:
+        """Validate forecasts in the published document."""
         value = _document()
-        value.update(
-            backlog={"retired": True},
-            collection={
-                "attempted": len(REPORT_KEYS) + 1,
-                "failed": 1,
-            },
-        )
-        value["reports"]["backlog"] = {"retired": True}
-        value["errors"] = [
-            {"section": "backlog", "message": "Retired failure"},
-        ]
-        original = copy.deepcopy(value)
-        with TemporaryDirectory() as directory:
-            root = Path(directory)
-            legacy = root / "dashboard.parquet"
-            current = root / "dashboard.json"
-            _write_legacy(legacy, value)
-            before = legacy.read_bytes()
-            migrated = read_snapshot(legacy)
-            save_snapshot(current, migrated)
-            assert json.loads(current.read_bytes()) == _document()
-            assert validate_dashboard_snapshot(migrated)
-            assert legacy.read_bytes() == before
-            assert value == original
-            save_snapshot(current, value)
-            assert read_snapshot(current) == _document()
+        value["reports"]["recognized"]["period"] = value["period"]
+        value["homepage_forecasts"] = {"upcoming": []}
+        assert validate_dashboard_snapshot(value)
+        value["homepage_forecasts"]["upcoming"] = [{}]
+        assert not validate_dashboard_snapshot(value)
+        value["homepage_forecasts"] = {"unknown": []}
+        assert not validate_dashboard_snapshot(value)
 
     @staticmethod
-    def test_frontend_report_cache_reuses_legacy_data_without_collection() -> (
-        None
-    ):
-        """Retain old source observations during the JSON transition."""
+    def test_report_cache_rejects_missing_or_corrupt_input() -> None:
+        """Preserve the bounded JSON contract during source failures."""
         stamp = "2026-11-14T12:00:00Z"
         record = {
             "schema": SNAPSHOT_SCHEMA,
@@ -384,12 +346,9 @@ class DashboardDocumentTests(TestCase):
         }
         with TemporaryDirectory() as directory:
             root = Path(directory)
-            legacy = root / "recognized.parquet"
             current = root / "recognized.json"
-            _write_legacy(legacy, record)
-            before = legacy.read_bytes()
             clock = dt.datetime.fromisoformat(stamp)
-            assert read_report_cache(current, "recognized", 1, clock) == record
+            assert read_report_cache(current, "recognized", 1, clock) is None
             assert not current.exists()
             save_report_cache(current, record)
             assert json.loads(current.read_bytes()) == record
@@ -399,7 +358,6 @@ class DashboardDocumentTests(TestCase):
             current.unlink()
             current.symlink_to(root / "missing-document.json")
             assert read_report_cache(current, "recognized", 1, clock) is None
-            assert legacy.read_bytes() == before
 
     def test_failed_json_replacement_keeps_the_previous_document(self) -> None:
         """Retain the previous document after invalid replacements."""

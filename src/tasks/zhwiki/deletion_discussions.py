@@ -29,6 +29,8 @@ from mwparserfromhell.wikicode import Wikicode
 from pywikibot import Link, Page
 from pywikibot.exceptions import InvalidTitleError, SiteDefinitionError
 
+from data.alert_metadata import DeletionDiscussion
+from shared.review_sources import FILE_LOG_PREFIX, LOG_PREFIX
 from tasks.zhwiki.reviews import (
     _QUOTED_TAGS,
     _SIGNATURE,
@@ -38,18 +40,16 @@ from tasks.zhwiki.reviews import (
 )
 
 if TYPE_CHECKING:
-    import datetime as dt
     from collections.abc import Collection, Iterator
 
     from pywikibot.site import BaseSite
 
+    from data.alert_metadata import AlertMetadata
     from shared.sources.revisions import RevisionContent
     from shared.sources.wiki import SourcePage
 
-_LOG_PREFIX = "Wikipedia:頁面存廢討論/記錄/"
-_FILE_LOG_PREFIX = "Wikipedia:檔案存廢討論/記錄/"
 _LOG_TITLE = re.compile(
-    rf"(?:{re.escape(_LOG_PREFIX)}|{re.escape(_FILE_LOG_PREFIX)})"
+    rf"(?:{re.escape(LOG_PREFIX)}|{re.escape(FILE_LOG_PREFIX)})"
     r"[0-9]{4}/[0-9]{2}/[0-9]{2}",
 )
 _BATCH_HEADING = re.compile(r"批量|仍掛有|仍挂有")
@@ -122,26 +122,6 @@ _EXCLUDED_TAGS = _QUOTED_TAGS | {"s", "del", "strike"}
 
 
 @dataclass(frozen=True, slots=True)
-class DeletionDiscussion:
-    """Carry a matched section and its observed response evidence.
-
-    Counts are known when a signed opening identifies the nominator.
-    The opening and the nominator's follow-ups never count as replies.
-    """
-
-    discussion_url: str
-    source_url: str
-    source_revision_id: int
-    started_at: str | None = None
-    nominator: str | None = None
-    participant_count: int | None = None
-    delete_count: int | None = None
-    keep_count: int | None = None
-    result: str | None = None
-    closed_at: str | None = None
-
-
-@dataclass(frozen=True, slots=True)
 class _SignedComment:
     """Identify a signature and its statement's positions."""
 
@@ -149,12 +129,6 @@ class _SignedComment:
     timestamp: str
     positions: frozenset[str]
     labelled_opening: bool
-
-
-def deletion_log_title(day: dt.date, *, files: bool = False) -> str:
-    """Return the page or file deletion log title for a UTC date."""
-    prefix = _FILE_LOG_PREFIX if files else _LOG_PREFIX
-    return prefix + day.isoformat().replace("-", "/")
 
 
 def _template_name(node: Template) -> str:
@@ -502,6 +476,7 @@ def observe_deletion_log(
     source: SourcePage,
     *,
     titles: Collection[str],
+    facts: AlertMetadata | None = None,
 ) -> tuple[
     dict[str, tuple[DeletionDiscussion, ...]],
     dict[str, tuple[DeletionDiscussion, ...]],
@@ -519,6 +494,35 @@ def observe_deletion_log(
         or _LOG_TITLE.fullmatch(source.title) is None
     ):
         return {}, {}
+
+    def parse() -> Iterator[tuple[str, DeletionDiscussion]]:
+        """Yield facts for every subject on the active log."""
+        yield from _read_log(site, source.title, revision)
+
+    entries = parse() if facts is None else facts.discussions(revision, parse)
+    current: dict[str, list[DeletionDiscussion]] = {}
+    closed: dict[str, list[DeletionDiscussion]] = {}
+    for title, evidence in entries:
+        if title not in titles:
+            continue
+        fragment = not evidence.discussion_url.endswith("#")
+        if evidence.result is not None or fragment:
+            bucket = closed if evidence.result else current
+            bucket.setdefault(title, []).extend(
+                (evidence,) if fragment else ()
+            )
+    return (
+        {title: tuple(discussions) for title, discussions in current.items()},
+        {title: tuple(discussions) for title, discussions in closed.items()},
+    )
+
+
+def _read_log(
+    site: BaseSite,
+    title: str,
+    revision: RevisionContent,
+) -> Iterator[tuple[str, DeletionDiscussion]]:
+    """Yield revision facts before project selection."""
     code = mwparserfromhell.parse(revision.text)
     for heading in code.filter_headings(recursive=False):
         for link in heading.title.filter_wikilinks():
@@ -527,18 +531,14 @@ def observe_deletion_log(
                 # MediaWiki omits it from the heading and anchor.
                 link.text = str(link.title).strip().removeprefix(":").lstrip()
     anchors = _section_anchors(code)
-    source_page = Page(site, source.title)
+    source_page = Page(site, title)
     discussion_url = source_page.full_url()
     source_url = source_page.permalink(
         oldid=revision.revision_id,
         with_protocol=True,
     )
-    selected = set(titles)
-    current: dict[str, list[DeletionDiscussion]] = {}
-    closed: dict[str, list[DeletionDiscussion]] = {}
     for heading, subjects, local, shared in _cases(site, code):
-        matches = [title for title in subjects if title in selected]
-        if not matches:
+        if not subjects:
             continue
         fragment = quote(anchors[id(heading)], safe="")
         evidence = _case_evidence(
@@ -548,13 +548,5 @@ def observe_deletion_log(
             source_url=f"{source_url}#{fragment}",
             revision=revision,
         )
-        if evidence.result is not None or fragment:
-            bucket = closed if evidence.result else current
-            for title in matches:
-                bucket.setdefault(title, []).extend(
-                    (evidence,) if fragment else (),
-                )
-    return (
-        {title: tuple(discussions) for title, discussions in current.items()},
-        {title: tuple(discussions) for title, discussions in closed.items()},
-    )
+        for subject in subjects:
+            yield subject, evidence

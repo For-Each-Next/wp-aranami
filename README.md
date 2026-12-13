@@ -1,79 +1,50 @@
 # Aranami
 
-Aranami (荒波, “rough waves”) runs on Toolforge and provides project reports,
-consistency checks, and newsletter drafts for
-[WikiProject Video games on Chinese Wikipedia][project].
+Aranami follows the Video games WikiProjects on Chinese and English
+Wikipedia. The [public dashboard](https://aranami.toolforge.org/) brings
+together discussions, reviews, article histories, maintenance checks and
+newsletter drafts. Scheduled workers also maintain selected reports on
+Chinese Wikipedia.
 
-## Results
+## Start with a question
 
-| Page | What it shows |
-|---|---|
-| [Dashboard][dashboard] | Current content reviews, active discussions, popular articles, and recent or upcoming main-page appearances. |
-| [Discussions][discussions] | Active project-talk topics from the past 28 days, grouped by project, article, and other pages. |
-| [Project articles][article-list] and [English Wikipedia articles][article-list-enwiki] | Article directories, assessment and contribution statistics, and saved revision details for each wiki's Video games project. |
-| [High-quality articles][quality-history] and [High-quality English Wikipedia articles][quality-history-enwiki] | Current high-quality articles and lists, annual recognition totals, and source-linked events. |
-| [Cross-language badges][badges] | Video game topics with Wikipedia badges across languages and Chinese project assessments. |
-| [Maintenance checks][checks] | Metadata findings and quarterly update hints. The linked Tampermonkey script prepares talk-header repairs for manual diff review. |
-| [Newsletter drafts][newsletter] | Copyable quarterly wikitext and a separate January annual review for manual publication. |
-| [Operational status][monitor] and [Logs][logs] | Service and job status, Wikipedia report results, next scheduled checks, and execution details. |
-| [Saved data][data] | Project captures with source links, original metadata, field schemas, and a bounded preview. |
+| What would you like to do? | Where to look |
+| --- | --- |
+| Find open reviews and recent project activity | [Dashboard](https://aranami.toolforge.org/) and [discussions](https://aranami.toolforge.org/discussions/) |
+| Compare article grades, dates, contributors or traffic | [Article List](https://aranami.toolforge.org/article-list/) and [how to read the results](docs/webservice/quality-analysis.md) |
+| Investigate a banner or listing mismatch | [Checks](https://aranami.toolforge.org/checks/) and [review instructions](docs/webservice/maintenance.md) |
+| Prepare an issue for human review | [Newsletter](https://aranami.toolforge.org/newsletter/) and [editor guide](docs/webservice/newsletter.md) |
+| Check a report's source date or see why an update is late | [Monitor](https://aranami.toolforge.org/monitor/), [logs](https://aranami.toolforge.org/logs/) and [refresh schedule](docs/refresh.md) |
 
-Daily reports share a completed-day observation of project membership and
-assessments. Hourly reports can use newer observations. Saved article evidence
-and daily Pageviews support later reports and newsletter drafts.
+The website reads saved observations. Opening a page leaves collection
+and wiki publication to the workers. Check the source time and coverage
+on each result. A new project capture can coexist with older traffic,
+partial history or unavailable authorship. Suggested repairs open a
+Wikipedia diff for an editor to review.
 
-Saved results remain available during source failures and distinguish unknown
-observations from observed zeroes. Published and cancelled newsletter issues
-retain their saved facts. Delayed drafts can incorporate newer evidence.
+## Work locally
 
-## Toolforge schedule
-
-| Job                        | UTC launch                                                                                                                                      | Work                                                                                                                         |
-| -------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
-| Web service                | Continuous                                                                                                                                      | Serves saved data and generated pages.                                                                                       |
-| Update hub                 | Continuous. Reports hourly at :00, article data every five minutes when a worker is free, and historical reconciliation due at 11:00 and 23:00. | Captures the midnight project snapshot, publishes wiki reports, refreshes Article Statistics, and runs Pageviews from 19:00. |
-| Data maintenance           | Completeness audit hourly at :38. Article Statistics backfill between checks.                                                                   | Audits saved data, requests supported repairs, and fills remaining article coverage gaps.                                    |
-| Article List queries       | On demand                                                                                                                                       | Joins selected articles with current wiki relationships and briefly reuses matching observations.                             |
-
-Daily assessment, newsletter, and PexBot work is due after midnight. The next
-hourly pass retries incomplete work for the same day and skips confirmed
-results. Reviews and active discussions can update on ten-minute checks when
-a worker is free after the midnight hour. Yesterday's Pageviews become
-eligible at 19:00 UTC. See the
-[Toolforge operations guide](docs/administration.md#register-toolforge-services).
-
-## Build and verify
-
-Use Python 3.15 with uv and Node.js 26.12.1 or later. Run these commands from
-the repository root.
+Use this product's checkout, Python 3.15.0, uv, Node.js 26.12.1 or later
+and npm. Install the locked dependencies and run the offline checks.
 
 ```sh
-uv sync --locked --dev
+uv sync --locked
 npm ci
 npm run verify
 ```
 
-Run `npm run build:web` to regenerate the browser assets. See the
-[development guide](docs/development.md) for offline setup, the
-[workflow guide](docs/workflows.md) for report collection, wiki edit review,
-and distribution builds, and the [documentation index](docs/README.md) for
-operations and saved-data contracts.
+[Development](docs/development.md) covers the local server, Chromium
+fixtures and distribution checks. The [documentation index](docs/README.md)
+also links to the [architecture](docs/architecture.md), [on-wiki reports](docs/tasks/project-activity.md)
+and [Toolforge runbook](docs/administration.md). Reserve live operations
+for explicitly authorized maintainers. The Python report entry points
+default to live publication.
 
-## License and credit
+## Reuse and credit
 
-Source is licensed under [CC0 1.0 Universal](LICENSE). Upstream content and
-bundled assets retain their attributed licenses.
-
-[project]: https://zh.wikipedia.org/wiki/WikiProject:电子游戏
-[dashboard]: https://aranami.toolforge.org/
-[discussions]: https://aranami.toolforge.org/discussions/
-[checks]: https://aranami.toolforge.org/checks/
-[article-list]: https://aranami.toolforge.org/article-list/
-[article-list-enwiki]: https://aranami.toolforge.org/article-list-enwiki/
-[quality-history]: https://aranami.toolforge.org/quality-history/
-[quality-history-enwiki]: https://aranami.toolforge.org/quality-history-enwiki/
-[badges]: https://aranami.toolforge.org/badges/
-[newsletter]: https://aranami.toolforge.org/newsletter/
-[monitor]: https://aranami.toolforge.org/monitor/
-[logs]: https://aranami.toolforge.org/logs/
-[data]: https://aranami.toolforge.org/data/
+Aranami's original work is released under [CC0 1.0](LICENSE). Keep the
+[separate credits and licenses](docs/webservice/branding.md) for wiki
+content, artwork, fonts, Codex, Vue and OpenCC with their materials.
+The [frontend source download](https://aranami.toolforge.org/aranami-frontend-source.tar.gz)
+includes build inputs, instructions and output checksums for the served
+release. [Source repository](https://github.com/For-Each-Next/wp-aranami)

@@ -6,8 +6,9 @@ from typing import TYPE_CHECKING
 
 import polars as pl
 
+from data.articles import enwiki_listing_dates as quality_dates
 from data.articles.storage import DEFAULT_ROOT
-from data.caching import quality_dates
+from data.revisions import RevisionStore
 from shared.assessment_profiles import assessment_profile
 from shared.support.cache import ParquetCache
 from shared.support.files import exclusive_file_lock
@@ -36,6 +37,7 @@ _RESULT = {
 SCHEMA = {
     **_IDENTITIES,
     "parser": pl.String,
+    "visibility_version": pl.String,
     "scope_at": _STAMP,
     "observed_at": _STAMP,
     "cursor_revision": pl.Int64,
@@ -46,12 +48,12 @@ SCHEMA = {
 }
 _CACHE = ParquetCache(
     schema=SCHEMA,
-    contract="enwiki-video-games-assessment-dates:1",
+    contract="enwiki-video-games-assessment-dates:2",
     max_rows=200_000,
     max_bytes=64 * 1024 * 1024,
     reuse=True,
 )
-_PATH = DEFAULT_ROOT / "enwiki-article-assessment-dates.parquet"
+_PATH = DEFAULT_ROOT / "enwiki-article-assessment-dates-v2.parquet"
 _PROVED = ("contiguous_transition", "earliest_visible")
 _FAILED = ("unknown_interval", "cohort_mismatch")
 _REASONS = (*_PROVED, *_FAILED, "bounded_prefix", "history_gap")
@@ -102,6 +104,37 @@ def _validate(rows: pl.DataFrame) -> None:
         raise ValueError(message)
 
 
+def path(runtime: Path) -> Path:
+    """Return the English rating-proof and scan checkpoint path."""
+    return runtime / _PATH
+
+
+def _confirmed(runtime: Path, rows: pl.DataFrame) -> pl.DataFrame:
+    """Intersect saved proofs with the current talk inventory.
+
+    Returns:
+        Proofs whose visibility token is unchanged.
+    """
+    versions = RevisionStore.for_wiki(
+        runtime, "enwiki"
+    ).talk_visibility_versions()
+    return (
+        rows
+        .join(
+            versions,
+            on="talk_page_id",
+            how="left",
+            validate="m:1",
+        )
+        .filter(
+            pl.col("visibility_version").eq_missing(
+                pl.col("visibility_version_right")
+            )
+        )
+        .select(*SCHEMA)
+    )
+
+
 def read_progress(runtime: Path) -> pl.DataFrame:
     """Read the latest checkpoint without acquiring source observations.
 
@@ -109,11 +142,11 @@ def read_progress(runtime: Path) -> pl.DataFrame:
         Validated resumable rows, or typed absence before collection.
     """
     try:
-        rows = _CACHE.read_required(runtime / _PATH)
+        rows = _CACHE.read_required(path(runtime))
     except FileNotFoundError:
         return pl.DataFrame(schema=SCHEMA)
     _validate(rows)
-    return rows
+    return _confirmed(runtime, rows)
 
 
 def checkpoint(runtime: Path, rows: pl.DataFrame) -> None:
@@ -121,17 +154,17 @@ def checkpoint(runtime: Path, rows: pl.DataFrame) -> None:
     _validate(rows)
     if rows.is_empty():
         return
-    path = runtime / _PATH
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with exclusive_file_lock(path.with_suffix(".lock")):
+    target = path(runtime)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with exclusive_file_lock(target.with_suffix(".lock")):
         merged = (
             pl
-            .concat([read_progress(runtime), rows])
+            .concat([read_progress(runtime), _confirmed(runtime, rows)])
             .sort("scope_at", "observed_at", maintain_order=True)
             .unique("page_id", keep="last")
             .sort("page_id")
         )
-        _CACHE.write(path, merged)
+        _CACHE.write(target, merged)
 
 
 def read(runtime: Path) -> pl.DataFrame:
@@ -194,3 +227,33 @@ def read(runtime: Path) -> pl.DataFrame:
         )
         .select(*_RESULT)
     )
+
+
+def invalidate(runtime: Path, restricted: dict[int, int]) -> None:
+    """Withdraw proofs that may depend on a restricted talk revision."""
+    target = path(runtime)
+    if not restricted or not target.exists():
+        return
+    cutoffs = (
+        pl
+        .DataFrame(
+            list(restricted.items()),
+            schema={"revision_id": pl.Int64, "talk_page_id": pl.Int64},
+            orient="row",
+        )
+        .group_by("talk_page_id")
+        .agg(pl.col("revision_id").min())
+    )
+    with exclusive_file_lock(target.with_suffix(".lock")):
+        previous = _CACHE.read_required(target)
+        kept = (
+            previous
+            .join(cutoffs, on="talk_page_id", how="left", validate="m:1")
+            .filter(
+                pl.col("revision_id").is_null()
+                | (pl.col("revision_id") > pl.col("talk_page_rev"))
+            )
+            .select(*SCHEMA)
+        )
+        if kept.height != previous.height:
+            _CACHE.write(target, kept)

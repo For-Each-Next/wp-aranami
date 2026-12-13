@@ -1,4 +1,4 @@
-"""Store complete daily cross-language badge observations."""
+"""Select complete Wikidata coverage with live Chinese assessments."""
 
 # Invalid saved data consistently raises ValueError.
 # ruff: file-ignore[type-check-without-type-error]
@@ -6,19 +6,22 @@
 from __future__ import annotations
 
 import datetime as dt
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 from uuid import uuid4
 
 import polars as pl
 
 from data.reports import ReportResult, ReportStore, report_key
+from shared.project_base import MAX_EXTRA_TITLES
+from shared.support.cache import ParquetCache
 from shared.wiki_badges import (
     ARTICLE_BADGES,
     EDITION_PATTERN,
     LINK_PATTERN,
     MAX_EDITION_LENGTH,
     QID_PATTERN,
+    VIDEO_GAME_SUBJECT_CLASSES,
 )
 
 if TYPE_CHECKING:
@@ -26,30 +29,72 @@ if TYPE_CHECKING:
 
     from polars import DataFrame
 
+_SCHEMA = 2
 _FAMILY = "article-badges"
 _KEY = report_key(_FAMILY, "wikidatawiki", "Video games")
 _MAX_SITELINKS = 1_000_000
 _MAX_LANGUAGES = 10_000
 _INVALID = "Invalid saved article badge observation."
-SITELINK_SCHEMA = {
+RAW_SCHEMA = {
     "qid": pl.String,
     "edition": pl.String,
     "title": pl.String,
     "url": pl.String,
     "badges": pl.List(pl.String),
-    "pa_class": pl.String,
 }
+SITELINK_SCHEMA = {**RAW_SCHEMA, "pa_class": pl.String}
+ITEM_SCHEMA = {"qid": pl.String, "revision": pl.Int64}
 LANGUAGE_SCHEMA = {"edition": pl.String, "speakers": pl.UInt64}
+
+
+_EXTERNAL = ParquetCache(
+    schema={
+        "page_title": pl.String,
+        "checked_at": pl.Datetime("us", "UTC"),
+        "available": pl.Boolean,
+    },
+    contract="wikidata-badge-candidates:1",
+    max_rows=_MAX_SITELINKS,
+    max_bytes=8 * 1024 * 1024,
+)
+_CANDIDATES = "data/parsed/wikidata-badge-candidates.parquet"
+
+
+def external_titles(runtime: Path) -> tuple[str, ...]:
+    """Return the prioritized candidates for the next project read."""
+    return tuple(candidates(runtime)["page_title"].head(MAX_EXTRA_TITLES))
+
+
+def candidates(runtime: Path) -> pl.DataFrame:
+    """Return nonmember verification history, oldest checks first."""
+    return _EXTERNAL.read(runtime / _CANDIDATES)
+
+
+def request_titles(runtime: Path, titles: pl.DataFrame) -> None:
+    """Save candidate priorities before publication."""
+    _EXTERNAL.write(
+        runtime / _CANDIDATES, titles.sort("checked_at", "page_title")
+    )
 
 
 @dataclass(frozen=True, slots=True)
 class BadgeObservation:
-    """Keep the assessment date, sitelinks and language estimates."""
+    """Keep the daily scope separate from the live assessment clock."""
 
     scope_date: dt.date
     observed_at: dt.datetime
     sitelinks: DataFrame
     languages: DataFrame
+    items: DataFrame = field(
+        default_factory=lambda: pl.DataFrame(schema=ITEM_SCHEMA)
+    )
+    omitted: DataFrame = field(
+        default_factory=lambda: pl.DataFrame(schema=RAW_SCHEMA)
+    )
+
+    def raw_links(self) -> DataFrame:
+        """Return all source links, including omitted Chinese pages."""
+        return pl.concat([self.sitelinks.drop("pa_class"), self.omitted])
 
 
 def _validate_sitelinks(frame: DataFrame) -> None:
@@ -91,7 +136,7 @@ def _validate_sitelinks(frame: DataFrame) -> None:
         raise ValueError(_INVALID)
 
 
-def _validate_languages(frame: DataFrame) -> None:
+def validate_languages(frame: DataFrame) -> None:
     """Validate unique Wikimedia language codes and known estimates.
 
     Raises:
@@ -110,6 +155,39 @@ def _validate_languages(frame: DataFrame) -> None:
         raise ValueError(_INVALID)
 
 
+def validate_items(
+    items: DataFrame, links: DataFrame, *, discovery: bool = False
+) -> None:
+    """Validate unique item identities and their response coverage.
+
+    Raises:
+        ValueError: A saved identity or association is inconsistent.
+    """
+    if links.schema != pl.Schema(RAW_SCHEMA):
+        raise ValueError(_INVALID)
+    if (
+        items.schema != pl.Schema(ITEM_SCHEMA)
+        or items.height > _MAX_SITELINKS
+        or items["qid"].n_unique() != items.height
+        or items.filter(
+            pl.col("qid").is_null()
+            | ~pl.col("qid").str.contains(rf"^{QID_PATTERN}$")
+            | (pl.col("revision") < 1)
+            | (pl.col("revision").is_null() & pl.lit(discovery))
+        ).height
+        or links.select("qid").join(items, on="qid", how="anti").height
+    ):
+        raise ValueError(_INVALID)
+
+
+def validate_batch(items: DataFrame, links: DataFrame) -> None:
+    """Check an unpublished Wikidata response before checkpointing."""
+    validate_items(items, links)
+    _validate_sitelinks(
+        links.with_columns(pl.lit(None, pl.String).alias("pa_class"))
+    )
+
+
 def _validate(observation: BadgeObservation) -> None:
     """Check the complete saved schema and its sitelink identities.
 
@@ -118,11 +196,23 @@ def _validate(observation: BadgeObservation) -> None:
     """
     if (
         observation.observed_at.utcoffset() != dt.timedelta(0)
-        or observation.observed_at.date() != observation.scope_date
+        or observation.observed_at.date() < observation.scope_date
+        or observation.omitted.schema != pl.Schema(RAW_SCHEMA)
+        or observation.omitted.filter(pl.col("edition") != "zh").height
     ):
         raise ValueError(_INVALID)
-    _validate_sitelinks(observation.sitelinks)
-    _validate_languages(observation.languages)
+    links = observation.sitelinks
+    if observation.omitted.height:
+        links = pl.concat([
+            links,
+            observation.omitted.with_columns(
+                pl.lit(None, pl.String).alias("pa_class")
+            ),
+        ])
+    _validate_sitelinks(links)
+    if observation.items.height:
+        validate_items(observation.items, links.drop("pa_class"))
+    validate_languages(observation.languages)
 
 
 def identity(runtime: Path) -> tuple[tuple[int, ...] | None, ...]:
@@ -130,6 +220,9 @@ def identity(runtime: Path) -> tuple[tuple[int, ...] | None, ...]:
     return ReportStore(runtime / "data/parsed").current_identity(
         _KEY,
         "sitelinks.parquet",
+        "chinese.parquet",
+        "items.parquet",
+        "omitted.parquet",
         "languages.parquet",
         "manifest.json",
     )
@@ -148,10 +241,19 @@ def read(runtime: Path) -> BadgeObservation | None:
     if saved is None:
         return None
     metadata = saved.manifest.get("metadata")
-    if not isinstance(metadata, dict) or set(saved.tables) != {
-        "sitelinks",
-        "languages",
-    }:
+    if (
+        not isinstance(metadata, dict)
+        or metadata.get("schema") != _SCHEMA
+        or metadata.get("subjects") != list(VIDEO_GAME_SUBJECT_CLASSES)
+        or set(saved.tables)
+        != {
+            "sitelinks",
+            "chinese",
+            "items",
+            "omitted",
+            "languages",
+        }
+    ):
         raise ValueError(_INVALID)
     scope_date = metadata.get("scope_date")
     observed_at = metadata.get("observed_at")
@@ -160,8 +262,10 @@ def read(runtime: Path) -> BadgeObservation | None:
     observation = BadgeObservation(
         dt.date.fromisoformat(scope_date),
         dt.datetime.fromisoformat(observed_at),
-        saved.tables["sitelinks"],
+        pl.concat([saved.tables["sitelinks"], saved.tables["chinese"]]),
         saved.tables["languages"],
+        saved.tables["items"],
+        saved.tables["omitted"],
     )
     _validate(observation)
     return observation
@@ -175,13 +279,23 @@ def save(runtime: Path, observation: BadgeObservation) -> None:
         ReportResult(
             family=_FAMILY,
             tables={
-                "sitelinks": observation.sitelinks,
+                "sitelinks": observation.sitelinks.filter(
+                    pl.col("edition") != "zh"
+                ),
+                "chinese": observation.sitelinks.filter(
+                    pl.col("edition") == "zh"
+                ),
+                "items": observation.items,
+                "omitted": observation.omitted,
                 "languages": observation.languages,
             },
             metadata={
+                "schema": _SCHEMA,
+                "subjects": list(VIDEO_GAME_SUBJECT_CLASSES),
                 "scope_date": observation.scope_date.isoformat(),
                 "observed_at": observation.observed_at.isoformat(),
             },
+            calculated_at=observation.observed_at,
             provenance={
                 "scope": "Wikidata video game classifications",
                 "badges": "wikidatawiki",
@@ -191,6 +305,7 @@ def save(runtime: Path, observation: BadgeObservation) -> None:
         ),
         "",
         run_id=uuid4().hex,
+        repair_invalid=True,
         started_at=observation.observed_at,
         target={"site": "wikidatawiki", "title": "Video games article badges"},
     )

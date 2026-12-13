@@ -100,14 +100,14 @@ class RoutineSchedule:
         name: Stable job identifier matching its routine module.
         run: Standalone entry point, called without a shared context.
         hour: Cron hour selection, or ``*`` for every UTC hour.
-        minute: Minute within each selected hour.
+        minute: Cron minutes within each selected hour.
         misfire_grace_time: Maximum permitted lateness in seconds, or
             ``None`` to retain the scheduler's default.
     """
 
     name: str
     hour: str = "*"
-    minute: int = 0
+    minute: int | str = 0
     misfire_grace_time: int | None = None
 
     @property

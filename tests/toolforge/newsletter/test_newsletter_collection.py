@@ -13,7 +13,7 @@ import polars as pl
 import test_section_cache
 
 from data.articles import milestone_store as article_milestones
-from data.website import read_homepage_forecasts, validate_dashboard_snapshot
+from data.website import dashboard_forecasts, validate_dashboard_snapshot
 from shared.assessment_profiles import assessment_profile
 
 
@@ -44,7 +44,7 @@ class TestNewsletterCollection(test_section_cache.DashboardFixture):
         self.article_history.return_value = article_milestones.load(path)
         with (
             patch(
-                "tasks.articles.local_authorship.article_replay_history",
+                "tasks.articles.local_authorship.article_history",
             ) as authors,
             patch(
                 "tasks.articles.milestone_sources.lookup_milestone",
@@ -120,7 +120,7 @@ class TestNewsletterCollection(test_section_cache.DashboardFixture):
         passed = self.newsletter.call_args.kwargs["shared_homepage"]
         assert passed["homepage"] == snapshot["homepage"]
         assert "upcoming" not in passed["homepage"]
-        forecasts = read_homepage_forecasts(self.cache, self.clock)
+        forecasts = dashboard_forecasts(snapshot)
         [scheduled] = forecasts["homepage"]["upcoming"]
         assert {key: scheduled[key] for key in upcoming} == upcoming
         for key in ("featured", "good", "upcoming", "dyk", "history", "news"):
@@ -239,7 +239,7 @@ class TestNewsletterCollection(test_section_cache.DashboardFixture):
         self.newsletter.assert_called_once()
         assert not recovered["reports"]["newsletter"]["failed"]
 
-    def test_newsletter_failure_keeps_saved_result_and_retries_hourly(
+    def test_newsletter_failure_retries_after_fifteen_minutes(
         self,
     ) -> None:
         """Preserve newsletter evidence during transient failures."""
@@ -259,11 +259,11 @@ class TestNewsletterCollection(test_section_cache.DashboardFixture):
             failed["reports"]["newsletter"]["last_success_at"]
             == first["reports"]["newsletter"]["last_success_at"]
         )
-        self._collect(dt.timedelta(minutes=59), refresh_intervals=intervals)
+        self._collect(dt.timedelta(minutes=16), refresh_intervals=intervals)
         assert self.newsletter.call_count == 2
         self.newsletter.side_effect = None
         recovered = self._collect(
-            dt.timedelta(minutes=62),
+            dt.timedelta(minutes=17),
             refresh_intervals=intervals,
         )
         assert self.newsletter.call_count == 3

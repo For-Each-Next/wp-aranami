@@ -14,11 +14,15 @@ from unittest.mock import patch
 
 import polars as pl
 
+from data.articles import homepage_data
 from data.articles.history_store import (
     EVENT_SCHEMA,
     SCHEMA,
+    invalidate,
     load,
+    merge_homepage,
     merge_save,
+    read_homepage,
     read_versions,
 )
 
@@ -158,14 +162,99 @@ class NewsletterHistoryStoreTests(unittest.TestCase):
         assert merge_save(self.path, equal_time).equals(expected)
         assert load(self.path).equals(expected)
 
-    def test_newest_revision_wins_over_later_invocation_clock(self) -> None:
-        """Reject an older source observed by a later-started writer."""
+    def test_latest_replica_observation_selects_a_lower_restored_head(
+        self,
+    ) -> None:
+        """Follow the project observation after a head rollback."""
         newer_revision = _snapshot(revision=101, hour=1)
         older_revision = _snapshot(revision=100, hour=2)
         merge_save(self.path, newer_revision)
-        assert merge_save(self.path, older_revision).equals(newer_revision)
-        assert load(self.path).equals(newer_revision)
+        assert merge_save(self.path, older_revision).equals(older_revision)
+        assert load(self.path).equals(older_revision)
         assert set(pl.read_parquet(self.path)["revision_id"]) == {100, 101}
+
+    def test_withdrawal_preserves_unaffected_history_and_blocks_stale_writes(
+        self,
+    ) -> None:
+        """Remove hidden sources without selecting older versions."""
+        old = _snapshot()
+        other = _snapshot(2, revision=15)
+        affected = _snapshot(revision=20, hour=1)
+        merge_save(self.path, pl.concat([old, other, affected]))
+        hidden = pl.DataFrame({"page_id": [101], "revision_id": [20]})
+        invalidate(self.path, hidden)
+        assert load(self.path).equals(other)
+        assert read_versions(self.path).equals(pl.concat([old, other]))
+        assert merge_save(self.path, affected).equals(other)
+        restored = _snapshot(revision=20, hour=2)
+        assert merge_save(self.path, restored).equals(
+            pl.concat([restored, other])
+        )
+
+    def test_historical_withdrawal_preserves_newer_public_heads(self) -> None:
+        """Keep a current head when an older observation is hidden."""
+        old = _snapshot()
+        current = _snapshot(revision=20, hour=1)
+        merge_save(self.path, pl.concat([old, current]))
+        hidden = pl.DataFrame({"page_id": [101], "revision_id": [10]})
+        invalidate(self.path, hidden)
+        assert read_versions(self.path).equals(current)
+        assert load(self.path).equals(current)
+        previous = self.path.read_bytes()
+        invalidate(self.path, hidden)
+        assert self.path.read_bytes() == previous
+
+    def test_repeated_withdrawal_cannot_replace_restoration(self) -> None:
+        """Ignore repeated and delayed visibility observations."""
+        merge_save(self.path, _snapshot())
+        hidden = pl.DataFrame({"page_id": [101], "revision_id": [10]})
+        stamp = dt.datetime(2026, 10, 31, 1, tzinfo=dt.UTC)
+        invalidate(self.path, hidden, observed_at=stamp)
+        previous = self.path.read_bytes()
+        invalidate(self.path, hidden, observed_at=stamp)
+        assert self.path.read_bytes() == previous
+        invalidate(
+            self.path, hidden, observed_at=stamp + dt.timedelta(minutes=15)
+        )
+        stale = _snapshot().with_columns(
+            pl.lit(stamp + dt.timedelta(minutes=10)).alias("observed_at")
+        )
+        assert merge_save(self.path, stale).is_empty()
+        restored = _snapshot(hour=2)
+        merge_save(self.path, restored)
+        invalidate(self.path, hidden, observed_at=stamp)
+        assert load(self.path).equals(restored)
+
+    def test_dependent_homepage_evidence_stays_withdrawn(self) -> None:
+        """Block delayed homepage writes of restricted talk facts."""
+        merge_save(self.path, _snapshot())
+        observations = pl.DataFrame(
+            [
+                {
+                    "wiki": "zhwiki",
+                    "page_id": 1,
+                    "title": "Game",
+                    "field": "dykdate",
+                    "source_kind": kind,
+                    "date": dt.date(2026, 10, 30),
+                    "source_title": title,
+                    "source_url": f"https://zh.wikipedia.org/w/index.php?oldid={revision}",
+                    "source_revision": revision,
+                    "observed_at": dt.datetime(2026, 10, 31, tzinfo=dt.UTC),
+                }
+                for revision, kind, title in (
+                    (10, "talk", "Talk:Game"),
+                    (11, "homepage", "Template:Dyk"),
+                )
+            ],
+            schema=homepage_data.SCHEMA,
+        )
+        merge_homepage(self.path, observations)
+        hidden = pl.DataFrame({"page_id": [101], "revision_id": [10]})
+        invalidate(self.path, hidden)
+        assert read_homepage(self.path)["source_revision"].to_list() == [11]
+        merged = merge_homepage(self.path, observations)
+        assert merged["source_revision"].to_list() == [11]
 
     def test_later_removed_history_keeps_earlier_event_evidence(self) -> None:
         """Preserve old evidence after template removal."""

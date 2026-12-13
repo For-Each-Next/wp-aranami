@@ -8,13 +8,14 @@ import datetime as dt
 import hashlib
 import tempfile
 from pathlib import Path
-from types import SimpleNamespace
 from unittest import TestCase
-from unittest.mock import Mock, patch
+from unittest.mock import patch
 
 import polars as pl
+from pywikibot.exceptions import NoPageError
+from wiki_fixtures import offline_site
 
-from shared.sources.revisions import RevisionTextCache
+from shared.sources.revisions import RevisionTextCache, revision_text_cache
 from shared.sources.wiki import WikiReader
 from shared.support.cache import ParquetCache
 
@@ -110,43 +111,60 @@ class TestRevisionTextCache(TestCase):
                 RevisionTextCache(path, _NOW).get(1, _sha("fresh")) == "fresh"
             )
 
-    @staticmethod
-    def test_reader_rechecks_cutoff_before_reusing_content() -> None:
-        """Recheck boundaries and avoid repeated content downloads."""
+    def test_reader_reuses_verified_pinned_bodies_and_cutoffs(self) -> None:
+        """Read one batch and reject missing and hidden heads."""
         cache = RevisionTextCache(None, _NOW)
         cache.put(1, "old")
-        reader = WikiReader(Mock())
+        cache.put(2, "new")
+        cache.put(3, "restricted")
+        reader = WikiReader(offline_site())
         reader.now = _NOW
-        reader.revision_cache = cache
-        page = Mock(pageid=42)
-        page.revisions.side_effect = [
-            [SimpleNamespace(revid=1, sha1=_sha("old"), text=None)],
-            [SimpleNamespace(revid=2, sha1=_sha("new"), text=None)],
-        ]
-        page.getOldVersion.return_value = "new"
-        with patch(
-            "shared.sources.wiki.pywikibot.Page",
-            return_value=page,
+        earlier = _NOW - dt.timedelta(days=1)
+        windows = [("Game", earlier), ("Game", _NOW), ("Hidden", _NOW)]
+        metadata = {
+            window: {
+                "page_id": 42,
+                "title": window[0],
+                "timestamp": window[1] - dt.timedelta(hours=1),
+                "revision_id": index,
+                "parent_id": index - 1,
+                "text_visible": window[0] != "Hidden",
+            }
+            for index, window in enumerate(windows, start=1)
+        }
+        windows.append(("Missing", _NOW))
+        with (
+            revision_text_cache(None, factory=lambda _wiki: cache),
+            patch(
+                "shared.sources.wiki.source_revisions_at",
+                return_value=metadata,
+            ) as query,
+            patch("shared.sources.wiki.source_revision") as single,
+            patch("shared.sources.revisions._download") as download,
         ):
-            assert reader.at("Game", _NOW - dt.timedelta(days=1)) == "old"
+            reader.prime_history(windows)
+            reader.prime_history(windows)
+            assert reader.at("Game", earlier) == "old"
+            assert reader.revision_id("Game") == 1
             assert reader.at("Game", _NOW) == "new"
-        assert page.revisions.call_count == 2
-        assert all(
-            call.kwargs["content"] is False
-            for call in page.revisions.call_args_list
-        )
-        page.getOldVersion.assert_called_once_with(2)
+            assert reader.revision_id("Game") == 2
+            for title in ("Missing", "Hidden"):
+                with self.assertRaises(NoPageError):
+                    reader.at(title, _NOW)
+        assert cache.get(3, _sha("restricted")) is None
+        query.assert_called_once()
+        single.assert_not_called()
+        download.assert_not_called()
         assert reader.sources["Game"]["url"].endswith("oldid=2")
 
-    def test_source_failure_never_uses_previous_revision(self) -> None:
-        """Propagate unavailable revision selection."""
-        reader = WikiReader(Mock())
-        reader.revision_cache = RevisionTextCache(None, _NOW)
-        reader.revision_cache.put(1, "old")
-        page = Mock()
-        page.revisions.side_effect = OSError("network unavailable")
+    def test_failed_metadata_recheck_never_uses_cached_text(self) -> None:
+        """Propagate a failed historical source selection."""
+        cache = RevisionTextCache(None, _NOW)
+        cache.put(1, "old")
+        reader = WikiReader(offline_site())
         with (
-            patch("shared.sources.wiki.pywikibot.Page", return_value=page),
+            revision_text_cache(None, factory=lambda _wiki: cache),
+            patch("shared.sources.wiki.source_revision", side_effect=OSError),
             self.assertRaises(OSError),
         ):
             reader.at("Game", _NOW)

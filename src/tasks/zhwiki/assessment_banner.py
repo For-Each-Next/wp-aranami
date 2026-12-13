@@ -9,6 +9,9 @@ PJBSClass/main also derives List from mainspace titles ending in 列表.
 
 from __future__ import annotations
 
+import hashlib
+import json
+from copy import deepcopy
 from typing import TYPE_CHECKING
 
 import mwparserfromhell
@@ -18,10 +21,13 @@ from pywikibot.exceptions import InvalidTitleError
 from pywikibot.site import Namespace
 
 from shared.assessment_profiles import ZHWIKI_VIDEO_GAMES
+from shared.sources.cycle import selected_base
+from shared.template_sources import BANNER_SHELL, VIDEO_GAMES_BANNER
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Iterator
 
+    import polars as pl
     from mwparserfromhell.wikicode import Wikicode
     from pywikibot.site import BaseSite
 
@@ -29,7 +35,9 @@ CONTRACT = (
     "zh-vg-b-listing:92848131:92848137:95173241:91444890:"
     "95284439:95173400:95173398:7"
 )
-_DEFAULT_SHELL = ("Template:WikiProject banner shell",)
+BANNER_TEMPLATE = f"Template:{VIDEO_GAMES_BANNER}"
+SHELL_TEMPLATE = f"Template:{BANNER_SHELL}"
+_DEFAULT_SHELL = (SHELL_TEMPLATE,)
 _CLASS_ORDER = ZHWIKI_VIDEO_GAMES.sort_ranks("class")
 LIST_TITLE_PATTERN = r".列表$"
 
@@ -260,6 +268,7 @@ def banner_class(
     aliases: Iterable[str],
     *,
     shell_aliases: Iterable[str] = _DEFAULT_SHELL,
+    preserve_blank: bool = False,
 ) -> str | None:
     """Read the highest valid class from the active project banners.
 
@@ -268,6 +277,8 @@ def banner_class(
         site: Existing Chinese Wikipedia namespace metadata.
         aliases: Verified project banner and redirect titles.
         shell_aliases: Verified shell template and redirect titles.
+        preserve_blank: Keep a verified blank class as an empty string
+            so title-dependent rules can be applied independently.
 
     Returns:
         The highest canonical raw class, not-listed for an absent
@@ -280,6 +291,12 @@ def banner_class(
     values, dynamic = _class_values(text, site, aliases, shell_aliases)
     if not values:
         return None if dynamic else "not-listed"
+    if (
+        preserve_blank
+        and not dynamic
+        and all(value is not None and not value for value in values)
+    ):
+        return ""
     grades = (
         label
         for value in values
@@ -297,24 +314,63 @@ def banner_class(
     return highest.raw_value if highest is not None else None
 
 
-def has_blank_banner_class(
-    text: str | None,
-    site: BaseSite,
-    aliases: Iterable[str],
-    *,
-    shell_aliases: Iterable[str] = _DEFAULT_SHELL,
-) -> bool:
-    """Check for a blank project and inherited shell grade.
+def resolved_class(grade: str | None) -> str | None:
+    """Return the explicit grade or the default for a blank banner."""
+    if grade is not None and not grade:
+        default = ZHWIKI_VIDEO_GAMES.resolve("Unassessed", "class")
+        return default.raw_value if default is not None else None
+    return grade
+
+
+def parser_identity(
+    contract: str, metadata: tuple, *, site: BaseSite | None = None
+) -> str:
+    """Hash parser rules, template identities and assessment labels.
 
     Returns:
-        True when active project banners all resolve to a blank grade,
-        with explicit, ambiguous and unavailable values excluded.
+        The common extraction key for rating proofs and chart spans.
+        Importance display colors are independent of class evidence.
     """
-    if text is None or site.dbName() != "zhwiki":
-        return False
-    values, dynamic = _class_values(text, site, aliases, shell_aliases)
-    return (
-        bool(values)
-        and not dynamic
-        and all(value is not None and not value for value in values)
+    if site is not None and (base := selected_base(site.dbName())) is not None:
+        current = inventory_identity(contract, base.aliases, metadata[2])
+        if current is not None:
+            return current
+    metadata = deepcopy(metadata)
+    for dimension in ("importance", "compatibility_importance"):
+        for label in metadata[2].get(dimension, ()):
+            label["color"] = None
+            label["color_variants"] = ()
+    return hashlib.sha256(
+        json.dumps([contract, *metadata]).encode(),
+    ).hexdigest()
+
+
+def inventory_identity(
+    contract: str,
+    aliases: pl.DataFrame,
+    profile: dict,
+) -> str | None:
+    """Bind both classes of evidence to their captured dependencies.
+
+    Returns:
+        A stable hash of the scoped template and alias page identities,
+        canonical revisions, project profile and parser, or none for
+        an incomplete observation.
+    """
+    names = {
+        name.replace(" ", "_") for name in (VIDEO_GAMES_BANNER, BANNER_SHELL)
+    }
+    relevant = aliases.filter(aliases["requested"].is_in(names))
+    if relevant["requested"].n_unique() != len(names):
+        return None
+    sources = relevant.select(
+        "requested",
+        "canonical",
+        "revision_id",
+        "alias",
+        "alias_id",
+    ).sort("requested", "alias_id", "alias")
+    return parser_identity(
+        contract,
+        (sources.rows(), mwparserfromhell.__version__, profile),
     )

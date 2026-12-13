@@ -51,16 +51,56 @@ if name == "kubectl":
         print(replications[args[2]], end="")
     elif args == ["get", "cronjobs,deployments", "-o", "json"]:
         print(json.dumps({"items": [{
-            "metadata": {"name": "aranami-project-data"},
-            "spec": {"schedule": "0 0 * * *", "timeZone": "Etc/UTC"},
+            "kind": "Deployment",
+            "metadata": {"name": "aranami-hub"},
+            "spec": {"replicas": 1},
         }]}))
     elif args[:2] == ["get", "pods"]:
         selector = args[args.index("-l") + 1]
         web_selector = "app.kubernetes.io/name=aranami-web"
         if stuck:
             print("pod/still-running")
+        elif "--field-selector=status.phase=Running" in args:
+            service = selector.split("=")[1]
+            count = replicas
+            if selector != web_selector:
+                count = os.environ["FAKE_BACKEND_REPLICAS"]
+            for index in range(int(count)):
+                print(f"pod/{service}-{index}")
         elif selector == web_selector and replicas not in {"", "0"}:
             print("pod/aranami-web-old")
+    elif args[0] == "exec":
+        assert args[2:8] == [
+            "-c", "job", "--request-timeout=90s", "--", "sh", "-c"
+        ]
+        service, home, token = args[-3:]
+        assert args[1].startswith("pod/" + service + "-")
+        assert home == str(root)
+        assert (root / "app").readlink().name == "app-staging-" + token
+        pod = args[1].split("/")[-1]
+        attempts = root / ("attempts-" + pod)
+        if os.environ.get("FAKE_STALE_POD") == pod and (
+            not attempts.exists() or os.environ.get("FAKE_PERSISTENT_STALE")
+        ):
+            token = "0" * 32
+        attempts.touch()
+        if service == "aranami-webservice":
+            python = f"{home}/deployment-envs/source-{token}/bin/python"
+            argv = [python, "-m", "webservice.server"]
+        else:
+            stage = f"{home}/app-staging-{token}"
+            argv = ["node", stage + "/scripts/toolforge/frontend.mjs"]
+        # Exercise the actual probe against private synthetic process records.
+        proc = root / "proc-fixture"
+        for pid, values in (("1", ["sh", "-c", "fixture"]), ("2", argv)):
+            directory = proc / pid
+            directory.mkdir(parents=True, exist_ok=True)
+            (directory / "cmdline").write_bytes(
+                b"\0".join([*map(str.encode, values), b"private-marker", b""])
+            )
+        probe = args[8].replace("/proc/", str(proc) + "/")
+        assert probe != args[8]
+        os.execv("/bin/sh", ["sh", "-c", probe, *args[9:]])
     elif args[0] == "wait":
         if stuck:
             raise SystemExit(9)
@@ -89,8 +129,10 @@ if name == "uv":
     elif args[0] == "sync":
         path = Path(os.environ["UV_PROJECT_ENVIRONMENT"]) / "bin/python"
         path.parent.mkdir(parents=True)
-        path.write_text("#!/bin/sh\nexec "
-                        + shlex.quote(os.environ["TEST_PYTHON"]) + ' "$@"\n')
+        # Reuse local dependency bytecode across isolated test homes.
+        path.write_text("#!/bin/sh\nunset PYTHONPYCACHEPREFIX\nexec "
+                        + shlex.quote(os.environ["TEST_PYTHON"])
+                        + ' -B "$@"\n')
         path.chmod(0o750)
     else:
         raise AssertionError(args)
@@ -134,7 +176,7 @@ def _uploader() -> ModuleType:
     return module
 
 
-class TestDeploymentShell(TestCase):
+class TestDeploymentShell(TestCase):  # ruff: ignore[too-many-public-methods]
     """Run actual deployment scripts without SSH or production paths."""
 
     @override
@@ -343,7 +385,8 @@ class TestDeploymentShell(TestCase):
             "aranami-webservice",
         ])
         assert run < selection < backend_restart < restart
-        assert json.loads((schedules / "schedules.json").read_text())["jobs"]
+        jobs = json.loads((schedules / "schedules.json").read_text())["jobs"]
+        assert jobs["aranami-hub"]["suspended"] is False
         assert not any(
             command[:3] == ["toolforge", "jobs", "delete"]
             for command in commands
@@ -474,6 +517,49 @@ class TestDeploymentShell(TestCase):
         backup = self.root / f"deployment-backups/source-{'b' * 32}"
         assert (backup / "app.before").readlink() == Path(first_stage.name)
 
+    def test_stale_backend_retries_before_frontend(self) -> None:
+        """Verify every active backend pod before the public rollout."""
+        result = self._deploy(
+            self._stage(),
+            FAKE_BACKEND_REPLICAS="2",
+            FAKE_STALE_POD="aranami-webservice-1",
+        )
+        assert result.returncode == 0, result.stderr
+        checked = [
+            command[2]
+            for command in self._commands()
+            if command[:2] == ["kubectl", "exec"]
+        ]
+        assert checked == [
+            "pod/aranami-webservice-0",
+            "pod/aranami-webservice-1",
+            "pod/aranami-webservice-0",
+            "pod/aranami-webservice-1",
+            "pod/aranami-web-0",
+        ]
+        assert "private-marker" not in result.stdout + result.stderr
+
+    def test_persistent_stale_backend_stops_rollout(self) -> None:
+        """Preserve both sources if a ready pod has a stale pin."""
+        stage = self._stage()
+        result = self._deploy(
+            stage,
+            FAKE_BACKEND_REPLICAS="1",
+            FAKE_STALE_POD="aranami-webservice-0",
+            FAKE_PERSISTENT_STALE="1",
+        )
+        assert result.returncode != 0
+        assert "Stale source" in result.stderr
+        assert "Validated source activated" not in result.stdout
+        assert "private-marker" not in result.stdout + result.stderr
+        assert (self.root / "app").resolve() == stage
+        assert self.initial.is_dir()
+        assert [
+            command[-1]
+            for command in self._commands()
+            if command[:3] == ["toolforge", "jobs", "restart"]
+        ] == ["aranami-webservice", "aranami-webservice"]
+
     def test_missing_and_paused_web_jobs_are_not_started(self) -> None:
         """Preserve an absent or deliberately paused web job."""
         for token, replicas in (("a", ""), ("b", "0")):
@@ -481,10 +567,13 @@ class TestDeploymentShell(TestCase):
                 result = self._deploy(
                     self._stage(token * 32),
                     FAKE_WEB_REPLICAS=replicas,
+                    FAKE_BACKEND_REPLICAS=replicas,
                 )
                 assert result.returncode == 0, result.stderr
-        assert ["toolforge", "jobs", "restart", "aranami-web"] not in (
-            self._commands()
+        assert not any(
+            command[:3] == ["toolforge", "jobs", "restart"]
+            or command[:2] == ["kubectl", "exec"]
+            for command in self._commands()
         )
 
     def test_runtime_pins_late_imports_and_python_across_selection(
@@ -492,9 +581,11 @@ class TestDeploymentShell(TestCase):
     ) -> None:
         """Pin running code while another generation is selected."""
         first = self._stage()
-        assert self._deploy(first).returncode == 0
+        result = self._deploy(first)
+        assert result.returncode == 0, result.stderr
         second = self._stage("b" * 32)
-        assert self._deploy(second).returncode == 0
+        result = self._deploy(second)
+        assert result.returncode == 0, result.stderr
         (self.root / "deployment.lock").mkdir()
         result = subprocess.run(  # ruff: ignore[subprocess-without-shell-equals-true]
             [
@@ -540,9 +631,11 @@ class TestDeploymentShell(TestCase):
     ) -> None:
         """Require source identity even for matching source bytes."""
         first = self._stage()
-        assert self._deploy(first).returncode == 0
+        result = self._deploy(first)
+        assert result.returncode == 0, result.stderr
         second = self._stage("b" * 32)
-        assert self._deploy(second).returncode == 0
+        result = self._deploy(second)
+        assert result.returncode == 0, result.stderr
         receipt = (
             self.root
             / f"deployment-backups/source-{'b' * 32}"
@@ -569,7 +662,8 @@ class TestDeploymentShell(TestCase):
     def test_reused_upload_never_resumes_an_old_transaction(self) -> None:
         """Reject reused tokens without resuming old transactions."""
         first = self._stage()
-        assert self._deploy(first).returncode == 0
+        result = self._deploy(first)
+        assert result.returncode == 0, result.stderr
         assert self._deploy(self._stage("b" * 32)).returncode == 0
         backup = self.root / f"deployment-backups/source-{'a' * 32}"
         saved_replicas = (backup / "aranami-web.replicas").read_bytes()

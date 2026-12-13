@@ -11,23 +11,24 @@ import polars as pl
 from pywikibot.exceptions import Error
 from sqlalchemy.exc import SQLAlchemyError
 
-from data.articles import enwiki_directory, revision_timeline as store
+from data import revision_invalidations
+from data.articles import (
+    enwiki_directory,
+    revision_history,
+    revision_timeline as store,
+)
+from data.articles.prose_measurements import ZH_LIST_GRADES
 from data.collection_leases import collection_lease
 from data.revisions import RevisionStore
 from shared.assessment_profiles import ZHWIKI_VIDEO_GAMES, assessment_profile
 from shared.sources.quarry.revisions import (
     ARTICLE_TIMELINE_BATCH_SIZE,
+    ArticleHistoryLimitError,
     article_revision_years,
     revision_text_visibility,
 )
-from shared.sources.revisions import (
-    read_revision_contents,
-    revision_text_cache,
-)
-from shared.support.prose import extract_prose
-from shared.support.words import count_chinese_units
-from tasks.articles.authorship_text import english_prose_words
-from tasks.prose import PROFILE
+from tasks.articles import source_history
+from tasks.prose import measure_batch
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -35,13 +36,12 @@ if TYPE_CHECKING:
 
     from pywikibot.site import BaseSite
 
-    from shared.sources.revisions import RevisionContent
 
 _LOG = logging.getLogger(__name__)
 _PASS_SECONDS = 30
 _MAX_BATCHES = 8
 _PROSE_BATCH = 50
-_MAX_TEXT_BYTES = 4 * 1024 * 1024
+_RECONCILE = dt.timedelta(days=7)
 _PROFILES = {
     "zhwiki": ZHWIKI_VIDEO_GAMES,
     "enwiki": assessment_profile("enwiki", "Video games"),
@@ -64,7 +64,7 @@ def _scope(membership: pl.DataFrame, wiki: str) -> pl.DataFrame:
     list_prose = (
         enwiki_directory.list_prose()
         if wiki == "enwiki"
-        else profile.expression("pa_class", "class").is_in(["FL", "AL", "BL"])
+        else profile.expression("pa_class", "class").is_in(ZH_LIST_GRADES)
     )
     return membership.filter(
         (pl.col("page_namespace") == 0)
@@ -74,6 +74,11 @@ def _scope(membership: pl.DataFrame, wiki: str) -> pl.DataFrame:
     ).select(
         "page_id",
         pl.col(head).alias("head"),
+        (
+            (pl.col("page_deleted").cast(pl.Int64) & 1) == 0
+            if "page_deleted" in membership.columns
+            else pl.lit(None, pl.Boolean)
+        ).alias("head_visible"),
         profile.expression(
             "pa_class",
             "class",
@@ -91,12 +96,14 @@ def _scope(membership: pl.DataFrame, wiki: str) -> pl.DataFrame:
 
 
 def _pending(runtime: Path, scope: pl.DataFrame, wiki: str) -> pl.DataFrame:
-    """Select changed heads with their saved incremental anchors.
+    """Select changed heads and rotate full scans through older pages.
 
     Returns:
-        Target and previous heads in descending grade order.
+        Ordered targets with their exact head and revision anchors.
+        Full scans also detect imports or removals with an unchanged
+        head. Unchanged recent histories require no source query.
     """
-    return (
+    joined = (
         scope
         .join(
             store.heads(runtime, wiki=wiki).rename({"head": "previous"}),
@@ -104,131 +111,109 @@ def _pending(runtime: Path, scope: pl.DataFrame, wiki: str) -> pl.DataFrame:
             how="left",
             validate="1:1",
         )
-        .with_columns(pl.col("previous").fill_null(0))
-        .filter(pl.col("head") != pl.col("previous"))
+        .with_columns(
+            pl.col("previous", "maximum_id").fill_null(0),
+            pl.col("aggregate").fill_null(value=False),
+            (pl.col("reconciled_at") <= dt.datetime.now(dt.UTC) - _RECONCILE)
+            .fill_null(value=False)
+            .alias("due"),
+        )
+        .with_columns(
+            (pl.col("head") != pl.col("previous")).alias("changed"),
+        )
+    )
+    return (
+        joined
+        .filter(pl.col("changed") | pl.col("due"))
         .sort(
+            "changed",
+            "reconciled_at",
             "rank",
             "grade_order",
             "page_id",
-            descending=[True, False, False],
-            nulls_last=True,
+            descending=[True, False, True, False, False],
+            nulls_last=[False, False, True, True, True],
         )
-        .select("page_id", "head", "previous")
-    )
-
-
-def _measure(
-    site: BaseSite, sample: dict, body: RevisionContent | None
-) -> int | None:
-    """Count prose only from an exact selected revision sample.
-
-    Returns:
-        Chinese character units or English words for valid text.
-    """
-    if (
-        body is None
-        or body.page_id != sample["page_id"]
-        or body.revision_id != sample["revision_id"]
-        or body.timestamp != sample["at"]
-        or len(body.text.encode()) > _MAX_TEXT_BYTES
-    ):
-        return None
-    try:
-        if site.dbName() == "enwiki":
-            return english_prose_words(
-                body.text, site, include_template_values=sample["list_prose"]
-            )
-        return count_chinese_units(
-            extract_prose(
-                body.text,
-                site=site,
-                profile=PROFILE,
-                include_template_values=sample["list_prose"],
+        .select(
+            "page_id",
+            "head",
+            *(
+                pl
+                .when(pl.col("due") & (pl.col("previous") <= pl.col("head")))
+                .then(0)
+                .otherwise(pl.col(name))
+                .alias(name)
+                for name in ("previous", "maximum_id")
             ),
+            "aggregate",
         )
-    except (Error, OSError, RecursionError, ValueError) as error:
-        _LOG.info("Timeline prose source could not be parsed: %s", error)
-        return None
-
-
-def _recheck_prose(
-    site: BaseSite, measured: pl.DataFrame, now: dt.datetime
-) -> pl.DataFrame:
-    """Check the recorded visibility of previously measured samples.
-
-    Returns:
-        Confirmed restrictions clear the count. Unknown coverage keeps
-        its last accepted count. A failed read yields no updates.
-    """
-    if measured.is_empty():
-        return measured
-    try:
-        observed = revision_text_visibility(site, measured["revision_id"])
-    except (OSError, SQLAlchemyError, ValueError) as error:
-        _LOG.info("Timeline prose visibility unavailable: %s", error)
-        return measured.head(0)
-    return (
-        measured
-        .join(
-            observed.rename({"page_id": "observed_page"}),
-            on="revision_id",
-            how="left",
-            validate="1:1",
-        )
-        .with_columns(
-            pl
-            .when(
-                pl.col("text_visible").is_null()
-                | (
-                    pl.col("text_visible")
-                    & (pl.col("page_id") == pl.col("observed_page"))
-                ),
-            )
-            .then(pl.col("count"))
-            .alias("count"),
-            pl.lit(now).alias("checked_at"),
-        )
-        .select(*store.PROSE_SCHEMA)
     )
 
 
-def _measure_samples(
+def _visibility(
+    site: BaseSite,
+    scope: pl.DataFrame,
+    samples: pl.DataFrame,
+) -> pl.DataFrame:
+    """Apply shared public head flags and check uncovered samples.
+
+    Returns:
+        Verified owners and text visibility for the selected batch.
+    """
+    known = (
+        scope
+        .filter(pl.col("head_visible").is_not_null())
+        .select(
+            "page_id",
+            pl.col("head").alias("revision_id"),
+            pl.col("head_visible").alias("text_visible"),
+        )
+        .join(samples, on="revision_id", how="semi")
+    )
+    unknown = samples.join(known, on="revision_id", how="anti")
+    if unknown.is_empty():
+        return known
+    return pl.concat([
+        known,
+        revision_text_visibility(site, unknown["revision_id"]),
+    ])
+
+
+def _withdraw(
     site: BaseSite,
     runtime: Path,
-    pending: pl.DataFrame,
-    now: dt.datetime,
+    scope: pl.DataFrame,
+    withdrawn: pl.DataFrame,
     stopped: Callable[[], bool],
-) -> pl.DataFrame:
-    """Read and measure exact visible revisions in one bounded batch.
-
-    Returns:
-        Attempted samples with counts only where measurement succeeds.
-    """
-    if pending.is_empty() or stopped():
-        return pending.head(0)
-    try:
-        with revision_text_cache(
-            None,
-            factory=lambda source: RevisionStore.for_wiki(runtime, source),
-        ):
-            bodies = read_revision_contents(
-                site, pending["revision_id"], require_availability=True
-            )
-    except (Error, OSError, SQLAlchemyError, ValueError) as error:
-        _LOG.info("Timeline prose source unavailable: %s", error)
-        return pending.with_columns(pl.lit(now).alias("checked_at"))
-    updates = []
-    for sample in pending.select(
-        "page_id", "revision_id", "at", "list_prose"
-    ).iter_rows(named=True):
-        if updates and stopped():
-            break
-        updates.append({
-            **sample,
-            "checked_at": now,
-            "count": _measure(site, sample, bodies.get(sample["revision_id"])),
-        })
-    return pl.DataFrame(updates, schema=store.PROSE_SCHEMA)
+) -> None:
+    """Revoke stale chart dependencies and repair changed histories."""
+    wiki = site.dbName()
+    pages = set(withdrawn["page_id"])
+    confirmed = withdrawn.filter(pl.col("owner").is_not_null())
+    if not confirmed.is_empty():
+        archive = RevisionStore.for_wiki(runtime, wiki)
+        for revision in confirmed.filter(~pl.col("text_visible"))[
+            "revision_id"
+        ]:
+            archive.unavailable(revision, queue=False)
+    for page_id in pages:
+        revision_history.discard(runtime, wiki, page_id)
+    revision_invalidations.invalidate(
+        runtime,
+        wiki,
+        pages,
+        restricted=dict(
+            confirmed.select("revision_id", "page_id").iter_rows()
+        ),
+    )
+    if not stopped():
+        _collect_edits(
+            site,
+            runtime,
+            scope.join(withdrawn, on="page_id", how="semi"),
+            1,
+            stopped,
+        )
 
 
 def _collect_prose(
@@ -237,9 +222,10 @@ def _collect_prose(
     scope: pl.DataFrame,
     stopped: Callable[[], bool],
 ) -> None:
-    """Advance independent batches of sampled counts and visibility."""
+    """Verify ownership before reusing any selected sample."""
     wiki = site.dbName()
     now = dt.datetime.now(dt.UTC)
+    epoch = revision_invalidations.restriction_identity(runtime)
     pending, previous = store.pending_prose(
         runtime,
         scope,
@@ -247,12 +233,180 @@ def _collect_prose(
         now=now,
         limit=_PROSE_BATCH,
     )
-    if not stopped():
-        rechecked = _recheck_prose(site, previous, now)
-        measured = _measure_samples(site, runtime, pending, now, stopped)
-        store.commit_prose(
-            runtime, pl.concat([measured, rechecked]), wiki=wiki
+    selected = pl.concat([pending, previous])
+    if selected.is_empty() or stopped():
+        return
+    observed = _visibility(site, scope, selected)
+    checked = selected.join(
+        observed.rename({"page_id": "owner"}),
+        on="revision_id",
+        how="left",
+        validate="m:1",
+    )
+    public = (
+        pl.col("text_visible") & (pl.col("page_id") == pl.col("owner"))
+    ).fill_null(value=False)
+    withdrawn = checked.filter(~public)
+    if not withdrawn.is_empty():
+        _withdraw(site, runtime, scope, withdrawn, stopped)
+        return
+    retained = (
+        checked
+        .filter(pl.col("count").is_not_null())
+        .select(*store.PROSE_SCHEMA)
+        .with_columns(pl.lit(now).alias("checked_at"))
+    )
+    missing = checked.filter(pl.col("count").is_null())
+    if not missing.is_empty() and not stopped():
+        counts = measure_batch(site, runtime, missing, stopped=stopped)
+        measured = counts.join(
+            missing.select("page_id", "revision_id", "at"),
+            on=["page_id", "revision_id"],
+            validate="1:1",
+        ).select(*store.PROSE_SCHEMA)
+        retained = pl.concat([retained, measured])
+    if not retained.is_empty():
+        with store.writer(runtime, wiki):
+            if epoch == revision_invalidations.restriction_identity(runtime):
+                store.commit_prose(runtime, retained, wiki=wiki)
+
+
+def _annual(
+    page_id: int, history: pl.DataFrame, previous: int, watermark: int
+) -> pl.DataFrame:
+    """Summarize only the new suffix of a verified local history.
+
+    Returns:
+        Ordered public samples and annual edit counts. A missing or
+        altered anchor requests replacement of the entire series.
+    """
+    head = history["revision_id"][-1]
+    anchor = history["revision_id"].index_of(previous)
+    if (
+        anchor is None
+        or previous >= head
+        or history["revision_id"].head(anchor + 1).max() != watermark
+    ):
+        previous = 0
+    else:
+        history = history.slice(anchor + 1)
+    visible = pl.col("text_visible") & pl.col("source_bytes").is_not_null()
+    return (
+        history
+        .group_by(pl.col("timestamp").dt.year().alias("year"))
+        .agg(
+            pl.len().alias("edits"),
+            pl.col("timestamp").first().alias("first_edit"),
+            pl.col("timestamp").last().alias("last_edit"),
+            *(
+                pl
+                .col(column)
+                .filter(visible)
+                .get(position, null_on_oob=True)
+                .alias(prefix + suffix)
+                for prefix, position in (("first_size", 0), ("size", -1))
+                for column, suffix in (
+                    ("timestamp", "_at"),
+                    ("revision_id", "_revision"),
+                    ("source_bytes", "_bytes"),
+                )
+            ),
         )
+        .with_columns(
+            pl.lit(page_id).alias("page_id"),
+            pl.lit(head).alias("head"),
+            pl.lit(previous).alias("after"),
+            pl.lit(history["revision_id"].max()).alias("maximum_id"),
+        )
+        .select(*store.UPDATE_SCHEMA)
+        .cast(pl.Schema(store.UPDATE_SCHEMA))
+    )
+
+
+def _collect_batch(
+    site: BaseSite,
+    runtime: Path,
+    batch: pl.DataFrame,
+    stopped: Callable[[], bool],
+) -> tuple[list[pl.DataFrame], pl.DataFrame | None]:
+    """Acquire missing history once, then calculate local annual facts.
+
+    Returns:
+        Per-page local observations and a bounded aggregate for pages
+        that exceed the archive limit or require rollback confirmation.
+    """
+    wiki = site.dbName()
+    requested = {
+        page: head
+        for page, head, previous, _, aggregate in batch.iter_rows()
+        if previous < head and not aggregate
+    }
+    oversize = (
+        source_history.prime_histories(site, requested, runtime=runtime)
+        if requested
+        else set()
+    )
+    fallback = {}
+    local = []
+    for page, head, prior, maximum, aggregate in batch.iter_rows():
+        if stopped():
+            break
+        if aggregate or page in oversize or prior >= head:
+            fallback[page] = (head, prior, maximum)
+            continue
+        anchor = prior
+        history = revision_history.read(runtime, wiki, page)
+        if history.is_empty():
+            continue
+        limit = history["revision_id"].index_of(head)
+        if limit is None:
+            baseline = history
+            try:
+                source_history.article_history(
+                    site, page, head, runtime=runtime
+                )
+            except ArticleHistoryLimitError:
+                fallback[page] = (head, prior, maximum)
+                continue
+            except ValueError:
+                _LOG.warning("Unverified %s history for page %d.", wiki, page)
+                continue
+            history = revision_history.read(runtime, wiki, page)
+            if not history.head(baseline.height).equals(baseline):
+                anchor = 0
+            limit = history["revision_id"].index_of(head)
+        if limit is not None:
+            local.append(
+                _annual(page, history.head(limit + 1), anchor, maximum)
+            )
+    return local, (
+        article_revision_years(site, fallback)
+        if fallback and not stopped()
+        else None
+    )
+
+
+def _publish_updates(
+    runtime: Path,
+    wiki: str,
+    updated: list[pl.DataFrame],
+    aggregate: list[pl.DataFrame],
+    epoch: tuple[int, ...],
+) -> None:
+    """Keep changed restrictions ahead of in-flight observations."""
+    with store.writer(runtime, wiki):
+        if epoch != revision_invalidations.restriction_identity(runtime):
+            _LOG.info("Article visibility changed during collection.")
+            return
+        if updated:
+            store.commit(runtime, pl.concat(updated), wiki=wiki)
+        if aggregate:
+            store.commit(
+                runtime,
+                pl.concat(aggregate),
+                wiki=wiki,
+                checked_at=dt.datetime.now(dt.UTC),
+            )
 
 
 def _collect_edits(
@@ -262,32 +416,31 @@ def _collect_edits(
     batch_limit: int,
     stopped: Callable[[], bool],
 ) -> None:
-    """Advance replica edit counts and exact sample selection."""
+    """Advance local edit counts and exact sample selection."""
     wiki = site.dbName()
+    epoch = revision_invalidations.restriction_identity(runtime)
     pending = _pending(runtime, scope, wiki)
     updated = []
+    aggregate = []
     try:
         for batch in pending.head(
             batch_limit * ARTICLE_TIMELINE_BATCH_SIZE,
         ).iter_slices(ARTICLE_TIMELINE_BATCH_SIZE):
             if stopped():
                 break
-            rows = article_revision_years(
-                site,
-                {
-                    page_id: (head, previous)
-                    for page_id, head, previous in batch.iter_rows()
-                },
-            )
-            if not rows.is_empty():
-                updated.append(rows)
+            local, extra = _collect_batch(site, runtime, batch, stopped)
+            updated.extend(local)
+            if extra is not None and not extra.is_empty():
+                aggregate.append(extra)
     finally:
-        if updated:
-            rows = pl.concat(updated)
-            store.commit(runtime, rows, wiki=wiki)
+        if updated or aggregate:
+            _publish_updates(runtime, wiki, updated, aggregate, epoch)
             _LOG.info(
-                "Article revision timelines updated for %s/%s due pages.",
-                rows["page_id"].n_unique(),
+                "%s revision timelines used %d local histories "
+                "and %d aggregate batches for %d due pages.",
+                wiki,
+                len(updated),
+                len(aggregate),
                 pending.height,
             )
 
@@ -339,5 +492,11 @@ def refresh(
         if not stopped():
             try:
                 _collect_prose(site, runtime, scope, stopped)
-            except (OSError, ValueError, pl.exceptions.PolarsError) as error:
+            except (
+                Error,
+                OSError,
+                SQLAlchemyError,
+                ValueError,
+                pl.exceptions.PolarsError,
+            ) as error:
                 _LOG.info("Timeline prose checkpoint unavailable: %s", error)

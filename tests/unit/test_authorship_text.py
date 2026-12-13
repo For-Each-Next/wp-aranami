@@ -11,7 +11,7 @@ import polars as pl
 from polars.testing import assert_frame_equal
 from wiki_fixtures import OfflineSite
 
-from tasks.articles.authorship_text import eligible_bytes, score_tokens
+from tasks.articles.authorship_text import score_tokens
 
 
 def _tokens(*values: str) -> pl.DataFrame:
@@ -33,8 +33,8 @@ class AuthorshipTextTests(unittest.TestCase):
     @staticmethod
     def test_original_multilingual_utf8_bytes_and_columns() -> None:
         """Count original UTF-8 bytes and preserve provenance."""
-        tokens = _tokens("a", "中", "文", "ü")
-        result = score_tokens(tokens, "A \t中文\nÜ")
+        tokens = _tokens("A", "中", "文", "Ü")
+        result, _ = score_tokens(tokens, "A \t中文\nÜ")
         assert_frame_equal(
             result.drop(
                 "bytes",
@@ -62,19 +62,26 @@ class AuthorshipTextTests(unittest.TestCase):
             "{{Episode list|ShortSummary=劇情|Title=名稱}}",
             "\n== 參考資料 ==\n末尾",
         )
-        result = score_tokens(
-            _tokens(*(part.lower() for part in parts)),
+        result, _ = score_tokens(
+            _tokens(*parts),
             "".join(parts),
             site=site,
         )
         assert result["prose_characters"].to_list() == [2, 2, 2, 0, 0, 2, 0]
 
     @staticmethod
+    def test_contextual_unicode_preserves_exact_source_ownership() -> None:
+        """Measure characters with contextual case mappings."""
+        result, total = score_tokens(_tokens("İ", "ΟΣ"), "İ ΟΣ")
+        assert result["bytes"].to_list() == [2, 4]
+        assert total == len("İ ΟΣ".encode())
+
+    @staticmethod
     def test_repeated_reference_and_body_strings_remain_distinct() -> None:
         """Mask a reference while preserving identical prose."""
         reference = '<ref name="x">{{cite web|title=Same}}</ref>'
-        tokens = _tokens("same", reference.lower(), "same")
-        result = score_tokens(tokens, f"Same {reference} Same")
+        tokens = _tokens("Same", reference, "Same")
+        result, _ = score_tokens(tokens, f"Same {reference} Same")
         assert result["bytes"].to_list() == [4, 0, 4]
         assert result["raw_bytes"].to_list() == [
             4,
@@ -87,7 +94,7 @@ class AuthorshipTextTests(unittest.TestCase):
     def test_partial_token_reference_spans_and_self_closing_tags() -> None:
         """Score eligible portions of a token crossing tags."""
         text = 'start<REF name="x">中文</REF>end<ref name="x"/>'
-        result = score_tokens(_tokens(text.lower()), text)
+        result, _ = score_tokens(_tokens(text), text)
         assert result["bytes"].to_list() == [len(b"startend")]
 
     @staticmethod
@@ -100,21 +107,21 @@ class AuthorshipTextTests(unittest.TestCase):
         )
         comment = "<!-- Same {{cite news|title=Same}} -->"
         text = "前" + excluded + comment + "後"
-        result = score_tokens(_tokens(text.lower()), text)
+        result, total = score_tokens(_tokens(text), text)
         attributed = "前<!--Same{{citenews|title=Same}}-->後"
         assert result["bytes"].to_list() == [len(attributed.encode())]
-        assert eligible_bytes(text) == len(("前" + comment + "後").encode())
+        assert total == len(("前" + comment + "後").encode())
 
     @staticmethod
     def test_whitespace_counts_without_inventing_its_token_owner() -> None:
         """Retain unowned spaces in the eligible-byte denominator."""
         text = ' \nA\t<ref name="x"> excluded \n</ref> 中文  '
-        result = score_tokens(
-            _tokens("a", '<refname="x">excluded</ref>', "中文"),
+        result, total = score_tokens(
+            _tokens("A", '<refname="x">excluded</ref>', "中文"),
             text,
         )
         assert result["bytes"].to_list() == [1, 0, 6]
-        assert eligible_bytes(text) == len(" \nA\t 中文  ".encode())
+        assert total == len(" \nA\t 中文  ".encode())
 
     @staticmethod
     def test_reference_sections_stop_at_the_next_peer_heading() -> None:
@@ -124,10 +131,10 @@ class AuthorshipTextTests(unittest.TestCase):
             "\n=== Books ===\nPlain bibliography."
             "\n== External links ==\nAfter."
         )
-        result = score_tokens(_tokens(text.lower()), text)
+        result, total = score_tokens(_tokens(text), text)
         retained = "Before.==Externallinks==After."
         assert result["bytes"].to_list() == [len(retained.encode())]
-        assert eligible_bytes(text) == len(
+        assert total == len(
             b"Before.\n== External links ==\nAfter.",
         )
 
@@ -138,7 +145,7 @@ class AuthorshipTextTests(unittest.TestCase):
             "== 故事 ==\n劇情。\n=== 參考文獻 ===\n紙本來源。"
             "\n==== 附註 ====\n更多來源。\n== 參考文獻的研究 ==\n正文。"
         )
-        result = score_tokens(_tokens(text.lower()), text)
+        result, _ = score_tokens(_tokens(text), text)
         retained = "==故事==劇情。==參考文獻的研究==正文。"
         assert result["bytes"].to_list() == [len(retained.encode())]
 
@@ -146,7 +153,7 @@ class AuthorshipTextTests(unittest.TestCase):
     def test_literal_nowiki_reference_text_remains_eligible() -> None:
         """Keep literal examples separate from active references."""
         text = "<nowiki><ref>literal</nowiki>"
-        result = score_tokens(_tokens(text.lower()), text)
+        result, _ = score_tokens(_tokens(text), text)
         assert result["bytes"].to_list() == [len(text.encode())]
 
     def test_uncertain_alignment_and_malformed_references_fail(self) -> None:
@@ -167,10 +174,10 @@ class AuthorshipTextTests(unittest.TestCase):
     @staticmethod
     def test_empty_whitespace_source_preserves_empty_schema() -> None:
         """Represent empty content without inventing tokens."""
-        result = score_tokens(_tokens(), " \n\t")
+        result, total = score_tokens(_tokens(), " \n\t")
         assert result.is_empty()
         assert result.schema["bytes"] == pl.UInt32
-        assert eligible_bytes(" \n\t") == len(b" \n\t")
+        assert total == len(b" \n\t")
 
 
 if __name__ == "__main__":

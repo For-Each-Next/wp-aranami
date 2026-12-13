@@ -15,6 +15,7 @@ from runtime.scheduling.idle_scheduler import (
     EVENT_SCHEDULER_STOPPING,
     IdleScheduler,
 )
+from shared.toolforge.jobs import PROJECT_REFRESH
 
 
 class TestIdleScheduler(TestCase):
@@ -81,7 +82,7 @@ class TestIdleScheduler(TestCase):
         self._add("quality-analysis", self.second_started.set)
         self._add("quality-authorship", self.second_started.set)
         self._add("assessment_lists", self._idle)
-        self._add("project-data", self._ordinary)
+        self._add(PROJECT_REFRESH, self._ordinary)
         self._dispatch()
         assert self.entered.wait(2)
         assert not self.idle_started.is_set()
@@ -134,7 +135,7 @@ class TestIdleScheduler(TestCase):
     ) -> None:
         """Queue midnight newsletter work behind ordinary collection."""
         self._add("newsletter-daily", self._idle)
-        self._add("project-data", self._ordinary)
+        self._add(PROJECT_REFRESH, self._ordinary)
         self._dispatch()
         assert self.entered.wait(2)
         assert not self.idle_started.is_set()
@@ -148,7 +149,7 @@ class TestIdleScheduler(TestCase):
     def test_page_list_runs_before_other_due_collections(self) -> None:
         """Capture page lists before earlier queued collection jobs."""
         self._add("website", self.second_started.set)
-        self._add("project-data", self._ordinary)
+        self._add(PROJECT_REFRESH, self._ordinary)
         self._add("assessment_log", self._idle)
         self._dispatch()
         assert self.entered.wait(2)
@@ -158,12 +159,12 @@ class TestIdleScheduler(TestCase):
         assert self.second_started.wait(2)
         assert self.idle_started.wait(2)
 
-    def test_new_hour_page_capture_can_start_during_older_work(self) -> None:
-        """Protect the hourly boundary while earlier work finishes."""
+    def test_next_capture_can_start_during_older_work(self) -> None:
+        """Protect each quarter while earlier work finishes."""
         self._add("website", self._ordinary)
         self._dispatch()
         assert self.entered.wait(2)
-        self._add("project-data", self.second_started.set)
+        self._add(PROJECT_REFRESH, self.second_started.set)
         self.scheduler._process_jobs()
         assert self.second_started.wait(2)
         assert not self.release.is_set()
@@ -188,8 +189,8 @@ class TestIdleScheduler(TestCase):
         self.idle_release.set()
         assert self.second_started.wait(2)
 
-    def test_pageviews_waits_for_hourly_data_collection(self) -> None:
-        """Keep report publication behind hourly source acquisition."""
+    def test_pageviews_waits_for_data_collection(self) -> None:
+        """Keep report publication behind shared source acquisition."""
         self._add("pageviews", self._idle)
         self._add("newsletter-history", self._ordinary)
         self._dispatch()
@@ -203,7 +204,7 @@ class TestIdleScheduler(TestCase):
     ) -> None:
         """Admit daily reports after ordinary snapshot work ends."""
         self._add("assessment_log", self._idle)
-        self._add("project-data", self._ordinary)
+        self._add(PROJECT_REFRESH, self._ordinary)
         self._dispatch()
         assert self.entered.wait(2)
         assert not self.idle_started.is_set()
@@ -212,10 +213,10 @@ class TestIdleScheduler(TestCase):
         assert self.idle_started.wait(2)
         assert self.scheduler.pending_since("assessment_log") is None
 
-    def test_hourly_dyk_checks_wait_for_ordinary_work(self) -> None:
+    def test_dyk_checks_wait_for_ordinary_work(self) -> None:
         """Queue revision-aware DYK checks behind ordinary work."""
         self._add("dyks", self._idle)
-        self._add("project-data", self._ordinary)
+        self._add(PROJECT_REFRESH, self._ordinary)
         self._dispatch()
         assert self.entered.wait(2)
         assert not self.idle_started.is_set()
@@ -290,7 +291,7 @@ class TestIdleScheduler(TestCase):
                 message = "Replica has not reached midnight."
                 raise OSError(message)
 
-        self._add("project-data", collect)
+        self._add(PROJECT_REFRESH, collect)
         self._add("website", self.second_started.set)
         self.scheduler.add_listener(
             lambda event: (
@@ -301,9 +302,11 @@ class TestIdleScheduler(TestCase):
         assert completed.wait(2)
         assert not self.second_started.is_set()
         self.scheduler._process_jobs()
-        source = self.scheduler.get_job("project-data")
-        assert source.next_run_time.year == self.eligible.year
-        self.scheduler.modify_job("project-data", next_run_time=self.eligible)
+        source = self.scheduler.get_job(PROJECT_REFRESH)
+        assert source.next_run_time > self.eligible
+        assert source.next_run_time.minute in {0, 15, 30, 45}
+        assert source.next_run_time.second == 0
+        self.scheduler.modify_job(PROJECT_REFRESH, next_run_time=self.eligible)
         self.scheduler._process_jobs()
         assert self.second_started.wait(2)
         assert len(attempts) == len(("failed", "complete"))
@@ -369,7 +372,7 @@ class TestIdleScheduler(TestCase):
     def test_shutdown_discards_pending_and_drains_active_work(self) -> None:
         """Discard waiting publications while shutdown joins workers."""
         self._add("assessment_lists", self._idle)
-        self._add("project-data", self._ordinary)
+        self._add(PROJECT_REFRESH, self._ordinary)
         self._dispatch()
         assert self.entered.wait(2)
         self.scheduler.pause()

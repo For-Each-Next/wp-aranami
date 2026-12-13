@@ -2381,10 +2381,10 @@
     "zh-hans": "已确认{date}报告",
     "zh-hant": "已確認{date}報告"
   },
-  "reports.updated_hourly": {
-    "en": "Checked through {date}, {hour}",
-    "zh-hans": "已检查至{date}{hour}时",
-    "zh-hant": "已檢查至{date}{hour}時"
+  "reports.updated_source": {
+    "en": "Data as of {date}, {time} UTC",
+    "zh-hans": "数据截至{date} {time} UTC",
+    "zh-hant": "資料截至{date} {time} UTC"
   },
   "reports.last_execution": {
     "en": "Last run",
@@ -3991,6 +3991,11 @@
     "zh-hans": "采集边界日期",
     "zh-hant": "擷取邊界日期"
   },
+  "data.field.observed_at": {
+    "en": "Source observation (UTC)",
+    "zh-hans": "来源观测时间（UTC）",
+    "zh-hant": "來源觀測時間（UTC）"
+  },
   "data.field.started_at": {
     "en": "Acquisition started (UTC)",
     "zh-hans": "采集开始（UTC）",
@@ -5033,9 +5038,9 @@
     "zh-hant": "高品質條目"
   },
   "quality_analysis.background": {
-    "en": "Collected hourly in the background. This page reads saved results.",
-    "zh-hans": "数据每小时在后台收集，本页读取已保存的分析结果。",
-    "zh-hant": "資料每小時在背景收集，本頁讀取已儲存的分析結果。"
+    "en": "The project data refreshes every 15 minutes. This page shows the latest successful results.",
+    "zh-hans": "专题数据每15分钟更新一次，本页显示最近一次成功更新的结果。",
+    "zh-hant": "專題資料每15分鐘更新一次，本頁顯示最近一次成功更新的結果。"
   },
   "quality_analysis.observed": {
     "en": "Analysis updated:",
@@ -5531,9 +5536,9 @@
     "zh-hant": "條目作者與評級歷史"
   },
   "routine.data-fetch": {
-    "en": "Hourly data fetch",
-    "zh-hans": "每小时数据采集",
-    "zh-hant": "每小時資料擷取"
+    "en": "Data collection",
+    "zh-hans": "数据采集",
+    "zh-hant": "資料擷取"
   },
   "routine.report-update": {
     "en": "Data analysis and report updates",
@@ -5575,10 +5580,15 @@
     "zh-hans": "各语言版本徽章",
     "zh-hant": "各語言版本徽章"
   },
-  "routine.project-hourly": {
-    "en": "Hourly project data",
-    "zh-hans": "每小时专题数据",
-    "zh-hant": "每小時專題資料"
+  "routine.project-refresh": {
+    "en": "Project data refresh",
+    "zh-hans": "专题数据更新",
+    "zh-hant": "專題資料更新"
+  },
+  "routine.page-cache": {
+    "en": "Page preparation",
+    "zh-hans": "页面生成",
+    "zh-hant": "頁面產生"
   },
   "routine.web-query": {
     "en": "Article List query data",
@@ -6003,15 +6013,10 @@
     "zh-hans": "共{count}篇条目及列表",
     "zh-hant": "共{count}篇條目及列表"
   },
-  "quality_analysis.xtools_description": {
-    "en": "{link} on XTools (the analysis method differs slightly from this tool’s).",
-    "zh-hans": "在XTools上{link}（分析方法和本工具略有不同）",
-    "zh-hant": "在XTools上{link}（分析方法和本工具略有不同）"
-  },
-  "quality_analysis.xtools_details": {
-    "en": "View details",
-    "zh-hans": "查看详情",
-    "zh-hant": "查看詳情"
+  "quality_analysis.attributed_revision": {
+    "en": "View the analyzed revision",
+    "zh-hans": "查看本次分析的版本",
+    "zh-hant": "查看本次分析的版本"
   },
   "quality_analysis.assessment_filter": {
     "en": "Assessment grade and importance",

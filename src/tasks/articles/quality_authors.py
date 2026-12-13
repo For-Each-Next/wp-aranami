@@ -1,62 +1,97 @@
-"""Refresh saved public-edit observations for the article directory."""
+"""Rotate public contributor observations through each base read."""
 
 from __future__ import annotations
 
-import datetime as dt
 import logging
-from pathlib import Path
 from typing import TYPE_CHECKING
 
 import polars as pl
 
-from data.articles import current_quality, quality_authors
-from shared.sources.quarry.users import fetch_user_activity
+from data.articles import quality_authors
+from shared.sources.quarry.users import MAX_ACTIVITY_NAMES
+lazy from data.articles import current_quality, enwiki_directory
 
 if TYPE_CHECKING:
-    from pywikibot.site import BaseSite
+    from pathlib import Path
+
+    from shared.project_base import ProjectBase
 
 _LOGGER = logging.getLogger(__name__)
+_LOAD_ERRORS = (OSError, ValueError, pl.exceptions.PolarsError)
+_PROJECTS = {"zhwiki", "enwiki"}
 
 
-def refresh_quality_author_activity(
-    site: BaseSite,
-    *,
-    runtime: Path = Path(),
-) -> None:
-    """Refresh due account observations for both all-grade directories.
+def _prior_activity(runtime: Path, wiki: str) -> pl.DataFrame:
+    """Read the rotation order, restarting after invalid observations.
 
-    Each eligible account is checked once per UTC hour. Missing article
-    evidence defers acquisition and failed pulls retain accepted values.
-
-    Args:
-        site: Existing Chinese Wikipedia source site.
-        runtime: Runtime root containing the saved catalog inputs.
+    Returns:
+        Valid prior observations or an empty rotation for recovery.
     """
     try:
-        _refresh(site, runtime)
-    except Exception:
-        _LOGGER.warning("Quality-author activity unavailable.", exc_info=True)
+        if wiki == "zhwiki":
+            return quality_authors.load_activity(
+                runtime / quality_authors.ACTIVITY_PATH
+            )
+        return enwiki_directory.read_author_activity(runtime)
+    except ValueError:
+        _LOGGER.warning("Invalid contributor activity for %s.", wiki)
+        return pl.DataFrame(schema=quality_authors.ACTIVITY_SCHEMA)
 
 
-def _refresh(site: BaseSite, runtime: Path) -> None:
-    """Read only the accounts whose saved observations are due."""
-    names = current_quality.author_activity_names(runtime)
-    if names.is_empty():
+def activity_names(runtime: Path, wiki: str) -> tuple[str, ...]:
+    """Select previously credited accounts for the next base statement.
+
+    Returns:
+        Unchecked then least recently checked public accounts. A missing
+        optional directory leaves the core project capture available.
+    """
+    if wiki not in _PROJECTS:
+        return ()
+    try:
+        names = (
+            current_quality.author_activity_names(runtime)
+            if wiki == "zhwiki"
+            else enwiki_directory.author_activity_names(runtime)
+        )
+        checked = _prior_activity(runtime, wiki)
+        return tuple(
+            names
+            .filter(quality_authors.valid_account_name())
+            .join(
+                checked.select("name", "observed_at"),
+                on="name",
+                how="left",
+                validate="1:1",
+            )
+            .sort("observed_at", "name", nulls_last=False)
+            .head(MAX_ACTIVITY_NAMES)["name"]
+        )
+    except _LOAD_ERRORS:
+        _LOGGER.warning(
+            "Contributor selection unavailable for %s.", wiki, exc_info=True
+        )
+        return ()
+
+
+def record_activity(runtime: Path, wiki: str, base: ProjectBase) -> None:
+    """Retain public edits with the same observation time as membership.
+
+    The base contains one row per requested account, including explicit
+    unknowns. Repeated delivery preserves the original observation.
+    """
+    if wiki not in _PROJECTS or base.activity.is_empty():
         return
-    path = runtime / quality_authors.ACTIVITY_PATH
-    hour = dt.datetime.now(dt.UTC).replace(minute=0, second=0, microsecond=0)
-    checked = quality_authors.load_activity(path).filter(
-        pl.col("observed_at") >= hour,
-    )
-    due = names.join(checked, on="name", how="anti")
-    if due.is_empty():
-        return
-    observed = fetch_user_activity(site, due["name"].to_list())
-    refreshed = (
-        due
-        .join(observed, on="name", how="left", validate="1:1")
-        .with_columns(pl.lit(dt.datetime.now(dt.UTC)).alias("observed_at"))
-        .select(list(quality_authors.ACTIVITY_SCHEMA))
-        .cast(quality_authors.ACTIVITY_SCHEMA)
-    )
-    quality_authors.save_activity(path, refreshed)
+    try:
+        rows = base.activity.with_columns(
+            pl.lit(base.observed_at).alias("observed_at")
+        ).cast(pl.Schema(quality_authors.ACTIVITY_SCHEMA))
+        if wiki == "zhwiki":
+            quality_authors.save_activity(
+                runtime / quality_authors.ACTIVITY_PATH, rows
+            )
+        else:
+            enwiki_directory.checkpoint_author_activity(runtime, rows)
+    except _LOAD_ERRORS:
+        _LOGGER.warning(
+            "Contributor activity unavailable for %s.", wiki, exc_info=True
+        )

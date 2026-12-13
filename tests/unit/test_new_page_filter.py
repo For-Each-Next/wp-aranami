@@ -1,13 +1,14 @@
 """Verify focused new-page evidence with unchanged report rendering."""
 
 # Real source width variants and literal source IDs are test fixtures.
-# ruff: file-ignore[ambiguous-unicode-character-string, magic-value-comparison]
+# ruff: file-ignore[ambiguous-unicode-character-string]
 
 import datetime as dt
 from unittest import TestCase
 from unittest.mock import Mock, patch
 
 import polars as pl
+from discovery_fixtures import discovery_rows
 from pywikibot.exceptions import SiteDefinitionError
 from wiki_fixtures import OfflineSite
 
@@ -144,25 +145,14 @@ class TestNewPageScope(TestCase):
     @staticmethod
     def test_every_candidate_is_parsed_before_assessment_enrichment() -> None:
         """Enrich source matches with class icons after discovery."""
-        pages = [
-            Mock(
-                title=title,
-                namespace=0,
-                redirect=identifier == 3,
-                revision=Mock(
-                    page_id=identifier,
-                    text=(
-                        "Terse debut." if identifier == 1 else "A video game."
-                    ),
-                ),
-            )
-            for identifier, title in (
-                (1, "Member"),
-                (2, "Newcomer"),
-                (3, "Redirect"),
-                (4, "Assessed game"),
-            )
-        ]
+        events = discovery_rows(
+            _DAY,
+            [
+                (1, 0, "Member", False),
+                (2, 0, "Newcomer", True),
+                (4, 0, "Assessed game", False),
+            ],
+        )
         membership = pl.DataFrame({
             "page_id": [1, 3, 4],
             "full_title": ["Member", "Redirect", "Assessed game"],
@@ -183,27 +173,18 @@ class TestNewPageScope(TestCase):
             return membership
 
         with (
-            patch.object(new_pages, "new_page_ids", return_value=[1, 2, 3, 4]),
+            patch.object(new_pages.project_base, "table", return_value=events),
             patch.object(
                 new_pages,
-                "redirect_converted_page_ids",
-                return_value=[2],
-            ),
-            patch.object(
-                new_pages,
-                "page_discovery_metadata",
-                return_value=pl.DataFrame(
-                    schema={
-                        "page_id": pl.Int64,
-                        "user_id": pl.Int64,
-                        "occurred_at": pl.Datetime("us", "UTC"),
-                    },
-                ),
-            ),
-            patch.object(
-                new_pages,
-                "read_current_page_ids",
-                return_value=pages,
+                "read_revision_contents",
+                return_value={
+                    i * 10: Mock(
+                        page_id=i,
+                        revision_id=i * 10,
+                        text="Terse debut." if i == 1 else "A video game.",
+                    )
+                    for i in (1, 2, 4)
+                },
             ),
             patch.object(
                 new_pages,
@@ -215,20 +196,6 @@ class TestNewPageScope(TestCase):
                 "query_pages_by_wikiproject",
                 side_effect=read_assessments,
             ) as members,
-            patch.object(
-                new_pages,
-                "page_creation_metadata",
-                return_value=pl.DataFrame({
-                    "full_title": ["Newcomer", "Assessed game"],
-                    "page_id": [2, 4],
-                    "created_at": ["2026-11-01T00:00:00Z"] * 2,
-                }).with_columns(
-                    pl.col("created_at").str.to_datetime(
-                        format="%Y-%m-%dT%H:%M:%SZ",
-                        time_zone="UTC",
-                    ),
-                ),
-            ),
         ):
             result = new_pages.prepare_report(
                 managed_region("new-pages", "", {"days": "1"}),
@@ -243,5 +210,5 @@ class TestNewPageScope(TestCase):
         ]
         assert result.records[0].pages[0].grade is None
         assert result.records[0].pages[1].grade == "优良"
-        assert result.records[0].discovery_count == len(pages)
+        assert result.records[0].discovery_count == events.height
         assert result.records[0].pages[0].converted

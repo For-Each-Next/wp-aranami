@@ -11,6 +11,7 @@ remain unresolved.
 from __future__ import annotations
 
 import datetime as dt
+from contextlib import contextmanager
 from typing import TYPE_CHECKING
 
 import polars as pl
@@ -31,6 +32,7 @@ from shared.support.parquet_tables import (
 )
 
 if TYPE_CHECKING:
+    from collections.abc import Iterator
     from pathlib import Path
 
     from shared.assessment_profiles import AssessmentProfile
@@ -448,153 +450,259 @@ def merge_save(path: Path, refreshed: pl.DataFrame) -> pl.DataFrame:
 
     Returns:
         Complete retained inventory with recalculated coverage.
+    """
+    with _locked_inventory(path) as previous:
+        return _merge(path, previous, refreshed)
+
+
+@contextmanager
+def _locked_inventory(path: Path) -> Iterator[pl.DataFrame]:
+    """Serialize one read and its dependent inventory update.
+
+    Yields:
+        Validated previous evidence under the inventory writer lock.
 
     Raises:
-        OSError: The destination is unsafe or cannot be written.
-        ValueError: Evidence conflicts or exceeds storage limits.
+        OSError: The inventory path is unsafe.
     """
-    _validate(refreshed, duplicates=True)
     if path.is_symlink() or path.parent.is_symlink():
         message = "Recognition data requires regular paths."
         raise OSError(message)
     path.parent.mkdir(parents=True, exist_ok=True)
     with exclusive_file_lock(path.with_name(f".{path.name}.lock")):
-        previous = load(path)
-        all_rows = retain_active(
-            pl.concat([previous, refreshed]),
-            path,
-        ).sort(
-            "updated_at",
-            maintain_order=True,
+        yield load(path)
+
+
+def _merge(
+    path: Path, previous: pl.DataFrame, refreshed: pl.DataFrame
+) -> pl.DataFrame:
+    """Resolve aliases and credits while holding the inventory lock.
+
+    Returns:
+        The complete inventory including independent lookups.
+
+    Raises:
+        ValueError: Aliases resolve to conflicting canonical identities.
+    """
+    if refreshed.is_empty():
+        active = retain_active(previous, path)
+        if active.height != previous.height:
+            return _save(path, active)
+        report_parquet_activity(path, "source_unchanged")
+        return previous
+    _validate(refreshed, duplicates=True)
+    all_rows = retain_active(
+        pl.concat([previous, refreshed]),
+        path,
+    ).sort(
+        "updated_at",
+        maintain_order=True,
+    )
+    aliases = (
+        all_rows
+        .select("event_id", "aliases")
+        .explode("aliases", empty_as_null=False)
+        .drop_nulls()
+        .unique()
+    )
+    if aliases["aliases"].n_unique() != aliases.height:
+        message = "Recognition aliases have conflicting resolved identities."
+        raise ValueError(message)
+    all_rows = (
+        all_rows
+        .join(
+            aliases.rename({
+                "event_id": "_canonical",
+                "aliases": "event_id",
+            }),
+            on="event_id",
+            how="left",
+            maintain_order="left",
         )
-        aliases = (
-            all_rows
-            .select("event_id", "aliases")
-            .explode("aliases", empty_as_null=False)
+        .with_columns(
+            pl.coalesce("_canonical", "event_id").alias("event_id"),
+        )
+        .drop("_canonical")
+    )
+    merged = (
+        all_rows
+        .group_by("event_id", maintain_order=True)
+        .agg(
+            *(
+                pl.col(name).drop_nulls().last().alias(name)
+                for name in SCHEMA
+                if name
+                not in {
+                    "event_id",
+                    "sources",
+                    "lookup_state",
+                    "reason",
+                    "contributors",
+                    "aliases",
+                }
+            ),
+            pl
+            .col("aliases")
+            .explode(empty_as_null=False)
             .drop_nulls()
             .unique()
-        )
-        if aliases["aliases"].n_unique() != aliases.height:
-            message = (
-                "Recognition aliases have conflicting resolved identities."
-            )
-            raise ValueError(message)
-        all_rows = (
-            all_rows
-            .join(
-                aliases.rename({
-                    "event_id": "_canonical",
-                    "aliases": "event_id",
-                }),
-                on="event_id",
-                how="left",
-                maintain_order="left",
-            )
-            .with_columns(
-                pl.coalesce("_canonical", "event_id").alias("event_id"),
-            )
-            .drop("_canonical")
-        )
-        merged = (
-            all_rows
-            .group_by("event_id", maintain_order=True)
-            .agg(
-                *(
-                    pl.col(name).drop_nulls().last().alias(name)
-                    for name in SCHEMA
-                    if name
-                    not in {
-                        "event_id",
-                        "sources",
-                        "lookup_state",
-                        "reason",
-                        "contributors",
-                        "aliases",
-                    }
-                ),
+            .sort()
+            .implode(),
+            pl
+            .when(pl.col("contributors").is_not_null().any())
+            .then(
                 pl
-                .col("aliases")
+                .col("contributors")
                 .explode(empty_as_null=False)
                 .drop_nulls()
                 .unique()
                 .sort()
                 .implode(),
-                pl
-                .when(pl.col("contributors").is_not_null().any())
-                .then(
-                    pl
-                    .col("contributors")
-                    .explode(empty_as_null=False)
-                    .drop_nulls()
-                    .unique()
-                    .sort()
-                    .implode(),
-                )
-                .otherwise(pl.lit(None, dtype=pl.List(pl.String)))
-                .alias("contributors"),
-                pl
-                .col("sources")
-                .explode(empty_as_null=False)
-                .drop_nulls()
-                .unique(maintain_order=True)
-                .implode(),
-                pl
-                .col("lookup_state")
-                .filter(pl.col("lookup_state") != "pending")
-                .last()
-                .fill_null("pending"),
-                pl.col("reason").drop_nulls().last(),
             )
-            .select(list(SCHEMA))
+            .otherwise(pl.lit(None, dtype=pl.List(pl.String)))
+            .alias("contributors"),
+            pl
+            .col("sources")
+            .explode(empty_as_null=False)
+            .drop_nulls()
+            .unique(maintain_order=True)
+            .implode(),
+            pl
+            .col("lookup_state")
+            .filter(pl.col("lookup_state") != "pending")
+            .last()
+            .fill_null("pending"),
+            pl.col("reason").drop_nulls().last(),
         )
-        merged = _coverage(merged)
-        _validate(merged)
-        if merged.equals(previous):
-            report_parquet_activity(path, "source_unchanged")
-            return previous
-        dataset_activity("begin", path)
-        metadata = parquet_metadata(merged, contract="article-milestones")
-        with stage_table(
-            path,
-            merged,
-            metadata,
-            max_bytes=_MAX_BYTES,
-        ) as temporary:
-            install_table(temporary, path)
-        report_parquet_activity(path, "source_written")
-        return merged
+        .select(list(SCHEMA))
+    )
+    merged = _coverage(merged)
+    _validate(merged)
+    if merged.equals(previous):
+        report_parquet_activity(path, "source_unchanged")
+        return previous
+    return _save(path, merged)
 
 
-def prepare_events(
-    events: pl.DataFrame,
-    *,
-    previous: pl.DataFrame | None = None,
-) -> pl.DataFrame:
-    """Prepare observed recognition events for one atomic durable merge.
-
-    Args:
-        events: All-time events with optional computed authors.
-        previous: Validated inventory used to preserve lookup progress.
+def _save(path: Path, merged: pl.DataFrame) -> pl.DataFrame:
+    """Atomically replace the locked inventory with validated evidence.
 
     Returns:
-        Complete event rows with stable identities and honest coverage.
+        The selected evidence.
     """
-    selected = identities(
-        events.filter(
-            pl.col("kind").is_in([
-                "quality",
-                "dyk",
-                "news",
-                "history",
-                "review",
-            ]),
-        ),
+    dataset_activity("begin", path)
+    metadata = parquet_metadata(merged, contract="article-milestones")
+    with stage_table(
+        path,
+        merged,
+        metadata,
+        max_bytes=_MAX_BYTES,
+    ) as temporary:
+        install_table(temporary, path)
+    report_parquet_activity(path, "source_written")
+    return merged
+
+
+def invalidate(path: Path, restricted: dict[int, int]) -> None:
+    """Withdraw events that depend on a restricted revision.
+
+    A merged record can mix sources for its credits and lookup state.
+    Recollect the affected event from its remaining public sources.
+    """
+    if not restricted or not path.exists():
+        return
+    hidden = list(restricted)
+    with _locked_inventory(path) as previous:
+        affected = pl.any_horizontal(
+            pl.col("revision_id", "oldid").is_in(hidden),
+            pl
+            .col("sources")
+            .list.eval(pl.element().struct.field("revision_id").is_in(hidden))
+            .list.any(),
+            pl
+            .col("lookup_cursor")
+            .str.json_path_match("$.proof.revision_id")
+            .cast(pl.Int64, strict=False)
+            .is_in(hidden),
+        ).fill_null(value=False)
+        retained = previous.filter(~affected)
+        if retained.height != previous.height:
+            _save(path, retained)
+
+
+def _changed(events: pl.DataFrame, previous: pl.DataFrame) -> pl.DataFrame:
+    """Compare supplied evidence without discarding unrelated lookups.
+
+    Returns:
+        Events with new identities or newly observed evidence.
+    """
+    if previous.is_empty() or events.is_empty():
+        return events
+    fields = [
+        field
+        for field in (
+            "title",
+            "grade",
+            "talk_page_id",
+            "revision_id",
+            "parameter",
+            "oldid",
+            "occurred_at",
+            "action_type",
+            "sources",
+            "assessment_observed_at",
+            *_ATTRIBUTION,
+        )
+        if field in events.columns
+    ]
+    known = previous.select(
+        "event_id",
+        pl.lit(value=True).alias("_known"),
+        *(pl.col(name).alias(f"_previous_{name}") for name in fields),
     )
-    previous = (
-        previous if previous is not None else pl.DataFrame(schema=SCHEMA)
-    ).select(
+    return (
+        events
+        .join(known, on="event_id", how="left")
+        .filter(
+            pl.any_horizontal(
+                pl.col("_known").is_null(),
+                *(
+                    pl.col(name).is_not_null()
+                    & pl.col(name).ne_missing(pl.col(f"_previous_{name}"))
+                    for name in fields
+                ),
+            )
+        )
+        .select(events.columns)
+    )
+
+
+def _prepare(events: pl.DataFrame, previous: pl.DataFrame) -> pl.DataFrame:
+    """Attach exact source links and initialize changed cursors.
+
+    Returns:
+        Complete changed event rows with stable identities and coverage.
+    """
+    selected = _changed(
+        identities(
+            events.filter(
+                pl.col("kind").is_in([
+                    "quality",
+                    "dyk",
+                    "news",
+                    "history",
+                    "review",
+                ]),
+            ),
+        ),
+        previous,
+    )
+    if selected.is_empty():
+        return pl.DataFrame(schema=SCHEMA)
+    previous = previous.select(
         "event_id",
         pl.col("revision_id").alias("_previous_revision"),
+        pl.col("title").alias("_previous_title"),
     )
     if "revision_id" in selected.columns:
         selected = (
@@ -602,7 +710,10 @@ def prepare_events(
             .join(previous, on="event_id", how="left")
             .with_columns(
                 pl
-                .when(pl.col("revision_id") > pl.col("_previous_revision"))
+                .when(
+                    (pl.col("revision_id") != pl.col("_previous_revision"))
+                    | (pl.col("title") != pl.col("_previous_title"))
+                )
                 .then(pl.lit("{}"))
                 .otherwise(
                     pl.col("lookup_cursor")
@@ -611,7 +722,7 @@ def prepare_events(
                 )
                 .alias("lookup_cursor"),
             )
-            .drop("_previous_revision")
+            .drop("_previous_revision", "_previous_title")
         )
     selected = (
         selected
@@ -623,7 +734,7 @@ def prepare_events(
             ),
         )
         .select(list(SCHEMA))
-        .cast(SCHEMA)
+        .cast(pl.Schema(SCHEMA))
         .with_columns(
             pl.lit("pending").alias("lookup_state"),
             pl.col("aliases").fill_null(pl.lit([], dtype=pl.List(pl.String))),
@@ -666,7 +777,8 @@ def sync_events(events: pl.DataFrame, path: Path) -> pl.DataFrame:
     Returns:
         Complete durable inventory, including earlier retained events.
     """
-    return merge_save(path, prepare_events(events, previous=load(path)))
+    with _locked_inventory(path) as previous:
+        return _merge(path, previous, _prepare(events, previous))
 
 
 def sync_current_assessments(
@@ -687,35 +799,96 @@ def sync_current_assessments(
     Returns:
         Complete inventory including unknown-date status observations.
     """
-    saved = load(path)
-    known = saved.filter(
-        (pl.col("kind") == "quality") & (pl.col("action") == "added"),
-    ).select("page_id", "grade")
-    selected = (
-        membership
-        .select(
-            "page_id",
-            pl.col("full_title").alias("title"),
-            profile.expression(
-                "pa_class",
-                "class",
-                preserve_unknown=False,
-            ).alias("grade"),
+    with _locked_inventory(path) as saved:
+        known = saved.filter(
+            (pl.col("kind") == "quality") & (pl.col("action") == "added"),
+        ).select("page_id", "grade")
+        selected = (
+            membership
+            .with_columns(
+                profile.expression(
+                    "pa_class", "class", preserve_unknown=False
+                ).alias("grade"),
+            )
+            .filter(
+                pl.col("grade").is_in(["FA", "FL", "GA", "A", "AL", "Bplus"])
+            )
+            .join(known, on=["page_id", "grade"], how="anti")
         )
-        .filter(pl.col("grade").is_in(["FA", "FL", "GA", "A", "AL", "Bplus"]))
-        .join(known, on=["page_id", "grade"], how="anti")
-        .with_columns(
+        if selected.is_empty():
+            return saved
+        badges = _assessment_sources(selected).select(
+            "revision_id",
+            "talk_page_id",
+            "sources",
+            "page_id",
+            "grade",
+            pl.col("full_title").alias("title"),
             pl.lit("quality").alias("kind"),
             pl.lit("added").alias("action"),
             pl.lit("assessment").alias("parameter"),
             pl.lit(None, dtype=pl.Date).alias("date"),
-            pl
-            .lit(observed_at.isoformat())
-            .str.to_datetime(time_zone="UTC")
-            .alias("assessment_observed_at"),
+            pl.lit(observed_at).alias("assessment_observed_at"),
+        )
+        return _merge(path, saved, _prepare(badges, saved))
+
+
+def _assessment_sources(membership: pl.DataFrame) -> pl.DataFrame:
+    """Associate observed badges with their PageAssessments sources.
+
+    Returns:
+        Public source links with exact talk IDs when the assessed
+        revision matches the selected talk head.
+    """
+    membership = membership.with_columns(
+        *(
+            pl.lit(None, dtype=pl.Int64).alias(name)
+            for name in (
+                "pa_page_revision",
+                "page_revision",
+                "page_deleted",
+                "talk_page_id",
+                "talk_revision",
+                "talk_deleted",
+            )
+            if name not in membership.columns
         )
     )
-    return sync_events(selected, path)
+    revision = pl.col("pa_page_revision")
+    talk = revision == pl.col("talk_revision")
+    subject = revision == pl.col("page_revision")
+    hidden = (
+        (talk & ((pl.col("talk_deleted").fill_null(1) & 1) != 0))
+        | (subject & ((pl.col("page_deleted").fill_null(1) & 1) != 0))
+    ).fill_null(value=False)
+    return membership.filter(~hidden).with_columns(
+        pl.when(talk).then(revision).alias("revision_id"),
+        pl.when(talk).then(pl.col("talk_page_id")).alias("talk_page_id"),
+        pl
+        .when(revision > 0)
+        .then(
+            pl.concat_list(
+                pl.struct(
+                    pl
+                    .when(talk)
+                    .then(pl.lit("Talk:") + pl.col("full_title"))
+                    .when(subject)
+                    .then(pl.col("full_title"))
+                    .otherwise(
+                        pl.lit("Special:PermanentLink/")
+                        + revision.cast(pl.String)
+                    )
+                    .alias("title"),
+                    revision.alias("revision_id"),
+                    (
+                        pl.lit("https://zh.wikipedia.org/w/index.php?oldid=")
+                        + revision.cast(pl.String)
+                    ).alias("url"),
+                )
+            )
+        )
+        .alias("sources"),
+    )
 
 
 def apply_lookup(record: dict, result: dict) -> pl.DataFrame:

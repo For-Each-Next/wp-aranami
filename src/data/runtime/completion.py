@@ -62,7 +62,7 @@ def _checkpoint_path(runtime: Path, key: str) -> Path:
     Returns:
         The runtime's checkpoint path for that key.
     """
-    return runtime / "cache" / "completion" / f"{key}.json"
+    return runtime / "state" / "completion" / f"{key}.json"
 
 
 def new_pages_completion_path(runtime: Path) -> Path:
@@ -129,7 +129,7 @@ def latest_required_date(routine: str, instant: dt.datetime) -> dt.date:
 
 
 def _load_record(path: Path, key: str) -> dict[str, object] | None:
-    """Read evidence, ignoring missing or damaged disposable files.
+    """Read evidence, revalidating missing or damaged checkpoints.
 
     Returns:
         Parsed valid evidence, or null when revalidation is required.
@@ -268,7 +268,7 @@ def record_completion(  # ruff: ignore[too-many-arguments]
 
     Returns:
         Advice after current completion; null for previews, incomplete
-        dates, invalid identities, or superseded evidence. Disposable
+        dates, invalid identities, or superseded evidence. Receipt
         persistence failure does not invalidate verified work.
     """
     if dry or _KEY.fullmatch(key) is None:

@@ -5,12 +5,12 @@ from __future__ import annotations
 import datetime as dt
 from collections import defaultdict
 from contextlib import suppress
-from typing import TYPE_CHECKING, TypedDict
+from typing import TYPE_CHECKING, TypedDict, cast
 
 import polars as pl
 from polars.exceptions import PolarsError
 
-from data import project_data
+from data import enwiki, project_base, project_data
 from data.articles import (
     current_quality,
     enwiki_assessment_dates,
@@ -19,7 +19,7 @@ from data.articles import (
     quality_history_annotations as annotations,
 )
 from data.articles.storage import DEFAULT_ROOT
-from data.website import read_report_cache
+from data.website import read_report_cache, read_timestamp
 from shared.assessment_profiles import assessment_profile
 from shared.config import PROJECT_DATA_TASKFORCE_FLAGS
 from shared.support.files import file_identity
@@ -65,25 +65,25 @@ def catalog_identity(runtime: Path, *, wiki: str, today: dt.date) -> tuple:
     """
     tags = file_identity(annotations.path_for(runtime, wiki))
     if wiki == "enwiki":
-        return enwiki_articles.catalog_identity(runtime, today), tags
-    daily = project_data.snapshot_path(
-        "zhwiki", "电子游戏", today, runtime=runtime
-    )
+        return enwiki_articles.directory_identity(runtime, today), tags
+    current = current_quality.current_quality_identity(runtime)
     return (
-        today,
-        current_quality.current_quality_identity(runtime),
-        quality_analysis.quality_analysis_identity(runtime),
-        file_identity(daily),
-        file_identity(daily.parent),
+        enwiki_articles.membership_identity(
+            runtime, "zhwiki", "电子游戏", today
+        ),
+        current,
+        quality_analysis.quality_analysis_identity(runtime)
+        if current == (None,)
+        else None,
         file_identity(runtime / _PROJECT_ALERTS),
         tags,
     )
 
 
 def _read_tags(
-    runtime: Path, wiki: str, today: dt.date
+    runtime: Path, wiki: str, stamp: dt.datetime
 ) -> dict[int, list[str]]:
-    """Read independently collected annotations through this UTC date.
+    """Read the categories from the selected membership observation.
 
     Returns:
         Retained annotation labels by subject.
@@ -92,15 +92,17 @@ def _read_tags(
         return dict(
             annotations
             .read(runtime, wiki)
-            .filter(pl.col("observed_at").dt.date() <= today)
+            .filter(pl.col("observed_at") == stamp)
             .select("page_id", "tags")
             .iter_rows()
         )
     return {}
 
 
-def _active_tags(runtime: Path, today: dt.date) -> dict[int, set[str]]:
-    """Reuse active subject tags from the last saved maintenance pass.
+def _active_tags(
+    runtime: Path, today: dt.date, stamp: dt.datetime
+) -> dict[int, set[str]]:
+    """Reuse subject tags from the same project observation.
 
     Returns:
         Supported active tag keys by page, excluding closed cases.
@@ -111,7 +113,9 @@ def _active_tags(runtime: Path, today: dt.date) -> dict[int, set[str]]:
         1,
         dt.datetime.combine(today, dt.time.max, dt.UTC),
     )
-    rows = (record or {}).get("data") or {}
+    if not record or read_timestamp(record.get("observed_at")) != stamp:
+        return {}
+    rows = cast("dict", record["data"])
     tagged = defaultdict(set)
     for row in rows.get("items", []):
         kind = row["kind"]
@@ -123,24 +127,63 @@ def _active_tags(runtime: Path, today: dt.date) -> dict[int, set[str]]:
     return tagged
 
 
-def _chinese_cohort(runtime: Path) -> list[dict] | None:
+def _chinese_cohort(
+    runtime: Path,
+) -> tuple[dt.datetime, list[dict]] | None:
     """Select the same current cohort as the Chinese Article List.
 
     Returns:
-        Recognized rows, or none before a complete cohort is available.
+        Source time and recognized rows, or none before publication.
     """
     report = current_quality.read_current_quality(runtime)
     if report["available"]:
-        return report["analysis"]["articles"]
+        return (
+            dt.datetime.fromisoformat(report["observed_at"]),
+            report["analysis"]["articles"],
+        )
     if quality_analysis.quality_analysis_identity(runtime) == (None,):
         return None
-    return (
-        quality_analysis
-        .load_articles(runtime)
+    rows = quality_analysis.load_articles(runtime)
+    stamp = rows["observed_at"].max()
+    if not isinstance(stamp, dt.datetime):
+        return None
+    return stamp, (
+        rows
         .filter(pl.col("grade").is_in(GRADES["zhwiki"]))
         .with_columns(pl.col("listed_date").cast(pl.String))
         .to_dicts()
     )
+
+
+def _taskforces(runtime: Path, stamp: dt.datetime) -> dict[int, list[str]]:
+    """Use task forces only from the exact article cohort.
+
+    Returns:
+        Project groups by page, empty when the source is unavailable.
+    """
+    # A query can finish after the start of the next quarter. Select by
+    # its recorded completion time, independent of the scheduler slot.
+    selected = project_base.project_members(
+        "zhwiki", "电子游戏", runtime=runtime
+    )
+    if selected is not None and selected[0] != stamp:
+        selected = project_base.project_members(
+            "zhwiki", "电子游戏", previous=True, runtime=runtime
+        )
+    if selected is None or selected[0] != stamp:
+        daily = project_data.latest_snapshot(
+            "zhwiki", "电子游戏", stamp.date(), runtime=runtime
+        )
+        if daily is None:
+            return {}
+        selected = (
+            dt.datetime.fromisoformat(str(daily.manifest["calculated_at"])),
+            daily.tables["members"],
+        )
+    observed, members = selected
+    if observed != stamp:
+        return {}
+    return dict(members.select("page_id", "taskforces").iter_rows())
 
 
 def _chinese_articles(
@@ -151,23 +194,15 @@ def _chinese_articles(
     Returns:
         A complete membership list with available annotations.
     """
-    rows = _chinese_cohort(runtime)
-    if rows is None or not rows:
-        return rows
-    tags = _read_tags(runtime, "zhwiki", today)
-    active = _active_tags(runtime, today)
+    cohort = _chinese_cohort(runtime)
+    if cohort is None:
+        return None
+    stamp, rows = cohort
+    tags = _read_tags(runtime, "zhwiki", stamp)
+    active = _active_tags(runtime, today, stamp)
     groups = {}
     with suppress(OSError, ValueError, PolarsError):
-        snapshot = project_data.latest_snapshot(
-            "zhwiki", "电子游戏", today, runtime=runtime
-        )
-        if snapshot is not None:
-            groups = dict(
-                snapshot
-                .tables["members"]
-                .select("page_id", "taskforces")
-                .iter_rows()
-            )
+        groups = _taskforces(runtime, stamp)
     articles = []
     for row in rows:
         page = row["page_id"]
@@ -195,23 +230,23 @@ def _chinese_articles(
     return articles
 
 
-def _english_cohort(runtime: Path, today: dt.date) -> pl.DataFrame | None:
+def _english_cohort(
+    runtime: Path, today: dt.date
+) -> tuple[dt.datetime, pl.DataFrame] | None:
     """Join English membership to exact talk dates and saved sitelinks.
 
     Returns:
         Main-namespace current English recognitions, or unavailable.
     """
     project = "Video games"
-    snapshot = project_data.latest_snapshot(
-        "enwiki", project, today, runtime=runtime
-    )
+    snapshot = enwiki.current_snapshot(runtime, today)
     if snapshot is None:
         return None
     profile = assessment_profile("enwiki", project)
-    stamp = dt.datetime.fromisoformat(snapshot.manifest["calculated_at"])
+    stamp = dt.datetime.fromisoformat(str(snapshot.manifest["calculated_at"]))
     rows = (
-        snapshot
-        .tables["members"]
+        enwiki_articles
+        .public_members(snapshot.tables["members"])
         .with_columns(
             profile.expression(
                 "pa_class", "class", preserve_unknown=False
@@ -253,7 +288,7 @@ def _english_cohort(runtime: Path, today: dt.date) -> pl.DataFrame | None:
             .select("page_id", "zh_title")
         )
         rows = rows.join(links, on="page_id", how="left", validate="1:1")
-    return rows
+    return stamp, rows
 
 
 def _english_articles(
@@ -264,10 +299,11 @@ def _english_articles(
     Returns:
         English recognized articles and lists with their optional notes.
     """
-    rows = _english_cohort(runtime, today)
-    if rows is None:
+    cohort = _english_cohort(runtime, today)
+    if cohort is None:
         return None
-    tags = _read_tags(runtime, "enwiki", today)
+    stamp, rows = cohort
+    tags = _read_tags(runtime, "enwiki", stamp)
     groups = annotations.ENGLISH_WORKGROUPS
     articles = []
     for row in rows.iter_rows(named=True):

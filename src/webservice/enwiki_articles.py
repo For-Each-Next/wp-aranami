@@ -6,24 +6,27 @@ import datetime as dt
 import re
 from collections import Counter, defaultdict
 from contextlib import suppress
+from dataclasses import dataclass
 from hashlib import sha256
 from typing import TYPE_CHECKING
 
 import polars as pl
 from polars.exceptions import PolarsError
 
-from data import project_data
+from data import enwiki, project_base, project_data
 from data.articles import (
     assessment_comparison,
     enwiki_assessment_dates,
     enwiki_directory,
+    enwiki_listing_dates,
     revision_timeline,
 )
 from data.articles.authorship_store import (
     MAIN_MIN_PROSE_CHARACTERS,
     MAIN_SHARE_THRESHOLD,
 )
-from data.articles.storage import DEFAULT_ROOT
+from data.revision_invalidations import restriction_identity
+from data.revisions import RevisionStore
 from shared.article_query import MAX_QUERY_BYTES
 from shared.assessment_profiles import assessment_profile
 from shared.support.files import file_identity
@@ -59,7 +62,6 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from data.reports import ReportBundle
-    from shared.article_query_transport import ArticleQueryResults
     from webservice.presentation import Interface, Record
 
 ROUTE = "/article-list-enwiki/"
@@ -82,12 +84,11 @@ _IMPORTANCE_CODES = {
     for label in _PROFILE.importance
     if label.code in DIRECTORY_IMPORTANCE
 }
-_MEASUREMENTS = (
-    ("prose", "prose_words"),
-    ("credits", "authors"),
-    ("attribution", "contributors"),
-)
+_MEASUREMENTS = ("prose", "credits", "attribution")
 _DETAILS = ("creators", "editors")
+_OBSERVATIONS = ("details", *_MEASUREMENTS, *_DETAILS)
+_HIDDEN_TEXT = 1
+_HIDDEN_USER = 4
 _SORTS = {
     "title": (1, False),
     "grade": (2, True),
@@ -199,6 +200,29 @@ def selection(parameters: dict[str, list[str]]) -> dict:
     return options
 
 
+def public_members(members: pl.DataFrame) -> pl.DataFrame:
+    """Exclude restricted revision evidence from directory joins.
+
+    A public project classification still describes the current article.
+    Hidden or unverified revision text cannot support length, history
+    or talk date evidence. Hidden actors cannot support attribution.
+
+    Returns:
+        Membership with inaccessible evidence keys cleared.
+    """
+    if "page_deleted" not in members.columns:
+        return members.with_columns(pl.lit(value=True).alias("public_actor"))
+    text = (pl.col("page_deleted") & _HIDDEN_TEXT) == 0
+    talk = (pl.col("talk_deleted") & _HIDDEN_TEXT) == 0
+    actor = (pl.col("page_deleted") & _HIDDEN_USER) == 0
+    return members.with_columns(
+        pl.when(text).then(pl.col("rev_id")),
+        pl.when(text).then(pl.col("page_length")),
+        pl.when(talk).then(pl.col("talk_page_rev")),
+        (text & actor).fill_null(value=False).alias("public_actor"),
+    )
+
+
 def _members(members: pl.DataFrame) -> pl.DataFrame:
     """Classify membership using retained English assessments.
 
@@ -206,7 +230,7 @@ def _members(members: pl.DataFrame) -> pl.DataFrame:
         English articles and lists in title order.
     """
     return (
-        members
+        public_members(members)
         .lazy()
         .filter(
             pl.col("page_namespace") == 0,
@@ -219,6 +243,7 @@ def _members(members: pl.DataFrame) -> pl.DataFrame:
             "talk_page_id",
             "talk_page_rev",
             "page_rev_timestamp",
+            "public_actor",
             "pa_class",
             "pa_importance",
             pl.col("page_title").alias("title"),
@@ -247,14 +272,13 @@ def _members(members: pl.DataFrame) -> pl.DataFrame:
 
 
 def _enriched(
-    bundle: ReportBundle, saved: dict[str, pl.DataFrame]
+    bundle: ReportBundle, saved: dict[str, pl.DataFrame], stamp: dt.datetime
 ) -> pl.DataFrame:
     """Join retained evidence at the saved revision boundaries.
 
     Returns:
         English membership enriched with matching public observations.
     """
-    stamp = dt.datetime.fromisoformat(bundle.manifest["calculated_at"])
     members = _members(bundle.tables["members"])
     details = (
         saved
@@ -267,7 +291,6 @@ def _enriched(
             "zh_class",
             "created_at",
             "text_visible",
-            "checked_at",
         )
         .rename({"rev_id": "checked_rev"})
     )
@@ -275,7 +298,8 @@ def _enriched(
     visible = (pl.col("checked_rev") == pl.col("rev_id")) & pl.col(
         "text_visible"
     )
-    for kind, value in _MEASUREMENTS:
+    attributed = visible & pl.col("public_actor")
+    for kind in _MEASUREMENTS:
         facts = saved.get(kind)
         if facts is None:
             continue
@@ -284,6 +308,7 @@ def _enriched(
             for name in facts.columns
             if name not in {*enwiki_directory.KEY, "scope_at", "checked_at"}
         ]
+        permitted = visible if kind == "prose" else attributed
         rows = rows.join(
             facts.filter(pl.col("scope_at") <= stamp).select(
                 *enwiki_directory.KEY, *columns
@@ -292,25 +317,11 @@ def _enriched(
             how="left",
             validate="1:1",
         ).with_columns(
-            pl.when(visible).then(pl.col(name)).alias(name) for name in columns
+            pl.when(permitted).then(pl.col(name)) for name in columns
         )
-        if kind == "prose":
-            rows = rows.join(
-                facts.filter(pl.col("scope_at") <= stamp).select(
-                    *enwiki_directory.KEY,
-                    pl.col("checked_at").alias("measured_at"),
-                ),
-                on=enwiki_directory.KEY,
-                how="left",
-                validate="1:1",
-            ).with_columns(
-                pl
-                .when(visible & pl.col(value).is_not_null())
-                .then(pl.col("measured_at"))
-                .alias("measured_at")
-            )
     for kind in _DETAILS:
         if (facts := saved.get(kind)) is not None:
+            field = "creator" if kind == "creators" else "public_editors"
             rows = rows.join(
                 facts.filter(pl.col("scope_at") <= stamp).drop(
                     "scope_at", "checked_at"
@@ -318,7 +329,7 @@ def _enriched(
                 on=["page_id", "rev_id"],
                 how="left",
                 validate="1:1",
-            )
+            ).with_columns(pl.when(attributed).then(pl.col(field)))
     if (dates := saved.get("dates")) is not None:
         rows = rows.join(
             dates,
@@ -426,7 +437,6 @@ def _entries(
             "source_bytes": row["source_bytes"],
             # The shared prose field contains English words here.
             "prose_characters": row.get("prose_words"),
-            "measured_at": _iso(row.get("measured_at")),
             "authorship": _proof(row),
             "main_credit": [
                 {**editor, "prose_characters": editor["words"]}
@@ -534,51 +544,65 @@ def _authors(
     }
 
 
-def observed_record(
-    bundle: ReportBundle,
-    saved: dict[str, pl.DataFrame],
-    interface: Interface,
-    now: dt.datetime,
-    identity: tuple = (),
-) -> dict:
-    """Index the saved catalog for the initial page and bounded views.
+@dataclass(slots=True)
+class Catalog:
+    """Hold one joined set of English observations across locales."""
 
-    Returns:
-        A directory record scoped to English observations.
-    """
-    stamp = bundle.manifest["calculated_at"]
-    year = dt.datetime.fromisoformat(stamp).year
-    rows = _enriched(bundle, saved)
-    articles, metadata = _entries(rows, interface, year)
-    return directory_record(
-        {
-            "articles": articles,
-            "article_metadata": metadata,
-            "observed_at": stamp,
-            "first_year": min(
-                (item["creation_year"] or year for item in articles),
-                default=year,
-            ),
-            "last_year": year,
-            "grades": GRADES,
-            "importance": DIRECTORY_IMPORTANCE,
-            "cells": catalog_cells(articles),
-            "comparison": None,
-            **_authors(articles, saved.get("activity"), interface, now),
-            "coverage_updated_at": {
-                "authorship": _last_checked(saved.get("attribution")),
-                "dates": _last_checked(saved.get("dates"), "observed_at"),
+    stamp: str
+    rows: pl.DataFrame
+    activity: pl.DataFrame | None
+
+    @classmethod
+    def from_saved(
+        cls, bundle: ReportBundle, saved: dict[str, pl.DataFrame]
+    ) -> Catalog:
+        """Join the selected cohort to its exact public evidence.
+
+        Returns:
+            Rows and source time for every localized view.
+
+        Raises:
+            ValueError: The saved membership lacks a source timestamp.
+        """
+        stamp = bundle.manifest.get("calculated_at")
+        if not isinstance(stamp, str) or not stamp:
+            message = "Missing English membership source timestamp."
+            raise ValueError(message)
+        return cls(
+            stamp,
+            _enriched(bundle, saved, dt.datetime.fromisoformat(stamp)),
+            saved.get("activity"),
+        )
+
+    def localized(
+        self, interface: Interface, now: dt.datetime, identity: tuple = ()
+    ) -> dict:
+        """Index the catalog for this locale's pages and queries.
+
+        Returns:
+            A directory record scoped to English observations.
+        """
+        stamp = self.stamp
+        year = dt.datetime.fromisoformat(stamp).year
+        articles, metadata = _entries(self.rows, interface, year)
+        return directory_record(
+            {
+                "articles": articles,
+                "article_metadata": metadata,
+                "observed_at": stamp,
+                "first_year": min(
+                    (item["creation_year"] or year for item in articles),
+                    default=year,
+                ),
+                "last_year": year,
+                "grades": GRADES,
+                "importance": DIRECTORY_IMPORTANCE,
+                "cells": catalog_cells(articles),
+                "comparison": None,
+                **_authors(articles, self.activity, interface, now),
             },
-        },
-        identity,
-    )
-
-
-def _last_checked(
-    rows: pl.DataFrame | None, column: str = "checked_at"
-) -> str | None:
-    """Return the most recent saved time for one observation kind."""
-    return _iso(rows[column].max()) if rows is not None else None
+            identity,
+        )
 
 
 def _distribution(
@@ -643,7 +667,6 @@ def _overview(
         "articles": rows,
         "article_metadata": saved["article_metadata"],
         "observed_at": saved["observed_at"],
-        "coverage_updated_at": saved["coverage_updated_at"],
         "coverage": {
             **summary["coverage"],
             "created": summary["coverage"]["total"] - summary["undated"],
@@ -681,7 +704,6 @@ def article_context(  # ruff: ignore[too-many-arguments] - Shared page inputs an
     *,
     record: dict | None = None,
     runtime: Path | None = None,
-    query_results: ArticleQueryResults | None = None,
     now: dt.datetime | None = None,
 ) -> Record:
     """Build the shared template's English Wikipedia page model.
@@ -693,8 +715,8 @@ def article_context(  # ruff: ignore[too-many-arguments] - Shared page inputs an
     path = DIRECTORY_ROUTE + interface.message_locale
     settings = {"route": ROUTE, "anchor": ANCHOR}
     if record is None and bundle is not None:
-        record = observed_record(
-            bundle, saved or {}, interface, now or dt.datetime.now(dt.UTC)
+        record = Catalog.from_saved(bundle, saved or {}).localized(
+            interface, now or dt.datetime.now(dt.UTC)
         )
     if record is None:
         return {
@@ -715,7 +737,6 @@ def article_context(  # ruff: ignore[too-many-arguments] - Shared page inputs an
         selected,
         interface,
         runtime=runtime,
-        query_results=query_results,
     )
     analysis_data = _overview(record, selected, summary, cohort)
     analysis_data["initial_rows"] = article_page["rows"]
@@ -774,13 +795,11 @@ def read_saved(
     Returns:
         The current project snapshot and its readable evidence tables.
     """
-    bundle = project_data.latest_snapshot(
-        "enwiki", "Video games", through, runtime=runtime
-    )
+    bundle = enwiki.current_snapshot(runtime, through)
     facts = {}
     if bundle is None:
         return bundle, facts
-    for kind in ("details", *[kind for kind, _ in _MEASUREMENTS], *_DETAILS):
+    for kind in _OBSERVATIONS:
         with suppress(OSError, ValueError, PolarsError):
             facts[kind] = enwiki_directory.read(runtime, kind)
     with suppress(OSError, ValueError, PolarsError):
@@ -790,23 +809,53 @@ def read_saved(
     return bundle, facts
 
 
-def catalog_identity(runtime: Path, through: dt.date) -> tuple:
-    """Observe atomic checkpoints for the bounded web catalog cache.
+def membership_identity(
+    runtime: Path, wiki: str, project: str, through: dt.date
+) -> tuple:
+    """Observe the selected membership without decoding its tables.
 
     Returns:
-        The snapshot date and metadata of the saved input locations.
+        The exact base selector or daily fallback metadata on startup.
     """
-    snapshot = project_data.snapshot_path(
-        "enwiki", "Video games", through, runtime=runtime
-    )
-    # Atomic checkpoints change directory metadata, including when a
-    # daily capture arrives or a legacy filename is migrated.
+    selector = file_identity(project_base.selector_path(wiki, runtime=runtime))
+    if selector is not None:
+        return through, selector
+    daily = project_data.snapshot_path(wiki, project, through, runtime=runtime)
+    return through, file_identity(daily), file_identity(daily.parent)
+
+
+def directory_identity(runtime: Path, through: dt.date) -> tuple:
+    """Identify the common English article and quality history inputs.
+
+    Returns:
+        Membership, details and talk evidence selector metadata.
+    """
     return (
-        through,
-        file_identity(snapshot),
-        file_identity(snapshot.parent),
-        file_identity(runtime / DEFAULT_ROOT),
-        file_identity(runtime / "cache" / "enwiki-quality-listing-dates"),
+        membership_identity(runtime, "enwiki", "Video games", through),
+        file_identity(enwiki_directory.path(runtime, "details")),
+        file_identity(enwiki_assessment_dates.path(runtime)),
+        file_identity(enwiki_listing_dates.path(runtime)),
+        restriction_identity(runtime),
+        file_identity(
+            RevisionStore.local(runtime, "enwiki").talk_visibility_path()
+        ),
+    )
+
+
+def catalog_identity(runtime: Path, through: dt.date) -> tuple:
+    """Identify only the inputs used by the English article catalog.
+
+    Returns:
+        File identities for the saved article list and its enrichments.
+    """
+    return (
+        directory_identity(runtime, through),
+        file_identity(enwiki_directory.author_activity_path(runtime)),
+        assessment_comparison.identity(runtime, wiki="enwiki"),
+        *(
+            file_identity(enwiki_directory.path(runtime, kind))
+            for kind in (*_MEASUREMENTS, *_DETAILS)
+        ),
     )
 
 
@@ -860,12 +909,11 @@ def _article_history(
     }
 
 
-def directory_view(  # ruff: ignore[too-many-arguments] - Native and browser fragment inputs.
+def directory_view(
     record: dict,
     query: dict,
     interface: Interface,
     runtime: Path,
-    query_results: ArticleQueryResults,
     *,
     html: bool,
 ) -> dict:
@@ -889,7 +937,6 @@ def directory_view(  # ruff: ignore[too-many-arguments] - Native and browser fra
         query,
         interface,
         runtime=runtime,
-        query_results=query_results,
         html=html,
     )
     if query["view"] == "article" and query["value"] == "details":

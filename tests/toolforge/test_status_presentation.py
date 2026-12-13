@@ -544,18 +544,40 @@ class StatusPresentationTests(unittest.TestCase):  # ruff: ignore[too-many-publi
             assert expected in output
             assert row["observed"]["label"] == "2026-10-18 12:00:00"
 
-    def test_hourly_no_edit_check_uses_completed_check_hour(self) -> None:
-        """Use the completed DYK check independently of wiki saves."""
+    def test_no_edit_check_uses_the_confirmed_source_clock(self) -> None:
+        """Show source time independently of job and wiki save times."""
         run = self.status["executions"]["0" * 32]
-        run.update(task_id="dyks", updated_count=0)
-        row = next(
-            item
-            for item in self.report_context()["routines"]
-            if item["identifier"] == "dyks"
+        run.update(
+            task_id="dyks",
+            updated_count=0,
+            stages=[
+                {
+                    "time": "2026-10-18T11:59:50Z",
+                    "kind": "database_updated",
+                    "title": "DYK",
+                    "source": {
+                        "metadata": {
+                            "observed_at": "2026-10-18T11:45:12.821Z"
+                        },
+                    },
+                }
+            ],
         )
-        assert row["coverage"] == "Checked through October 18, 2026, 12:00 UTC"
-        assert "已检查至2026年10月18日12时" in self.render("zh-hans")
-        assert "已檢查至2026年10月18日12時" in self.render("zh-hant")
+
+        def coverage() -> str | None:
+            return next(
+                item["coverage"]
+                for item in self.report_context()["routines"]
+                if item["identifier"] == "dyks"
+            )
+
+        assert coverage() == "Data as of October 18, 2026, 11:45:12 UTC"
+        assert "数据截至2026年10月18日 11:45:12 UTC" in self.render("zh-hans")
+        assert "資料截至2026年10月18日 11:45:12 UTC" in self.render("zh-hant")
+        run["outcome"] = "failed"
+        assert coverage() is None
+        run.update(outcome="succeeded", stages=[])
+        assert coverage() is None
 
     def test_history_status_links_have_plain_text_details(self) -> None:
         """Keep edit counts and failure reasons outside the links."""

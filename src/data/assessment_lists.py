@@ -2,13 +2,22 @@
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-if TYPE_CHECKING:
-    from datetime import datetime
+import polars as pl
 
-    import polars as pl
+from data.reports import ReportStore, report_key
+from shared.config import TASK_DEFINITIONS
+from shared.project_base import category_names
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping
+    from datetime import datetime
+    from pathlib import Path
+
+_LOGGER = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True, slots=True)
@@ -18,6 +27,7 @@ class AssessmentList:
     category_title: str
     icon_template: str | None = None
     review_grade: str | None = None
+    category_key: str | None = None
 
     def __post_init__(self) -> None:
         """Require exactly one icon source.
@@ -72,5 +82,45 @@ class AssessmentData:
     calculated_at: datetime
 
 
-if TYPE_CHECKING:
-    from collections.abc import Mapping
+def _confirmed_category(store: ReportStore, title: str) -> str | None:
+    key = report_key("assessment-lists", "zhwiki", title)
+    for previous in (False, True):
+        saved = store.read(key, previous=previous)
+        if saved is None:
+            return None
+        publication = saved.manifest.get("publication")
+        fields = saved.manifest.get("metadata")
+        if isinstance(publication, dict) and publication.get("state") in {
+            "saved",
+            "unchanged",
+        }:
+            name = (
+                fields.get("category_key")
+                if isinstance(fields, dict)
+                else None
+            )
+            return name if isinstance(name, str) and name else None
+    return None
+
+
+def saved_categories(runtime: Path) -> tuple[str, ...]:
+    """Select confirmed overrides for the next daily observation.
+
+    Returns:
+        Additional database keys from verified assessment reports.
+    """
+    store = ReportStore(runtime / "data/parsed")
+    names = set()
+    for title in TASK_DEFINITIONS["assessment_lists"].pages.values():
+        try:
+            if name := _confirmed_category(store, title):
+                names.add(name)
+        except (
+            OSError,
+            ValueError,
+            KeyError,
+            TypeError,
+            pl.exceptions.PolarsError,
+        ):
+            _LOGGER.warning("Unreadable assessment settings for %s.", title)
+    return tuple(sorted(names.difference(category_names("zhwiki"))))

@@ -4,7 +4,6 @@
 # ruff: file-ignore[private-member-access]
 
 from contextlib import nullcontext
-from dataclasses import replace
 from datetime import date
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -15,14 +14,12 @@ import mwparserfromhell
 import polars as pl
 from pywikibot.site import BaseSite, Namespace
 
-from data.caching import dyk as dyk_cache
 from data.runtime import report_membership
 from runtime.reporting import JobContext, dyks as dyk_job
-from shared.sources.dyk import TalkPage
 from shared.support.dates import parse_date
 from shared.support.regions import region_content
 from tasks.zhwiki import dyks
-from tasks.zhwiki.dyk_dates import extract_dates
+from tasks.zhwiki.article_history import extract_events
 from updater.edit_summary import (
     MAX_EDIT_SUMMARY_BYTES,
     EditSummary,
@@ -113,6 +110,20 @@ class _OfflineSite(BaseSite):
         return namespace if all_ns else namespace[0]
 
 
+def _dates(
+    text: str,
+    site: BaseSite,
+    history: tuple[str, ...],
+    talk: tuple[str, ...],
+) -> list[date | None]:
+    """Return appearances from the shared historical extractor."""
+    events = extract_events(text, site, history, talk)
+    return sorted(
+        (row["date"] for row in events if row["kind"] == "dyk"),
+        key=lambda value: (value is None, value),
+    )
+
+
 class TestDykDates(TestCase):
     """Verify multilingual dates and template extraction."""
 
@@ -143,7 +154,7 @@ class TestDykDates(TestCase):
             "{{DYK_talk|2023年|4月5日}}{{DYKtalk|date=unknown}}"
             "{{Article history|dykdate=1999-01-01}}"
         )
-        actual = extract_dates(
+        actual = _dates(
             text,
             _OfflineSite("zh", "wikipedia"),
             ("Template:Article history", "模板:条目历史"),
@@ -161,7 +172,7 @@ class TestDykDates(TestCase):
     @staticmethod
     def test_invalid_named_date_falls_back_to_positional_components() -> None:
         """Match the verified DYKtalk named-date error fallback."""
-        assert extract_dates(
+        assert _dates(
             "{{DYKtalk|date=invalid|2024年|5月6日}}",
             _OfflineSite("zh", "wikipedia"),
             ("Article history",),
@@ -171,7 +182,7 @@ class TestDykDates(TestCase):
     @staticmethod
     def test_all_active_history_calls_contribute_dyk_dates() -> None:
         """Read active aliases and ignore blank slots and quotes."""
-        actual = extract_dates(
+        actual = _dates(
             "{{Article history|dykdate=2020-01-01}}"
             "{{ArticleHistory|dykdate=2021-01-01|dyk2date=|dyk2entry=PRNo}}"
             "<blockquote>{{Article history|dykdate=2030-01-01}}</blockquote>",
@@ -184,7 +195,7 @@ class TestDykDates(TestCase):
     def test_chinese_extractor_rejects_the_english_wiki(self) -> None:
         """Keep English and Chinese template semantics separate."""
         with self.assertRaises(ValueError):  # ruff: ignore[pytest-unittest-raises-assertion]
-            extract_dates(
+            _dates(
                 "{{Article history|dykdate=2024-01-01}}",
                 _OfflineSite("en", "wikipedia"),
                 ("Article history",),
@@ -207,15 +218,15 @@ class TestDykReports(TestCase):
                 ],
             },
         )
-        assert dyks.build_statistics(frame, date(2024, 5, 20)) == [
-            ["2023-12-31", 0],
-            ["2024-03-31", 2],
-            ["2024-05-20", 2],
-        ]
-        assert dyks.build_statistics(frame, date(2024, 3, 31)) == [
-            ["2023-12-31", 0],
-            ["2024-03-31", 2],
-        ]
+        assert dyks.build_statistics(frame, date(2024, 5, 20)) == (
+            ("2023-12-31", 0),
+            ("2024-03-31", 2),
+            ("2024-05-20", 2),
+        )
+        assert dyks.build_statistics(frame, date(2024, 3, 31)) == (
+            ("2023-12-31", 0),
+            ("2024-03-31", 2),
+        )
 
     @staticmethod
     def test_visible_report_uses_latest_date_without_json_comment() -> None:
@@ -334,7 +345,7 @@ class TestDykReports(TestCase):
                 ):
                     dyks.prepare_report(
                         text,
-                        Mock(),
+                        _OfflineSite("zh", "wikipedia"),
                         date(2024, 5, 1),
                         project="Example",
                         report_title="Report",
@@ -370,89 +381,6 @@ class TestDykReports(TestCase):
         assert len(summary.encode()) <= MAX_EDIT_SUMMARY_BYTES
         assert summary.count("[[") == summary.count("]]")
         assert summary.count("«") == summary.count("»")
-
-
-class TestDykCache(TestCase):
-    """Verify disposable caches keyed by the actual page revision."""
-
-    @staticmethod
-    def test_unchanged_revisions_skip_download_and_changes_refresh() -> None:
-        """Reuse cached text and preserve API revision identity."""
-        site = _OfflineSite("zh", "wikipedia")
-        members = pl.DataFrame({"talk_page_id": [11]})
-        revisions = pl.DataFrame({"page_id": [11], "page_latest": [100]})
-        with (
-            TemporaryDirectory() as directory,
-            patch(
-                "data.caching.dyk.Path.cwd",
-                return_value=Path(directory),
-            ),
-            patch(
-                "tasks.zhwiki.dyks.template_aliases",
-                side_effect=lambda _site, title: (title,),
-            ),
-            patch(
-                "tasks.zhwiki.dyks.latest_revisions",
-                return_value=revisions,
-            ) as latest,
-            patch(
-                "tasks.zhwiki.dyks.read_talk_pages",
-                return_value=[
-                    TalkPage(11, 100, "{{DYKtalk|date=2024-01-01}}"),
-                ],
-            ) as read,
-        ):
-            first = dyks._dated_pages(site, members)
-            read.reset_mock()
-            read.return_value = []
-            second = dyks._dated_pages(site, members)
-            assert first.equals(second)
-            assert read.call_args.args[1] == []
-            latest.return_value = pl.DataFrame(
-                {"page_id": [11], "page_latest": [101]},
-            )
-            read.return_value = [
-                TalkPage(11, 102, "{{DYKtalk|date=2025-01-01}}"),
-            ]
-            changed = dyks._dated_pages(site, members)
-            assert read.call_args.args[1] == [11]
-            assert changed["dyk_dates"].to_list() == [[date(2025, 1, 1)]]
-            assert dyk_cache.load()["oldid"].to_list() == [102]
-
-    @staticmethod
-    def test_parser_contract_change_discards_unchanged_revision() -> None:
-        """Extract dates again after the parsing rules change."""
-        frame = pl.DataFrame(
-            [(11, 100, "aliases", [date(2025, 1, 1)])],
-            schema=dyk_cache.SCHEMA,
-            orient="row",
-        )
-        with (
-            TemporaryDirectory() as directory,
-            patch.object(dyk_cache.Path, "cwd", return_value=Path(directory)),
-        ):
-            dyk_cache.save(frame)
-            assert dyk_cache.load().equals(frame)
-            with patch.object(
-                dyk_cache,
-                "_CACHE",
-                replace(dyk_cache._CACHE, contract="changed-date-extraction"),
-            ):
-                assert dyk_cache.load().is_empty()
-
-    @staticmethod
-    def test_corrupt_cache_is_ignored() -> None:
-        """Treat corrupt local bytes as a normal cache miss."""
-        with TemporaryDirectory() as directory:
-            root = Path(directory)
-            path = root / "cache" / "vg_dyks_talk_pages.parquet"
-            path.parent.mkdir()
-            path.write_bytes(b"not parquet")
-            with patch(
-                "data.caching.dyk.Path.cwd",
-                return_value=root,
-            ):
-                assert dyk_cache.load().is_empty()
 
 
 class TestDykUnchangedStatus(TestCase):
@@ -606,6 +534,7 @@ class TestDykEdit(TestCase):
                 "pa_importance": ["高", "低"],
                 "page_id": [1, 2],
                 "talk_page_id": [11, 12],
+                "talk_revision": [111, 112],
             },
         )
         dated = pl.DataFrame(
@@ -618,19 +547,13 @@ class TestDykEdit(TestCase):
             ) as query_members,
             patch(
                 "tasks.zhwiki.dyks.query_tags",
-                side_effect=[
-                    pl.DataFrame(
-                        {"talk_page_id": [11, 12], "tags": [["DYK"], []]},
-                    ),
-                    pl.DataFrame(
-                        {"talk_page_id": [11, 12], "tags": [[], ["DYKN"]]},
-                    ),
-                ]
-                * 2,
+                side_effect=lambda _site, rows, _specs: rows.with_columns(
+                    pl.Series("tags", [["DYK"], ["DYKN"]]),
+                ),
             ),
             patch(
                 "tasks.zhwiki.dyks._dated_pages",
-                return_value=dated,
+                return_value=(dated, pl.DataFrame(schema=dyks.TALK_SCHEMA)),
             ),
             patch("shared.sources.wiki.read_pages") as read_pages,
         ):

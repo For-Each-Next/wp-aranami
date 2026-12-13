@@ -15,11 +15,12 @@ import polars as pl
 
 from data.articles import rating_history as assessment_inference
 from data.articles.authorship_store import (
+    CONTRACT,
     CONTRIBUTOR_SCHEMA,
     complete_contributor_evidence,
-    restore_contributor_characters,
-    retain_raw_binding,
 )
+from data.articles.prose_measurements import ZH_LIST_GRADES
+from data.articles.quality_authors import valid_account_name
 from data.articles.storage import DEFAULT_ROOT
 from data.reports import ReportResult, ReportStore
 from data.revisions import RevisionStore
@@ -30,10 +31,8 @@ if TYPE_CHECKING:
 
 KEY = ["page_id", "revision_id"]
 GRADES = ("B", "BL", "C", "CL", "Start", "List", "Stub", "SL", "Unassessed")
-CONTRACT = "wikiwho-zh:current-revision-nonref-bytes-v1"
-FALLBACK_CONTRACT = "wikiwho-zh:current-revision-token-bytes-v1"
-LOCAL_CONTRACT = "wikiwho-zh:local-current-revision-nonref-bytes-v1"
-CONTRACTS = (CONTRACT, FALLBACK_CONTRACT, LOCAL_CONTRACT)
+LIST_CONTRACT = f"{CONTRACT}-list"
+_CONTRACTS = (CONTRACT, LIST_CONTRACT)
 LISTING_KEY = [
     "page_id",
     "talk_page_id",
@@ -212,7 +211,7 @@ def prepare_membership(
             .alias("banner_contract"),
         )
         .select(list(MEMBER_SCHEMA))
-        .cast(MEMBER_SCHEMA)
+        .cast(pl.Schema(MEMBER_SCHEMA))
         .sort("page_id")
     )
 
@@ -326,7 +325,7 @@ def _validate(tables: dict[str, pl.DataFrame]) -> None:
                 pl.col("creation_revision").is_null()
                 != pl.col("creation_timestamp").is_null()
             )
-            | ~pl.col("contract").is_in(CONTRACTS)
+            | ~pl.col("contract").is_in(_CONTRACTS)
             | (pl.col("eligible_bytes") <= 0)
             | (pl.col("revision_timestamp") > pl.col("fetched_at"))
             | (pl.col("contributors").list.len() == 0),
@@ -363,14 +362,7 @@ def _validate(tables: dict[str, pl.DataFrame]) -> None:
             ).abs()
             > _SHARE_TOLERANCE
         )
-        | (
-            pl.col("name").is_not_null()
-            & (
-                ~pl.col("name").str.len_bytes().is_between(1, 1000)
-                | pl.col("name").str.strip_chars().eq("")
-                | pl.col("name").str.contains(r"[\[\]{}|<>\x00-\x1f\x7f]")
-            )
-        )
+        | (pl.col("name").is_not_null() & ~valid_account_name())
         | pl.struct(*KEY, "editor").is_duplicated(),
     ).height:
         message = "Invalid current authorship contributor shares."
@@ -381,87 +373,36 @@ def _read(
     store: ReportStore,
     *,
     locked: bool = False,
-) -> tuple[dict[str, pl.DataFrame], pl.DataFrame | None]:
-    """Read validated state and preserve explicit corruption failures.
+) -> dict[str, pl.DataFrame]:
+    """Read current facts, retiring scores with obsolete dependencies.
 
     Returns:
-        Core tables and any embedded editor attempts.
+        Validated tables. Changed token or scoring versions invalidate
+        only the scores and attempts, preserving independent histories.
 
     Raises:
-        ValueError: A legacy revision identity is invalid.
+        ValueError: Saved tables are malformed.
     """
     bundle = store.read(_KEY, locked=locked)
-    tables = dict(bundle.tables) if bundle is not None else empty_tables()
-    editor_attempts = tables.pop("editor_attempts", None)
-    if editor_attempts is not None:
-        _validate_editor_attempts(editor_attempts)
-    tables.setdefault("targets", pl.DataFrame(schema=TARGET_SCHEMA))
-    tables.setdefault("editors", pl.DataFrame(schema=EDITOR_SCHEMA))
-    tables["evidence"] = restore_contributor_characters(tables["evidence"])
-    legacy_evidence = {
-        name: dtype
-        for name, dtype in EVIDENCE_SCHEMA.items()
-        if name not in {"creation_revision", "creation_timestamp"}
-    }
-    if tables["evidence"].schema == pl.Schema(legacy_evidence):
-        tables["evidence"] = (
-            tables["evidence"]
-            .with_columns(
-                pl.lit(None, dtype=pl.Int64).alias("creation_revision"),
-                pl.lit(None, dtype=pl.Datetime("us", "UTC")).alias(
-                    "creation_timestamp",
-                ),
-            )
-            .select(list(EVIDENCE_SCHEMA))
+    if bundle is None:
+        return empty_tables()
+    tables = dict(bundle.tables)
+    if set(tables) != set(_SCHEMAS):
+        message = "Incomplete current authorship tables."
+        raise ValueError(message)
+    evidence = tables["evidence"]
+    if evidence.schema != pl.Schema(EVIDENCE_SCHEMA):
+        message = "Invalid attribution evidence schema."
+        raise ValueError(message)
+    if evidence.filter(~pl.col("contract").is_in(_CONTRACTS)).height:
+        tables["evidence"] = evidence.filter(
+            pl.col("contract").is_in(_CONTRACTS)
         )
-    legacy = {
-        name: dtype
-        for name, dtype in MEMBER_SCHEMA.items()
-        if name not in LISTING_SCHEMA
-    }
-    if tables["members"].schema == pl.Schema(legacy):
-        if (
-            tables["members"]
-            .filter(
-                pl.col("revision_id").is_null() | (pl.col("revision_id") <= 0),
-            )
-            .height
-        ):
-            message = "Invalid legacy authorship revision identity."
-            raise ValueError(message)
-        # Legacy membership predates assessment cutoff metadata.
-        tables["members"] = (
-            tables["members"]
-            .with_columns(
-                pl.lit(None, dtype=pl.Int64).alias("revision_id"),
-                *(
-                    pl.lit(None, dtype=dtype).alias(name)
-                    for name, dtype in LISTING_SCHEMA.items()
-                ),
-            )
-            .select(list(MEMBER_SCHEMA))
-        )
-    previous_schema = {
-        name: dtype
-        for name, dtype in MEMBER_SCHEMA.items()
-        if name != "article_timestamp"
-    }
-    if tables["members"].schema == pl.Schema(previous_schema):
-        tables["members"] = (
-            tables["members"]
-            .join(
-                tables["evidence"].select(
-                    *KEY,
-                    pl.col("revision_timestamp").alias("article_timestamp"),
-                ),
-                on=KEY,
-                how="left",
-                validate="1:1",
-            )
-            .select(list(MEMBER_SCHEMA))
+        tables["attempts"] = tables["attempts"].filter(
+            pl.col("revision_id").is_null()
         )
     _validate(tables)
-    return tables, editor_attempts
+    return tables
 
 
 def empty_tables() -> dict[str, pl.DataFrame]:
@@ -490,13 +431,13 @@ def load(
         times.
         Each table is empty before its first successful collection.
     """
-    tables, embedded = _read(
+    tables = _read(
         ReportStore(runtime / DEFAULT_ROOT, flat_name=_FLAT_NAME),
     )
     if include_editor_attempts:
         tables["editor_attempts"] = _current_editor_attempts(
             load_editor_attempts(runtime),
-            embedded,
+            None,
             targets=tables["targets"],
             editors=tables["editors"],
         )
@@ -538,20 +479,6 @@ def load(
         .select(list(MEMBER_SCHEMA))
     )
     return tables
-
-
-def compact_storage(runtime: Path, *, restore: bool = False) -> bool:
-    """Copy selected attribution tables to short flat filenames.
-
-    Args:
-        runtime: Toolforge runtime with the current authorship bundle.
-        restore: Populate the former paths for a rollback.
-
-    Returns:
-        Whether the corresponding selector was published.
-    """
-    store = ReportStore(runtime / DEFAULT_ROOT, flat_name=_FLAT_NAME)
-    return store.copy_selection(_KEY, restore=restore)
 
 
 def _validate_creators(frame: pl.DataFrame) -> None:
@@ -626,18 +553,22 @@ def save_creators(runtime: Path, updates: pl.DataFrame) -> None:
             .unique(subset="page_id", keep="last")
             .sort("page_id")
         )
-        _validate_creators(current)
-        store.write(
-            _CREATOR_KEY,
-            ReportResult(
-                family="article-creators", tables={"creators": current}
-            ),
-            "",
-            run_id=uuid4().hex,
-            started_at=dt.datetime.now(dt.UTC),
-            target={"site": "zhwiki"},
-            locked=True,
-        )
+        if not current.equals(previous):
+            _validate_creators(current)
+            _write_creators(store, current)
+
+
+def _write_creators(store: ReportStore, current: pl.DataFrame) -> None:
+    """Publish validated rows under the owning ledger lock."""
+    store.write(
+        _CREATOR_KEY,
+        ReportResult(family="article-creators", tables={"creators": current}),
+        "",
+        run_id=uuid4().hex,
+        started_at=dt.datetime.now(dt.UTC),
+        target={"site": "zhwiki"},
+        locked=True,
+    )
 
 
 def _validate_editor_attempts(frame: pl.DataFrame) -> None:
@@ -750,32 +681,22 @@ def save_editor_attempts(
         if current.equals(previous):
             return
         _validate_editor_attempts(current)
-        store.write(
-            _EDITOR_ATTEMPTS_KEY,
-            ReportResult(
-                family="article-editor-attempts", tables={"attempts": current}
-            ),
-            "",
-            run_id=uuid4().hex,
-            started_at=dt.datetime.now(dt.UTC),
-            target={"site": "zhwiki"},
-            locked=True,
-        )
+        _write_editor_attempts(store, current)
 
 
-def _migrate_editor_attempts(
-    runtime: Path,
-    embedded: pl.DataFrame | None,
-    tables: dict[str, pl.DataFrame],
-) -> None:
-    """Save embedded retries before replacing their selected bundle."""
-    if embedded is not None:
-        save_editor_attempts(
-            runtime,
-            embedded,
-            targets=tables["targets"],
-            editors=tables["editors"],
-        )
+def _write_editor_attempts(store: ReportStore, current: pl.DataFrame) -> None:
+    """Publish validated rows under the owning ledger lock."""
+    store.write(
+        _EDITOR_ATTEMPTS_KEY,
+        ReportResult(
+            family="article-editor-attempts", tables={"attempts": current}
+        ),
+        "",
+        run_id=uuid4().hex,
+        started_at=dt.datetime.now(dt.UTC),
+        target={"site": "zhwiki"},
+        locked=True,
+    )
 
 
 def _retain_editors(
@@ -802,13 +723,115 @@ def _retain_editors(
     )
 
 
+def policy_contract() -> pl.Expr:
+    """Return the score version for each article's template policy."""
+    return (
+        pl
+        .when(pl.col("grade").is_in(ZH_LIST_GRADES))
+        .then(pl.lit(LIST_CONTRACT))
+        .otherwise(pl.lit(CONTRACT))
+        .alias("contract")
+    )
+
+
+def _matching_policy(
+    evidence: pl.DataFrame, targets: pl.DataFrame
+) -> pl.DataFrame:
+    """Retire scores when an assessment changes list-template policy.
+
+    Returns:
+        Current matches and independent historical revision evidence.
+    """
+    policy = targets.select(
+        *KEY,
+        policy_contract().alias("_policy"),
+    )
+    return (
+        evidence
+        .join(
+            policy, on=KEY, how="left", validate="1:1", maintain_order="left"
+        )
+        .filter(
+            pl.col("_policy").is_null()
+            | (pl.col("contract") == pl.col("_policy"))
+        )
+        .drop("_policy")
+    )
+
+
+def _accept_observation(
+    current: pl.DataFrame, candidate: pl.DataFrame
+) -> bool:
+    """Check freshness before replacing a selected article cohort.
+
+    Returns:
+        Whether the candidate covers the latest observed time.
+
+    Raises:
+        TypeError: An observation timestamp has an invalid type.
+    """
+    previous = current["observed_at"].max()
+    latest = candidate["observed_at"].max()
+    if previous is None or latest is None:
+        return True
+    if not isinstance(previous, dt.datetime) or not isinstance(
+        latest, dt.datetime
+    ):
+        message = "Invalid article cohort observation timestamps."
+        raise TypeError(message)
+    return latest >= previous
+
+
+def _update_cohort(
+    tables: dict[str, pl.DataFrame],
+    members: pl.DataFrame | None,
+    targets: pl.DataFrame | None,
+) -> None:
+    """Advance cohorts and transfer unchanged listing cutoffs."""
+    if members is not None and _accept_observation(tables["members"], members):
+        cutoff_key = [
+            "page_id",
+            "talk_page_id",
+            "grade",
+            "listing_talk_revision",
+            "listing_timestamp",
+        ]
+        cached = (
+            tables["members"]
+            .filter(
+                pl.all_horizontal(pl.col(cutoff_key).is_not_null()),
+            )
+            .select(
+                *cutoff_key,
+                *(
+                    pl.col(name).alias(f"{name}_cached")
+                    for name in ("revision_id", "article_timestamp")
+                ),
+            )
+        )
+        members = (
+            members
+            .join(cached, on=cutoff_key, how="left", validate="1:1")
+            .with_columns(
+                *(
+                    pl.coalesce(name, f"{name}_cached").alias(name)
+                    for name in ("revision_id", "article_timestamp")
+                ),
+            )
+            .select(list(MEMBER_SCHEMA))
+        )
+        tables["members"] = members
+    if targets is not None and _accept_observation(tables["targets"], targets):
+        tables["targets"] = targets
+
+
 def checkpoint(  # ruff: ignore[too-many-arguments] - Single atomic checkpoint for the cohort and attempts.
     runtime: Path,
     *,
     members: pl.DataFrame | None = None,
     targets: pl.DataFrame | None = None,
     evidence: pl.DataFrame | None = None,
-    attempted: dict[str, int | None] | None = None,
+    invalidated_pages: set[int] | None = None,
     attempts: pl.DataFrame | None = None,
     unavailable_revisions: pl.DataFrame | None = None,
     editors: pl.DataFrame | None = None,
@@ -821,9 +844,9 @@ def checkpoint(  # ruff: ignore[too-many-arguments] - Single atomic checkpoint f
         members: Complete rating-cutoff cohort, or none to retain it.
             Cached article cutoffs survive identical nonnull talk,
             class and listing boundaries.
-        targets: Current-revision cohort for hourly attribution.
+        targets: Current-revision cohort for attribution.
         evidence: Successful exact-revision evidence, when available.
-        attempted: Page and revision identity attempted in this pass.
+        invalidated_pages: Subjects whose history has changed.
         attempts: Batched attempt times from a collection pass.
         unavailable_revisions: Exact owner and revision IDs confirmed
             deleted or text-hidden.
@@ -833,87 +856,35 @@ def checkpoint(  # ruff: ignore[too-many-arguments] - Single atomic checkpoint f
         The selected tables, including earlier exact revisions. A failed
         attempt changes retry order and preserves existing evidence.
     """
-    store = ReportStore(runtime / DEFAULT_ROOT, flat_name=_FLAT_NAME)
+    restricted = (
+        unavailable_revisions is not None
+        and not unavailable_revisions.is_empty()
+    )
+    store = ReportStore(
+        runtime / DEFAULT_ROOT,
+        flat_name=_FLAT_NAME,
+        keep_previous=not (invalidated_pages or restricted),
+    )
     with store.locked(_KEY):
-        tables, embedded = _read(store, locked=True)
+        tables = _read(store, locked=True)
         previous_tables = tables.copy()
-        if members is not None:
-            previous = tables["members"]["observed_at"].max()
-            latest = members["observed_at"].max()
-            if previous is None or latest is None or latest >= previous:
-                cutoff_key = [
-                    "page_id",
-                    "talk_page_id",
-                    "grade",
-                    "listing_talk_revision",
-                    "listing_timestamp",
-                ]
-                cached = (
-                    tables["members"]
-                    .filter(
-                        pl.all_horizontal(pl.col(cutoff_key).is_not_null()),
-                    )
-                    .select(
-                        *cutoff_key,
-                        *(
-                            pl.col(name).alias(f"{name}_cached")
-                            for name in ("revision_id", "article_timestamp")
-                        ),
-                    )
-                )
-                members = (
-                    members
-                    .join(cached, on=cutoff_key, how="left", validate="1:1")
-                    .with_columns(
-                        *(
-                            pl.coalesce(name, f"{name}_cached").alias(name)
-                            for name in ("revision_id", "article_timestamp")
-                        ),
-                    )
-                    .select(list(MEMBER_SCHEMA))
-                )
-                tables["members"] = members
-        if targets is not None:
-            previous = tables["targets"]["observed_at"].max()
-            latest = targets["observed_at"].max()
-            if previous is None or latest is None or latest >= previous:
-                tables["targets"] = targets
+        _update_cohort(tables, members, targets)
         if evidence is not None:
-            evidence = retain_raw_binding(
-                tables["evidence"],
-                evidence,
-                [*KEY, "contract", "eligible_bytes"],
-            )
             tables["evidence"] = (
                 pl
                 .concat([tables["evidence"], evidence])
-                .with_columns(
-                    pl
-                    .col("creation_revision", "creation_timestamp")
-                    .max()
-                    .over(KEY),
-                )
-                .sort(
-                    pl.col("contract") == CONTRACT,
-                    pl.col("contract") == LOCAL_CONTRACT,
-                    "fetched_at",
-                    maintain_order=True,
-                )
+                .sort("fetched_at", maintain_order=True)
                 .unique(subset=KEY, keep="last", maintain_order=True)
+            )
+        if targets is not None or evidence is not None:
+            tables["evidence"] = _matching_policy(
+                tables["evidence"], tables["targets"]
             )
         tables["editors"] = _retain_editors(
             tables["editors"],
             editors,
             tables["targets"],
         )
-        if attempted is not None:
-            update = pl.DataFrame(
-                [{**attempted, "attempted_at": dt.datetime.now(dt.UTC)}],
-                schema=ATTEMPT_SCHEMA,
-            )
-            attempts = (
-                update if attempts is None else pl.concat([attempts, update])
-            )
         if attempts is not None:
             tables["attempts"] = (
                 pl
@@ -921,27 +892,21 @@ def checkpoint(  # ruff: ignore[too-many-arguments] - Single atomic checkpoint f
                 .sort("attempted_at")
                 .unique(subset=KEY, keep="last", maintain_order=True)
             )
-        if (
-            unavailable_revisions is not None
-            and not unavailable_revisions.is_empty()
-        ):
-            tables["evidence"] = tables["evidence"].join(
-                unavailable_revisions.select(KEY),
-                on=KEY,
-                how="anti",
-                maintain_order="left",
-            )
-            tables["attempts"] = tables["attempts"].join(
-                unavailable_revisions.select(KEY),
-                on=KEY,
-                how="anti",
-                maintain_order="left",
-            )
-            tables["editors"] = tables["editors"].join(
-                unavailable_revisions.select(KEY),
-                on=KEY,
-                how="anti",
-                maintain_order="left",
+        if restricted:
+            for name in ("evidence", "attempts", "editors"):
+                tables[name] = tables[name].join(
+                    unavailable_revisions.select(KEY),
+                    on=KEY,
+                    how="anti",
+                    maintain_order="left",
+                )
+        if invalidated_pages:
+            affected = pl.col("page_id").is_in(invalidated_pages)
+            for name in ("evidence", "attempts", "editors"):
+                tables[name] = tables[name].filter(~affected)
+            tables["members"] = tables["members"].with_columns(
+                pl.when(~affected).then(pl.col(name)).alias(name)
+                for name in ("revision_id", "article_timestamp")
             )
         tables["attempts"] = (
             tables["attempts"]
@@ -966,13 +931,12 @@ def checkpoint(  # ruff: ignore[too-many-arguments] - Single atomic checkpoint f
                 nulls_equal=True,
             )
         )
-        if embedded is None and all(
+        if not invalidated_pages and all(
             table.equals(previous_tables[name])
             for name, table in tables.items()
         ):
             return tables
         _validate(tables)
-        _migrate_editor_attempts(runtime, embedded, tables)
         store.write(
             _KEY,
             ReportResult(family="current-authorship", tables=tables),
@@ -983,6 +947,43 @@ def checkpoint(  # ruff: ignore[too-many-arguments] - Single atomic checkpoint f
             locked=True,
         )
         return tables
+
+
+def invalidate_history(runtime: Path, page_ids: set[int]) -> None:
+    """Purge affected Chinese article facts after reconciliation.
+
+    The history writer calls this before selecting its replacement. A
+    retry is safe after interruption. Current targets stay eligible for
+    immediate rebuilding. Affected stores discard the predecessor that
+    could contain a suppressed identity.
+    """
+    if not page_ids:
+        return
+    if ReportStore(runtime / DEFAULT_ROOT, flat_name=_FLAT_NAME).has_data(
+        _KEY
+    ):
+        checkpoint(runtime, invalidated_pages=page_ids)
+    store = ReportStore(
+        runtime / DEFAULT_ROOT,
+        flat_name=_CREATOR_FLAT_NAME,
+        keep_previous=False,
+    )
+    with store.locked(_CREATOR_KEY):
+        if store.has_data(_CREATOR_KEY):
+            creators = _read_creators(store, locked=True).filter(
+                ~pl.col("page_id").is_in(page_ids)
+            )
+            _write_creators(store, creators)
+    ledger = ReportStore(
+        runtime / DEFAULT_ROOT,
+        flat_name=_EDITOR_ATTEMPTS_FLAT_NAME,
+        keep_previous=False,
+    )
+    with ledger.locked(_EDITOR_ATTEMPTS_KEY):
+        previous = _read_editor_attempts(ledger, locked=True)
+        active = previous.filter(~pl.col("page_id").is_in(page_ids))
+        if active.height < previous.height:
+            _write_editor_attempts(ledger, active)
 
 
 def pending_cutoffs(tables: dict[str, pl.DataFrame]) -> pl.DataFrame:

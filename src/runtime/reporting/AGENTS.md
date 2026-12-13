@@ -1,26 +1,17 @@
-# Report coordination instructions
+# Report coordination
 
-Report modules expose source acquisition to the fetch phase and accept saved
-inputs in the analysis phase. They retain complete proposals and delegate output
-to the updater. Manual previews reuse the same report contracts.
+Follow the [report contract](../../../docs/tasks/project-activity.md).
+Keep each scheduled report's module name aligned with configuration,
+worker routing and its retained inputs. Fetches acquire domain inputs
+through tasks and read the required destination baseline. Analysis
+restores the typed inputs and observation provenance.
 
-- Use `shared.config` defaults unless the caller supplies an override.
-  Do not import another job module.
-- Keep source reads, source/retained-text parsing, comparisons and tabular
-  preparation in tasks. Keep schema validation and persistence in data.
-  Keep output projection and wiki saves in updater.
-- Pass original destination text to tasks when it contains settings or retained
-  facts. Preserve the original baseline for save preconditions and retries.
-- Retain complete results and proposals before publication. Follow the
-  [retention and publication contract](../../../docs/architecture.md#retention-and-publication)
-  for save preconditions, completion and retry evidence.
-- Preview execution retains one UTF-8 Markdown summary per pass under `dry-run`.
-  Begin with `# Aranami dry run — YYYY-MM-DD UTC`, then observed start/end/status.
-  List each routine once, with timing, diagnostics and proposed-edit metadata.
-  Link flat UTF-8 `.wikitext` companions; keep reusable bundles separately in
-  `dry-run/reports`. Group delegated PexBot requests under one routine.
-- Never access Wiki Replica connections, SQLAlchemy statements or raw source
-  responses directly. Use existing task and source-client lifetimes.
+Use the approved wiki readers for destination pages. PexBot delegation
+is scoped to its configured subscriptions. Route rendered changes through
+`JobContext`, with a stable destination key and attributable summary.
+Preserve the original text, guard revision and editor-owned regions.
+Keep dry-run output isolated and suppress wiki saves and delegation.
 
-See [Architecture](../../../docs/architecture.md), [Updater](../../updater/AGENTS.md)
-and the [wiki reports skill](../../../.agents/skills/aranami-wiki-reports/SKILL.md).
+Test stale destinations, unchanged confirmation, partial success,
+unavailable inputs and a retry after an unconfirmed save. Use local
+fixtures for every wiki interaction.

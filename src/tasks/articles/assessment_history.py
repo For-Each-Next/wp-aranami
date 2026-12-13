@@ -8,10 +8,8 @@ links or repeated observations of the same talk head.
 from __future__ import annotations
 
 import datetime as dt
-import hashlib
-import json
 import logging
-from dataclasses import dataclass, field, replace
+from dataclasses import asdict, dataclass, field, replace
 from functools import partial
 from itertools import chain, islice
 from time import monotonic
@@ -20,7 +18,9 @@ from typing import TYPE_CHECKING
 import polars as pl
 from sqlalchemy.exc import SQLAlchemyError
 
+from data import project_base
 from data.articles import assessment_history as store
+from data.articles.assessment_facts import BannerFacts
 from data.articles.assessment_history import (
     AssessmentHistory,
     AssessmentSpan,
@@ -30,14 +30,22 @@ from data.articles.assessment_history import (
 from data.collection_leases import collection_lease
 from data.revisions import RevisionStore
 from shared.assessment_profiles import ZHWIKI_VIDEO_GAMES
+from shared.config import REFRESH_SECONDS
 from shared.sources.assessment_history import (
     HistoricalRevision,
     HistoryBudget,
     read_talk_revision_batches,
 )
-from shared.sources.quarry.revisions import revision_metadata
 from shared.sources.wiki import template_aliases
-from tasks.zhwiki.assessment_banner import CONTRACT, banner_class
+from tasks.zhwiki.assessment_banner import (
+    BANNER_TEMPLATE,
+    CONTRACT,
+    SHELL_TEMPLATE,
+    banner_class,
+    inventory_identity,
+    parser_identity,
+    resolved_class,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -45,7 +53,7 @@ if TYPE_CHECKING:
 
     from pywikibot.site import BaseSite
 
-type ClassParser = Callable[[str | None], str | None]
+type ClassParser = Callable[[str], str | None]
 type _Member = tuple[int, int, int, str | None]
 type _BackfillOutcome = tuple[_Member, bool]
 
@@ -53,6 +61,23 @@ _LOG = logging.getLogger(__name__)
 _PASS_SECONDS = 45
 _TALKS_PER_BATCH = 50
 _CONTENT_BATCHES_PER_GROUP = 4
+
+
+def saved_parser_contract(runtime: Path) -> str | None:
+    """Identify the latest captured dependencies without wiki reads.
+
+    Returns:
+        The parser contract computed from saved template revisions and
+        aliases, or none before both sources have been captured.
+    """
+    observed = project_base.observed_table(
+        "zhwiki", "aliases", runtime=runtime
+    )
+    if observed is None:
+        return None
+    return inventory_identity(
+        CONTRACT, observed[1], asdict(ZHWIKI_VIDEO_GAMES)
+    )
 
 
 def _same_state(first: AssessmentSpan, second: AssessmentSpan) -> bool:
@@ -67,6 +92,8 @@ def _same_state(first: AssessmentSpan, second: AssessmentSpan) -> bool:
 def _state(
     revision: HistoricalRevision,
     parse: ClassParser,
+    facts: BannerFacts,
+    talk_page_id: int,
     *,
     gap: bool,
 ) -> tuple[AssessmentStatus, str | None]:
@@ -77,9 +104,12 @@ def _state(
     """
     if gap:
         return "gap", None
+    grade = facts.grade(
+        talk_page_id, revision.revision_id, revision.text, parse
+    )
     if revision.text is None:
         return "hidden", None
-    raw_class = parse(revision.text)
+    raw_class = resolved_class(grade)
     if raw_class is None:
         return "unparseable", None
     if raw_class == "not-listed":
@@ -118,6 +148,7 @@ class _Scan:
         self,
         revision: HistoricalRevision,
         parse: ClassParser,
+        facts: BannerFacts,
     ) -> None:
         """Follow a parent and compress adjacent equal states.
 
@@ -146,18 +177,22 @@ class _Scan:
                 or revision.timestamp <= end
             )
             return
-        status, raw_class = _state(revision, parse, gap=gap)
+        status, raw_class = _state(
+            revision, parse, facts, self.talk_page_id, gap=gap
+        )
         if span is None or revision.timestamp < end:
             earlier = AssessmentSpan(
                 revision.timestamp,
                 end,
                 raw_class,
                 status,
+                None if gap else revision.revision_id,
             )
             if span is not None and _same_state(span, earlier):
                 self.reverse_spans[-1] = replace(
                     span,
                     started_at=earlier.started_at,
+                    source_revision_id=earlier.source_revision_id,
                 )
             else:
                 self.reverse_spans.append(earlier)
@@ -241,7 +276,7 @@ def _appended(
     if not prefix:
         return newer
     if _same_state(prefix[-1], first):
-        first = replace(first, started_at=prefix.pop().started_at)
+        first = replace(prefix.pop(), ended_at=first.ended_at)
     else:
         prefix[-1] = replace(prefix[-1], ended_at=first.started_at)
     return (*prefix, first, *newer[1:])
@@ -261,7 +296,7 @@ def _matches(
     return (
         history.talk_page_id == talk_page_id
         and history.parser_contract == parser_contract
-        and visibility_version in {None, history.visibility_version}
+        and visibility_version == history.visibility_version
     )
 
 
@@ -289,6 +324,8 @@ def _select_scan(
     member: _Member,
     observed_at: dt.datetime,
     parser_contract: str,
+    *,
+    extend: bool,
 ) -> _Scan | AssessmentHistory | None:
     """Reuse complete coverage or choose the next exact source range.
 
@@ -296,7 +333,11 @@ def _select_scan(
         The exact saved history, an admitted scan, or none if stale.
     """
     page_id, talk_page_id, checked_head, visibility_version = member
-    saved = store.load(runtime, page_id)
+    try:
+        saved = store.load(runtime, page_id)
+    except ValueError:
+        _LOG.warning("Rebuilding invalid assessment history for %s.", page_id)
+        saved = None
     prior = (
         saved
         if saved is not None
@@ -304,7 +345,7 @@ def _select_scan(
         else None
     )
     if prior is not None and prior.checked_head == checked_head:
-        if observed_at > prior.observed_at:
+        if extend and observed_at > prior.observed_at:
             prior = _reobserve(prior, observed_at)
             store.commit(runtime, prior)
         return prior
@@ -312,7 +353,11 @@ def _select_scan(
         return None
     if prior is not None and prior.checked_head > checked_head:
         prior = None
-    checkpoint = store.load_checkpoint(runtime, page_id)
+    try:
+        checkpoint = store.load_checkpoint(runtime, page_id)
+    except ValueError:
+        _LOG.warning("Rebuilding invalid assessment cursor for %s.", page_id)
+        checkpoint = None
     if checkpoint is not None:
         history = checkpoint.history
         earliest_observation = (
@@ -354,38 +399,11 @@ def _select_scan(
     )
 
 
-def _check_anchors(
-    site: BaseSite,
-    scans: dict[int, _Scan],
-    budget: HistoryBudget,
-) -> None:
-    """Release a saved bound when a pending exact parent disappeared.
-
-    A later pass can then inspect visible revisions below the old head.
-    Identical existing parents remain eligible for exact-tail reuse.
-    """
-    pending = {
-        scan.next_revision: scan
-        for scan in scans.values()
-        if scan.active
-        and scan.prior is not None
-        and scan.reverse_spans
-        and not scan.changed
-    }
-    if not pending or not budget.admit():
-        return
-    metadata = revision_metadata(site, pending)
-    for identifier, scan in pending.items():
-        if metadata.get(identifier, {}).get("page_id") != scan.talk_page_id:
-            scan.prior = None
-            scan.changed = True
-
-
 def _checkpoint_scans(
     runtime: Path,
     scans: dict[int, _Scan],
     parser_contract: str,
-    missing: set[int] | None,
+    missing: set[int],
 ) -> dict[_Member, bool]:
     """Retain independent progress and close exhausted readable spans.
 
@@ -394,9 +412,7 @@ def _checkpoint_scans(
     """
     completed = {}
     for scan in scans.values():
-        exhausted = missing is not None and (
-            scan.talk_page_id in missing or scan.unparseable
-        )
+        exhausted = scan.talk_page_id in missing or scan.unparseable
         if exhausted and scan.reverse_spans:
             scan.exhaust()
         try:
@@ -407,8 +423,6 @@ def _checkpoint_scans(
                 scan.page_id,
                 exc_info=True,
             )
-            continue
-        if missing is None:
             continue
         key = (
             scan.page_id,
@@ -450,6 +464,7 @@ def _collect_group(  # ruff: ignore[too-many-arguments] - Explicit source/parse 
                 member,
                 observed_at,
                 parser_contract,
+                extend=backfill is None,
             )
         except OSError, ValueError:
             _LOG.warning(
@@ -464,7 +479,7 @@ def _collect_group(  # ruff: ignore[too-many-arguments] - Explicit source/parse 
             completed[member] = any(
                 span.status == "listed" for span in selected.spans
             )
-    missing = set() if backfill is not None else None
+    missing: set[int] = set()
     received_batch = False
     try:
         batches = (
@@ -482,13 +497,12 @@ def _collect_group(  # ruff: ignore[too-many-arguments] - Explicit source/parse 
             if scans
             else ()
         )
-        for batch in islice(batches, _CONTENT_BATCHES_PER_GROUP):
-            received_batch = True
-            for talk, revision in batch:
-                if scans[talk].active:
-                    scans[talk].consume(revision, parse)
-        if missing is None:
-            _check_anchors(site, scans, budget)
+        with BannerFacts(runtime, "zhwiki", parser_contract) as facts:
+            for batch in islice(batches, _CONTENT_BATCHES_PER_GROUP):
+                received_batch = True
+                for talk, revision in batch:
+                    if scans[talk].active:
+                        scans[talk].consume(revision, parse, facts)
     finally:
         completed.update(
             _checkpoint_scans(runtime, scans, parser_contract, missing),
@@ -546,6 +560,48 @@ def _members(membership: pl.DataFrame) -> pl.DataFrame:
     return members
 
 
+def _verified_coverage(
+    runtime: Path,
+    current: pl.DataFrame,
+    observed_at: dt.datetime,
+) -> pl.DataFrame:
+    """Rotate a bounded integrity check through completed charts.
+
+    Returns:
+        Exact receipts, excluding missing or invalid observations so
+        the normal collector can repair them using retained facts.
+    """
+    charts = current.filter(pl.col("charted")).sort("page_id")
+    if charts.is_empty():
+        return current
+    slot = int(observed_at.timestamp()) // REFRESH_SECONDS
+    offset = (slot * _TALKS_PER_BATCH) % charts.height
+    sample = charts.slice(offset, _TALKS_PER_BATCH)
+    if sample.height < _TALKS_PER_BATCH:
+        sample = pl.concat([
+            sample,
+            charts.head(min(offset, _TALKS_PER_BATCH - sample.height)),
+        ])
+    stale = []
+    for row in sample.iter_rows(named=True):
+        try:
+            history = store.load(runtime, row["page_id"])
+        except ValueError:
+            history = None
+        if (
+            history is None
+            or history.checked_head != row["talk_revision_id"]
+            or not _matches(
+                history,
+                row["talk_page_id"],
+                row["parser_contract"],
+                row["visibility_version"],
+            )
+        ):
+            stale.append(row["page_id"])
+    return current.filter(~pl.col("page_id").is_in(stale))
+
+
 def _advance_groups(
     runtime: Path,
     members: pl.DataFrame,
@@ -553,10 +609,14 @@ def _advance_groups(
     can_continue: Callable[[], bool],
 ) -> None:
     """Resume after the saved page ID across membership changes."""
-    position = members["page_id"].search_sorted(
-        store.read_cursor(runtime),
-        side="right",
-    )
+    if members.is_empty():
+        return
+    try:
+        cursor = store.read_cursor(runtime)
+    except ValueError:
+        _LOG.warning("Restarting damaged assessment scheduling cursor.")
+        cursor = 0
+    position = members["page_id"].search_sorted(cursor, side="right")
     groups = chain(
         members.slice(position).iter_slices(_TALKS_PER_BATCH),
         members.head(position).iter_slices(_TALKS_PER_BATCH),
@@ -602,29 +662,27 @@ def refresh(  # ruff: ignore[too-many-arguments] - Keep the source, budget and b
     deadline = monotonic() + _PASS_SECONDS
     budget = HistoryBudget(deadline=deadline, should_yield=should_yield)
     with collection_lease(runtime, "article-assessment-history") as acquired:
-        if not acquired or not budget.admit():
+        if not acquired or not budget.admit(local=True):
             return
         members = _members(membership)
         if members.is_empty() and not backfill:
             return
-        aliases = template_aliases(site, "Template:WikiProject Video games")
-        if not budget.admit():
+        aliases = template_aliases(site, BANNER_TEMPLATE)
+        if not budget.admit(local=True):
             return
-        shells = template_aliases(site, "Template:WikiProject banner shell")
+        shells = template_aliases(site, SHELL_TEMPLATE)
         parse = partial(
             banner_class,
             site=site,
             aliases=aliases,
             shell_aliases=shells,
+            preserve_blank=True,
         )
-        parser_contract = hashlib.sha256(
-            json.dumps([
-                CONTRACT,
-                ZHWIKI_VIDEO_GAMES.identifier,
-                sorted(aliases),
-                sorted(shells),
-            ]).encode(),
-        ).hexdigest()
+        parser_contract = parser_identity(
+            CONTRACT,
+            (sorted(aliases), sorted(shells), asdict(ZHWIKI_VIDEO_GAMES)),
+            site=site,
+        )
         versions = RevisionStore.for_wiki(
             runtime,
             "zhwiki",
@@ -639,15 +697,12 @@ def refresh(  # ruff: ignore[too-many-arguments] - Keep the source, budget and b
         checked = []
         if backfill:
             alias_checked_at = dt.datetime.now(dt.UTC)
-            observed_hour = observed_at.replace(
-                minute=0,
-                second=0,
-                microsecond=0,
-            )
+            recheck_before = alias_checked_at - dt.timedelta(days=1)
             saved = store.load_backfill(runtime)
             current = saved.filter(
                 pl.col("parser_contract") == parser_contract,
             ).join(members, on=store.BACKFILL_KEY, how="semi")
+            current = _verified_coverage(runtime, current, observed_at)
             earliest_check = current["parser_checked_at"].min()
             members = members.join(
                 current.select(store.BACKFILL_KEY),
@@ -695,7 +750,10 @@ def refresh(  # ruff: ignore[too-many-arguments] - Keep the source, budget and b
         if backfill and (
             checked
             or current.height != saved.height
-            or (earliest_check is not None and earliest_check < observed_hour)
+            or (
+                isinstance(earliest_check, dt.datetime)
+                and earliest_check <= recheck_before
+            )
         ):
             store.save_backfill(
                 runtime,

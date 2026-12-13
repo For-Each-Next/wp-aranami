@@ -14,6 +14,7 @@ from wiki_fixtures import OfflineSite
 
 from data import project_data
 from data.articles import assessment_comparison, enwiki_directory as store
+from shared.sources import revisions
 from shared.sources.quarry.revisions import ArticleRevision
 from shared.sources.revisions import RevisionContent
 from tasks.articles import local_authorship
@@ -25,7 +26,7 @@ _SECONDARY_WORDS = 50
 
 
 def _words(prefix: str, count: int) -> str:
-    """Create distinct words below WikiWho's repetition threshold.
+    """Create distinct words for two attributed spans.
 
     Returns:
         A paragraph with the requested number of words.
@@ -109,15 +110,16 @@ class EnglishDirectoryCollectionTests(TestCase):
                     "page_namespace": 0,
                     "page_is_redirect": 0,
                     "pa_class": "GA",
+                    "page_rev_timestamp": _STAMP,
                 }
             ],
             schema=project_data.SCHEMA,
-        )
+        ).with_columns(page_deleted=pl.lit(0, dtype=pl.Int64))
         history, contents = _replay_history()
         self.enterContext(
             patch.object(
-                directory,
-                "chinese_counterparts",
+                directory.project_links,
+                "counterparts",
                 return_value=pl.DataFrame({
                     "page_id": [17],
                     "zh_title": ["街机"],
@@ -125,57 +127,36 @@ class EnglishDirectoryCollectionTests(TestCase):
                 }),
             )
         )
-        self.enterContext(
-            patch.object(
-                directory, "first_revisions", return_value={17: (9, _STAMP)}
-            )
-        )
-        self.enterContext(
-            patch.object(
-                directory,
-                "revision_text_visibility",
-                return_value=pl.DataFrame({
-                    "page_id": [17],
-                    "revision_id": [28],
-                    "text_visible": [True],
-                }),
-            )
-        )
         bodies = self.enterContext(
             patch.object(
-                directory,
-                "read_revision_contents",
-                return_value={28: contents[28]},
+                revisions,
+                "_download",
+                return_value=({28: contents[28]}, set()),
             )
         )
-        categories = self.enterContext(
-            patch.object(
-                directory,
-                "category_observations",
-                return_value=pl.DataFrame({
-                    "name": ["FA-Class_video_game_articles"],
-                    "page_namespace": [1],
-                    "article_page_id": [17],
-                    "page_id": [21],
-                    "page_title": ["Arcade"],
-                }),
-            )
-        )
+        categories = pl.DataFrame({
+            "name": ["FA-Class_video_game_articles"],
+            "page_namespace": [1],
+            "article_page_id": [17],
+            "page_id": [21],
+            "page_title": ["Arcade"],
+        })
         identity = {"page_id": [17], "revision_id": [28]}
         creator = self.enterContext(
             patch.object(
                 directory,
-                "article_revision_creators",
+                "creator_observations",
                 return_value=pl.DataFrame({
                     **identity,
                     "creator": ["Arcade Creator"],
+                    "created_at": [_STAMP],
                 }),
             )
         )
         editors = self.enterContext(
             patch.object(
                 directory,
-                "article_revision_editors",
+                "editor_observations",
                 return_value=pl.DataFrame({
                     **identity,
                     "public_editors": [
@@ -184,28 +165,16 @@ class EnglishDirectoryCollectionTests(TestCase):
                 }),
             )
         )
-        activity = self.enterContext(
-            patch.object(
-                directory,
-                "fetch_user_activity",
-                return_value=pl.DataFrame({
-                    "name": ["Arcade Lead"],
-                    "last_active": [_STAMP],
-                }),
-            )
-        )
         self.enterContext(patch.object(directory.revision_timeline, "refresh"))
         self.enterContext(
             patch.object(directory, "refresh_quality_annotations")
         )
         self.enterContext(patch.object(directory.quality_history, "refresh"))
-        self.enterContext(
-            patch.object(directory, "_assessment_dates_checkpoint")
-        )
+        self.enterContext(patch.object(directory.assessment_dates, "refresh"))
         exact_history = self.enterContext(
             patch.object(
                 local_authorship,
-                "article_replay_history",
+                "article_history",
                 return_value=history,
             )
         )
@@ -220,32 +189,39 @@ class EnglishDirectoryCollectionTests(TestCase):
             )
         )
         directory.refresh(
-            site, members, _STAMP, runtime, should_yield=lambda: False
+            site,
+            members,
+            _STAMP,
+            runtime,
+            categories=categories,
+            should_yield=lambda: False,
         )
         assert store.read(runtime, "attribution").is_empty()
         assert store.read(runtime, "credits").is_empty()
         for _ in range(2):
             directory.refresh(
-                site, members, _STAMP, runtime, should_yield=lambda: False
+                site,
+                members,
+                _STAMP,
+                runtime,
+                categories=categories,
+                should_yield=lambda: False,
             )
         assert [call.args for call in exact_history.call_args_list] == [
             (site, 17, 28),
             (site, 17, 28),
         ]
         assert [call.args[1] for call in downloads.call_args_list] == [
-            [revision.revision_id] for revision in history
+            [revision.revision_id] for revision in history[:-1]
         ]
-        creator.assert_called_once_with(site, {17: 28})
-        editors.assert_called_once_with(site, {17: 28})
-        activity.assert_called_once_with(site, ["Arcade Lead"])
-        categories.assert_called_once_with(
-            site,
-            assessment_comparison.ENGLISH_ARTICLE_GRADE_CATEGORIES,
+        creator.assert_called_once_with(
+            site, {17: 28}, runtime=runtime, include_created_at=True
         )
-        assert [
-            invocation.args[1].to_list()
-            for invocation in bodies.call_args_list
-        ] == [[28]]
+        editors.assert_called_once_with(site, {17: 28}, runtime=runtime)
+        assert store.author_activity_names(runtime)["name"].to_list() == [
+            "Arcade Lead"
+        ]
+        assert [call.args[1] for call in bodies.call_args_list] == [[28]]
         details = store.read(runtime, "details").row(0, named=True)
         assert (details["zh_title"], details["zh_class"]) == ("街机", "丙")
         assert (
@@ -272,9 +248,6 @@ class EnglishDirectoryCollectionTests(TestCase):
         assert store.read(runtime, "editors")["public_editors"].to_list() == [
             ["Arcade Creator", "Arcade Lead", "Second"]
         ]
-        assert (
-            store.read_author_activity(runtime)["last_active"].item() == _STAMP
-        )
         assert assessment_comparison.read(runtime, wiki="enwiki")["rows"] == [
             {
                 "page_id": 17,
@@ -284,3 +257,11 @@ class EnglishDirectoryCollectionTests(TestCase):
                 "kind": "grade_mismatch",
             }
         ]
+
+        store.invalidate_history(runtime, {17})
+        assert store.author_activity_names(runtime).is_empty()
+        for kind in ("attribution", "creators", "editors", "credits"):
+            assert store.read(runtime, kind).is_empty()
+        assert store.read(runtime, "prose").height == 1
+        store.invalidate_text(runtime, {17})
+        assert store.read(runtime, "prose").is_empty()

@@ -13,6 +13,7 @@ import re
 import unicodedata
 from dataclasses import replace
 from functools import lru_cache
+from itertools import batched
 from typing import TYPE_CHECKING
 
 import mwparserfromhell
@@ -23,17 +24,16 @@ from pywikibot import Page
 from pywikibot.exceptions import InvalidTitleError
 from pywikibot.site import Namespace
 
+from data import project_base
 from data.new_pages import DailyRecord, LineFacts, PageFacts, PreparedNewPages
 from data.reports import ReportResult, ReportStore, report_key
 from data.runtime.completion import record_completion
+from shared.sources.quarry.discovery import recover_discovery
 from shared.sources.quarry.projects import (
-    new_page_ids,
     page_creation_metadata,
-    page_discovery_metadata,
     query_pages_by_wikiproject,
-    redirect_converted_page_ids,
 )
-from shared.sources.wiki import read_current_page_ids
+from shared.sources.revisions import read_revision_contents
 from shared.support.prose import ProseProfile, extract_prose
 from shared.support.regions import (
     integer_option,
@@ -49,6 +49,8 @@ if TYPE_CHECKING:
     from pywikibot.site import BaseSite
 
 _LOGGER = logging.getLogger(__name__)
+_REVISION_BATCH = 50
+_HIDDEN_TEXT = 1
 _DIGITAL = re.compile(
     r"\b(?:video\s*|computer\s+|console\s+(?:video\s+)?|"
     r"mobile\s+(?:video\s+)?|online\s+(?:video\s+)?|arcade\s+)games?\b"
@@ -388,8 +390,8 @@ _DATE_HEADING = re.compile(
     r"(?P<day>\d{1,2})日\s*",
 )
 _ITEM_METADATA = re.compile(
-    r"\s*页面ID\s+\d+\s*·\s*创建时间\s+"
-    r"(?:\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}|未知)\s*",
+    r"\s*页面ID\s+(?P<id>\d+)\s*·\s*创建时间\s+"
+    r"(?P<created>\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}|未知)\s*",
 )
 
 
@@ -452,59 +454,6 @@ def _extract_sections(
     return sections
 
 
-def record_dates(text: str) -> set[dt.date]:
-    """Collect distinct report dates from the supplied managed content.
-
-    Args:
-        text: Existing or updated report text with canonical markers.
-
-    Returns:
-        Dates within the managed range.
-
-    Raises:
-        ValueError: The managed range is absent or malformed.
-    """  # ruff: ignore[docstring-extraneous-exception]
-    return set(_extract_sections(text))
-
-
-def record_counts(
-    text: str,
-    site: BaseSite,
-    days: set[dt.date],
-) -> tuple[int, int]:
-    """Count matched article and non-article pages in selected records.
-
-    Args:
-        text: Complete report text with daily headings and page lists.
-        site: Site whose namespace aliases and title rules apply.
-        days: Report dates whose matched pages should be counted.
-
-    Returns:
-        Article and non-article counts, excluding talk-template links,
-        unrelated page content, and records outside the selected dates.
-
-    Raises:
-        ValueError: The managed range is absent or malformed.
-    """  # ruff: ignore[docstring-extraneous-exception]
-    sections = _extract_sections(text)
-    articles = non_articles = 0
-    for day in days:
-        for line in sections.get(day, "").splitlines():
-            if not line.lstrip().startswith("*"):
-                continue
-            links = mwparserfromhell.parse(line).filter_wikilinks(
-                recursive=False,
-            )
-            if not links:
-                continue
-            page = Page(site, str(links[0].title))
-            if page.namespace() == 0:
-                articles += 1
-            else:
-                non_articles += 1
-    return articles, non_articles
-
-
 def _creation_time(value: str | None) -> str | None:
     """Parse saved creation metadata while preserving unknown dates.
 
@@ -549,10 +498,6 @@ def build_result(
     sections = _extract_sections(text)
     daily = []
     articles = []
-    metadata_pattern = re.compile(
-        r"\s*页面ID\s+(?P<id>\d+)\s*·\s*创建时间\s+"
-        r"(?P<created>\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}|未知)\s*",
-    )
     for day, section in sorted(sections.items()):
         counts = re.search(
             r"搜尋([\d,]+)個頁面，匹配到([\d,]+)個頁面",  # ruff: ignore[ambiguous-unicode-character-string]
@@ -581,7 +526,7 @@ def build_result(
                     match
                     for comment in code.filter_comments(recursive=False)
                     if (
-                        match := metadata_pattern.fullmatch(
+                        match := _ITEM_METADATA.fullmatch(
                             str(comment.contents),
                         )
                     )
@@ -661,7 +606,7 @@ def build_result(
                 [
                     "replica-page-creations",
                     "replica-removed-redirect-revisions",
-                    "preloaded-current-page-text",
+                    "replica-selected-revision-text",
                     "project-assessments",
                 ]
                 if discovered_dates
@@ -675,7 +620,7 @@ def build_result(
     )
 
 
-def prepare_lines(  # ruff: ignore[too-many-locals]
+def prepare_lines(
     text: str,
     grades: Mapping[str, str],
     site: BaseSite,
@@ -703,7 +648,6 @@ def prepare_lines(  # ruff: ignore[too-many-locals]
         title = None
         namespace = None
         identity = None
-        needs_identity = False
         grade = None
         icon_prefix = None
         body = content
@@ -717,7 +661,6 @@ def prepare_lines(  # ruff: ignore[too-many-locals]
                 _ITEM_METADATA.fullmatch(str(comment.contents))
                 for comment in code.filter_comments(recursive=False)
             ):
-                needs_identity = True
                 identity = (identities or {}).get(title)
             index = code.index(links[0])
             before = code.nodes[:index]
@@ -742,90 +685,171 @@ def prepare_lines(  # ruff: ignore[too-many-locals]
                 identity,
                 title,
                 namespace,
-                needs_identity,
             ),
         )
     return tuple(records)
 
 
-def collect_day(site: BaseSite, day: dt.date) -> DailyRecord:
-    """Collect creations and redirect conversions for one UTC date.
+def _discovery_events(
+    site: BaseSite,
+    day: dt.date,
+    *,
+    require_saved: bool,
+) -> pl.DataFrame:
+    """Select one responsible event per eligible page and UTC day.
 
-    Args:
-        site: Wiki supplying replica IDs and verified source revisions.
-        day: Inclusive UTC date to discover.
+    Prefer the earliest rewrite to a same-day creation. Historical
+    coverage gaps use the same query as the daily capture.
 
     Returns:
-        Matched source pages and the complete discovery count. Every
-        eligible candidate is checked against its source text without
-        consulting project membership.
+        Page heads with nullable authors, in publication order.
+
+    Raises:
+        FileNotFoundError: A required daily selection is missing.
+        ValueError: The saved discovery day is inconsistent.
     """
-    stop = day + dt.timedelta(days=1)
-    _LOGGER.info("Discovering new-page candidates for %s.", day)
-    converted = set(redirect_converted_page_ids(site, day, stop))
-    created = set(new_page_ids(site, day, stop))
-    candidates = sorted(created | converted)
-    sources = read_current_page_ids(
-        site,
-        candidates,
-        purpose="new_page_candidates",
-        scope={
-            "new_page_count": len(created - converted),
-            "redirect_count": len(converted),
-        },
-    )
-    matched = {}
-    for page in sources:
-        revision = page.revision
-        if (
-            revision is not None
-            and page.namespace % 2 == 0
-            and page.namespace != Namespace.USER
-            and not page.redirect
-            and matches_keywords(page.title, revision.text, site=site)
-        ):
-            matched[revision.page_id] = PageFacts(
-                page.title,
-                page.namespace,
-                revision.page_id,
-                revision.page_id in converted,
-            )
-    events = page_discovery_metadata(site, candidates, converted, day, stop)
-    order = (
-        pl
-        .DataFrame(
-            [
-                {
-                    "page_id": page.page_id,
-                    "namespace": page.namespace,
-                }
-                for page in matched.values()
-            ],
-            schema={"page_id": pl.Int64, "namespace": pl.Int64},
+    boundary = day + dt.timedelta(days=1)
+    try:
+        source = project_base.table(
+            site.dbName(),
+            "discovery",
+            cycle=dt.datetime.combine(boundary, dt.time(), dt.UTC),
+            daily=True,
         )
-        .join(events, on="page_id", how="left", validate="1:1")
+    except FileNotFoundError:
+        if require_saved:
+            raise
+        source = recover_discovery(site.dbName(), boundary)
+    if source.filter(
+        pl.any_horizontal(
+            pl.col(
+                "page_id",
+                "page_revision",
+                "page_title",
+                "page_deleted",
+                "page_timestamp",
+                "page_namespace",
+                "occurred_at",
+                "converted",
+            ).is_null(),
+        )
+        | (pl.col("page_id") <= 0)
+        | (pl.col("page_revision") <= 0)
+        | ~pl.col("occurred_at").str.starts_with(day.strftime("%Y%m%d"))
+        | ~pl.col("converted").is_in([0, 1]),
+    ).height:
+        message = f"Invalid discovery events for {day}."
+        raise ValueError(message)
+    return (
+        source
+        .sort(
+            "converted",
+            "occurred_at",
+            "user_id",
+            descending=[True, False, False],
+            nulls_last=True,
+        )
+        .unique("page_id", keep="first")
         .with_columns(
+            pl.col("created_at", "page_timestamp").str.to_datetime(
+                "%Y%m%d%H%M%S",
+                time_zone="UTC",
+            ),
             pl
-            .when(pl.col("namespace") == 0)
+            .when(pl.col("page_namespace") == 0)
             .then(0)
-            .when(pl.col("namespace") == _DRAFT_NAMESPACE)
+            .when(pl.col("page_namespace") == _DRAFT_NAMESPACE)
             .then(1)
             .otherwise(2)
             .alias("_group"),
         )
         .sort("_group", "user_id", "occurred_at", "page_id", nulls_last=True)
     )
+
+
+def _matched_pages(
+    site: BaseSite,
+    events: pl.DataFrame,
+) -> tuple[PageFacts, ...]:
+    """Screen exact public revisions in bounded batches.
+
+    Returns:
+        Matches carrying their original creation times and identities.
+
+    Raises:
+        ValueError: A body no longer belongs to the selected page.
+    """
+    matches = []
+    for batch in batched(
+        events.iter_rows(named=True), _REVISION_BATCH, strict=False
+    ):
+        metadata = {
+            row["page_revision"]: {
+                "revision_id": row["page_revision"],
+                "page_id": row["page_id"],
+                "title": Page(
+                    site,
+                    row["page_title"],
+                    row["page_namespace"],
+                ).title(),
+                "timestamp": row["page_timestamp"],
+                "parent_id": row["page_parent_id"],
+                "text_visible": not row["page_deleted"] & _HIDDEN_TEXT,
+            }
+            for row in batch
+        }
+        contents = read_revision_contents(
+            site,
+            metadata,
+            metadata=metadata,
+            require_availability=True,
+        )
+        for row in batch:
+            revision = row["page_revision"]
+            selected = metadata[revision]
+            body = contents[revision]
+            if body is None or not selected["text_visible"]:
+                continue
+            if body.page_id != row["page_id"] or body.revision_id != revision:
+                message = f"Discovery revision {revision} changed owner."
+                raise ValueError(message)
+            title = selected["title"]
+            if not isinstance(title, str) or not title:
+                message = f"Missing discovery title for revision {revision}."
+                raise ValueError(message)
+            if matches_keywords(title, body.text, site=site):
+                matches.append(
+                    PageFacts(
+                        title,
+                        row["page_namespace"],
+                        row["page_id"],
+                        bool(row["converted"]),
+                        identity=(row["page_id"], row["created_at"]),
+                    )
+                )
+    return tuple(matches)
+
+
+def collect_day(
+    site: BaseSite,
+    day: dt.date,
+    *,
+    require_saved: bool = False,
+) -> DailyRecord:
+    """Screen creations and redirect conversions from the daily base.
+
+    Returns:
+        Matched pages and total candidates before keyword filtering.
+    """
+    events = _discovery_events(site, day, require_saved=require_saved)
+    matched = _matched_pages(site, events)
     _LOGGER.info(
         "New-page data for %s: searched %d pages, matched %d pages.",
         day,
-        len(candidates),
+        events.height,
         len(matched),
     )
-    return DailyRecord(
-        day,
-        pages=tuple(matched[identifier] for identifier in order["page_id"]),
-        discovery_count=len(candidates),
-    )
+    return DailyRecord(day, pages=matched, discovery_count=events.height)
 
 
 def prepare_report(  # ruff: ignore[too-many-arguments, too-many-locals]
@@ -836,6 +860,7 @@ def prepare_report(  # ruff: ignore[too-many-arguments, too-many-locals]
     project: str,
     source_revision: int | None = None,
     source_timestamp: dt.datetime | None = None,
+    scheduled: bool = False,
 ) -> PreparedNewPages:
     """Fill absent daily observations and preserve retained facts.
 
@@ -846,6 +871,7 @@ def prepare_report(  # ruff: ignore[too-many-arguments, too-many-locals]
         project: WikiProject supplying current assessment observations.
         source_revision: Destination revision for retained records.
         source_timestamp: Actual timestamp of that source revision.
+        scheduled: Require the completed-day capture for the latest day.
 
     Returns:
         Complete data and summary metadata ready for frontend rendering.
@@ -865,18 +891,23 @@ def prepare_report(  # ruff: ignore[too-many-arguments, too-many-locals]
         (stop - start).days,
         maximum=3650,
     )
-    existing = _extract_sections(original_text)
     days = tuple(
         stop - dt.timedelta(days=offset) for offset in range(1, days_count + 1)
     )
-    missing = frozenset(day for day in days if day not in existing)
     original_result = build_result(
         original_text,
         site,
         source_revision=source_revision,
         source_timestamp=source_timestamp,
     )
-    pruned = any(day < min(days) for day in existing)
+    existing = dict(
+        original_result
+        .tables["daily_records"]
+        .select("date", "record_wikitext")
+        .iter_rows()
+    )
+    missing = frozenset(day for day in days if day not in existing)
+    pruned = any(day < days[-1] for day in existing)
     if not missing:
         records = (
             tuple(
@@ -925,27 +956,24 @@ def prepare_report(  # ruff: ignore[too-many-arguments, too-many-locals]
         days_count,
     )
     discovered = {
-        day: collect_day(site, day) for day in reversed(days) if day in missing
+        day: (
+            collect_day(site, day, require_saved=True)
+            if scheduled and day == days[0]
+            else collect_day(site, day)
+        )
+        for day in reversed(days)
+        if day in missing
     }
-    parsed = {
-        day: prepare_lines(existing[day], {}, site)
-        for day in days
-        if day in existing
-    }
-    titles = list(
-        dict.fromkeys(
-            [
-                page.title
-                for record in discovered.values()
-                for page in record.pages
-            ]
-            + [
-                line.title
-                for lines in parsed.values()
-                for line in lines
-                if line.title is not None and line.needs_identity
-            ],
-        ),
+    titles = (
+        original_result
+        .tables["articles"]
+        .filter(
+            pl.col("record_date").is_in(days) & pl.col("page_id").is_null()
+        )
+        .sort("record_date", descending=True, maintain_order=True)
+        .get_column("title")
+        .unique(maintain_order=True)
+        .to_list()
     )
     _LOGGER.info(
         "Refreshing creation metadata for %d pages.",
@@ -986,7 +1014,6 @@ def prepare_report(  # ruff: ignore[too-many-arguments, too-many-locals]
                         replace(
                             page,
                             grade=grades.get(page.title),
-                            identity=identities.get(page.title),
                         )
                         for page in record.pages
                     ),
@@ -1142,7 +1169,7 @@ def _prepared_result(
                 "retained-wiki-records",
                 "replica-page-creations",
                 "replica-removed-redirect-revisions",
-                "preloaded-current-page-text",
+                "replica-selected-revision-text",
                 "project-assessments",
             ],
         },

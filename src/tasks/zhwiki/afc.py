@@ -16,8 +16,9 @@ from typing import TYPE_CHECKING
 import mwparserfromhell
 from pywikibot.site import Namespace
 
+from data.alert_metadata import AlertEvidence
 from shared.support.templates import template_page
-from tasks.zhwiki.alert_evidence import AlertEvidence, _local_page, _params
+from tasks.zhwiki.alert_evidence import _local_page, _params
 from tasks.zhwiki.article_milestones import explicit_account
 
 if TYPE_CHECKING:

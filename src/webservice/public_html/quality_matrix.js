@@ -1034,12 +1034,11 @@ export function renderAuthorshipDetails(body, proof, labels) {
         body.append(node("p", labels.authorship_unavailable, "notice"));
         return;
     }
-    if (proof.visualization_url) {
-        const [before, after] = labels.xtools_description.split("{link}");
+    if (proof.range_end?.url) {
         const evidence = node("p", undefined, "analysis-authorship-evidence");
-        const visual = node("a", labels.xtools_details);
-        visual.href = proof.visualization_url;
-        evidence.append(document.createTextNode(before), visual, document.createTextNode(after));
+        const revision = node("a", labels.attributed_revision);
+        revision.href = proof.range_end.url;
+        evidence.append(revision);
         body.append(evidence);
     }
     const table = node("table", undefined, "analysis-editor-table");

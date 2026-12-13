@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import datetime as dt
 from unittest import TestCase
-from unittest.mock import Mock
 
 import polars as pl
 
@@ -94,29 +93,14 @@ def _anniversaries(*, gap: bool = False, empty: bool = False) -> pl.DataFrame:
 class NewsletterHomepageCollectionTests(TestCase):
     """Reuse complete shared history and keep missing facts unknown."""
 
-    def setUp(self) -> None:
-        """Create a reader that fails if any API-like method is used."""
-        self.read = Mock()
-        self.read.side_effect = AssertionError("No independent source read")
-        for name in (
-            "at",
-            "history",
-            "resolve",
-            "resolve_many",
-            "resolve_page_id",
-        ):
-            getattr(self.read, name).side_effect = AssertionError(
-                "No independent source read",
-            )
-
-    def collect(self, **kwargs: object) -> dict:
+    @staticmethod
+    def collect(**kwargs: object) -> dict:
         """Project one quarter without allowing any reader operation.
 
         Returns:
             Detached actual homepage facts and their coverage.
         """
         return collect_newsletter_homepage(
-            self.read,
             _ISSUE,
             through=_NOW.date(),
             members={"Game", "List", "Good"},
@@ -145,7 +129,6 @@ class NewsletterHomepageCollectionTests(TestCase):
                 "url": "https://zh.wikipedia.org/w/index.php?oldid=10",
             },
         ]
-        assert not self.read.mock_calls
 
     def test_missing_sources_remain_unknown_without_requests(self) -> None:
         """Distinguish unknown observations from confirmed emptiness."""
@@ -154,7 +137,6 @@ class NewsletterHomepageCollectionTests(TestCase):
         assert all(
             not row["sources"] for row in result["homepage_sources"].values()
         )
-        assert not self.read.mock_calls
 
     def test_complete_archives_can_establish_empty_quality_sections(
         self,
@@ -195,7 +177,6 @@ class NewsletterHomepageCollectionTests(TestCase):
             "2026-10-02",
         ]
         assert not result["homepage_sources"]["featured"]["complete"]
-        assert not self.read.mock_calls
 
     def test_shared_news_retains_proven_date_semantics(self) -> None:
         """Keep proven news dates and exclude mere observations."""
@@ -226,7 +207,6 @@ class NewsletterHomepageCollectionTests(TestCase):
                 "source_revision": None,
             },
         ]
-        assert not self.read.mock_calls
 
     def test_prior_complete_quarter_preserves_saved_facts(self) -> None:
         """Retain closed-quarter evidence after source-cache expiry."""
@@ -263,7 +243,6 @@ class NewsletterHomepageCollectionTests(TestCase):
         ]
         assert result["homepage_sources"]["history"]["complete"]
         assert len(result["homepage_sources"]["history"]["sources"]) == 3
-        assert not self.read.mock_calls
 
     def test_empty_anniversary_subjects_are_confirmed_empty(self) -> None:
         """Preserve source days with no matching project subject."""
@@ -279,10 +258,10 @@ class NewsletterHomepageCollectionTests(TestCase):
         assert len(result["homepage"]["history"]) == 2
         assert not result["homepage_sources"]["history"]["complete"]
 
-    def test_no_elapsed_days_remains_unavailable(self) -> None:
+    @staticmethod
+    def test_no_elapsed_days_remains_unavailable() -> None:
         """Keep unobserved future issues unavailable."""
         result = collect_newsletter_homepage(
-            self.read,
             _ISSUE,
             through=_ISSUE.start,
             members=set(),
@@ -290,7 +269,6 @@ class NewsletterHomepageCollectionTests(TestCase):
         )
         assert all(rows is None for rows in result["homepage"].values())
         assert result["homepage_sources"] == {}
-        assert not self.read.mock_calls
 
     def test_invalid_or_future_observation_bounds_are_rejected(self) -> None:
         """Reject unobserved dates and naive preparation clocks."""
@@ -303,7 +281,6 @@ class NewsletterHomepageCollectionTests(TestCase):
                 self.assertRaises(ValueError),
             ):
                 collect_newsletter_homepage(
-                    self.read,
                     _ISSUE,
                     through=through,
                     members=set(),

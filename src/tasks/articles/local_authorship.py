@@ -1,32 +1,36 @@
-"""Replay saved public article revisions with the WikiWho library."""
+"""Resume attribution from the last verified public revision prefix."""
 
 from __future__ import annotations
 
+import hashlib
+import logging
 from dataclasses import dataclass
 from itertools import batched
+from pathlib import Path
+from time import monotonic
 from typing import TYPE_CHECKING
 
 import polars as pl
-from WikiWho.utils import iter_rev_tokens
-from WikiWho.wikiwho import Wikiwho
 
-from shared.sources.quarry.revisions import article_replay_history
+from data.articles.attribution_checkpoints import checkpoint
 from shared.sources.revisions import (
     read_revision_contents,
     revision_text_cache,
 )
+from tasks.articles.source_history import article_history
+from tasks.articles.token_attribution import Attribution, tokens_at_head
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
-
     from pywikibot.site import BaseSite
 
+    from data.articles.attribution_checkpoints import Checkpoint
     from data.revisions import RevisionStore
     from shared.sources.assessment_history import HistoryBudget
     from shared.sources.quarry.revisions import ArticleRevision
 
 _BATCH_SIZE = 50
 _MAX_FETCH_BATCHES = 2
+_LOG = logging.getLogger(__name__)
 TOKEN_SCHEMA = {"editor": pl.String, "origin": pl.Int64, "text": pl.String}
 
 
@@ -45,132 +49,153 @@ class LocalAuthorship:
     target: ArticleRevision
 
 
-def _archive_history(
-    site: BaseSite,
-    archive: RevisionStore,
-    page_id: int,
-    history: list[ArticleRevision],
-    budget: HistoryBudget,
-) -> None:
-    """Save missing bodies in bounded batches before replay.
+@dataclass(slots=True)
+class _Bodies:
+    """Read only verified suffix bodies and repair bounded misses."""
 
-    Each body commits independently. A retry skips committed revisions
-    after a yield or failure partway through acquisition.
+    site: BaseSite
+    archive: RevisionStore
+    page_id: int
+    title: str
+    budget: HistoryBudget
+    fetches: int = 0
 
-    Raises:
-        ReplayDeferredError: The remaining bodies need another pass.
-    """
-    known = archive.metadata_many(revision.revision_id for revision in history)
-    missing = []
-    for revision in history:
-        metadata = known.get(revision.revision_id)
-        if not revision.text_visible:
-            if metadata is None or metadata["status"] != "unavailable":
-                archive.unavailable(revision.revision_id)
-        elif (
-            metadata is None
-            or metadata["status"] != "available"
-            or metadata.get("page_id") != page_id
+    def check(self) -> None:
+        """Yield between completed edits on cancellation or timeout.
+
+        Raises:
+            ReplayDeferredError: The caller's admission window ended.
+        """
+        if (
+            self.budget.deadline is not None
+            and monotonic() >= self.budget.deadline
+        ) or (
+            self.budget.should_yield is not None and self.budget.should_yield()
         ):
-            missing.append(revision)
-    for index, batch in enumerate(batched(missing, _BATCH_SIZE, strict=False)):
-        if index >= _MAX_FETCH_BATCHES or not budget.admit():
+            message = "Local attribution is ready for the next pass."
+            raise ReplayDeferredError(message)
+
+    def read(self, batch: tuple[ArticleRevision, ...]) -> dict[int, str]:
+        """Reuse public bodies and fetch only the missing exact IDs.
+
+        Returns:
+            Verified bodies keyed by revision ID.
+        """
+        owners = {
+            row.revision_id: self.page_id for row in batch if row.text_visible
+        }
+        packed = self.archive.mirrored_texts(owners)
+        result = {}
+        missing = []
+        for row in batch:
+            revision = row.revision_id
+            if not row.text_visible:
+                self.archive.unavailable(revision)
+                continue
+            text = packed[revision]
+            if text is None:
+                missing.append(row)
+            else:
+                result[revision] = text
+        if missing:
+            result.update(self._download(missing))
+        return result
+
+    def _download(self, missing: list[ArticleRevision]) -> dict[int, str]:
+        """Check API identities against the pinned history observation.
+
+        Returns:
+            Newly archived public text by revision.
+
+        Raises:
+            ReplayDeferredError: This slice exhausted its API budget.
+            ValueError: An exact revision is missing or changed.
+        """
+        if self.fetches >= _MAX_FETCH_BATCHES or not self.budget.admit():
             message = "Local attribution is waiting for the revision archive."
             raise ReplayDeferredError(message)
-        _archive_batch(site, archive, page_id, batch)
-
-
-def _archive_batch(
-    site: BaseSite,
-    archive: RevisionStore,
-    page_id: int,
-    revisions: tuple[ArticleRevision, ...],
-) -> None:
-    """Verify API bodies against replica identities before saving.
-
-    Raises:
-        ValueError: The API history differs from the selected history.
-    """
-    owners = {revision.revision_id: page_id for revision in revisions}
-    mirrored = bool(archive.mirror_targets(owners))
-    with revision_text_cache(None, factory=lambda _wiki: archive):
-        contents = read_revision_contents(
-            site,
-            list(owners),
-            require_availability=True,
-            use_cache=mirrored,
-        )
-    for revision in revisions:
-        body = contents[revision.revision_id]
-        if body is None:
-            archive.unavailable(revision.revision_id)
-        if (
-            body is None
-            or body.page_id != page_id
-            or body.timestamp != revision.timestamp
-            or body.parent_id != revision.parent_id
-        ):
-            message = "Revision content differs from the selected history."
-            raise ValueError(message)
-        if not mirrored:
-            archive.put_content(body.store_fields())
-
-
-def _replay_inputs(
-    site: BaseSite,
-    archive: RevisionStore,
-    page_id: int,
-    history: list[ArticleRevision],
-    budget: HistoryBudget,
-) -> Iterator[dict]:
-    """Stream the ordered visible bodies in WikiWho's revision format.
-
-    Yields:
-        Verified original wikitext and its public metadata.
-
-    Raises:
-        ReplayDeferredError: Replay or body acquisition must wait.
-        ValueError: A replay yielded or source verification failed.
-    """
-    visible = (revision for revision in history if revision.text_visible)
-    for index, batch in enumerate(batched(visible, _BATCH_SIZE, strict=False)):
-        if budget.should_yield is not None and budget.should_yield():
-            if index == 0:
-                message = "Local attribution is ready for the next pass."
-                raise ReplayDeferredError(message)
-            message = "Local attribution yielded during replay."
-            raise ValueError(message)
-        packed = archive.mirrored_texts({
-            revision.revision_id: page_id for revision in batch
-        })
-        for revision in batch:
-            identifier = revision.revision_id
-            text = (
-                packed[identifier]
-                if identifier in packed
-                else archive.verified_legacy_text(identifier, page_id=page_id)
-            )
-            if text is None:
-                if not budget.admit():
-                    message = "Local attribution is waiting for the archive."
-                    raise ReplayDeferredError(message)
-                _archive_batch(site, archive, page_id, (revision,))
-                text = archive.verified_text(identifier, page_id=page_id)
-            if text is None:
-                message = "Local attribution could not verify a saved body."
-                raise ValueError(message)
-            yield {
-                "*": text,
-                "revid": identifier,
-                "timestamp": revision.timestamp.isoformat(),
-                **(
-                    {"userid": revision.user_id or 0, "user": revision.user}
-                    if revision.user is not None
-                    else {}
-                ),
-                **({"minor": ""} if revision.minor else {}),
-                "comment": revision.comment,
+        self.fetches += 1
+        metadata = {
+            row.revision_id: {
+                "revision_id": row.revision_id,
+                "page_id": self.page_id,
+                "title": self.title,
+                "timestamp": row.timestamp,
+                "parent_id": row.parent_id,
+                "text_visible": row.text_visible,
             }
+            for row in missing
+        }
+        mirrored = bool(
+            self.archive.mirror_targets(dict.fromkeys(metadata, self.page_id))
+        )
+        with revision_text_cache(None, factory=lambda _wiki: self.archive):
+            contents = read_revision_contents(
+                self.site,
+                list(metadata),
+                require_availability=True,
+                use_cache=mirrored,
+                metadata=metadata,
+            )
+        result = {}
+        for row in missing:
+            body = contents[row.revision_id]
+            if body is None:
+                self.archive.unavailable(row.revision_id)
+            if (
+                body is None
+                or body.revision_id != row.revision_id
+                or body.page_id != self.page_id
+                or body.timestamp != row.timestamp
+                or body.parent_id != row.parent_id
+            ):
+                message = "Revision content differs from the selected history."
+                raise ValueError(message)
+            result[row.revision_id] = (
+                body.text
+                if mirrored
+                else self.archive.put_content(body.store_fields())
+            )
+        return result
+
+
+def _project(
+    state: Checkpoint, history: list[ArticleRevision], text: str
+) -> LocalAuthorship:
+    """Resolve token owners against the latest public usernames.
+
+    New material first seen after a hidden body or missing parent
+    has uncertain origins. Leave it uncredited along with hidden users.
+
+    Returns:
+        Exact target tokens with the current public editor mapping.
+    """
+    owners = {}
+    editors = {}
+    previous_visible = True
+    public = {0}
+    for row in history:
+        if (
+            row.user
+            and row.text_visible
+            and previous_visible
+            and row.parent_id in public
+        ):
+            owner = str(row.user_id) if row.user_id else f"0|{row.user}"
+            owners[row.revision_id] = owner
+            editors[owner] = row.user
+        if row.text_visible:
+            public.add(row.revision_id)
+        previous_visible = row.text_visible
+    tokens = pl.DataFrame(
+        [
+            (owners.get(origin), origin, word)
+            for origin, word in tokens_at_head(state)
+        ],
+        schema=TOKEN_SCHEMA,
+        orient="row",
+    )
+    return LocalAuthorship(tokens, text, editors, history[0], history[-1])
 
 
 def replay(
@@ -179,46 +204,71 @@ def replay(
     member: dict,
     budget: HistoryBudget,
 ) -> LocalAuthorship:
-    """Run WikiWho through the exact observed revision using saved text.
+    """Attribute the exact target from saved tokens and changed bodies.
 
     Returns:
-        Surviving WikiWho tokens, including tokens with hidden authors.
+        Surviving tokens, including tokens with hidden authors.
 
     Raises:
         ReplayDeferredError: Acquisition must continue in another pass.
-        ValueError: Acquisition is incomplete or the exact target lacks
-            usable token provenance.
+        ValueError: The target or source identity cannot be verified.
     """
     page_id, revision_id = member["page_id"], member["revision_id"]
+    runtime = archive.runtime if archive.runtime is not None else Path()
+    if site.dbName() != archive.wiki:
+        message = "Article history and revision archive wikis differ."
+        raise ValueError(message)
     if not budget.admit():
         message = "Local attribution is deferred to the next pass."
         raise ReplayDeferredError(message)
-    history = article_replay_history(site, page_id, revision_id)
-    _archive_history(site, archive, page_id, history, budget)
-    engine = Wikiwho(member["title"])
-    engine.analyse_article(
-        _replay_inputs(site, archive, page_id, history, budget)
-    )
-    target = engine.revisions.get(revision_id)
-    text = archive.verified_text(revision_id, page_id=page_id)
-    if target is None or text is None:
-        message = "WikiWho did not attribute the exact saved target revision."
+    history = article_history(site, page_id, revision_id, runtime=runtime)
+    if not history or history[-1].revision_id != revision_id:
+        message = "History lacks the exact saved target revision."
         raise ValueError(message)
-    editors = {
-        str(row.user_id) if row.user_id else f"0|{row.user}": row.user
+    sources = [
+        (
+            row.revision_id,
+            row.timestamp.isoformat(),
+            row.parent_id,
+            row.text_visible,
+        )
         for row in history
-        if row.user
-    }
-    tokens = pl.DataFrame(
-        [
-            (
-                engine.revisions[token.origin_rev_id].editor or None,
-                token.origin_rev_id,
-                token.value,
-            )
-            for token in iter_rev_tokens(target)
-        ],
-        schema=TOKEN_SCHEMA,
-        orient="row",
-    )
-    return LocalAuthorship(tokens, text, editors, history[0], history[-1])
+    ]
+    reader = _Bodies(site, archive, page_id, member["title"], budget)
+    with checkpoint(runtime, archive.wiki, page_id, sources) as state:
+        if not history[-1].text_visible:
+            archive.unavailable(revision_id)
+            message = "Cannot attribute the exact saved target revision."
+            raise ValueError(message)
+        reader.check()
+        prefix = len(state.edits)
+        if prefix == len(history):
+            text = reader.read((history[-1],))[revision_id]
+            if (
+                hashlib.sha256(text.encode()).hexdigest()
+                != state.edits[-1].digest
+            ):
+                # The archive verifies the retained body independently.
+                # Rebuild a conflicting projection from its predecessor.
+                prefix -= 1
+                state.truncate(prefix)
+                Attribution(state).advance(sources[-1], text)
+        else:
+            engine = Attribution(state)
+            for batch in batched(history[prefix:], _BATCH_SIZE, strict=False):
+                bodies = reader.read(batch)
+                for row in batch:
+                    reader.check()
+                    engine.advance(
+                        sources[len(state.edits)], bodies.get(row.revision_id)
+                    )
+            text = bodies[revision_id]
+        _LOG.debug(
+            "Attribution %s/%d reused %d, processed %d, fetched %d batches.",
+            archive.wiki,
+            page_id,
+            prefix,
+            len(history) - prefix,
+            reader.fetches,
+        )
+        return _project(state, history, text)

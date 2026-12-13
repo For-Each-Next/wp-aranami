@@ -286,6 +286,32 @@ def as_cache_frame(bundle: ReportBundle) -> pl.DataFrame:
     return pl.concat([markers, daily]).sort("page", "date", nulls_last=False)
 
 
+def snapshot_provenance(
+    site_name: str,
+    project: str,
+    snapshots: Sequence[dict[str, str]],
+) -> dict[str, object]:
+    """Return the identities and Replica completion of this population.
+
+    Returns:
+        Exact daily membership references with their observed time.
+    """
+    observation = next(
+        (
+            snapshot["observed_at"]
+            for snapshot in snapshots
+            if snapshot.get("wiki") == site_name
+            and snapshot.get("project") == project
+            and snapshot.get("observed_at")
+        ),
+        None,
+    )
+    return {
+        "project_snapshots": list(snapshots),
+        **({"observed_at": observation} if observation is not None else {}),
+    }
+
+
 def save_snapshot(  # ruff: ignore[too-many-arguments]
     site_name: str,
     project: str,
@@ -384,7 +410,7 @@ def save_snapshot(  # ruff: ignore[too-many-arguments]
             "observed_at": observed_at.astimezone(dt.UTC).isoformat(),
         },
         provenance={
-            "project_snapshots": list(project_snapshots),
+            **snapshot_provenance(site_name, project, project_snapshots),
             "source": "Wikimedia Pageviews daily observations",
             "missing_dates": "unknown",
         },

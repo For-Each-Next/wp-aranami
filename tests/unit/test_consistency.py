@@ -19,7 +19,7 @@ from tasks.zhwiki import consistency
 
 _NOW = dt.datetime(2026, 11, 2, 13, tzinfo=dt.UTC)
 _STAMP = _NOW.isoformat()
-_TALK_REVISION = 101
+_TALK_REVISION = 123
 _SITE = OfflineSite("zh", "wikipedia")
 _EVIDENCE = Evidence(
     "Talk:Game",
@@ -41,7 +41,7 @@ def _members(grade: str = "FA") -> pl.DataFrame:
         "full_title": ["Game"],
         "pa_class": [grade],
         "pa_importance": ["高"],
-        "page_revision": [100],
+        "page_revision": [123],
         "talk_revision": [_TALK_REVISION],
     })
 
@@ -298,6 +298,76 @@ class TestConsistencyMetadata(TestCase):
         assert check["checked_count"] == 0
 
     @staticmethod
+    def test_hidden_moved_and_superseded_heads_are_unavailable() -> None:
+        """Reject stale bodies and avoid fetching hidden contents."""
+        item = consistency._Expectation(
+            "Game", "gan", "nomination_banner", "GA nominee", _EVIDENCE
+        )
+        members = consistency._members(_members()).with_columns(
+            pl.lit(20).alias("talk_page_id"),
+        )
+        hidden = members.with_columns(pl.lit(1).alias("talk_deleted"))
+        with (
+            patch.object(
+                consistency, "_observations", side_effect=AssertionError
+            ),
+            patch.object(
+                consistency, "template_aliases", return_value=("GAN",)
+            ),
+        ):
+            findings, check = consistency._check(
+                consistency._Checks(_read(), hidden, _NOW),
+                [item],
+                "gan",
+            )
+        assert not findings
+        assert check["status"] == "unavailable"
+        for owner, head in ((21, 123), (20, 124)):
+            current = members.with_columns(
+                pl.lit(owner).alias("talk_page_id"),
+                pl.lit(head).alias("talk_revision"),
+            )
+            context = consistency._Checks(
+                _read(),
+                current,
+                _NOW,
+                observations={
+                    "Talk:Game": consistency._Observation(_EVIDENCE, "", 20)
+                },
+                aliases={"GA nominee": ("GAN",)},
+            )
+            findings, check = consistency._check(context, [item], "gan")
+            assert not findings
+            assert check["status"] == "unavailable"
+
+    @staticmethod
+    def test_community_parses_require_the_verified_source_head() -> None:
+        """Reuse only the verified public board revision."""
+        read = _read()
+        title = consistency.COMMUNITY_SOURCES["gan"]
+        read.sources[title] = {"url": _EVIDENCE.url}
+        members = consistency._members(_members())
+        with patch.object(
+            consistency.reviews, "community_reviews", return_value=[]
+        ) as parse:
+            [item] = consistency._nomination_expectations(
+                read,
+                members,
+                "gan",
+                (_EVIDENCE.revision, ["Game"]),
+            )
+            assert item.title == "Game"
+            parse.assert_not_called()
+            result = consistency._nomination_expectations(
+                read,
+                members,
+                "gan",
+                (999, ["Game"]),
+            )
+            assert not result
+            parse.assert_called_once()
+
+    @staticmethod
     def test_homepage_findings_keep_each_proven_date() -> None:
         """Retain repeated FA/GA displays and their exact evidence."""
         expectations = [
@@ -420,6 +490,7 @@ class TestConsistencyMetadata(TestCase):
         observed = consistency._Observation(
             Evidence("Game", _EVIDENCE.url, 123, _STAMP),
             "No award template.",
+            10,
         )
         with (
             patch.object(

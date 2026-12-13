@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING
 import mwparserfromhell
 import polars as pl
 from pywikibot import Page
+from pywikibot.site import Namespace
 
 from data.assessment_lists import (
     AssessmentChanges,
@@ -199,9 +200,13 @@ def read_assessments(site: BaseSite, project: str) -> pl.DataFrame:
         project: Concrete project selected by the caller.
 
     Returns:
-        Complete source rows shared by independently prepared lists.
+        Stable article IDs, grades and importance for every list.
     """
-    return query_pages_by_wikiproject(site, project)
+    return query_pages_by_wikiproject(
+        site,
+        project,
+        include_titles=False,
+    ).select("page_id", "pa_class", "pa_importance")
 
 
 def prepare_data(
@@ -250,7 +255,16 @@ def collect(
     if not category:
         message = "Assessment-list category must not be empty."
         raise ValueError(message)
-    config = replace(config, category_title=category)
+    category_key = (
+        Page(site, category, Namespace.CATEGORY).title(
+            with_ns=False, underscore=True
+        )
+        if "category" in options
+        else category.removeprefix("Category:").replace(" ", "_")
+    )
+    config = replace(
+        config, category_title=category, category_key=category_key
+    )
     members = category_members(site, config.category_title, namespace=1)
     member_ids = {
         str(title).replace("_", " ").lstrip(":").strip(): identifier

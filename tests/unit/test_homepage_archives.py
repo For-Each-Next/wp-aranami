@@ -14,7 +14,7 @@ from wiki_fixtures import OfflineSite
 
 from data.articles import homepage_archive
 from data.runtime.progress import progress_updates, progress_work
-from shared.sources.quarry import projects
+from shared.sources.quarry import revisions
 from tasks.zhwiki import homepage_archives
 
 _NOW = dt.datetime(2026, 11, 9, 12, tzinfo=dt.UTC)
@@ -123,23 +123,90 @@ class HomepageArchiveCollectionTests(TestCase):
         replica = Mock()
         replica.query.return_value.collect.return_value = pl.DataFrame({
             "page_id": [789],
-            "page_namespace": [4],
-            "page_title": ["典范条目/2020年1月2日"],
+            "namespace": [4],
+            "title": ["典范条目/2020年1月2日"],
+            "revision_id": [456],
+            "parent_id": [321],
+            "timestamp": ["20200101230000"],
+            "hidden": [0],
+            "redirect": [0],
         })
-        with patch.object(projects, "_replica", return_value=replica):
-            rows = projects.pages_with_prefix(
+        with patch.object(revisions, "_replica", return_value=replica):
+            rows = revisions.dated_archive_revisions(
                 OfflineSite("zh", "wikipedia"),
-                "Wikipedia:典范条目/",
+                homepage_archives._ROOTS,
             )
-        assert rows.to_dicts() == [
-            {
-                "page_id": 789,
-                "full_title": "Wikipedia:典范条目/2020年1月2日",
-            },
-        ]
+        replica.query.assert_called_once()
+        statement = replica.query.call_args.args[0].compile()
+        assert "revision.rev_id = page.page_latest" in str(statement)
+        assert "典范条目/0" in statement.params.values()
+        assert "优良条目/0" in statement.params.values()
+        assert rows["Wikipedia:典范条目/2020年1月2日"] == {
+            "title": "Wikipedia:典范条目/2020年1月2日",
+            "namespace": 4,
+            "redirect": 0,
+            "page_id": 789,
+            "revision_id": 456,
+            "parent_id": 321,
+            "timestamp": dt.datetime(2020, 1, 1, 23, tzinfo=dt.UTC),
+            "text_visible": True,
+        }
 
     @staticmethod
-    def test_first_scan_batches_all_historical_daily_sources() -> None:
+    def _heads(titles: list[str]) -> dict[str, dict]:
+        """Create an identity and visibility record per dated title.
+
+        Returns:
+            Exact, independently changeable archive heads.
+        """
+        return {
+            title: {
+                "page_id": offset + 1,
+                "title": title,
+                "revision_id": offset + 456,
+                "timestamp": _NOW - dt.timedelta(days=3),
+                "text_visible": True,
+            }
+            for offset, title in enumerate(titles)
+        }
+
+    @staticmethod
+    def _contents(
+        _site: object,
+        identifiers: dict[int, dict],
+        **_kwargs: object,
+    ) -> dict[int, Mock | None]:
+        """Read visible archive sources by exact revision identity.
+
+        Returns:
+            Fixture transclusions and explicit hidden results.
+        """
+        return {
+            key: Mock(text="{{Wikipedia:典范条目/Game}}")
+            if row["text_visible"]
+            else None
+            for key, row in identifiers.items()
+        }
+
+    def setUp(self) -> None:
+        """Resolve fixture archive subjects without network access."""
+        self.read = Mock()
+        self.read.site = OfflineSite("zh", "wikipedia")
+        self.read.resolve.return_value = "Game"
+        self.read.resolve_page_id.return_value = 123
+        self.read.should_yield.return_value = False
+        self.sources = self.enterContext(
+            patch.object(homepage_archives, "dated_archive_revisions")
+        )
+        self.preload = self.enterContext(
+            patch.object(
+                homepage_archives,
+                "read_revision_contents",
+                side_effect=self._contents,
+            )
+        )
+
+    def test_first_scan_batches_all_historical_daily_sources(self) -> None:
         """Capture repeated displays with stable IDs and revisions."""
         titles = [
             "Wikipedia:典范条目/2010年1月2日",
@@ -147,44 +214,14 @@ class HomepageArchiveCollectionTests(TestCase):
             "Wikipedia:典范条目/2026年11月10日",
             "Wikipedia:典范条目/Game",
         ]
-        read = Mock()
-        read.site = OfflineSite("zh", "wikipedia")
-        read.resolve.return_value = "Game"
-        read.resolve_page_id.return_value = 123
-        pages = [
-            Mock(
-                title=title,
-                revision=Mock(
-                    text="{{Wikipedia:典范条目/Game}}",
-                    revision_id=456,
-                    timestamp=_NOW - dt.timedelta(days=3),
-                ),
-            )
-            for title in titles[:2]
-        ]
+        self.sources.return_value = self._heads(titles)
         updates = []
         with (
             progress_updates(updates.append),
             progress_work("homepage-archives"),
-            patch.object(
-                homepage_archives,
-                "pages_with_prefix",
-                side_effect=[
-                    pl.DataFrame({"full_title": titles}),
-                    pl.DataFrame(
-                        {"full_title": []},
-                        schema={"full_title": pl.String},
-                    ),
-                ],
-            ),
-            patch.object(
-                homepage_archives,
-                "read_current_pages",
-                return_value=pages,
-            ) as preload,
         ):
             observed = homepage_archives._acquire(
-                read,
+                self.read,
                 _NOW.date() - dt.timedelta(days=1),
                 None,
                 _NOW,
@@ -194,7 +231,9 @@ class HomepageArchiveCollectionTests(TestCase):
             dt.date(2020, 3, 4),
         ]
         assert observed["page_id"].to_list() == [123, 123]
-        preload.assert_called_once_with(read.site, tuple(titles[:2]))
+        self.sources.assert_called_once()
+        self.preload.assert_called_once()
+        assert list(self.preload.call_args.args[1]) == [456, 457]
         measured = [row for row in updates if row["current"] is not None]
         assert [(row["current"], row["total"]) for row in measured] == [
             (0, 2),
@@ -202,3 +241,62 @@ class HomepageArchiveCollectionTests(TestCase):
             (0, 0),
         ]
         assert all(row["work"] == "homepage-archives" for row in measured)
+
+    def test_interrupted_inventory_reuses_verified_direct_pages(self) -> None:
+        """Resume after a batch and recheck visibility and ownership."""
+        path = Path(self.enterContext(TemporaryDirectory())) / "daily.parquet"
+        titles = [
+            f"Wikipedia:典范条目/{year}年1月1日" for year in range(1960, 2011)
+        ]
+        rows = self._heads(titles)
+        self.sources.return_value = rows
+        self.read.should_yield.side_effect = [False, False, True]
+        with self.assertRaises(TimeoutError):
+            homepage_archives.collect(self.read, path, now=_NOW)
+        assert not path.exists()
+        self.preload.assert_called_once()
+        assert list(self.preload.call_args.args[1]) == list(range(456, 506))
+        rows[titles[0]]["page_id"] = 101
+        rows[titles[1]]["text_visible"] = False
+        rows[titles[2]]["revision_id"] = 1000
+        self.read.should_yield.side_effect = None
+        self.preload.reset_mock()
+        with patch.object(
+            homepage_archives, "_subject", wraps=homepage_archives._subject
+        ) as parse:
+            result = homepage_archives.collect(self.read, path, now=_NOW)
+        self.preload.assert_called_once()
+        assert list(self.preload.call_args.args[1]) == [456, 457, 1000, 506]
+        assert parse.call_count == len([456, 1000, 506])
+        assert result.height == len(titles) - 1
+        assert titles[1] not in result["source_title"]
+        assert not list(path.parent.glob("*progress.parquet"))
+        self.preload.reset_mock()
+        homepage_archives.collect(self.read, path, now=_NOW)
+        self.preload.assert_not_called()
+
+    def test_daily_reconciliation_excludes_hidden_and_restores(self) -> None:
+        """Recheck visibility without reading unchanged text."""
+        through = _NOW.date() - dt.timedelta(days=1)
+        day = through - dt.timedelta(days=homepage_archives._RECONCILE_DAYS)
+        old = _appearance(day)
+        title = old["source_title"][0]
+        heads = self._heads([title])
+        with patch.object(
+            homepage_archives, "current_title_revisions", return_value=heads
+        ):
+            matched = homepage_archives._reconcile(
+                self.read, through, _NOW, old, through
+            )
+            assert matched.equals(old)
+            self.preload.assert_not_called()
+            heads[title]["text_visible"] = False
+            hidden = homepage_archives._reconcile(
+                self.read, through, _NOW, old, through
+            )
+            assert hidden.is_empty()
+            heads[title]["text_visible"] = True
+            restored = homepage_archives._reconcile(
+                self.read, through, _NOW, hidden, through
+            )
+            assert title in restored["source_title"]

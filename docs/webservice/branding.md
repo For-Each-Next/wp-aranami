@@ -1,39 +1,63 @@
-# Brand and attribution
+# Aranami artwork and credits
 
-The header logo and icons use the leftmost square of Katsushika Hokusai's
-*The Great Wave off Kanagawa* (神奈川沖浪裏). The print is in the public
-domain. The Aranami code and wordmark layout are CC0.
-[Artwork on Wikimedia Commons](https://commons.wikimedia.org/wiki/File:Tsunami_by_hokusai_19th_century.jpg)
+The home link uses the [wordmark](../../src/webservice/public_html/assets/images/aranami-wordmark.svg)
+with the accessible name “Aranami”. Its SVG records the source image, crop,
+lettering and license. Aranami's code and wordmark layout carry the
+[CC0 dedication](../../LICENSE).
 
-Crop the 2594 × 2594 square at (0, 0) from the full 3859 × 2594 JPEG.
-Resize that crop with Lanczos resampling and use it edge to edge in each
-square icon. The header serves `aranami-wordmark.svg` with the square
-thumbnail and Noto Serif Bold lettering converted to outlines. Keep the
-accessible name “Aranami.” Cached pages can still request `aranami-wordmark.png`.
-[Noto Serif license (SIL Open Font License 1.1)](https://github.com/notofonts/latin-greek-cyrillic/blob/main/OFL.txt)
+Katsushika Hokusai's *The Great Wave off Kanagawa* (神奈川沖浪裏) is credited
+as public domain. The square comes from the upper left of the
+[Commons image](https://commons.wikimedia.org/wiki/File:Tsunami_by_hokusai_19th_century.jpg),
+starting at (0, 0) and measuring 2594 × 2594 pixels. The SVG records the
+source JPEG's SHA-256 as
+`30c170260de393f51bd592adacc6f0714b60f157c09744e9c5b6d46e6a613718`.
+The lettering uses outlines from Noto Serif Bold 2.015, copyright 2022
+[The Noto Project Authors](https://github.com/notofonts/latin-greek-cyrillic),
+under the SIL Open Font License 1.1.
 
-Serve the content-versioned 32-pixel `favicon.png`, 256-pixel touch icon
-`aranami-icon.png`, and `/favicon.ico` with 16-, 32- and 48-pixel images.
-The wordmark and the `aranami.svg` and `favicon.svg` compatibility URLs
-use an image-only policy for their embedded thumbnails.
+## Choose an asset
 
-The interface uses native HTML and local CSS: neutral surfaces, accessible contrast,
-visible focus and native fallback controls. Header links use near-black text,
-current-page markers and visible focus. Article lists and Tools support hover,
-click-toggle and native keyboard/touch disclosure. Keep responsive navigation
-usable without scripts. [Frontend](frontend.md) defines rendering and interaction ownership.
+| File in the [image directory](../../src/webservice/public_html/assets/images/) | Use |
+| --- | --- |
+| `aranami-wordmark.svg`, `aranami-wordmark.png` | 410 × 94. The header displays the SVG at 205 × 47. |
+| `aranami.svg`, `aranami-icon.png` | 96 × 96 standalone wave and 256 × 256 touch icon. |
+| `favicon.svg`, `favicon.png` | 32 × 32. The page head links the PNG and [favicon.ico](../../src/webservice/public_html/favicon.ico) with 16, 32 and 48 pixel sizes. |
 
-Review icons follow the verified `Module:PJ:VG/RVW` contract at revision
-92100885. Preserve Commons file-page links and
-`assets/icons/credits.html`. Maintenance icons retain their template mapping,
-author/source/license notices in `assets/icons/maintenance/credits.html`.
-About links to both tables. Popularity medals distinguish ranks 1–3 and later
-ranks without changing observed order. DYK icons remain consistent; recognition
-icons reflect saved appearance evidence rather than guessing from grade.
-Discussion icons retain the Codex speech-bubble geometry with original Aranami
-plus and flame modifiers. The derived vectors use CC BY 4.0, with their source,
-authors and changes recorded in the SVG metadata and content icon credits.
+The three SVGs embed a PNG. Only their image responses allow `data:`
+images in the content security policy. Keep the matching lists in the
+[Node frontend](../../scripts/toolforge/frontend.mjs) and
+[Python backend](../../src/webservice/server.py) aligned. Check the
+[native layout](../../src/webservice/templates/base.html), Node loading
+frame and [Vue navigation](../../frontend/app.jsx) at narrow widths after
+changing the mark. Keep the source metadata and image alternatives.
 
-Upstream article extracts retain CC BY-SA attribution independently of the
-source-code license. Historical Codex/Vue notices remain visible. Credit pages
-explain authorship and licensing, not implementation hashes or deployment history.
+## Preserve the credits
+
+Use [About in HTML](../../src/webservice/templates/about.html) and
+[About in Vue](../../frontend/about.jsx) as the public index at
+`/about/#credits`. Keep both views and the
+[translated labels](../../src/webservice/messages.json) in sync.
+
+| Material | Attribution carried by the site |
+| --- | --- |
+| Wikipedia extracts | Links to the source articles and CC BY-SA 4.0. The alert categories credit Alertlivebot. |
+| Interface icons | The [symbol sheet](../../src/webservice/public_html/assets/icons/report-icons.svg) credits Wikimedia Design, the OOUI team and other contributors under CC BY 4.0. It records the source revisions, adaptation and original Aranami symbols. |
+| Review, assessment and maintenance artwork | [Content credits](../../src/webservice/templates/attribution/content.html) and [maintenance credits](../../src/webservice/templates/attribution/maintenance.html) give the authors, sources and terms for each image. They are served at `/assets/icons/credits.html` and `/assets/icons/maintenance/credits.html`. The maintenance page also maps images to templates. |
+| Code and styling | [Codex and Vue](../../src/webservice/templates/attribution/codex.html) credit GPL-2.0-or-later and MIT respectively. About credits FastAPI under MIT, MediaWiki SyntaxHighlight under GPL-2.0-or-later and Pygments under BSD-2-Clause. The [OpenCC dictionary notice](../../src/webservice/public_html/opencc-license.html) includes Apache 2.0. |
+| Newsletter charts | Adobe [Source Han Sans](../../src/webservice/SourceHanSans.LICENSE) and [Aranami Newsletter CJK](../../src/webservice/newsletter-font.LICENSE), a subset of Noto Sans CJK SC Regular, each ship with SIL OFL 1.1 notices. |
+
+Retain the [GPL](../../src/webservice/templates/attribution/gpl.html),
+[LGPL](../../src/webservice/templates/attribution/lgpl.html) and MIT texts
+verbatim. The [attribution tests](../../tests/toolforge/test_attribution_presentation.py)
+check those texts. The [source archive](../../frontend/README.md) linked from
+`/codex-license.html` lets readers reproduce the shipped browser files.
+
+## Credit offline fixtures
+
+Retain the Chinese Wikipedia contributors' CC BY-SA 4.0 attribution
+and source histories with the [Bplus excerpt](../../tests/fixtures/bplus-register-91951615.license),
+[newsletter main page](../../tests/fixtures/newsletter-main-2026-10.license)
+and [newsletter subpages](../../tests/fixtures/newsletter-subpages-2026-10.license).
+The [consistency fixtures](../../tests/fixtures/consistency/) identify
+their source revisions in their filenames. Preserve those IDs and the
+original spacing when testing literal edits.

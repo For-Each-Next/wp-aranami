@@ -685,7 +685,7 @@ function attributionFixture() {
     context.document.createTextNode = text => {const node = new Element("#text"); node.textContent = text; return node;};
     context.document.documentElement = {lang: "en"};
     const body = new Element("div");
-    const labels = {authorship_unavailable: "Data not acquired", no_top_editors: "Data acquired; no editor contributed at least 10%.", main_unavailable: "Not obtained", no_main_contributors: "None", contributors: "Editor", editor_share: "Share", editor_bytes: "Bytes", xtools_description: "{link} on XTools (analysis methods differ slightly).", xtools_details: "View details"};
+    const labels = {authorship_unavailable: "Data not acquired", no_top_editors: "Data acquired; no editor contributed at least 10%.", main_unavailable: "Not obtained", no_main_contributors: "None", contributors: "Editor", editor_share: "Share", editor_bytes: "Bytes", attributed_revision: "View the analyzed revision"};
     return {context, body, labels, Element};
 }
 
@@ -1055,7 +1055,7 @@ test("acquired attribution with no qualifying editor has an explicit empty row w
     view.context.renderAuthorshipDetails(view.body, {available: true, editors: [], range_end: null}, view.labels);
     assert.match(view.body.textContent, /Data acquired; no editor contributed at least 10%/);
     assert.doesNotMatch(view.body.textContent, /Data not acquired/);
-    assert.doesNotMatch(view.body.textContent, /XTools/);
+    assert.doesNotMatch(view.body.textContent, /View the analyzed revision/);
     const table = view.body.childNodes.find(node => node.tagName === "table");
     const row = table.childNodes.find(node => node.tagName === "tbody").childNodes[0];
     assert.equal(row.childNodes[0].colSpan, 5);
@@ -1065,7 +1065,6 @@ test("saved qualifying contributors retain their exact labels and optional evide
     const view = attributionFixture();
     view.context.renderAuthorshipDetails(view.body, {
         available: true, range_end: {url: "https://example.org/old", date: "2026-03-31"},
-        visualization_url: "https://example.org/evidence",
         editors: [{name: "Qualifying editor", url: "https://example.org/user", share_label: "10.1%", raw_bytes: 100001, bytes_title: "100\u2009001"}],
     }, view.labels);
     assert.match(view.body.textContent, /Qualifying editor—101 kB10.1%/);
@@ -1074,10 +1073,10 @@ test("saved qualifying contributors retain their exact labels and optional evide
         .childNodes[0].cells[3].title, "100\u2009001");
     assert.doesNotMatch(view.body.textContent, /Data not acquired|no editor contributed/);
     const evidence = view.body.childNodes[0];
-    assert.equal(evidence.textContent, "View details on XTools (analysis methods differ slightly).");
+    assert.equal(evidence.textContent, "View the analyzed revision");
     const [link] = evidence.childNodes.filter(child => child.tagName === "a");
-    assert.equal(link.textContent, "View details");
-    assert.equal(link.href, "https://example.org/evidence");
+    assert.equal(link.textContent, "View the analyzed revision");
+    assert.equal(link.href, "https://example.org/old");
 });
 
 test("every article render creates fresh rows while preserving initial escaped markup", () => {

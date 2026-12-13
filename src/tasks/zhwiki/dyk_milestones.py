@@ -1,8 +1,8 @@
 """Share fresh and retained DYK facts with the milestone database.
 
 The DYK report supplies current project identities and preloaded talk
-snapshots. This service retains every parsed appearance before display
-and returns all saved appearance credits in prepared reports.
+snapshots. The milestone inventory retains dates and credits. The report
+projects the dates needed for publication.
 """
 
 from __future__ import annotations
@@ -20,13 +20,6 @@ if TYPE_CHECKING:
 
     from shared.sources.dyk import TalkPage
 
-_EVENT_FIELDS = (
-    "date",
-    "question",
-    "nominator",
-    "contributors",
-    "nomination_link",
-)
 _INPUT_SCHEMA = {
     "page_id": pl.Int64,
     "talk_page_id": pl.Int64,
@@ -57,7 +50,7 @@ def dated_pages(records: pl.DataFrame, pages: pl.DataFrame) -> pl.DataFrame:
     """Project saved appearances using current page identities.
 
     Returns:
-        Per-page dates and complete appearance credits.
+        Per-page dates for the public report.
     """
     return (
         records
@@ -66,11 +59,9 @@ def dated_pages(records: pl.DataFrame, pages: pl.DataFrame) -> pl.DataFrame:
             on="page_id",
             how="inner",
         )
-        .sort("date", nulls_last=True)
         .group_by("_talk")
         .agg(
             pl.col("date").unique().sort(nulls_last=True).alias("dyk_dates"),
-            pl.struct(_EVENT_FIELDS).alias("dyk_events"),
         )
         .rename({"_talk": "talk_page_id"})
     )
@@ -79,7 +70,6 @@ def dated_pages(records: pl.DataFrame, pages: pl.DataFrame) -> pl.DataFrame:
 def current_pages(
     records: pl.DataFrame,
     pages: pl.DataFrame,
-    revisions: pl.DataFrame,
 ) -> pl.DataFrame:
     """Find observations backed by the current talk revision.
 
@@ -88,9 +78,14 @@ def current_pages(
     """
     return (
         records
-        .select("page_id", pl.col("revision_id").alias("oldid"))
-        .join(pages.select("page_id", "talk_page_id"), on="page_id")
-        .join(revisions, on=["talk_page_id", "oldid"])
+        .select(
+            "page_id",
+            "talk_page_id",
+            pl.col("revision_id").alias("talk_revision"),
+        )
+        .join(
+            pages, on=["page_id", "talk_page_id", "talk_revision"], how="semi"
+        )
         .select("talk_page_id")
         .unique()
     )

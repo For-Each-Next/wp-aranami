@@ -7,14 +7,17 @@ Chart consumers combine those histograms before sampling the density.
 from __future__ import annotations
 
 import math
+from typing import TYPE_CHECKING
 
 import numpy as np
 import polars as pl
 
 from shared.support.files import encode_json
 
+if TYPE_CHECKING:
+    from data.caching.quality_density import DensityCache
+
 KEY = ["grade", "importance", "year"]
-_POINTS = 129
 _VIOLIN_POINTS = 100
 _DEFAULT_VARIANTS = 2
 _MIN_YEAR = 1900
@@ -22,17 +25,13 @@ LEGACY_FIRST_YEAR = 2009
 _MAX_YEAR = 9999
 _MAX_ARTICLES = 30_000
 _HISTOGRAM = pl.List(pl.Struct({"value": pl.Int64, "count": pl.Int64}))
-_DENSITY = pl.List(pl.Struct({"position": pl.Float64, "density": pl.Float64}))
 
 
-def cells(
-    articles: pl.DataFrame, *, include_density: bool = True
-) -> pl.DataFrame:
+def cells(articles: pl.DataFrame) -> pl.DataFrame:
     """Calculate complete additive statistics for arbitrary selections.
 
     Returns:
-        Unique nullable-year cells with exact counts, length histograms
-        and optional per-cell density samples for the saved report.
+        Unique nullable-year cells with exact counts and histograms.
     """
     source = articles.rename({"creation_year": "year"})
     counts = source.group_by(KEY).agg(
@@ -56,70 +55,17 @@ def cells(
     ).with_columns(
         pl.col("histogram").fill_null(pl.lit([], dtype=_HISTOGRAM)),
     )
-    if not include_density:
-        return counts.sort(KEY)
-    if samples.is_empty():
-        density = pl.DataFrame(
-            schema={
-                **{key: source.schema[key] for key in KEY},
-                "density": _DENSITY,
-            },
-        )
-    else:
-        grid = (
-            samples
-            .select(
-                pl.col("value").max().cast(pl.Float64).alias("maximum"),
-                (1.06 * pl.col("value").std(ddof=0) * pl.len().pow(-0.2))
-                .clip(lower_bound=1)
-                .alias("bandwidth"),
-            )
-            .join(pl.DataFrame({"step": range(_POINTS)}), how="cross")
-            .with_columns(
-                (pl.col("maximum") * pl.col("step") / (_POINTS - 1)).alias(
-                    "position",
-                ),
-            )
-        )
-        density = (
-            samples
-            .join(grid, how="cross")
-            .group_by(*KEY, "step", "position")
-            .agg(
-                (
-                    -0.5
-                    * (
-                        (pl.col("value") - pl.col("position"))
-                        / pl.col("bandwidth")
-                    ).pow(2)
-                )
-                .exp()
-                .sum()
-                .alias("density"),
-            )
-            .sort(*KEY, "step")
-            .group_by(KEY, maintain_order=True)
-            .agg(
-                pl.struct("position", "density").alias("density"),
-            )
-        )
-    return (
-        counts
-        .join(density, on=KEY, how="left", nulls_equal=True, validate="1:1")
-        .with_columns(
-            pl.col("density").fill_null(pl.lit([], dtype=_DENSITY)),
-        )
-        .sort(KEY)
-    )
+    return counts.sort(KEY)
 
 
-def quartiles(
+def quartiles(  # ruff: ignore[too-many-arguments] - Independent selection bounds and sampling cache.
     saved: list[dict],
     grades: list[str],
     last_year: int,
     *,
     first_year: int = LEGACY_FIRST_YEAR,
     include_density: bool = False,
+    cache: DensityCache | None = None,
 ) -> list[dict]:
     """Derive cohort statistics from saved histograms.
 
@@ -129,6 +75,7 @@ def quartiles(
         last_year: Inclusive final year for dated observations.
         first_year: Inclusive first year for dated observations.
         include_density: Calculate the display density for each cohort.
+        cache: Share unchanged histograms during background preparation.
 
     Returns:
         P25, P50, P75, weighted mean and observed extrema for each grade
@@ -187,13 +134,56 @@ def quartiles(
         )
         for row in histogram.to_dicts():
             if include_density:
-                row["density"] = _violin_density(
-                    row.pop("value"),
-                    row.pop("count"),
-                    row["mean"],
+                values, counts = row.pop("value"), row.pop("count")
+                row["density"] = (
+                    cache.sample(
+                        values,
+                        counts,
+                        row["mean"],
+                        calculate=_violin_density,
+                        algorithm=f"scott-1:{_VIOLIN_POINTS}",
+                    )
+                    if cache is not None
+                    else _violin_density(values, counts, row["mean"])
                 )
             output.append({"group": dimension, **row})
     return output
+
+
+def violin_groups(
+    selected: list[dict],
+    *,
+    first_year: int,
+    last_year: int,
+    cache: DensityCache | None = None,
+) -> dict:
+    """Derive each cohort's density and marks from its histogram.
+
+    Returns:
+        The rendered violin inputs without per-cell samples.
+    """
+    summary = {"grade": {}, "importance": {}}
+    for item in quartiles(
+        selected,
+        list({cell["grade"] for cell in selected}),
+        last_year,
+        first_year=first_year,
+        include_density=True,
+        cache=cache,
+    ):
+        dimension = item["group"]
+        summary[dimension][item[dimension]] = {
+            "minimum": item["minimum"],
+            "maximum": item["maximum"],
+            "mean": item["mean"],
+            "quartiles": [item["p25"], item["p75"]],
+            "quantiles": [None, None, item["p50"]],
+            "density": [
+                [point["position"], point["density"]]
+                for point in item["density"]
+            ],
+        }
+    return summary
 
 
 def _violin_density(
@@ -286,10 +276,12 @@ def validate(value: dict) -> None:
         message = "Quality selection cells must be unique."
         raise ValueError(message)
     _validate_cells(value["cells"])
+    for preset in value["defaults"]:
+        _validate_curves(preset.get("length_groups", {}))
 
 
 def _validate_cells(saved: list[dict]) -> None:
-    """Validate additive counts and finite density coordinates.
+    """Validate histogram counts and measured lengths.
 
     Raises:
         ValueError: Cell statistics are inconsistent or unsafe.
@@ -302,10 +294,28 @@ def _validate_cells(saved: list[dict]) -> None:
         ):
             message = "Invalid quality selection measurement counts."
             raise ValueError(message)
-        if len(cell["density"]) > _POINTS or any(
-            not math.isfinite(point[key]) or point[key] < 0
-            for point in cell["density"]
-            for key in ("position", "density")
+        if any(
+            item["count"] <= 0 or item["value"] < 0
+            for item in cell["histogram"]
         ):
-            message = "Invalid quality selection density values."
+            message = "Invalid article length histogram."
             raise ValueError(message)
+
+
+def _validate_curves(groups: dict) -> None:
+    """Reject nonfinite or out-of-bounds plotted values.
+
+    Raises:
+        ValueError: A curve is incomplete or invalid.
+    """
+    for dimension in groups.values():
+        for summary in dimension.values():
+            points = summary["density"]
+            if len(points) not in {0, _VIOLIN_POINTS} or any(
+                not math.isfinite(position)
+                or not summary["minimum"] <= position <= summary["maximum"]
+                or not 0 <= height <= 1
+                for position, height in points
+            ):
+                message = "Invalid quality selection density values."
+                raise ValueError(message)

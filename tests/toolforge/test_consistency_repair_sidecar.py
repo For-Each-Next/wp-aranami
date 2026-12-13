@@ -17,8 +17,10 @@ import polars as pl
 from starlette.testclient import TestClient
 from test_consistency_presentation import consistency_snapshot
 
-from data.caching import consistency as consistency_cache
+from data import revision_invalidations
+from data.caching import consistency as consistency_cache, repair_metadata
 from data.consistency import repair_identity, review_repair, valid_result
+from data.project_revision_database import CONFIG_PATH
 from data.revisions import TALK_INVENTORY_SCHEMA, RevisionStore
 from data.website import (
     APPEARANCE_SECTIONS,
@@ -394,9 +396,15 @@ class TestConsistencyRepairSidecar(TestCase):
         with (
             TemporaryDirectory() as directory,
             patch.object(coordinator, "MAX_SNAPSHOT_BYTES", limit),
+            patch.object(
+                coordinator,
+                "render_section0_repair",
+                wraps=coordinator.render_section0_repair,
+            ) as render,
         ):
             path = Path(directory) / "data/parsed/dashboard.json"
             coordinator.save_dashboard_snapshot(path, snapshot)
+            assert render.call_count == len(original["repair_inputs"])
             assert path.stat().st_size == limit
             assert read_snapshot(path)["consistency"] == summary
             saved = consistency_cache.read(
@@ -681,3 +689,194 @@ class TestConsistencyRepairSidecar(TestCase):
             assert path.read_bytes() == original
             views = server._PublicViews(runtime, server._ASSETS)
             assert views._with_consistency_repairs(previous) is previous
+
+
+class TestRepairMetadata(TestCase):
+    """Keep the HTTP process independent of the packed archive."""
+
+    def setUp(self) -> None:
+        """Prepare a configured but unreachable private archive."""
+        directory = TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.runtime = Path(directory.name)
+        config = self.runtime / CONFIG_PATH
+        config.parent.mkdir()
+        config.write_text(
+            '{"schema":1,"database":"s42__aranami_project_revisions"}',
+        )
+        self.path = repair_metadata.dependencies(self.runtime)[-1]
+
+    def test_only_worker_checks_the_archive(self) -> None:
+        """Share one exact ownership check across pages and APIs."""
+        data = _snapshot(3)
+        plans = data["consistency"]["repair_inputs"]
+        public, hidden, moved = plans.values()
+        coordinator.save_dashboard_snapshot(
+            self.runtime / "data/parsed/dashboard.json",
+            _dashboard(data["consistency"]),
+        )
+        rows = {
+            public["revision_id"]: {
+                "status": "available",
+                "page_id": public["talk_page_id"],
+            },
+            hidden["revision_id"]: {"status": "unavailable"},
+            moved["revision_id"]: {
+                "status": "available",
+                "page_id": moved["talk_page_id"] + 1,
+            },
+        }
+        with patch.object(
+            RevisionStore, "metadata_many", return_value=rows
+        ) as fetch:
+            repair_metadata.prepare(self.runtime, data)
+            fetch.assert_called_once_with(set(rows))
+        with (
+            patch.object(
+                RevisionStore, "for_wiki", side_effect=AssertionError
+            ),
+            patch.object(
+                RevisionStore, "metadata_many", side_effect=AssertionError
+            ),
+            patch.object(
+                RevisionStore, "metadata_identity", side_effect=AssertionError
+            ),
+            TestClient(server.create_app(self.runtime)) as client,
+        ):
+            for media in ("text/html", consistency.CHECKS_HISTORY_MEDIA_TYPE):
+                response = client.get("/checks/", headers={"Accept": media})
+                assert response.status_code == HTTPStatus.OK
+                assert public["id"] in response.text
+                assert hidden["id"] not in response.text
+                assert moved["id"] not in response.text
+            dashboard = client.get("/api/dashboard").json()["consistency"]
+            assert set(dashboard["repair_inputs"]) == {public["id"]}
+            for plan in plans.values():
+                response = client.get(
+                    "/api/consistency-repair",
+                    params={"aranami-action-id": plan["id"]},
+                )
+                assert response.status_code == (
+                    HTTPStatus.OK if plan is public else HTTPStatus.GONE
+                )
+            revision_invalidations.notify(self.runtime)
+            response = client.get("/api/dashboard").json()["consistency"]
+            assert not response["repair_inputs"]
+            assert public["id"] not in client.get("/checks/").text
+
+    def test_incremental_reuse_and_restriction_recovery(self) -> None:
+        """Reuse public owners until invalidated, then recheck them."""
+        data = _snapshot(2)
+        first, second = data["consistency"]["repair_inputs"].values()
+        rows = {
+            plan["revision_id"]: {
+                "status": "available",
+                "page_id": plan["talk_page_id"],
+            }
+            for plan in (first, second)
+        }
+        with patch.object(
+            RevisionStore,
+            "metadata_many",
+            side_effect=lambda ids: {key: rows[key] for key in ids},
+        ) as fetch:
+            repair_metadata.prepare(self.runtime, _snapshot(1))
+            fetch.assert_called_once_with({first["revision_id"]})
+            fetch.reset_mock()
+            repair_metadata.prepare(self.runtime, data)
+            fetch.assert_called_once_with({second["revision_id"]})
+            before = self.path.stat().st_ino
+            fetch.reset_mock()
+            repair_metadata.prepare(self.runtime, data)
+            fetch.assert_not_called()
+            assert self.path.stat().st_ino == before
+            old = repair_metadata.reader(self.runtime)
+            revision_invalidations.notify(self.runtime)
+            assert not old.current()
+            rows[first["revision_id"]] = {"status": "unavailable"}
+            repair_metadata.prepare(self.runtime, data)
+            fetch.assert_called_once_with(set(rows))
+            updated = repair_metadata.reader(self.runtime)
+            assert updated.unavailable(
+                first["revision_id"], first["talk_page_id"]
+            )
+            assert not updated.unavailable(
+                second["revision_id"], second["talk_page_id"]
+            )
+            self.path.write_text('{"schema":1,"owners":{}}')
+            damaged = repair_metadata.reader(self.runtime)
+            assert damaged.unavailable(
+                second["revision_id"], second["talk_page_id"]
+            )
+            repair_metadata.prepare(self.runtime, data)
+            repaired = repair_metadata.reader(self.runtime)
+            assert not repaired.unavailable(
+                second["revision_id"], second["talk_page_id"]
+            )
+
+            fetch.reset_mock()
+            rows[first["revision_id"]] = {
+                "status": "available",
+                "page_id": first["talk_page_id"],
+            }
+            repair_metadata.prepare(self.runtime, data)
+            fetch.assert_called_once_with({first["revision_id"]})
+            restored = repair_metadata.reader(self.runtime)
+            assert not restored.unavailable(
+                first["revision_id"], first["talk_page_id"]
+            )
+
+    def test_lower_replacement_head_retires_the_repair(self) -> None:
+        """Block an old proposal after a deletion changes the head."""
+        data = _snapshot()
+        plan = next(iter(data["consistency"]["repair_inputs"].values()))
+        owner, revision = plan["talk_page_id"], plan["revision_id"]
+        coordinator.save_dashboard_snapshot(
+            self.runtime / "data/parsed/dashboard.json",
+            _dashboard(data["consistency"]),
+        )
+        with patch.object(
+            RevisionStore,
+            "metadata_many",
+            return_value={revision: {"status": "available", "page_id": owner}},
+        ):
+            repair_metadata.prepare(self.runtime, data)
+        local = RevisionStore(self.runtime / "data/revisions")
+        local.record_talk_inventory(
+            [owner],
+            pl.DataFrame(
+                [(owner, revision - 1, True, 0, revision - 1)],
+                schema=TALK_INVENTORY_SCHEMA,
+                orient="row",
+            ),
+        )
+        with TestClient(server.create_app(self.runtime)) as client:
+            response = client.get(
+                "/api/consistency-repair",
+                params={"aranami-action-id": plan["id"]},
+            )
+            assert response.status_code == HTTPStatus.GONE
+
+    def test_epoch_change_during_lookup_aborts_publication(self) -> None:
+        """Reject mixed visibility if restrictions race with a build."""
+        snapshot = _snapshot()
+        plan = next(iter(snapshot["consistency"]["repair_inputs"].values()))
+
+        def read(_revisions: set[int]) -> dict:
+            revision_invalidations.notify(self.runtime)
+            return {
+                plan["revision_id"]: {
+                    "page_id": plan["talk_page_id"],
+                    "status": "available",
+                },
+            }
+
+        with (
+            patch.object(RevisionStore, "metadata_many", side_effect=read),
+            self.assertRaisesRegex(  # ruff: ignore[pytest-unittest-raises-assertion] - Unittest runner.
+                ValueError,
+                "visibility changed",
+            ),
+        ):
+            repair_metadata.prepare(self.runtime, snapshot)
+        assert not self.path.exists()

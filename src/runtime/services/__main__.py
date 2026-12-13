@@ -14,22 +14,17 @@ from typing import TYPE_CHECKING
 
 from shared.toolforge.jobs import (
     HUB,
-    JOB_DEFINITIONS,
     JOB_NAME_ENV,
-    LEGACY_SERVICES,
     MAINTENANCE,
-    QUERY_SERVER,
     job_definitions,
     job_name,
     save_installed_schedules,
 )
-from shared.toolforge.state import GROUPED_PATH
+from shared.toolforge.state import article_data_cycle
 lazy from data.project_revision_database import activate
 lazy from runtime.services import (
-    hourly,
     hub,
     maintenance,
-    query_server,
     workloads,
 )
 
@@ -50,12 +45,7 @@ def _launcher_args(
     mode.add_argument(
         "name",
         nargs="?",
-        choices=(
-            *(JOB_DEFINITIONS | LEGACY_SERVICES),
-            HUB,
-            MAINTENANCE,
-            QUERY_SERVER,
-        ),
+        choices=(HUB, MAINTENANCE),
     )
     mode.add_argument("--manifest", action="store_true")
     mode.add_argument("--record-schedules", action="store_true")
@@ -91,14 +81,16 @@ def _launcher_args(
         )
     if args.worker:
         phase, name, selected = args.worker
-        cycle = dt.datetime.fromisoformat(selected)
-        if phase not in {
-            "fetch",
-            "analyze",
-            "audit",
-            "repair",
-        } or cycle.utcoffset() != dt.timedelta(0):
-            parser.error("Workers require a known phase and UTC hour.")
+        try:
+            cycle = dt.datetime.fromisoformat(selected)
+        except ValueError:
+            parser.error("Workers require a UTC cycle timestamp.")
+        if (
+            phase not in {"fetch", "analyze", "audit"}
+            or cycle.utcoffset() != dt.timedelta(0)
+            or cycle != article_data_cycle(cycle)
+        ):
+            parser.error("Workers require a known phase and UTC quarter.")
         args.worker = phase, name, cycle
     return args
 
@@ -136,12 +128,6 @@ def main(argv: Sequence[str] | None = None) -> None:
             maintenance.run(talk_backfill=args.talk_backfill)
     elif args.name == HUB:
         hub.run()
-    elif args.name == QUERY_SERVER:
-        query_server.run()
-    elif (Path.cwd() / GROUPED_PATH).is_file() and (
-        args.name in LEGACY_SERVICES
-    ):
-        hourly.run_service(args.name)
 
 
 if __name__ == "__main__":

@@ -66,7 +66,7 @@ class GameTitleCollectionTests(TestCase):
             assert read_game_titles(path).rows.height == len(_TITLES)
 
     @staticmethod
-    def test_hourly_checks_reuse_and_revision_change_rebuilds() -> None:
+    def test_quarter_hour_checks_reuse_and_revision_change_rebuilds() -> None:
         """Reuse parses until a dependency revision changes."""
         with (
             TemporaryDirectory() as directory,
@@ -87,7 +87,7 @@ class GameTitleCollectionTests(TestCase):
                 Mock(),
                 _TITLES,
                 path=path,
-                now=_NOW + dt.timedelta(minutes=59),
+                now=_NOW + dt.timedelta(minutes=14),
             )
             revisions.assert_not_called()
             parse.assert_not_called()
@@ -95,7 +95,7 @@ class GameTitleCollectionTests(TestCase):
                 Mock(),
                 _TITLES,
                 path=path,
-                now=_NOW + dt.timedelta(hours=1),
+                now=_NOW + dt.timedelta(minutes=15),
             )
             assert revisions.call_count == 1
             parse.assert_not_called()
@@ -138,7 +138,7 @@ class GameTitleCollectionTests(TestCase):
                     Mock(),
                     _TITLES,
                     path=path,
-                    now=_NOW + dt.timedelta(hours=1),
+                    now=_NOW + dt.timedelta(minutes=15),
                 )
             assert read_game_titles(path).rows.equals(original.rows)
             assert read_game_titles(path).checked_at == original.checked_at

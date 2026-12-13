@@ -121,6 +121,7 @@ class TestRevisionContents(TestCase):
             rvprop="ids|timestamp|sha1|slotsha1|content",
             rvslots="main",
             formatversion=2,
+            maxlag=5,
         )
 
     def test_main_slot_hash_takes_precedence(self) -> None:
@@ -379,3 +380,91 @@ class TestRevisionContents(TestCase):
                     response
                 )
                 read_revision_contents(self.site, [1])
+
+    def test_continuation_retries_only_unreturned_ids(self) -> None:
+        """Keep validated results when the body limit splits pages."""
+        first = _response([2])
+        first["continue"] = {"continue": "||", "rvcontinue": "3"}
+        self.site.simple_request.return_value.submit.side_effect = [
+            first,
+            _response([1, 3]),
+        ]
+        result = read_revision_contents(self.site, [1, 2, 3])
+        assert list(result) == [1, 2, 3]
+        assert [
+            item.kwargs["revids"]
+            for item in self.site.simple_request.call_args_list
+        ] == [[1, 2, 3], [1, 3]]
+
+    def test_supplied_inventory_checks_owner_and_visibility(self) -> None:
+        """Honor a verified inventory even when text caching is off."""
+        missing = {
+            1: {"page_id": 42, "text_visible": True},
+            2: {"page_id": 42, "text_visible": False},
+        }
+        self.site.simple_request.return_value.submit.return_value = _response([
+            1
+        ])
+        with patch("shared.sources.revisions.revision_metadata") as replica:
+            result = read_revision_contents(
+                self.site,
+                [1, 2],
+                use_cache=False,
+                metadata=missing,
+            )
+            assert result[1].page_id == 42
+            assert result[2] is None
+        assert self.site.simple_request.call_args.kwargs["revids"] == [1]
+        replica.assert_not_called()
+
+    def test_conflicting_ownership_blocks_batch_retention(self) -> None:
+        """Verify every downloaded record before retaining new text."""
+        response = _response([1, 2])
+        response["query"]["pages"][0]["revisions"][1]["parentid"] = 1
+        self.site.simple_request.return_value.submit.return_value = response
+        current = {
+            "page_id": 42,
+            "text_visible": True,
+            "title": "Talk:Game",
+            "timestamp": dt.datetime.fromisoformat(_STAMP),
+            "parent_id": 1,
+        }
+        with (
+            revision_text_cache(None),
+            patch("shared.sources.revisions.revision_metadata") as replica,
+            patch("shared.sources.revisions.RevisionTextCache.put") as store,
+        ):
+            for changed in (
+                {"page_id": 91},
+                {"timestamp": dt.datetime(2026, 11, 4, tzinfo=dt.UTC)},
+                {"parent_id": 12},
+            ):
+                with (
+                    self.subTest(changed=changed),
+                    self.assertRaisesRegex(
+                        ValueError, "differs from the Replica"
+                    ),
+                ):
+                    read_revision_contents(
+                        self.site,
+                        [1, 2],
+                        metadata={
+                            1: {**current, "parent_id": 0},
+                            2: {**current, **changed},
+                        },
+                    )
+            replica.assert_not_called()
+            store.assert_not_called()
+
+    def test_partial_metadata_does_not_authorize_other_revisions(self) -> None:
+        """Reject missing, unscoped and malformed source input."""
+        for row in (
+            {},
+            {"page_id": 42, "text_visible": 1},
+            {"page_id": 42, "text_visible": True, "revision_id": 2},
+            {"page_id": True, "text_visible": True},
+            {"page_id": 42, "text_visible": True, "timestamp": "unavailable"},
+        ):
+            with self.subTest(row=row), self.assertRaises(ValueError):
+                read_revision_contents(self.site, [1], metadata={1: row})
+        self.site.simple_request.assert_not_called()

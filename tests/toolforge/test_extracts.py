@@ -8,6 +8,7 @@ from __future__ import annotations
 import datetime as dt
 import tempfile
 from pathlib import Path
+from typing import TYPE_CHECKING
 from unittest import TestCase
 from unittest.mock import Mock, call, patch
 
@@ -15,6 +16,10 @@ import polars as pl
 
 from data.caching.extracts import ExtractCache
 from shared.support.cache import ParquetCache
+from shared.support.retries import RetryLaterError
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 
 class TestArticleExtractCache(TestCase):
@@ -28,8 +33,22 @@ class TestArticleExtractCache(TestCase):
         self.path = Path(directory.name) / "extracts.parquet"
         self.fetch = Mock(return_value="第一句。 第二句。第三句。第四句。")
         self.records = [{"title": "Game", "date": "2026-10-19", "views": 0}]
+        self.members = pl.DataFrame({
+            "page_id": [1, 2],
+            "full_title": ["Game", "Other"],
+            "page_namespace": [0, 0],
+            "page_revision": [11, 22],
+            "page_touched": [self.clock, self.clock],
+            "page_deleted": [0, 0],
+            "page_is_redirect": [0, 0],
+        })
 
-    def _cache(self, hours: float = 0) -> ExtractCache:
+    def _cache(
+        self,
+        hours: float = 0,
+        *,
+        should_yield: Callable[[], bool] | None = None,
+    ) -> ExtractCache:
         """Read persisted observations using a controlled refresh clock.
 
         Returns:
@@ -39,12 +58,14 @@ class TestArticleExtractCache(TestCase):
             self.path,
             self.clock + dt.timedelta(hours=hours),
             self.fetch,
+            membership=self.members,
+            should_yield=should_yield,
         )
 
     def _write(
         self,
         frame: pl.DataFrame,
-        contract: str = "article-extracts:3",
+        contract: str = "article-extracts:4:zhwiki",
     ) -> None:
         """Write typed fixture observations with a parser contract.
 
@@ -74,26 +95,32 @@ class TestArticleExtractCache(TestCase):
         cache.save()
         assert self._cache(hours=23).enrich(self.records) == enriched[:1]
         assert self.fetch.call_args_list == [
-            call("Game", "zh-hans"),
-            call("Game", "zh-hant"),
-            call("Game", "zh"),
-            call("Game", "zh-tw"),
-            call("Game", "zh-hk"),
+            call("Game", "zh-hans", 1, 11),
+            call("Game", "zh-hant", 1, 11),
+            call("Game", "zh", 1, 11),
+            call("Game", "zh-tw", 1, 11),
+            call("Game", "zh-hk", 1, 11),
         ]
         self.fetch.return_value = "更新的简介。"
+        assert self._cache(hours=24).enrich(self.records) == enriched[:1]
+        assert self.fetch.call_count == 5
+        self.members = self.members.with_columns(
+            page_revision=pl.Series([12, 22])
+        )
         assert (
-            self._cache(hours=24).enrich(self.records)[0]["extract"]
+            self._cache(hours=24.25).enrich(self.records)[0]["extract"]
             == "更新的简介。"
         )
         assert self.fetch.call_count == 10
+        self.fetch.assert_called_with("Game", "zh-hk", 1, 12)
 
     def test_empty_extracts_are_cached_without_repeated_requests(self) -> None:
-        """Cache confirmed absent leads for a day."""
+        """Reuse a verified empty lead until its dependencies change."""
         self.fetch.return_value = None
         cache = self._cache()
         assert cache.enrich(self.records)[0]["extract"] is None
         cache.save()
-        assert self._cache(hours=20).enrich(self.records)[0]["extract"] is None
+        assert self._cache(hours=40).enrich(self.records)[0]["extract"] is None
         assert self.fetch.call_count == 5
 
     def test_original_variant_reuses_cached_scripts(self) -> None:
@@ -107,24 +134,28 @@ class TestArticleExtractCache(TestCase):
         self.fetch.reset_mock()
         self.fetch.return_value = "原文游戏與音樂。"
         refreshed = self._cache(hours=1).enrich(self.records)[0]
-        self.fetch.assert_called_once_with("Game", "zh")
+        self.fetch.assert_called_once_with("Game", "zh", 1, 11)
         assert refreshed["extract"] == saved["extract"]
         assert refreshed["extract_hant"] == saved["extract_hant"]
         assert refreshed["extract_zh"] == "原文游戏與音樂。"
 
-    def test_failures_retain_old_text_and_throttle_retries(self) -> None:
-        """Retain successful text and throttle failed requests."""
-        cache = self._cache()
-        saved = cache.enrich(self.records)
-        cache.save()
+    def test_changed_heads_never_inherit_text_on_error(self) -> None:
+        """Retry on the next quarter and drop obsolete extracts."""
+        first = self._cache().enrich(self.records)
+        self.members = self.members.with_columns(
+            page_revision=pl.Series([12, 22])
+        )
         self.fetch.side_effect = OSError("offline")
-        retry = self._cache(hours=24)
-        assert retry.enrich(self.records) == saved
-        assert retry.enrich(self.records) == saved
+        retry = self._cache(hours=0.25)
+        assert retry.enrich(self.records)[0]["extract"] is None
+        assert retry.enrich(self.records)[0]["extract"] is None
         retry.save()
-        assert self._cache(hours=24.5).enrich(self.records) == saved
+        assert (
+            self._cache(hours=0.4).enrich(self.records)[0]["extract"] is None
+        )
         assert self.fetch.call_count == 10
-        assert self._cache(hours=25).enrich(self.records) == saved
+        self.fetch.side_effect = None
+        assert self._cache(hours=0.5).enrich(self.records) == first
         assert self.fetch.call_count == 15
 
     def test_initial_failures_persist_unavailable_text(self) -> None:
@@ -134,7 +165,7 @@ class TestArticleExtractCache(TestCase):
         assert cache.enrich(self.records)[0]["extract"] is None
         cache.save()
         assert (
-            self._cache(hours=0.5).enrich(self.records)[0]["extract"] is None
+            self._cache(hours=0.1).enrich(self.records)[0]["extract"] is None
         )
         assert self.fetch.call_count == 5
 
@@ -176,6 +207,7 @@ class TestArticleExtractCache(TestCase):
         """Bound leads without parsing or executing strings as HTML."""
         self.fetch.return_value = "<script>text</script> " + "中文" * 400
         row = self._cache().enrich(self.records)[0]
+        assert isinstance(row["extract"], str)
         assert row["extract"].startswith("<script>text</script>")
         assert len(row["extract"]) == 361
         assert row["extract"].endswith("…")
@@ -199,12 +231,12 @@ class TestArticleExtractCache(TestCase):
     def test_cache_write_failure_does_not_lose_in_memory_results(self) -> None:
         """Keep current report text when optional persistence fails."""
         cache = self._cache()
-        saved = cache.enrich(self.records)
         with patch.object(
             pl.DataFrame,
             "write_parquet",
             side_effect=OSError("full"),
         ):
+            saved = cache.enrich(self.records)
             cache.save()
         assert cache.enrich(self.records) == saved
         assert self.fetch.call_count == 5
@@ -212,12 +244,8 @@ class TestArticleExtractCache(TestCase):
     def test_one_failure_does_not_discard_other_article_text(self) -> None:
         """Retain successful articles despite another failed request."""
         self.fetch.side_effect = [
-            OSError("offline"),
-            OSError("offline"),
-            OSError("offline"),
-            "Other article.",
-            "Other article.",
-            "Other article.",
+            *[OSError("offline") for _ in range(5)],
+            *(["Other article."] * 5),
         ]
         cache = self._cache()
         records = [*self.records, {"title": "Other"}]
@@ -225,7 +253,7 @@ class TestArticleExtractCache(TestCase):
         assert enriched[0]["extract"] is None
         assert enriched[1]["extract"] == "Other article."
         cache.save()
-        assert self._cache(hours=0.5).enrich(records) == enriched
+        assert self._cache(hours=0.1).enrich(records) == enriched
         assert self.fetch.call_count == 10
 
     def test_future_or_invalid_cache_metadata_forces_a_fresh_read(
@@ -252,16 +280,16 @@ class TestArticleExtractCache(TestCase):
                 self.fetch.reset_mock()
                 self._cache().enrich(self.records)
                 assert self.fetch.call_args_list == [
-                    call("Game", "zh-hans"),
-                    call("Game", "zh-hant"),
-                    call("Game", "zh"),
-                    call("Game", "zh-tw"),
-                    call("Game", "zh-hk"),
+                    call("Game", "zh-hans", 1, 11),
+                    call("Game", "zh-hant", 1, 11),
+                    call("Game", "zh", 1, 11),
+                    call("Game", "zh-tw", 1, 11),
+                    call("Game", "zh-hk", 1, 11),
                 ]
 
     def test_scripts_have_separate_cached_text_and_failure_state(self) -> None:
         """Retain each script independently without local conversion."""
-        self.fetch.side_effect = lambda _title, variant: {
+        self.fetch.side_effect = lambda _title, variant, _page, _revision: {
             "zh-hans": "游戏与音乐。",
             "zh-hant": "遊戲與音樂。",
             "zh": "原文游戏與音樂。",
@@ -276,6 +304,9 @@ class TestArticleExtractCache(TestCase):
         assert first["extract_tw"] == "臺灣遊戲與音樂。"
         assert first["extract_hk"] == "香港遊戲與音樂。"
         cache.save()
+        self.members = self.members.with_columns(
+            page_touched=pl.lit(self.clock + dt.timedelta(hours=1))
+        )
         self.fetch.side_effect = [
             OSError("simplified offline"),
             "更新的遊戲與音樂。",
@@ -284,9 +315,16 @@ class TestArticleExtractCache(TestCase):
             OSError("Hong Kong offline"),
         ]
         refreshed = self._cache(hours=24).enrich(self.records)[0]
-        assert refreshed["extract"] == first["extract"]
+        assert refreshed["extract"] is None
         assert refreshed["extract_hant"] == "更新的遊戲與音樂。"
-        assert refreshed["extract_zh"] == first["extract_zh"]
+        assert refreshed["extract_zh"] is None
+        self.fetch.reset_mock()
+        self.fetch.side_effect = None
+        self._cache(hours=24.25).enrich(self.records)
+        assert self.fetch.call_count == 4
+        assert all(
+            call.args[1] != "zh-hant" for call in self.fetch.call_args_list
+        )
 
     def test_unused_observations_expire_and_no_records_make_no_requests(
         self,
@@ -299,3 +337,86 @@ class TestArticleExtractCache(TestCase):
         cache.save()
         self._cache(hours=24 * 31).save()
         assert pl.read_parquet(self.path).is_empty()
+
+    def test_visibility_removal_and_restoration(self) -> None:
+        """Prune hidden or unverified data before presentation."""
+        visible = self.members
+        for column, value in (
+            ("page_deleted", 1),
+            ("page_deleted", 9),
+            ("page_deleted", None),
+            ("page_is_redirect", 1),
+            ("page_revision", 0),
+            ("page_id", None),
+            ("page_touched", None),
+        ):
+            with self.subTest(column=column, value=value):
+                self.members = visible
+                self.fetch.reset_mock()
+                assert self._cache().enrich(self.records)[0]["extract"]
+                assert self.fetch.call_count == 5
+                self.members = visible.with_columns(
+                    pl.lit(value, dtype=visible.schema[column]).alias(column)
+                )
+                hidden = self._cache(hours=0.25)
+                assert hidden.enrich(self.records)[0]["extract"] is None
+                hidden.save()
+                assert pl.read_parquet(self.path).is_empty()
+                assert self.fetch.call_count == 5
+
+    def test_only_changed_subject_is_refetched(self) -> None:
+        """Reuse adjacent identities through edits and restarts."""
+        records = [*self.records, {"title": "Other"}]
+        first = self._cache().enrich(records)
+        saved_at = self.path.stat().st_mtime_ns
+        self.fetch.reset_mock()
+        same = self._cache(hours=0.25)
+        assert same.enrich(records) == first
+        same.save()
+        self.fetch.assert_not_called()
+        assert self.path.stat().st_mtime_ns == saved_at
+        self.members = self.members.with_columns(
+            page_touched=pl.Series([
+                self.clock,
+                self.clock + dt.timedelta(minutes=17),
+            ])
+        )
+        self._cache(hours=0.5).enrich(records)
+        assert [call.args[0] for call in self.fetch.call_args_list] == [
+            "Other"
+        ] * 5
+
+    def test_deadline_checkpoints_completed_variants(self) -> None:
+        """Save partial progress before the next worker resumes."""
+        partial = self._cache(should_yield=lambda: self.fetch.call_count >= 2)
+        row = partial.enrich(self.records)[0]
+        assert row["extract"]
+        assert row["extract_hant"]
+        assert row["extract_zh"] is None
+        assert pl.read_parquet(self.path).height == 2
+        complete = self._cache(hours=0.25).enrich(self.records)[0]
+        assert complete["extract_zh"] == row["extract"]
+        assert self.fetch.call_count == 5
+
+    def test_optional_pass_has_a_cumulative_time_budget(self) -> None:
+        """Slow calls stop further requests across all reports."""
+        with patch("data.caching.extracts.monotonic", side_effect=[10, 72]):
+            partial = self._cache()
+            assert partial.enrich(self.records)[0]["extract"]
+            assert partial.enrich([{"title": "Other"}])[0]["extract"] is None
+        self.fetch.assert_called_once_with("Game", "zh-hans", 1, 11)
+
+    def test_retry_after_survives_restart(self) -> None:
+        """Pause every script and article through a server throttle."""
+        blocked = RetryLaterError("1800")
+        blocked.retry_at = int(self.clock.timestamp()) + 1800
+        self.fetch.side_effect = blocked
+        assert self._cache().enrich(self.records)[0]["extract"] is None
+        self.fetch.side_effect = None
+        assert (
+            self._cache(hours=0.25).enrich([{"title": "Other"}])[0]["extract"]
+            is None
+        )
+        assert self.fetch.call_count == 1
+        assert self._cache(hours=0.5).enrich(self.records)[0]["extract"]
+        assert self.fetch.call_count == 6

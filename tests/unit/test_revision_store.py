@@ -4,7 +4,8 @@
 
 import datetime as dt
 import json
-from contextlib import nullcontext
+from contextlib import chdir, nullcontext
+from functools import partial
 from hashlib import sha1
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -15,10 +16,19 @@ from unittest.mock import Mock, patch
 
 import polars as pl
 
-from data import revisions
+from data import project_base, revisions
 from data.revisions import TALK_INVENTORY_SCHEMA, RevisionStore
 from runtime.fetch import talk_revisions
-from shared.sources.revisions import RevisionContent
+from runtime.fetch.project_observations import project_cycle
+from shared.project_base import (
+    CATEGORY_SCHEMA,
+    MEMBER_SCHEMA,
+    PAGES_SCHEMA,
+    ProjectBase,
+)
+from shared.sources import assessment_history
+from shared.sources.quarry.projects import query_pages_by_wikiproject
+from shared.sources.revisions import RevisionContent, revision_text_cache
 from shared.support.files import atomic_json, read_json_object
 
 
@@ -29,6 +39,73 @@ def _inventory(rows: list[tuple]) -> pl.DataFrame:
         Ordered talk revision rows with current head and visibility.
     """
     return pl.DataFrame(rows, schema=TALK_INVENTORY_SCHEMA, orient="row")
+
+
+def _source_page(
+    page: int, revision: int, stamp: dt.datetime, body: str
+) -> dict:
+    """Format a public body as a verified Action API response.
+
+    Returns:
+        A single-page revision batch with a correct SHA-1 digest.
+    """
+    return {
+        "query": {
+            "pages": [
+                {
+                    "pageid": page,
+                    "title": f"Page {page}",
+                    "revisions": [
+                        {
+                            "revid": revision,
+                            "parentid": 0,
+                            "timestamp": stamp.isoformat(),
+                            "sha1": sha1(
+                                body.encode(), usedforsecurity=False
+                            ).hexdigest(),
+                            "slots": {"main": {"content": body}},
+                        }
+                    ],
+                }
+            ]
+        },
+    }
+
+
+def _observation(
+    project: str, stamp: dt.datetime, observed: dt.datetime
+) -> ProjectBase:
+    """Observe identical numeric IDs on both configured wikis.
+
+    Returns:
+        A project statement with an article and its related talk.
+    """
+    rows = pl.DataFrame(
+        [
+            {
+                "page_id": 11,
+                "page_title": "Game",
+                "page_namespace": 0,
+                "page_revision": 21,
+                "page_parent_id": 0,
+                "page_deleted": 0,
+                "page_is_redirect": 0,
+                "page_rev_timestamp": stamp,
+                "talk_page_id": 12,
+                "talk_revision": 22,
+                "talk_parent_id": 0,
+                "talk_deleted": 0,
+                "talk_rev_timestamp": stamp,
+                "membership_project": project,
+            }
+        ],
+        schema=MEMBER_SCHEMA,
+    )
+    return ProjectBase(
+        observed_at=observed,
+        members=rows,
+        categories=pl.DataFrame(schema=CATEGORY_SCHEMA),
+    )
 
 
 class RevisionStoreTests(TestCase):
@@ -266,14 +343,8 @@ class RevisionStoreTests(TestCase):
             "parent_id": 0,
             "text_visible": True,
         }
-        exact = _inventory([]).select("page_id", "revision_id", "text_visible")
         with (
-            patch.object(
-                talk_revisions,
-                "revision_text_visibility",
-                return_value=exact,
-            ),
-            patch("shared.sources.revisions.revision_metadata") as lookup,
+            patch.object(talk_revisions, "revision_metadata") as lookup,
         ):
             reconcile = talk_revisions._reconcile_inventory  # ruff: ignore[private-member-access] - Exercise the deletion boundary.
             lookup.return_value = {3: {**moved, "page_id": 11}, 4: moved}
@@ -294,17 +365,13 @@ class RevisionStoreTests(TestCase):
         before = self.store.talk_visibility_versions()
         cursor = self.root / "pending.parquet"
         site = Mock()
-        present = _inventory(rows[:1]).select(
-            "page_id",
-            "revision_id",
-            "text_visible",
-        )
+        present = {3: {"page_id": 13, "revision_id": 3, "text_visible": True}}
         with (
             patch.object(talk_revisions, "TALK_REVISION_BATCH_SIZE", 1),
             patch.object(talk_revisions, "_MAX_BATCHES", 1),
             patch.object(
                 talk_revisions,
-                "revision_text_visibility",
+                "revision_metadata",
                 return_value=present,
             ),
             patch.object(
@@ -350,8 +417,8 @@ class RevisionStoreTests(TestCase):
             False,
         ]
         archive.select_article_revisions(selected, selected["revision_id"])
-        assert not archive.reuse_article_body(4, 12)
-        assert archive.reuse_article_body(4, 11)
+        assert archive.mirrored_texts({4: 12}, durable=True) == {4: None}
+        assert archive.mirrored_texts({4: 11}, durable=True) == {4: body}
         archive.record_article_bodies([4])
         assert archive.article_head_revisions().rows() == [(11, 4, True)]
         assert archive.path(4, "wikitext.gz").exists()
@@ -374,7 +441,7 @@ class RevisionStoreTests(TestCase):
             archive.put_content(stale)
         cache.put_content(stale)
         assert archive.verified_text(4) is None
-        assert not archive.reuse_article_body(4, 11)
+        assert archive.mirrored_texts({4: 11}, durable=True) == {4: None}
         restored = {**revision, "read_started_ns": restricted + 1}
         assert archive.put_content(restored) == body
         assert archive.verified_text(4) == body
@@ -390,6 +457,12 @@ class RevisionStoreTests(TestCase):
             "page_is_redirect": [False, False, False, True],
         })
         now = dt.datetime.now(dt.UTC)
+        members = members.with_columns(
+            pl.lit(0, dtype=pl.Int64).alias("page_deleted"),
+            pl.lit(0, dtype=pl.Int64).alias("page_parent_id"),
+            pl.lit(now).alias("page_rev_timestamp"),
+        )
+        site.dbName.return_value = "zhwiki"
 
         def content(
             page_id: int,
@@ -412,11 +485,10 @@ class RevisionStoreTests(TestCase):
 
         assert archive.article_cache is not None
         archive.article_cache.put_content(content(11, 4, "").store_fields())
-        visible = pl.DataFrame({
-            "page_id": [11, 12, 12],
-            "revision_id": [4, 5, 7],
-            "text_visible": [True, True, True],
-        })
+        site.simple_request.return_value.submit.side_effect = [
+            _source_page(12, 5, now, "First version"),
+            _source_page(12, 7, now, "New version"),
+        ]
         edited_page = 12
         changed = members.with_columns(
             pl
@@ -426,38 +498,18 @@ class RevisionStoreTests(TestCase):
             .alias("page_revision"),
         )
         with (
-            patch.object(
-                talk_revisions,
-                "revision_text_visibility",
-                return_value=visible,
-            ),
-            patch.object(
-                talk_revisions,
-                "read_revision_contents",
-                side_effect=[
-                    {5: content(12, 5, "First version")},
-                    {7: content(12, 7, "New version")},
-                ],
-            ) as fetch,
+            patch.object(talk_revisions, "revision_metadata") as visibility,
+            patch("shared.sources.revisions.revision_metadata") as sql,
         ):
-            fill = talk_revisions._fill_article_bodies  # ruff: ignore[private-member-access] - Check the bounded pass with saved state.
+            fill = talk_revisions._fill_revision_bodies  # ruff: ignore[private-member-access] - Check the bounded pass with saved state.
             fill(site, members, archive, None)
-            fetch.assert_called_once_with(
-                site,
-                {5: 12},
-                require_availability=True,
-                use_cache=False,
-            )
+            assert site.simple_request.call_args.kwargs["revids"] == [5]
             fill(site, members, archive, None)
-            fetch.assert_called_once()
-            fetch.reset_mock()
+            site.simple_request.assert_called_once()
             fill(site, changed, archive, None)
-            fetch.assert_called_once_with(
-                site,
-                {7: 12},
-                require_availability=True,
-                use_cache=False,
-            )
+            assert site.simple_request.call_args.kwargs["revids"] == [7]
+            visibility.assert_not_called()
+            sql.assert_not_called()
         assert archive.article_head_revisions().rows() == [
             (11, 4, True),
             (12, 7, True),
@@ -466,16 +518,254 @@ class RevisionStoreTests(TestCase):
         assert archive.verified_text(5, page_id=12) == "First version"
         assert archive.verified_text(7, page_id=12) == "New version"
 
-    def test_maintenance_uses_chinese_snapshot_for_assessments(self) -> None:
-        """Advance grade history during scheduled maintenance."""
-        now = dt.datetime(2026, 11, 23, 4, tzinfo=dt.UTC)
-        observed = now.replace(hour=0, minute=1)
-        members = pl.DataFrame({"talk_page_id": [11]})
-        snapshot = SimpleNamespace(
-            tables={"members": members},
-            manifest={"finished_at": observed.isoformat()},
+    def test_append_and_visibility_are_resolved_from_the_base(self) -> None:
+        """Append and redact talk heads without another SQL read."""
+        site = Mock()
+        members = pl.DataFrame({
+            "talk_page_id": [11],
+            "talk_revision": [3],
+            "talk_deleted": [0],
+            "talk_parent_id": [0],
+        })
+        pages = pl.DataFrame(
+            [
+                {
+                    "page_id": 13,
+                    "page_latest": 7,
+                    "page_namespace": 103,
+                    "page_title": "电子游戏",
+                    "deleted": 0,
+                    "page_parent_id": 0,
+                }
+            ],
+            schema=PAGES_SCHEMA,
+        )
+
+        def refresh(rows: pl.DataFrame) -> bool:
+            """Advance the exact pair of member and central talks.
+
+            Returns:
+                Whether the selected heads were committed.
+            """
+            heads = talk_revisions._talk_heads(rows, pages, "zhwiki")  # ruff: ignore[private-member-access] - Verify source selection.
+            return talk_revisions._refresh_current_talks(  # ruff: ignore[private-member-access] - Verify source updates.
+                site, heads, self.store, None
+            )
+
+        with (
+            patch.object(
+                talk_revisions, "talk_revision_inventory"
+            ) as inventory,
+            patch.object(talk_revisions, "revision_metadata") as visibility,
+        ):
+            assert refresh(members)
+            versions = dict(self.store.talk_visibility_versions().rows())
+            assert set(versions) == {11, 13}
+            edited = members.with_columns(
+                pl.lit(6, dtype=pl.Int64).alias("talk_revision"),
+                pl.lit(3, dtype=pl.Int64).alias("talk_parent_id"),
+            )
+            assert refresh(edited)
+            assert (
+                dict(self.store.talk_visibility_versions().rows()) == versions
+            )
+            body = "here"
+            self.store.put_content({
+                "revision_id": 6,
+                "page_id": 11,
+                "text": body,
+                "sha1": sha1(body.encode(), usedforsecurity=False).hexdigest(),
+            })
+            self.store.record_talk_bodies([6])
+            restricted = edited.with_columns(pl.lit(1).alias("talk_deleted"))
+            assert refresh(restricted)
+            after = dict(self.store.talk_visibility_versions().rows())
+            assert after[11] != versions[11]
+            assert after[13] == versions[13]
+            assert self.store.verified_text(6) is None
+            assert refresh(restricted)
+            assert dict(self.store.talk_visibility_versions().rows()) == after
+            assert refresh(edited)
+            assert (
+                dict(self.store.talk_visibility_versions().rows())[11]
+                != after[11]
+            )
+            inventory.assert_not_called()
+            visibility.assert_not_called()
+            site.simple_request.assert_not_called()
+
+    def test_moved_history_retires_the_former_owner(self) -> None:
+        """Invalidate transfers outside the selected talk group."""
+        self.store.record_talk_inventory(
+            [11], _inventory([(11, 3, True, 0, 3)])
+        )
+        old = dict(self.store.talk_visibility_versions().rows())
+        invalidated = Mock()
+        self.store.record_talk_inventory(
+            [13],
+            _inventory([(13, 3, True, 0, 3)]),
+            invalidate=invalidated,
+        )
+        assert invalidated.call_args.args[0].rows() == [(11, 3)]
+        assert (
+            dict(self.store.talk_visibility_versions().rows())[11] != old[11]
+        )
+        assert self.store.talk_inventory().select(
+            "page_id", "revision_id"
+        ).rows() == [(13, 3)]
+
+    def test_assessment_scans_reuse_local_talk_metadata(self) -> None:
+        """Read confirmed bodies locally after restart."""
+        self.store.record_talk_inventory(
+            [11],
+            _inventory([(11, 3, True, 0, 4), (11, 4, True, 3, 4)]),
         )
         site = Mock()
+        site.dbName.return_value = "zhwiki"
+        stamp = dt.datetime.now(dt.UTC)
+        for revision in [3, 4]:
+            text = f"content {revision}"
+            self.store.put_content({
+                "revision_id": revision,
+                "page_id": 11,
+                "text": text,
+                "timestamp": stamp.isoformat(),
+                "title": "Talk:Test",
+                "sha1": sha1(text.encode(), usedforsecurity=False).hexdigest(),
+            })
+        self.store.record_talk_bodies([3, 4])
+        restarted = RevisionStore(self.root)
+        with (
+            revision_text_cache(None, factory=lambda _wiki: restarted),
+            patch.object(assessment_history, "talk_revision_rows") as history,
+            patch("shared.sources.revisions.revision_metadata") as lookup,
+        ):
+            rows = list(
+                assessment_history.read_talk_revision_batches(
+                    site,
+                    {11: 4},
+                    budget=Mock(admit=Mock(return_value=True)),
+                )
+            )
+            assert [
+                [(owner, row.text) for owner, row in group] for group in rows
+            ] == [[(11, "content 4"), (11, "content 3")]]
+            history.assert_not_called()
+            lookup.assert_not_called()
+            site.simple_request.assert_not_called()
+
+    def test_cycle_reuses_scoped_subjects_and_talks(self) -> None:
+        """Reuse the pinned base without further SQL."""
+        runtime = self.root.parent
+        stamp = dt.datetime(2026, 11, 23, 12, tzinfo=dt.UTC)
+        sites = {language: Mock() for language in ("zh", "en")}
+        for code, site in sites.items():
+            site.dbName.return_value = code + "wiki"
+            site.simple_request.return_value.submit.side_effect = [
+                {
+                    "query": {
+                        "pages": [
+                            *_source_page(11, 21, stamp, code + " article")[
+                                "query"
+                            ]["pages"],
+                            *_source_page(12, 22, stamp, code + " talk")[
+                                "query"
+                            ]["pages"],
+                        ]
+                    }
+                },
+            ]
+        with (
+            chdir(runtime),
+            patch.object(talk_revisions, "configure_pywikibot"),
+            patch.object(
+                talk_revisions,
+                "collection_run",
+                return_value=nullcontext(Mock()),
+            ),
+            patch.object(
+                talk_revisions.pywikibot,
+                "Site",
+                side_effect=lambda code, _family: sites[code],
+            ),
+            patch(
+                "shared.sources.quarry.Replica.query",
+                side_effect=AssertionError("Duplicate SQL"),
+            ),
+        ):
+            for cycle in [stamp, stamp + dt.timedelta(minutes=15)]:
+                for language, project in talk_revisions.PROJECT_DATA_SCOPES:
+                    project_base.capture(
+                        language + "wiki",
+                        cycle,
+                        partial(_observation, project, stamp, cycle),
+                    )
+                with project_cycle(now=cycle):
+                    assert talk_revisions.refresh_inputs(
+                        cycle,
+                        membership_reader=partial(
+                            query_pages_by_wikiproject,
+                            include_titles=False,
+                        ),
+                    )
+        for code, site in sites.items():
+            store = RevisionStore.for_wiki(runtime, code + "wiki")
+            assert store.verified_text(21) == code + " article"
+            assert store.verified_text(22) == code + " talk"
+            assert [
+                call.kwargs["revids"]
+                for call in site.simple_request.call_args_list
+            ] == [[21, 22]]
+
+    def test_body_audit_repairs_corruption_and_deduplicates(self) -> None:
+        """Repair damaged files when heads stay unchanged."""
+        site = Mock()
+        site.dbName.return_value = "zhwiki"
+        stamp = dt.datetime(2026, 11, 23, 12, tzinfo=dt.UTC)
+        members = _observation("电子游戏", stamp, stamp).members
+        self.store.put_content({
+            "page_id": 11,
+            "revision_id": 21,
+            "text": "Body",
+            "sha1": sha1(b"Body", usedforsecurity=False).hexdigest(),
+        })
+        self.store.path(21, "wikitext.gz").write_bytes(b"corrupt")
+        self.store.select_article_revisions(
+            pl.DataFrame({"page_id": [11], "revision_id": [21]}),
+            pl.Series([21]),
+        )
+        self.store.record_article_bodies([21])
+        site.simple_request.return_value.submit.return_value = _source_page(
+            11, 21, stamp, "Body"
+        )
+        fill = talk_revisions._fill_revision_bodies  # ruff: ignore[private-member-access] - Audit a retained file.
+        fill(site, members, self.store, None)
+        assert self.store.verified_text(21) == "Body"
+        fill(site, members, self.store, None)
+        site.simple_request.assert_called_once()
+
+    def test_newer_history_does_not_replace_pinned_heads(self) -> None:
+        """Retry pages that changed after the project statement."""
+        site = Mock()
+        rows = _inventory([(11, 3, True, 0, 5), (11, 5, True, 3, 5)])
+        expected = rows.select(
+            "page_id", "revision_id", "text_visible", "parent_id"
+        ).head(1)
+        cursor = self.root / "pending.parquet"
+        with patch.object(
+            talk_revisions, "talk_revision_inventory", return_value=rows
+        ):
+            scan = talk_revisions._scan_inventory  # ruff: ignore[private-member-access] - Check head conflicts.
+            assert not scan(site, [11], self.store, cursor, heads=expected)
+            assert self.store.talk_inventory().is_empty()
+            assert scan(site, [11], self.store, cursor, heads=rows.tail(1))
+            assert self.store.observed_talk_heads().rows() == [(11, 5, True)]
+
+    def test_recovery_uses_the_requested_snapshot_for_both_wikis(self) -> None:
+        """Manual recovery uses the requested immutable captures."""
+        boundary = dt.date(2026, 11, 23)
+        members = pl.DataFrame({"talk_page_id": [11]})
+        snapshot = SimpleNamespace(tables={"members": members})
         runtime = self.root.parent
         with (
             patch.object(talk_revisions.Path, "cwd", return_value=runtime),
@@ -489,32 +779,24 @@ class RevisionStoreTests(TestCase):
                 talk_revisions,
                 "read_snapshot",
                 return_value=snapshot,
-            ),
-            patch.object(talk_revisions.pywikibot, "Site", return_value=site),
+            ) as read,
+            patch.object(talk_revisions.pywikibot, "Site"),
             patch.object(talk_revisions, "page_info", return_value=[{}]),
             patch.object(
                 talk_revisions,
                 "archive",
                 return_value=talk_revisions.ScanProgress(complete=True),
-            ),
-            patch.object(
-                talk_revisions.assessment_history,
-                "refresh",
-            ) as refresh,
-            patch.object(
-                talk_revisions.revision_timeline,
-                "refresh",
-            ) as timeline,
+            ) as archive,
         ):
-            talk_revisions.run(now)
-            talk_revisions.run(now, backfill=observed.date())
-        refresh.assert_called_once_with(
-            site,
-            members,
-            runtime=runtime,
-            observed_at=observed,
+            talk_revisions.run(boundary)
+        read.assert_any_call("zhwiki", "电子游戏", boundary, runtime=runtime)
+        read.assert_any_call(
+            "enwiki", "Video games", boundary, runtime=runtime
         )
-        timeline.assert_called_once_with(site, members, runtime=runtime)
+        assert [item.args[1] for item in archive.call_args_list] == [
+            [11],
+            [11],
+        ]
 
     def test_english_archive_indexes_only_latest_revisions(self) -> None:
         """Resume English scans while retaining earlier observations."""

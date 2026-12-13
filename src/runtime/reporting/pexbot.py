@@ -93,13 +93,16 @@ def _record_action(
     report: PexBotReport,
     *,
     attempt: bool,
-) -> None:
+) -> bool:
     """Store delegated metadata before optionally triggering PexBot.
 
     Args:
         active: Context selecting the production or preview store.
         report: Backend-prepared subscription and history evidence.
         attempt: Trigger a live refresh after storing its metadata.
+
+    Returns:
+        Whether a live request requires a cooldown.
     """
     result = action_result(
         report,
@@ -114,8 +117,8 @@ def _record_action(
         started_at=active.started_at,
         dry=active.dry,
         attempt=attempt,
-    ) as publish:
-        if publish:
+    ) as decision:
+        if decision == "delegate":
             active.mark_updates_unknown()
             try:
                 _refresh(active.site, report.title)
@@ -135,9 +138,10 @@ def _record_action(
         else:
             active.finish_report(
                 report.title,
-                "unchanged" if report.already_updated else "deferred",
+                "unchanged" if report.already_updated else decision,
                 confirmed_edits=0,
             )
+        return decision == "delegate"
 
 
 def _prepare_action(active: JobContext, title: str) -> PexBotReport | None:
@@ -204,7 +208,7 @@ def _ready_action(
     if inputs is None:
         return _prepare_action(active, title)
     report = inputs[title]
-    if report is None:
+    if report is None or report.title != title:
         message = f"Missing fetched PexBot history for {title}."
         raise FileNotFoundError(message)
     if report.already_updated:
@@ -263,7 +267,9 @@ def run(
                     report = _ready_action(active, title, inputs)
                     if report is not None:
                         needs_cooldown = True
-                        _record_action(active, report, attempt=True)
+                        needs_cooldown = _record_action(
+                            active, report, attempt=True
+                        )
             except Exception as error:
                 _LOGGER.exception("PexBot report failed: %s.", title)
                 failures.append(error)

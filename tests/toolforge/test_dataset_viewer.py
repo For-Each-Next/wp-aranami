@@ -22,7 +22,6 @@ from starlette.testclient import TestClient
 from status_fixtures import status_snapshot
 
 from data import parquet_preview, project_data
-from data.caching.project_observations import link_daily_archive
 from data.paths import storage_key
 from shared.support.cache import ParquetCache
 from shared.support.parquet_tables import read_table
@@ -142,17 +141,12 @@ class TestDatasetViewer(TestCase):
         self.client = TestClient(self.app, raise_server_exceptions=False)
         self.addCleanup(self.client.close)
 
-    def test_hourly_link_reuses_daily_data_with_selected_size(self) -> None:
-        """Preview the daily file using its hourly selector."""
-        link_daily_archive(self.bundle.path, self.runtime)
-        alias = (
-            self.runtime / "data/raw" / (self.bundle.path.stem + "23.parquet")
-        )
-        assert alias.samefile(self.bundle.path)
-        selector = alias.relative_to(self.runtime).as_posix()
+    def test_daily_preview_with_selected_size(self) -> None:
+        """Read a bounded second page from the daily snapshot."""
+        selector = self.filename
         value = read_dataset(selector, self.runtime, 2, 20)
         assert value["file"] == self.filename
-        assert value["requested_file"] == selector
+        assert "requested_file" not in value
         assert len(value["rows"]) == 20
         assert value["rows"][0]["page_title"] == "Member 20"
         response = self.client.get(
@@ -287,7 +281,12 @@ class TestDatasetViewer(TestCase):
             "../.my.cnf",
             "/data/parsed/projects/enwiki/Example/2026/20261102.parquet",
             "reports/private/history.parquet",
+            "data/project-base/zhwiki/members.parquet",
+            "data/project-base/enwiki/history.parquet",
             "data/parsed/projects/enwiki/../2026/20261102.parquet",
+            "data/parsed/projects/enwiki/Example/2026/20261302.parquet",
+            "data/parsed/projects/enwiki/Example/2026/2026-11-02.parquet",
+            "data/parsed/projects/enwiki/Example/9999/99991231.parquet",
             self.filename.replace("data/raw/", "data/../raw/"),
             self.filename.replace("data/raw/", "data/raw/\x00"),
             self.filename.replace(".parquet", ".json"),

@@ -21,9 +21,10 @@ from mwparserfromhell.nodes import Comment, Heading, Tag, Template, Text
 from pywikibot import Page
 from pywikibot.site import Namespace
 
+from data.alert_metadata import AlertEvidence
+from shared.review_sources import AI_BOARD, COPYVIO_BOARD
 from shared.support.templates import active_templates
 from tasks.zhwiki.alert_evidence import (
-    AlertEvidence,
     _local_page,
     _name,
     _opening_signature,
@@ -43,8 +44,8 @@ if TYPE_CHECKING:
     from shared.sources.wiki import SourcePage
 
 SUBMISSION_BOARDS = {
-    "copyvio": "Wikipedia:頁面存廢討論/疑似侵權",
-    "llmprod": "Wikipedia:頁面存廢討論/人工智能推定移除",
+    "copyvio": COPYVIO_BOARD,
+    "llmprod": AI_BOARD,
 }
 _ENTRY_NAMES = {"copyvio": "CopyvioEntry", "llmprod": "LLMPRVEntry"}
 _DATE_HEADING = re.compile(r"(?:[0-9]{4}年\s*)?[0-9]{1,2}月\s*[0-9]{1,2}日")
@@ -102,7 +103,7 @@ def parse_submissions(
     kind: str,
     source: SourcePage,
     *,
-    titles: Collection[str],
+    titles: Collection[str] | None = None,
 ) -> dict[str, tuple[AlertEvidence, ...]]:
     """Read signed case openings from the live submission board.
 
@@ -110,7 +111,7 @@ def parse_submissions(
         site: Chinese Wikipedia title and namespace configuration.
         kind: Copyright verification or AI presumptive removal.
         source: The retained current version of that workflow's board.
-        titles: Canonical project subjects eligible for this workflow.
+        titles: Eligible subjects, or none to index the entire board.
             Supply current tag candidates for AI removal because its
             list can retain dismissed or deleted entries.
 
@@ -120,7 +121,7 @@ def parse_submissions(
     """
     revision = source.revision
     entry_name = _ENTRY_NAMES.get(kind)
-    if source.redirect or revision is None or not titles or entry_name is None:
+    if source.redirect or revision is None or entry_name is None:
         return {}
     board = Page(site, source.title)
     entries: dict[str, list[AlertEvidence]] = defaultdict(list)
@@ -150,7 +151,7 @@ def parse_submissions(
             ):
                 continue
             title = page.title(with_section=False)
-            if title not in titles:
+            if titles is not None and title not in titles:
                 continue
             started_at, nominator = _opening_signature(
                 _discussion_text(signature),

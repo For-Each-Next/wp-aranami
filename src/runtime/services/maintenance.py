@@ -25,7 +25,7 @@ from shared.toolforge.jobs import (
     DATA_FETCH,
     MAINTENANCE,
     MAINTENANCE_MEMORY,
-    PROJECT_HOURLY,
+    PROJECT_REFRESH,
     PROJECT_REVISIONS,
     PROJECT_SNAPSHOT,
     REPORT_UPDATE,
@@ -37,8 +37,9 @@ from shared.toolforge.state import (
     MAINTENANCE_DEADLINE_MINUTE,
     STATE_DIRECTORY,
     article_backfill_deadline,
+    article_data_cycle,
+    article_history_cycle,
     completed,
-    fetch_outcome,
     hour,
     midnight,
     record_completion,
@@ -49,6 +50,7 @@ lazy from data.website import read_dashboard, read_timestamp
 lazy from runtime.backfills.article_statistics import (
     authorship_coverage,
     backfill_complete,
+    inputs_ready,
 )
 lazy from runtime.fetch import talk_revisions
 lazy from runtime.fetch.website import DEFAULT_OUTPUT
@@ -62,13 +64,11 @@ _LOGGER = logging.getLogger(__name__)
 _DAYS = 7
 _AUDIT = STATE_DIRECTORY / "completeness.json"
 _AUDIT_BYTES = 16 * 1024
-_ARCHIVE_MINUTE = 8
+_FIRST_MINUTE = 2
 _AUDIT_SECONDS = 180
 _BACKFILL_MIN_SECONDS = 60
 _REVISION_WORKER_SECONDS = 55
 _WORKER_LOCK = Lock()
-_ARCHIVE_RECEIPT = f"fetch-{TALK_REVISIONS}"
-_ARCHIVE_LEASE = f"{TALK_REVISIONS}-service"
 
 
 def pending_repairs(runtime: Path, now: dt.datetime) -> dict[str, dt.datetime]:
@@ -171,10 +171,11 @@ def audit(runtime: Path, now: dt.datetime) -> dict:
         )
     except OSError, ValueError, KeyError, PolarsError:
         invalid.append({"dataset": "quality-analysis", "status": "invalid"})
-    previous = hour(now) - dt.timedelta(hours=1)
+    current = article_data_cycle(now)
+    previous = current - dt.timedelta(minutes=ARTICLE_REFRESH_MINUTES)
     return {
         "observed_at": now.isoformat(timespec="seconds"),
-        "previous_hour": previous.isoformat(),
+        "previous_cycle": previous.isoformat(),
         "services": {
             PROJECT_SNAPSHOT: completed(
                 runtime,
@@ -182,9 +183,13 @@ def audit(runtime: Path, now: dt.datetime) -> dict:
                 midnight(now),
             ),
             **{
-                name: completed(runtime, name, hour(now))
+                name: completed(runtime, name, current)
                 or completed(runtime, name, previous)
-                for name in (DATA_FETCH, REPORT_UPDATE)
+                for name in (
+                    f"fetch-{PROJECT_REFRESH}",
+                    DATA_FETCH,
+                    REPORT_UPDATE,
+                )
             },
         },
         "snapshot_gaps": missing,
@@ -236,6 +241,62 @@ def _run_due(stopped: Event) -> None:
             _LOGGER.exception("The completeness audit will retry.")
 
 
+def _revision_slice(
+    runtime: Path,
+    cycle: dt.datetime,
+    seconds: float,
+    stopped: Event,
+) -> None:
+    """Resume unfinished wiki sweeps within the shared writer lease."""
+    if seconds < _REVISION_WORKER_SECONDS:
+        return
+    history = article_history_cycle(cycle)
+    if all(
+        completed(
+            runtime, f"{PROJECT_REVISIONS}-sweep-{language}wiki", history
+        )
+        for language, _project in PROJECT_DATA_SCOPES
+    ):
+        return
+    try:
+        if database_name(runtime) is None:
+            return
+        run_worker(
+            "fetch",
+            PROJECT_REVISIONS,
+            cycle,
+            seconds,
+            stopped=stopped,
+        )
+    except OSError, ValueError, subprocess.SubprocessError:
+        _LOGGER.exception("Project revision collection will retry.")
+
+
+def _advance(
+    runtime: Path,
+    now: dt.datetime,
+    cycle: dt.datetime,
+    stopped: Event,
+) -> None:
+    """Share the remaining window between maintenance workers."""
+    deadline = article_backfill_deadline(now)
+    remaining = (deadline - now).total_seconds()
+    with collection_lease(runtime, job_name(ARTICLE_STATISTICS)) as available:
+        if not available:
+            return
+        if backfill_complete(runtime, cycle):
+            _revision_slice(runtime, cycle, remaining, stopped)
+            return
+        if remaining >= _REVISION_WORKER_SECONDS + _BACKFILL_MIN_SECONDS:
+            _revision_slice(runtime, cycle, _REVISION_WORKER_SECONDS, stopped)
+    # The statistics worker takes this lease in its own process.
+    remaining = (deadline - dt.datetime.now(dt.UTC)).total_seconds()
+    if remaining >= _BACKFILL_MIN_SECONDS and not stopped.is_set():
+        run_worker(
+            "fetch", ARTICLE_STATISTICS, cycle, remaining, stopped=stopped
+        )
+
+
 def _run_backfill(stopped: Event) -> None:
     """Advance revision batches and statistics in a free window."""
     if not _WORKER_LOCK.acquire(blocking=False):
@@ -246,52 +307,17 @@ def _run_backfill(stopped: Event) -> None:
         if (
             stopped.is_set()
             or not enabled(runtime)
-            or not (_ARCHIVE_MINUTE < now.minute < MAINTENANCE_DEADLINE_MINUTE)
+            or not (_FIRST_MINUTE <= now.minute < MAINTENANCE_DEADLINE_MINUTE)
             or now.minute == MAINTENANCE_AUDIT_MINUTE
             or now.minute % ARTICLE_REFRESH_MINUTES == 0
         ):
             return
-        cycle = hour(now)
-        deadline = article_backfill_deadline(now)
-        statistics_pending = (
-            completed(runtime, f"fetch-{PROJECT_HOURLY}", cycle)
-            and fetch_outcome(runtime, cycle) in {"succeeded", "failed"}
-            and not backfill_complete(runtime, cycle)
-        )
-        remaining = (deadline - now).total_seconds()
-        if (
-            remaining
-            >= _REVISION_WORKER_SECONDS
-            + (_BACKFILL_MIN_SECONDS if statistics_pending else 0)
-            and database_name(runtime) is not None
-        ):
-            revision_seconds = (
-                _REVISION_WORKER_SECONDS if statistics_pending else remaining
-            )
-            try:
-                run_worker(
-                    "fetch",
-                    PROJECT_REVISIONS,
-                    cycle,
-                    revision_seconds,
-                    stopped=stopped,
-                )
-            except OSError, subprocess.SubprocessError:
-                _LOGGER.exception("Project revision collection will retry.")
-        if not statistics_pending:
+        cycle = article_data_cycle(now)
+        if not inputs_ready(runtime, cycle):
             return
         try:
-            # Probe here and let the child acquire the writer lease.
-            with collection_lease(
-                runtime,
-                job_name(ARTICLE_STATISTICS),
-            ) as available:
-                if not available:
-                    return
-            remaining = (deadline - dt.datetime.now(dt.UTC)).total_seconds()
-            if remaining >= _BACKFILL_MIN_SECONDS and not stopped.is_set():
-                run_worker("fetch", ARTICLE_STATISTICS, cycle, remaining)
-        except OSError, subprocess.SubprocessError:
+            _advance(runtime, now, cycle, stopped)
+        except OSError, ValueError, subprocess.SubprocessError:
             _LOGGER.exception("Article Statistics backfill will retry.")
     finally:
         _WORKER_LOCK.release()
@@ -330,7 +356,7 @@ def _schedule(
         _run_backfill,
         CronTrigger(
             minute=(
-                f"{_ARCHIVE_MINUTE + 1}-{MAINTENANCE_AUDIT_MINUTE - 1},"
+                f"{_FIRST_MINUTE}-{MAINTENANCE_AUDIT_MINUTE - 1},"
                 f"{MAINTENANCE_AUDIT_MINUTE + 1}-"
                 f"{MAINTENANCE_DEADLINE_MINUTE - 1}"
             ),
@@ -354,30 +380,26 @@ def run_service() -> None:
 
 def run(
     *,
-    talk_cycle: dt.datetime | None = None,
     talk_backfill: dt.date | None = None,
 ) -> None:
-    """Run the audit, hourly talk archive or full talk recovery.
+    """Run a one-off audit or recover a dated talk archive.
 
     Args:
-        talk_cycle: Archive-only cycle under the hub's workload lease.
         talk_backfill: Committed UTC capture date for a full recovery.
 
     Raises:
         RuntimeError: Another archive owns the backfill's lease.
         ValueError: A backfill date has yet to occur.
     """
-    if talk_cycle is not None:
-        talk_revisions.run(talk_cycle)
-        return
     runtime = Path.cwd()
     now = dt.datetime.now(dt.UTC)
     if talk_backfill is None:
-        with open_run_log():
-            with collection_lease(runtime, MAINTENANCE) as acquired:
-                if acquired:
-                    write_audit(runtime, now)
-            _archive_once(runtime, now)
+        with (
+            open_run_log(),
+            collection_lease(runtime, MAINTENANCE) as acquired,
+        ):
+            if acquired:
+                write_audit(runtime, now)
         return
     if talk_backfill > now.date():
         message = "Talk revision backfill requires a committed UTC date."
@@ -389,21 +411,4 @@ def run(
         if not acquired:
             message = "Another maintenance run owns the talk revision archive."
             raise RuntimeError(message)
-        talk_revisions.run(now, backfill=talk_backfill)
-
-
-def _archive_once(runtime: Path, now: dt.datetime) -> None:
-    """Preserve the one-off command's pending archive check."""
-    cycle = hour(now)
-    with (
-        collection_lease(runtime, _ARCHIVE_LEASE) as scheduled,
-        collection_lease(runtime, job_name(TALK_REVISIONS)) as acquired,
-    ):
-        if (
-            scheduled
-            and acquired
-            and completed(runtime, PROJECT_SNAPSHOT, midnight(now))
-            and not completed(runtime, _ARCHIVE_RECEIPT, cycle)
-        ):
-            talk_revisions.run(cycle)
-            record_completion(runtime, _ARCHIVE_RECEIPT, cycle)
+        talk_revisions.run(talk_backfill)

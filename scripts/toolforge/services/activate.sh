@@ -76,7 +76,6 @@ transition=false
 created_active=false
 created_grouped=false
 replaced_web=false
-replaced_query=false
 finish() {
     result=$?
     trap - 0 HUP INT TERM
@@ -90,9 +89,6 @@ finish() {
             if [ "$created_active" = true ]; then rm -f "$state/active"; fi
             if [ "$created_grouped" = true ]; then rm -f "$state/grouped"; fi
             if midnight_clear; then
-                if [ "$replaced_query" = true ] && ! restore_service aranami-query-server; then
-                    printf '%s\n' 'Could not restore the previous query job.' >&2
-                fi
                 if [ "$replaced_web" = true ] && ! restore_service aranami-web; then
                     printf '%s\n' 'Could not restore the previous public web job.' >&2
                 fi
@@ -128,7 +124,6 @@ printf '%s\n' "$installed" | jq -r --arg retired "$retired" '
 
 hub=$(kubectl get deployment aranami-hub --ignore-not-found -o name)
 maintenance=$(kubectl get deployment aranami-data-maintenance --ignore-not-found -o name)
-query=$(kubectl get deployment aranami-query-server --ignore-not-found -o name)
 backend=$(kubectl get deployment aranami-webservice --ignore-not-found -o name)
 web=$(kubectl get deployment aranami-web --ignore-not-found -o json)
 frontend=false
@@ -148,7 +143,7 @@ if [ -n "$maintenance" ] && awk '$1 == "aranami-data-maintenance" {found=1} END 
     exit 1
 fi
 if [ -n "$hub" ] && [ -n "$backend" ] && [ "$frontend" = true ] && [ -n "$maintenance" ] &&
-    [ -z "$query" ] && [ ! -s "$backup/retiring" ]; then
+    [ ! -s "$backup/retiring" ]; then
     record_schedules
     exit 0
 fi
@@ -187,11 +182,6 @@ if [ ! -f "$state/grouped" ]; then
 fi
 ensure_service aranami-hub
 midnight_clear
-# Release the former web allocations before requesting the larger backend.
-if [ -n "$query" ]; then
-    replaced_query=true
-    stop_service aranami-query-server
-fi
 if [ -n "$web" ] && [ "$frontend" = false ]; then
     replaced_web=true
     stop_service aranami-web

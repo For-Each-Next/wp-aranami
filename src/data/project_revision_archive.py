@@ -45,23 +45,31 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from sqlalchemy import Connection, Engine, Select
+    from sqlalchemy.schema import SchemaItem
+
+    from data.revision_queue import Recorder
 
 _SCHEMA = MetaData()
-_TABLE_OPTIONS = {
-    "mysql_engine": "InnoDB",
-    "mysql_charset": "utf8mb4",
-    "mariadb_engine": "InnoDB",
-    "mariadb_charset": "utf8mb4",
-}
-_WRITERS = Table(
+
+
+def _table(name: str, *items: SchemaItem) -> Table:
+    return Table(
+        name,
+        _SCHEMA,
+        *items,
+        mysql_engine="InnoDB",
+        mysql_charset="utf8mb4",
+        mariadb_engine="InnoDB",
+        mariadb_charset="utf8mb4",
+    )
+
+
+_WRITERS = _table(
     "project_revision_writers",
-    _SCHEMA,
     Column("wiki", String(8), primary_key=True),
-    **_TABLE_OPTIONS,
 )
-_FRAMES = Table(
+_FRAMES = _table(
     "project_revision_frames",
-    _SCHEMA,
     Column(
         "frame_id",
         BigInteger().with_variant(Integer(), "sqlite"),
@@ -76,11 +84,9 @@ _FRAMES = Table(
         LargeBinary().with_variant(LONGBLOB(), "mysql", "mariadb"),
     ),
     Index("project_revision_retired_frame", "wiki", "retired", "frame_id"),
-    **_TABLE_OPTIONS,
 )
-_REVISIONS = Table(
+_REVISIONS = _table(
     "project_revisions",
-    _SCHEMA,
     Column("wiki", String(8), primary_key=True),
     Column("revision_id", BigInteger, primary_key=True),
     Column("page_id", BigInteger, nullable=False),
@@ -98,7 +104,6 @@ _REVISIONS = Table(
         "revision_id",
     ),
     Index("project_revision_frame", "frame_id"),
-    **_TABLE_OPTIONS,
 )
 _FRAME_TARGET = 256 * 1024
 _MAX_REVISION_BYTES = 16 * 1024 * 1024
@@ -166,11 +171,16 @@ def _hash(value: object) -> str | None:
 def _string_list(value: object) -> list[str]:
     if not isinstance(value, (list, tuple, set, frozenset)) or (
         len(value) > _MAX_METADATA_VALUES
-        or any(not _string(part, 256) for part in value)
     ):
         message = "Archive values must be a bounded list of strings."
         raise ValueError(message)
-    return sorted(set(value))
+    strings = set()
+    for item in value:
+        if not (part := _string(item, 256)):
+            message = "Archive strings must have a nonempty value."
+            raise ValueError(message)
+        strings.add(part)
+    return sorted(strings)
 
 
 def _timestamp(value: object) -> str | None:
@@ -452,6 +462,31 @@ def _slot_bytes(slot: dict, raw: bytes | None) -> bytes:
     return payload
 
 
+def _salvage(row: Mapping, raw: bytes | None) -> _Revision:
+    """Separate recoverable sibling records from damaged source bytes.
+
+    Returns:
+        The verified source spans or an explicit local repair request.
+        Public metadata and visibility remain as observed upstream.
+    """
+    record = dict(row)
+    slots = record["slots"]
+    try:
+        bodies = {
+            role: _slot_bytes(slot, raw)
+            for role, slot in slots.items()
+            if slot["status"] == "available"
+        }
+    except ValueError:
+        record.update(frame_id=None, status="damaged")
+        for slot in slots.values():
+            if slot["status"] == "available":
+                slot["status"] = "damaged"
+                slot.pop("offset", None)
+        bodies = {}
+    return _Revision(record, bodies)
+
+
 def _private_directory(path: Path) -> None:
     """Create and sync an owned directory.
 
@@ -692,9 +727,9 @@ def _restrictions(row: Mapping) -> set[str]:
     restrictions.update(
         "slot:" + role
         for role, slot in row["slots"].items()
-        if slot["status"] != "available"
+        if slot["status"] in {"hidden", "missing"}
     )
-    if row["status"] != "available":
+    if row["status"] in {"hidden", "missing"}:
         restrictions.add(row["status"])
     return restrictions
 
@@ -887,8 +922,15 @@ class ProjectRevisionArchive:
         connection: Connection,
         files: _FrameFiles,
         frame_id: int,
+        *,
+        repair_only: bool = False,
     ) -> None:
-        """Repack surviving source spans and retire the old frame."""
+        """Repack intact siblings and release the old frame.
+
+        Recheck under the wiki writer lock. A concurrent writer may have
+        already replaced a missing frame. Permission and transient I/O
+        failures propagate without changing stored observations.
+        """
         remaining = (
             connection
             .execute(
@@ -910,18 +952,13 @@ class ProjectRevisionArchive:
                 .mappings()
                 .one()
             )
-            raw = files.load(frame)
-            pending = [
-                _Revision(
-                    dict(row),
-                    {
-                        role: _slot_bytes(slot, raw)
-                        for role, slot in row["slots"].items()
-                        if slot["status"] == "available"
-                    },
-                )
-                for row in remaining
-            ]
+            try:
+                raw = files.load(frame)
+            except FileNotFoundError, ValueError:
+                raw = None
+            pending = [_salvage(row, raw) for row in remaining]
+            if repair_only and all(revision.bodies for revision in pending):
+                return
             _pack_pending(connection, self.wiki, files, pending)
             self._update_rows(
                 connection, [revision.row for revision in pending]
@@ -952,8 +989,19 @@ class ProjectRevisionArchive:
             prepared[identifier] = revision
         return prepared
 
-    def put_batch(self, records: Iterable[dict]) -> None:
+    def put_batch(
+        self,
+        records: Iterable[dict],
+        *,
+        before_publish: Recorder | None = None,
+    ) -> None:
         """Commit a bounded batch of distinct observations.
+
+        Args:
+            records: Verified exact revision records.
+            before_publish: A hook for journaling earlier observations
+                and their accepted replacements before the transaction
+                commits. New records need no invalidation.
 
         Raises:
             ValueError: Observations exceed a bound or conflict.
@@ -989,6 +1037,11 @@ class ProjectRevisionArchive:
             self._update_rows(connection, updated)
             for frame_id in sorted(retired):
                 self._retire_frame(connection, files, frame_id)
+            if before_publish is not None and updated:
+                before_publish(
+                    (_public(previous[row["revision_id"]]), _public(row))
+                    for row in updated
+                )
 
     def metadata_many(self, revision_ids: Iterable[int]) -> dict[int, dict]:
         """Read known revision headers without fetching any frames.
@@ -1021,11 +1074,14 @@ class ProjectRevisionArchive:
         self,
         connection: Connection,
         identifiers: tuple[int, ...],
+        *,
+        include_text: bool,
     ) -> Iterable[dict]:
         """Select requested records and each of their frames once.
 
         Yields:
-            Saved metadata with every public slot checked and decoded.
+            Saved metadata with each public slot checked, and optionally
+            its decoded source.
         """
         selected = (
             self
@@ -1067,13 +1123,14 @@ class ProjectRevisionArchive:
             result = _public(row)
             for role, slot in row["slots"].items():
                 if slot["status"] == "available":
-                    result["slots"][role]["text"] = _slot_bytes(
-                        slot,
-                        raw,
-                    ).decode()
+                    payload = _slot_bytes(slot, raw)
+                    if include_text:
+                        result["slots"][role]["text"] = payload.decode()
             yield result
 
-    def read_many(self, revision_ids: Iterable[int]) -> dict[int, dict]:
+    def read_many(
+        self, revision_ids: Iterable[int], *, include_text: bool = True
+    ) -> dict[int, dict]:
         """Read known exact public revisions with bounded group lookups.
 
         Returns:
@@ -1084,13 +1141,55 @@ class ProjectRevisionArchive:
         for chunk in batched(identifiers, _BODY_BATCH_SIZE, strict=False):
             try:
                 with self.engine.connect() as connection:
-                    rows = list(self._read_frames(connection, chunk))
+                    rows = list(
+                        self._read_frames(
+                            connection, chunk, include_text=include_text
+                        )
+                    )
             except FileNotFoundError:
                 # A retired path can disappear after row selection.
                 with self.engine.connect() as connection:
-                    rows = list(self._read_frames(connection, chunk))
+                    rows = list(
+                        self._read_frames(
+                            connection, chunk, include_text=include_text
+                        )
+                    )
             result.update({row["revision_id"]: row for row in rows})
         return {key: result[key] for key in identifiers if key in result}
+
+    def recheck_bodies(
+        self, revision_ids: Iterable[int], *, include_text: bool = True
+    ) -> dict[int, dict]:
+        """Verify local sources for a bounded acquisition or audit pass.
+
+        Repair broken references only after rechecking their current
+        frames with the writer lock. Keep valid siblings, including
+        those outside this slice. The next acquisition replaces damaged
+        observations from an authoritative source.
+
+        Returns:
+            Public records, with a distinct damaged state for local
+            failures. Read-only clients use read_many instead.
+        """
+        identifiers = dict.fromkeys(map(_positive, revision_ids))
+        result = {}
+        for chunk in batched(identifiers, _BODY_BATCH_SIZE, strict=False):
+            try:
+                rows = self.read_many(chunk, include_text=include_text)
+            except FileNotFoundError, ValueError:
+                with self._write(recover=True) as (connection, files):
+                    query = self._select(chunk).with_only_columns(
+                        _REVISIONS.c.frame_id
+                    )
+                    frames = set(connection.scalars(query))
+                    frames.discard(None)
+                    for frame_id in sorted(frames):
+                        self._retire_frame(
+                            connection, files, frame_id, repair_only=True
+                        )
+                rows = self.read_many(chunk, include_text=include_text)
+            result.update(rows)
+        return result
 
     def read(
         self, revision_id: int, *, page_id: int | None = None

@@ -33,6 +33,12 @@ from data.consistency import (
 )
 from shared.support.dates import parse_complete_date, parse_date
 from shared.support.wikitext import clean_value
+from shared.template_sources import (
+    BANNER_SHELL,
+    HISTORY_BANNER_RANK,
+    HISTORY_BANNER_TEMPLATES,
+    PROJECT_BANNER_RANK,
+)
 from tasks.zhwiki import article_history, article_milestones, homepage
 
 if TYPE_CHECKING:
@@ -57,86 +63,8 @@ _QUOTED_TAGS = {
     "blockquote",
     "q",
 }
-# Wikipedia:讨论页版面布局 revision 95581636 (2026-11-14).
-# The collector resolves redirects and script variants for these roots.
-_HISTORY_BANNER_RANK = 80
-_PROJECT_BANNER_RANK = 90
 _CATEGORY_RANK = 180
 _MAX_LAYOUT_SPANS = 256
-_BANNER_SHELL = "WikiProject banner shell"
-HISTORY_BANNER_TEMPLATES = {
-    **dict.fromkeys(
-        (
-            "Featured article candidates",
-            "Featured article review",
-            "Featured list candidates",
-            "GA nominee",
-            "GA reassessment",
-            "Peer review",
-            "DYK Invite",
-        ),
-        10,
-    ),
-    **dict.fromkeys(("跳至討論", "跳至頁尾"), 20),
-    "討論頁重定向": 30,
-    "Talk header": 40,
-    **dict.fromkeys(
-        ("Notice", "高風險主題/討論頁通告", "BLP others", "BLP"),
-        50,
-    ),
-    **dict.fromkeys(("COI editnotice", "Warning"), 60),
-    **dict.fromkeys(
-        (
-            "Censor",
-            "Controversial",
-            "Controversial-issues",
-            "FAQ",
-            "Not a forum",
-            "Not-fansite",
-            "Policy-civil",
-            "NoteTA",
-        ),
-        70,
-    ),
-    **dict.fromkeys(
-        ("Old vfd multi", "Old moves", "Old peer review", "ITN talk"),
-        _HISTORY_BANNER_RANK,
-    ),
-    **dict.fromkeys((f"DC{edition}/talk" for edition in range(8, 25)), 81),
-    "WikiProject Biography": _PROJECT_BANNER_RANK - 1,
-    **dict.fromkeys(
-        (_BANNER_SHELL, VIDEO_GAMES_BANNER),
-        _PROJECT_BANNER_RANK,
-    ),
-    "Unregistered CGroup": _PROJECT_BANNER_RANK + 1,
-    **dict.fromkeys(("Image requested", "Infobox requested"), 100),
-    **dict.fromkeys(("Connected contributor", "Press", "High traffic"), 110),
-    **dict.fromkeys(("Refideas", "To do", "Consensus"), 120),
-    "Reliable sources for medical articles": 130,
-    **dict.fromkeys(
-        (
-            "Copied",
-            "ConfirmationVRT",
-            "VRT-talk",
-            "Split article",
-            "Merged-from",
-            "Merged-to",
-            "Translated page",
-        ),
-        140,
-    ),
-    "Section sizes": 150,
-    **dict.fromkeys(
-        (
-            "Archive box",
-            "Archive box collapsible",
-            "Archives",
-            "Archive auto search",
-            "Talk archive",
-        ),
-        170,
-    ),
-}
 _MAX_OLDID = 2**63 - 1
 _MAX_OLDID_DIGITS = len(str(_MAX_OLDID))
 _DATE_SEPARATOR = r"[,\uff0c\u3001;\uff1b]"
@@ -1081,7 +1009,7 @@ def _lead_project_banners(
             for alias in (name, *aliases.get(name, ()))
         }
         - {None}
-        for name in (VIDEO_GAMES_BANNER, _BANNER_SHELL)
+        for name in (VIDEO_GAMES_BANNER, BANNER_SHELL)
     )
     names.add(ELECTRONIC_GAMES_BANNER)
     offset = 0
@@ -1288,7 +1216,7 @@ def _banner_layout(
     if len(ranked) > _MAX_LAYOUT_SPANS:
         return None
     ranked.sort(key=itemgetter(0))
-    history_order = sum(rank <= _HISTORY_BANNER_RANK for rank, _span in ranked)
+    history_order = sum(rank <= HISTORY_BANNER_RANK for rank, _span in ranked)
     return (
         insertion,
         [span for _rank, span in ranked],
@@ -1313,7 +1241,7 @@ def _banner_rank(
         if rank is not None:
             return rank
         if identity and identity.startswith("WikiProject "):
-            return _PROJECT_BANNER_RANK
+            return PROJECT_BANNER_RANK
     elif isinstance(node, Wikilink):
         title = str(node.title).strip()
         if not title.startswith(":"):

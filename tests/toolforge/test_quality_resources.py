@@ -29,6 +29,7 @@ from test_quality_authorship import (
 
 from data.articles import quality_pages
 from data.articles.quality_selection import quartiles
+from data.revision_invalidations import notify
 from webservice.browser import PAGE_DATA_TYPE
 from webservice.http import encoded_response
 from webservice.pages import (
@@ -1558,10 +1559,9 @@ class QualityResourceHTTPTests(unittest.TestCase):
         runtime = Path(self.enterContext(TemporaryDirectory()))
         quality_pages.save(
             quality_pages.path_for(runtime, "en"),
-            None,
+            browser,
             (),
             resources=resources,
-            browser=browser,
         )
         client = self.enterContext(TestClient(create_app(runtime)))
 
@@ -1585,12 +1585,7 @@ class QualityResourceHTTPTests(unittest.TestCase):
         mixed = query('created("2024-02-29") | has_wiki("en")')
         assert [row[0] for row in mixed["rows"]] == [1]
         assert mixed["advanced"]["unknown"] == 12
-        self.enterContext(
-            patch.dict("os.environ", ARANAMI_LOCAL_ARTICLE_QUERY="1")
-        )
-        worker = self.enterContext(
-            patch("shared.article_query_transport.run_query_worker")
-        )
+        index = self.enterContext(patch("data.articles.query_index.load"))
         combined = (
             'created("..2024-02-29") & last_edit("2026-03-01T09:30Z")'
             ' & author({"paged_editor_01", "Other"})'
@@ -1625,7 +1620,7 @@ class QualityResourceHTTPTests(unittest.TestCase):
         assert summary["advanced"] == query(combined)["advanced"]
         assert summary["coverage"]["total"] == 1
         assert sum(cell["pages"] for cell in summary["cells"]) == 1
-        worker.assert_not_called()
+        index.assert_not_called()
 
     def test_filters_select_the_overview_and_both_directories(self) -> None:
         """Apply title and contributor filters to the full cohort."""
@@ -1664,10 +1659,9 @@ class QualityResourceHTTPTests(unittest.TestCase):
         runtime = Path(self.enterContext(TemporaryDirectory()))
         quality_pages.save(
             quality_pages.path_for(runtime, "en"),
-            None,
+            browser,
             (),
             resources=resources,
-            browser=browser,
         )
         client = self.enterContext(TestClient(create_app(runtime)))
 
@@ -1787,10 +1781,9 @@ class QualityResourceHTTPTests(unittest.TestCase):
         runtime = Path(self.enterContext(TemporaryDirectory()))
         quality_pages.save(
             quality_pages.path_for(runtime, "en"),
-            None,
+            browser,
             (),
             resources=resources,
-            browser=browser,
         )
         client = self.enterContext(TestClient(create_app(runtime)))
 
@@ -1852,19 +1845,20 @@ class QualityResourceHTTPTests(unittest.TestCase):
         assert findall(r'<tr data-matrix-page="(\d+)"', detail.text) == ["1"]
 
     @staticmethod
-    def test_retained_native_html_uses_current_navigation_and_styles() -> None:
+    def test_prepared_model_uses_current_navigation_and_styles() -> None:
         """Serve saved results with the current menu and filters."""
         with TemporaryDirectory() as directory:
             runtime = Path(directory)
             preset = quality_pages.path_for(runtime, "zh-hant")
-            result = "<main>Retained results</main>"
-            saved = (
-                '<link rel="stylesheet" href="/quality_analysis.css?v='
-                f'{"0" * 64}">'
-                '<header><nav class="global-navigation" aria-label="導覽">'
-                '<a href="/article-list/">專題條目</a></nav></header>' + result
+            model, resources = prepare_quality_view(
+                _catalog_fixture(),
+                None,
+                None,
+                "zh-hant",
+                navigation={},
+                resource_prefix="/article-list/resources/zh-hant/all/current/",
             )
-            quality_pages.save(preset, saved, ())
+            quality_pages.save(preset, model, (), resources=resources)
             with TestClient(create_app(runtime)) as client:
                 response = client.get("/article-list/?lang=zh-hant")
                 css_digest = sha256(
@@ -1872,7 +1866,7 @@ class QualityResourceHTTPTests(unittest.TestCase):
                 ).hexdigest()
             assert response.status_code == HTTPStatus.OK
             page = response.text
-            assert result in page
+            assert "Catalog-only article 1 " in page
             assert f'href="/quality_analysis.css?v={css_digest}"' in page
             assert "<summary>條目列表</summary>" in page
             assert '<a href="/article-list/" aria-current="page">' in page
@@ -1921,19 +1915,17 @@ class QualityResourceHTTPTests(unittest.TestCase):
             assert "authorship_editors" not in article
             quality_pages.save(
                 preset,
-                None,
+                browser,
                 (1,),
                 resources=resources,
-                browser=browser,
             )
             row["article_revision_id"] = row["authorship_end_revision"] = 602
             updated, resources = prepare()
             quality_pages.save(
                 preset,
-                None,
+                updated,
                 (2,),
                 resources=resources,
-                browser=updated,
             )
             with TestClient(create_app(Path(temporary))) as client:
                 initial = client.get(
@@ -1977,14 +1969,9 @@ class QualityResourceHTTPTests(unittest.TestCase):
                     '<dialog id="quality-article-1-authorship"' in proof.text
                 )
                 assert (
-                    '在XTools上<a href="https://xtools.wmcloud.org/'
-                    "authorship/zh.wikipedia.org/"
+                    '<a href="https://zh.wikipedia.org/w/index.php?'
+                    'oldid=601">查看本次分析的版本</a>'
                 ) in proof.text
-                assert (
-                    '/601">查看詳情</a>\N{FULLWIDTH LEFT PARENTHESIS}'
-                    "分析方法和本工具略有不同\N{FULLWIDTH RIGHT PARENTHESIS}"
-                ) in proof.text
-                assert "oldid=601" not in proof.text
                 assert "2026年4月1日" not in proof.text
                 assert "2009-09-10T01:02:03Z" not in proof.text
 
@@ -2003,7 +1990,7 @@ class QualityResourceHTTPTests(unittest.TestCase):
                     assert client.get(url).status_code == status
 
     @staticmethod
-    def test_native_charts_work_with_current_and_older_models() -> None:
+    def test_native_charts_are_prepared_once() -> None:
         """Keep results in the initial response and an eager view."""
         data = _catalog_fixture()
         saved, resources = prepare_quality_view(
@@ -2015,74 +2002,62 @@ class QualityResourceHTTPTests(unittest.TestCase):
             resource_prefix=_PREFIX,
         )
         model = json.loads(saved)
-        assert model.pop("native_charts")["grades_svg"].startswith("<svg ")
+        assert model["native_charts"]["grades_svg"].startswith("<svg ")
         with TemporaryDirectory() as directory:
             runtime = Path(directory)
             preset = quality_pages.path_for(runtime, "en")
-            retired = "<form data-authorship-basis>old form</form>"
-            quality_pages.save(preset, retired, ())
-            with TestClient(create_app(runtime)) as client:
-                response = client.get("/article-list/?lang=en&render=html")
-                assert "data-authorship-basis" not in response.text
+            quality_pages.save(preset, saved, (), resources=resources)
+            with (
+                TestClient(create_app(runtime)) as client,
+                patch(
+                    "webservice.pages.render_prepared_charts",
+                    side_effect=AssertionError("Unexpected chart generation"),
+                ),
+            ):
+                response = client.get(
+                    "/article-list/?lang=en",
+                    headers={
+                        "Accept": "text/html",
+                        "Sec-Fetch-Mode": "navigate",
+                    },
+                )
+                assert response.status_code == HTTPStatus.OK
+                shell, staged = response.text.split(
+                    "<template data-quality-results-template>",
+                    1,
+                )
+                assert "data-quality-results-loading" in shell
+                assert "data-quality-matrix" in shell
+                assert "data-analysis-pie=" not in shell
+                assert "<tr data-analysis-row " not in shell
+                assert "lang=en&amp;render=html" in shell
+                assert "data-quality-results" in staged
+                assert response.text.count("data-analysis-pie=") == 2
+                assert 'data-chart-year="2026"' in response.text
+                assert response.text.count("<tr data-analysis-row ") == 10
+                assert "data-quality-figures" not in response.text
+                assert "/app.js?" not in response.text
+                eager = client.get("/article-list/?lang=en&render=html")
+                assert eager.status_code == HTTPStatus.OK
+                assert "data-quality-results-template" not in eager.text
+                assert eager.text.count("data-analysis-pie=") == 2
+                assert eager.text.count("<tr data-analysis-row ") == 10
+                assert "data-authorship-basis" not in eager.text
+                assert "data-matrix-from" not in eager.text
+                assert "render=html&amp;lang=zh-hans" in eager.text
                 assert (
-                    Interface("en").text(
-                        "quality_analysis.unavailable",
-                    )
-                    in response.text
-                )
-            for stored in (saved, json.dumps(model)):
-                quality_pages.save(
-                    preset,
-                    retired,
-                    (),
-                    resources=resources,
-                    browser=stored,
-                )
-                with TestClient(create_app(runtime)) as client:
-                    response = client.get(
-                        "/article-list/?lang=en",
-                        headers={
-                            "Accept": "text/html",
-                            "Sec-Fetch-Mode": "navigate",
-                        },
-                    )
-                    assert response.status_code == HTTPStatus.OK
-                    shell, staged = response.text.split(
-                        "<template data-quality-results-template>",
+                    client.get("/article-list/?lang=en").text.split(
+                        "<footer>",
                         1,
-                    )
-                    assert "data-quality-results-loading" in shell
-                    assert "data-quality-matrix" in shell
-                    assert "data-analysis-pie=" not in shell
-                    assert "<tr data-analysis-row " not in shell
-                    assert "lang=en&amp;render=html" in shell
-                    assert "data-quality-results" in staged
-                    assert response.text.count("data-analysis-pie=") == 2
-                    assert 'data-chart-year="2026"' in response.text
-                    assert response.text.count("<tr data-analysis-row ") == 10
-                    assert "data-quality-figures" not in response.text
-                    assert "/app.js?" not in response.text
-                    eager = client.get("/article-list/?lang=en&render=html")
-                    assert eager.status_code == HTTPStatus.OK
-                    assert "data-quality-results-template" not in eager.text
-                    assert eager.text.count("data-analysis-pie=") == 2
-                    assert eager.text.count("<tr data-analysis-row ") == 10
-                    assert "data-authorship-basis" not in eager.text
-                    assert "data-matrix-from" not in eager.text
-                    assert "render=html&amp;lang=zh-hans" in eager.text
-                    assert (
-                        client.get("/article-list/?lang=en").text.split(
-                            "<footer>",
-                            1,
-                        )[0]
-                        == response.text.split("<footer>", 1)[0]
-                    )
-                    body = client.get(
-                        "/article-list/?lang=en",
-                        headers={"Accept": PAGE_DATA_TYPE},
-                    ).json()
-                    assert "native_charts" not in body
-                    assert "charts" not in body["context"]["quality_analysis"]
+                    )[0]
+                    == response.text.split("<footer>", 1)[0]
+                )
+                body = client.get(
+                    "/article-list/?lang=en",
+                    headers={"Accept": PAGE_DATA_TYPE},
+                ).json()
+                assert "native_charts" not in body
+                assert "charts" not in body["context"]["quality_analysis"]
 
     @staticmethod
     def test_get_head_etag_and_gzip_reuse() -> None:
@@ -2097,7 +2072,7 @@ class QualityResourceHTTPTests(unittest.TestCase):
             )
             quality_pages.save(
                 preset,
-                "<main>Saved overview</main>",
+                '{"generation":1}',
                 (1,),
                 resources={name: content},
             )
@@ -2126,7 +2101,10 @@ class QualityResourceHTTPTests(unittest.TestCase):
                 assert response.headers["Content-Type"].startswith(
                     "application/json",
                 )
-                assert "immutable" in response.headers["Cache-Control"]
+                assert (
+                    response.headers["Cache-Control"]
+                    == "public, max-age=0, must-revalidate"
+                )
                 assert response.headers["Vary"] == "Accept-Encoding"
                 assert "Set-Cookie" not in response.headers
                 head = client.head(
@@ -2166,6 +2144,13 @@ class QualityResourceHTTPTests(unittest.TestCase):
             )
             assert wrong_locale.status_code == HTTPStatus.NOT_FOUND
             assert wrong_locale.headers["Cache-Control"] == "no-store"
+            notify(root)
+            withdrawn = client.get(
+                _PREFIX + name,
+                headers={"If-None-Match": response.headers["ETag"]},
+            )
+            assert withdrawn.status_code == HTTPStatus.NOT_FOUND
+            assert withdrawn.headers["Cache-Control"] == "no-store"
 
     @staticmethod
     def test_previous_generation_survives_refresh_without_mixing_content() -> (
@@ -2188,7 +2173,7 @@ class QualityResourceHTTPTests(unittest.TestCase):
                 name = _resource(content)
                 quality_pages.save(
                     path,
-                    f"<main>{generation}</main>",
+                    content,
                     (generation,),
                     resources={name: content},
                 )
@@ -2226,10 +2211,9 @@ class QualityResourceHTTPTests(unittest.TestCase):
                 )
                 quality_pages.save(
                     quality_pages.path_for(root, "en"),
-                    None,
+                    browser,
                     (generation,),
                     resources=resources,
-                    browser=browser,
                 )
                 paths.append(
                     json.loads(browser)["context"]["quality_analysis"][
@@ -2265,9 +2249,11 @@ class QualityResourceHTTPTests(unittest.TestCase):
                         assert 'data-quality-page="coverage"' in html.text
                         assert f"{title}</a>" in html.text
                         assert current in html.text
+                notify(root)
+                assert client.get(url).status_code == HTTPStatus.NOT_FOUND
 
     @staticmethod
-    def test_invalid_digest_legacy_and_missing_resources_fail_closed() -> None:
+    def test_invalid_digest_and_missing_resources_fail_closed() -> None:
         """Reject damaged resources without caching them."""
         with TemporaryDirectory() as directory:
             root = Path(directory)
@@ -2278,17 +2264,8 @@ class QualityResourceHTTPTests(unittest.TestCase):
             client = TestClient(create_app(root))
             content = '{"saved":true}'
             name = _resource(content)
-            quality_pages.save(path, "<main>Legacy</main>", (1,))
-            assert quality_pages.read(path) == "<main>Legacy</main>"
-            assert (
-                client.get(_PREFIX + name).status_code == HTTPStatus.NOT_FOUND
-            )
-            quality_pages.save(
-                path,
-                "<main>Damaged resource</main>",
-                (2,),
-                resources={name: '{"saved":false}'},
-            )
+            quality_pages.save(path, content, (1,), resources={name: content})
+            path.write_bytes(path.read_bytes().replace(b"true", b"false"))
             response = client.get(_PREFIX + name)
             assert response.status_code == HTTPStatus.NOT_FOUND
             assert response.headers["Cache-Control"] == "no-store"
@@ -2358,10 +2335,9 @@ class QualityResourceHTTPTests(unittest.TestCase):
         with TemporaryDirectory() as temporary:
             quality_pages.save(
                 quality_pages.path_for(Path(temporary), "en"),
-                None,
+                browser,
                 (),
                 resources=resources,
-                browser=browser,
             )
             with TestClient(create_app(Path(temporary))) as client:
                 native = client.get("/article-list/?lang=en&render=html").text
@@ -2448,10 +2424,9 @@ class QualityResourceHTTPTests(unittest.TestCase):
             runtime = Path(temporary)
             quality_pages.save(
                 quality_pages.path_for(runtime, locale),
-                None,
+                browser,
                 (),
                 resources=resources,
-                browser=browser,
             )
             with (
                 patch(
@@ -2517,9 +2492,8 @@ class QualityResourceHTTPTests(unittest.TestCase):
 
     @staticmethod
     def test_article_documents_fit_the_saved_report_budget() -> None:
-        """Save both documents and their related resources together."""
-        html = "<main>条目列表</main>" * 600
-        browser = "<script>article list</script>" * 600
+        """Save one JSON model with its related resources."""
+        browser = json.dumps({"title": "条目列表" * 600}, ensure_ascii=False)
         author = "<tr><td>正文</td><td>1.0千字</td></tr>" * 300
         names = ["author-1.html", "author-1-significant.html"]
         directory = json.dumps(
@@ -2536,17 +2510,15 @@ class QualityResourceHTTPTests(unittest.TestCase):
             path = Path(temporary) / "report.json"
             quality_pages.save(
                 path,
-                html,
+                browser,
                 (),
-                browser=browser,
                 resources={
                     **dict.fromkeys(names, author),
                     directory_name: directory,
                 },
             )
-            assert path.read_bytes().count(b'"zlib:') == len(names) + 3
-            assert quality_pages.read(path) == html
-            assert quality_pages.read(path, browser=True) == browser
+            assert path.read_bytes().count(b'"zlib:') == len(names) + 2
+            assert quality_pages.read(path) == browser
             assert all(
                 quality_pages.read_resource(path, name) == author
                 for name in names
@@ -2569,7 +2541,7 @@ class QualityResourceHTTPTests(unittest.TestCase):
             path = Path(temporary) / "report.json"
             quality_pages.save(
                 path,
-                "<main>Article List</main>",
+                '{"title":"Article List"}',
                 (),
                 resources=resources,
             )
@@ -2580,4 +2552,4 @@ class QualityResourceHTTPTests(unittest.TestCase):
             )
             with self.assertRaisesRegex(ValueError, "resource exceeds"):  # ruff: ignore[pytest-unittest-raises-assertion] - Run with the standard-library suite.
                 quality_pages.save(path, "a" * 129, ())
-            assert quality_pages.read(path) == "<main>Article List</main>"
+            assert quality_pages.read(path) == '{"title":"Article List"}'

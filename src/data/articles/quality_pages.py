@@ -20,13 +20,11 @@ from sys import getsizeof
 from threading import Lock
 from typing import TYPE_CHECKING
 
-from polars.exceptions import PolarsError
-
 if TYPE_CHECKING:
     from pathlib import Path
     from typing import BinaryIO
 
-from data.prepared import read_values, values_path
+from data.revision_invalidations import restriction_identity
 from shared.support.files import (
     atomic_json,
     encode_json,
@@ -36,7 +34,7 @@ from shared.support.files import (
 )
 
 MAX_BYTES = 32 * 1024 * 1024
-_MODEL_SCHEMA = 3
+_MODEL_SCHEMA = 4
 _MAX_RESOURCE_BYTES = 16 * 1024 * 1024
 _MAX_DIRECTORY_BYTES = 32 * 1024 * 1024
 _MAX_CACHED_BYTES = 64 * 1024 * 1024
@@ -59,8 +57,10 @@ _RESOURCE_NAME = re.compile(
 class _Bundle:
     """Keep validated documents and packed resources."""
 
-    html: str | None
-    browser: str | None
+    preset: str
+    source: str
+    epoch: str
+    model: str
     resources: dict[str, str]
     previous_resources: dict[str, str]
 
@@ -70,7 +70,12 @@ class _Bundle:
         Returns:
             Total bytes, counting shared strings each time they appear.
         """
-        size = getsizeof(self) + getsizeof(self.html) + getsizeof(self.browser)
+        size = sum(
+            map(
+                getsizeof,
+                (self, self.preset, self.source, self.epoch, self.model),
+            )
+        )
         for entries in (self.resources, self.previous_resources):
             size += getsizeof(entries) + sum(
                 getsizeof(name) + getsizeof(content)
@@ -174,32 +179,55 @@ def path_for(
     )
 
 
+def _epoch(path: Path) -> tuple[int, ...]:
+    """Resolve the restrictions for a particular presentation preset.
+
+    Returns:
+        The current saved visibility identity for the runtime.
+    """
+    return restriction_identity(path.parent.parent.parent)
+
+
 def identity(path: Path) -> tuple:
-    """Observe a saved preset without decoding its contents.
+    """Observe a saved preset and the visibility of its linked data.
 
     Returns:
         Atomic-file identity, or an explicit missing identity.
     """
-    return file_identity(values_path(path)) or (None,)
+    selected = file_identity(path)
+    return (*selected, *_epoch(path)) if selected else (None,)
 
 
-def read(path: Path, *, browser: bool = False) -> str | None:
-    """Read a saved model or an older document without source reads.
+def read(path: Path) -> str | None:
+    """Read the saved browser model without opening source data.
 
     Returns:
-        The browser model, legacy HTML, or none for an absent variant.
+        A JSON model or none before a usable generation is available.
     """
     value = _read_bundle(path)
-    if value is None:
-        return None
-    document = value.browser if browser else value.html
-    if document is None:
-        return None
-    return (
-        _unpack_resource(document, _MAX_RESOURCE_BYTES)
-        if document.startswith(_PACKED_RESOURCE_PREFIX)
-        else document
-    )
+    return value.model if value is not None else None
+
+
+def matches(path: Path, source: tuple) -> bool:
+    """Validate the preset against its observed source selectors.
+
+    Returns:
+        Whether a refresh can reuse the entire saved presentation.
+    """
+    try:
+        bundle = _read_bundle(path)
+    except OSError, ValueError, RecursionError:
+        return False
+    return bundle is not None and bundle.source == _source_key(source)
+
+
+def _source_key(source: tuple) -> str:
+    """Record all generation inputs in one compact identity.
+
+    Returns:
+        The digest of the preset's projection dependencies.
+    """
+    return hashlib.sha256(repr(source).encode()).hexdigest()
 
 
 def _read_bundle(path: Path) -> _Bundle | None:
@@ -210,13 +238,14 @@ def _read_bundle(path: Path) -> _Bundle | None:
 
     Raises:
         ValueError: The saved schema or payload is invalid.
-    """  # ruff: ignore[docstring-extraneous-exception]
+    """
     try:
-        selected = values_path(path)
-        if selected.suffix == ".parquet":
-            return _validate_bundle(read_values(path, MAX_BYTES))
-        with open_regular(selected, MAX_BYTES) as stream:
-            return _BUNDLES.read(selected, stream)
+        with open_regular(path, MAX_BYTES) as stream:
+            bundle = _BUNDLES.read(path, stream)
+        if bundle.preset != path.name:
+            message = "Incorrect quality preset."
+            raise ValueError(message)
+        return bundle if bundle.epoch == str(_epoch(path)) else None
     except FileNotFoundError:
         return None
 
@@ -234,35 +263,22 @@ def _decode_bundle(stream: BinaryIO) -> _Bundle:
     if len(content) > MAX_BYTES:
         message = "The saved artifact exceeds its size limit."
         raise ValueError(message)
-    return _validate_bundle(json.loads(content))
-
-
-def _validate_bundle(value: object) -> _Bundle:
-    """Validate the saved schema and keep the fields readers use.
-
-    Returns:
-        The documents and resource maps.
-
-    Raises:
-        ValueError: The saved bundle has an invalid schema or fields.
-    """
-    if not isinstance(value, dict):
-        message = "Saved JSON artifacts must contain an object."
-        raise ValueError(message)  # ruff: ignore[type-check-without-type-error]
-    schema = value.get("schema")
-    document = "browser" if schema == _MODEL_SCHEMA else "html"
+    value = json.loads(content)
     if (
-        not isinstance(schema, (int, float))
-        or schema not in {1, 2, _MODEL_SCHEMA}
-        or not isinstance(value.get(document), str)
-        or any(
-            key in value and not isinstance(value[key], str)
-            for key in ("html", "browser")
+        not isinstance(value, dict)
+        or value.get("schema") != _MODEL_SCHEMA
+        or not all(
+            isinstance(value.get(field), str)
+            for field in ("preset", "model", "source", "epoch")
         )
     ):
         message = "Invalid prepared quality page."
         raise ValueError(message)
-    resources = value.get("resources", {})
+    digest = value.pop("sha256", None)
+    if hashlib.sha256(encode_json(value)).hexdigest() != digest:
+        message = "Invalid prepared quality page digest."
+        raise ValueError(message)
+    resources = value.get("resources")
     previous = value.get("previous_resources", {})
     for entries in (resources, previous):
         if not isinstance(entries, dict) or any(
@@ -271,8 +287,17 @@ def _validate_bundle(value: object) -> _Bundle:
         ):
             message = "Invalid prepared quality resources."
             raise ValueError(message)
-    html = value.get("html")
-    return _Bundle(html, value.get("browser", html), resources, previous)
+    model = value["model"]
+    if model.startswith(_PACKED_RESOURCE_PREFIX):
+        model = _unpack_resource(model, _MAX_RESOURCE_BYTES)
+    return _Bundle(
+        value["preset"],
+        value["source"],
+        value["epoch"],
+        model,
+        resources,
+        previous,
+    )
 
 
 def current_directory(path: Path) -> str | None:
@@ -298,7 +323,7 @@ def read_resource(path: Path, name: str) -> str | None:
 
     Raises:
         ValueError: Saved content no longer matches its URL digest.
-    """
+    """  # ruff: ignore[docstring-extraneous-exception]
     if not _RESOURCE_NAME.fullmatch(name):
         return None
     value = _read_bundle(path)
@@ -311,13 +336,21 @@ def read_resource(path: Path, name: str) -> str | None:
     if content is not None:
         if content.startswith(_PACKED_RESOURCE_PREFIX):
             content = _unpack_resource(content, _resource_limit(name))
-        if current_author:
-            return content
+        _verify_resource(name, content)
+    return content
+
+
+def _verify_resource(name: str, content: str) -> None:
+    """Check immutable filenames on both publication and delivery.
+
+    Raises:
+        ValueError: A resource digest differs from its filename.
+    """
+    if not AUTHOR_DETAIL_NAME.fullmatch(name):
         expected = name.rsplit("-", 1)[1].split(".", 1)[0]
         if hashlib.sha256(content.encode()).hexdigest() != expected:
             message = "Prepared quality resource digest mismatch."
             raise ValueError(message)
-    return content
 
 
 def _resource_limit(name: str) -> int:
@@ -376,60 +409,90 @@ def _pack_resource(content: str, limit: int) -> str:
     packed = _PACKED_RESOURCE_PREFIX + b64encode(
         zlib.compress(raw),
     ).decode("ascii")
-    return packed if len(packed) < len(raw) else content
+    if len(packed) < len(raw) or content.startswith(_PACKED_RESOURCE_PREFIX):
+        return packed
+    return content
+
+
+def _pack_resources(
+    resources: dict[str, str], previous: _Bundle | None
+) -> dict[str, str]:
+    """Validate resource identities before selecting a replacement.
+
+    Returns:
+        Packed documents ready for a single preset.
+
+    Raises:
+        ValueError: A resource name or content digest is invalid.
+    """
+    packed = {}
+    for name, content in resources.items():
+        if not _RESOURCE_NAME.fullmatch(name):
+            message = "Invalid prepared quality resource."
+            raise ValueError(message)
+        _verify_resource(name, content)
+        if (
+            previous is not None
+            and name in previous.resources
+            and not AUTHOR_DETAIL_NAME.fullmatch(name)
+        ):
+            packed[name] = previous.resources[name]
+        else:
+            packed[name] = _pack_resource(content, _resource_limit(name))
+    return packed
 
 
 def save(
     path: Path,
-    html: str | None,
+    model: str,
     source: tuple,
     *,
     resources: dict[str, str] | None = None,
-    browser: str | None = None,
+    expected_epoch: tuple[int, ...] | None = None,
 ) -> None:
-    """Select a page model and its resources atomically.
+    """Select a JSON model and its resources atomically.
 
-    Previous resources survive ordinary refreshes for in-flight pages.
-    They are optional if retaining them would exceed the existing bound.
+    Retain the preceding hashed resources for in-flight pages while
+    their visibility is unchanged and the preset fits the size bound.
 
     Raises:
-        ValueError: The prepared model is missing, or data is too large.
+        ValueError: The model, resources or visibility are invalid.
     """
+    epoch = str(_epoch(path) if expected_epoch is None else expected_epoch)
+    document = _pack_resource(model, _MAX_RESOURCE_BYTES)
+    if not isinstance(json.loads(model), dict):
+        message = "A prepared page requires a JSON object."
+        raise ValueError(message)  # ruff: ignore[type-check-without-type-error] - Validate decoded data.
+    try:
+        previous = _read_bundle(path)
+    except OSError, ValueError, RecursionError:
+        previous = None
+    packed = _pack_resources(resources or {}, previous)
     value = {
-        "schema": _MODEL_SCHEMA if html is None else 1,
-        "source": list(source),
+        "schema": _MODEL_SCHEMA,
+        "preset": path.name,
+        "source": _source_key(source),
+        "epoch": epoch,
+        "model": document,
+        "resources": packed,
     }
-    if html is not None:
-        value["html"] = _pack_resource(html, _MAX_RESOURCE_BYTES)
-    elif browser is None:
-        message = "A prepared page requires a model or an HTML document."
+    if previous is not None and previous.epoch == epoch:
+        value["previous_resources"] = (
+            previous.previous_resources
+            if previous.resources == packed
+            else {
+                name: content
+                for name, content in previous.resources.items()
+                if name not in packed
+                and not AUTHOR_DETAIL_NAME.fullmatch(name)
+            }
+        )
+    value["sha256"] = hashlib.sha256(encode_json(value)).hexdigest()
+    if "previous_resources" in value and len(encode_json(value)) > MAX_BYTES:
+        del value["previous_resources"], value["sha256"]
+        value["sha256"] = hashlib.sha256(encode_json(value)).hexdigest()
+    if epoch != str(_epoch(path)):
+        message = "Quality page visibility changed during preparation."
         raise ValueError(message)
-    if browser is not None:
-        value["browser"] = _pack_resource(browser, _MAX_RESOURCE_BYTES)
-    if resources is not None:
-        resources = {
-            name: _pack_resource(content, _resource_limit(name))
-            for name, content in resources.items()
-        }
-        value.update(resources=resources)
-        if html is not None:
-            value["schema"] = 2
-        try:
-            previous = _read_bundle(path)
-        except OSError, ValueError, PolarsError:
-            previous = None
-        if previous is not None:
-            old_resources = previous.resources
-            value["previous_resources"] = (
-                previous.previous_resources
-                if old_resources == resources
-                else {
-                    name: content
-                    for name, content in old_resources.items()
-                    if not AUTHOR_DETAIL_NAME.fullmatch(name)
-                }
-            )
-            if len(encode_json(value)) > MAX_BYTES:
-                value.pop("previous_resources")
     path.parent.mkdir(parents=True, exist_ok=True)
     atomic_json(path, value, max_bytes=MAX_BYTES)

@@ -307,6 +307,8 @@ class TestSection0Inputs(TestCase):
                 {
                     "page_id": 1,
                     "talk_page_id": 2,
+                    "talk_revision": 3,
+                    "talk_deleted": 0,
                     "title": "Game",
                     "pa_class": "丙",
                     "pa_importance": "低",
@@ -320,7 +322,7 @@ class TestSection0Inputs(TestCase):
                 _SITE,
                 "search",
                 create=True,
-                return_value=[Mock(pageid=2)],
+                side_effect=AssertionError,
             ),
             patch.object(
                 collector,
@@ -360,25 +362,37 @@ class TestSection0Inputs(TestCase):
         )
 
     @staticmethod
-    def test_literal_typo_search_does_not_require_parameter_edits() -> None:
-        """Find the misspelled name through its own source search."""
-        members = pl.DataFrame({"page_id": [1], "talk_page_id": [2]})
-        with (
-            patch.object(_SITE, "search", create=True) as search,
-            patch.object(collector, "template_aliases", return_value=()),
-        ):
-            search.side_effect = [[Mock(pageid=2)], []]
-            context = collector._Checks(
-                Mock(site=_SITE),
-                members,
-                dt.datetime.fromisoformat(_STAMP),
-            )
-            found, complete = collector._indexed_banner_candidates(context)
-        assert complete
-        assert found.equals(members)
-        assert search.call_args_list[0].args == (
-            'insource:"WikiProject Electronic games"',
+    def test_changed_and_missing_public_headers_resume_a_bounded_scan() -> (
+        None
+    ):
+        """Reuse negatives and select changed public heads."""
+        members = pl.DataFrame({
+            "page_id": [1, 2, 3, 4, 5],
+            "talk_page_id": [10, 20, 30, 40, 50],
+            "talk_revision": [101, 201, 301, 401, 501],
+            "talk_deleted": [0, 0, 0, 1, 4],
+        })
+        context = collector._Checks(
+            Mock(site=_SITE),
+            members,
+            dt.datetime.fromisoformat(_STAMP),
         )
+        rule = "a" * 64
+        context.metadata.previous = {
+            (10, 101, rule): False,
+            (20, 201, rule): True,
+            (30, 300, rule): False,
+            (40, 401, rule): True,
+        }
+        with patch.object(collector, "_BANNER_BATCH", 1):
+            found, complete = collector._banner_candidates(context, rule)
+        assert not complete
+        assert found["page_id"].to_list() == [2, 3]
+        assert (40, 401, rule) not in context.metadata.current
+        context.metadata.current[30, 301, rule] = False
+        found, complete = collector._banner_candidates(context, rule)
+        assert not complete
+        assert found["page_id"].to_list() == [2, 5]
 
 
 class TestRepairRecords(TestCase):
@@ -504,8 +518,8 @@ class TestRepairRecords(TestCase):
             assert not records.valid_result(report)
 
     @staticmethod
-    def test_cache_round_trip_and_legacy_read_are_source_free() -> None:
-        """Read source maps and old caches without file writes."""
+    def test_cache_round_trip_is_source_free() -> None:
+        """Read source maps without file writes."""
         record = cache_fixtures._envelope()
         record["data"] = _report(_input())
         with TemporaryDirectory() as directory:
@@ -519,9 +533,6 @@ class TestRepairRecords(TestCase):
             ):
                 assert cache.read(path) == record
             assert path.read_bytes() == before
-            frame = cache._CACHE.read(path)
-            cache._LEGACY_CACHE.write(path, frame)
-            assert cache.read(path) == record
             older = cache_fixtures._envelope()
             cache.save(path, older)
             assert cache.read(path) == older

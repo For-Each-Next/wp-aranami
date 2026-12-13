@@ -13,7 +13,7 @@ from shared.sources.wiki import SourcePage
 from tasks.zhwiki.topic_alerts import (
     TOPIC_BOARD,
     parse_topic_alerts,
-    topic_candidate_titles,
+    topic_candidates,
 )
 
 _GROUP = "WikiProject:电子游戏/话题/Alpha 系列"
@@ -69,11 +69,12 @@ class TestTopicAlerts(TestCase):
             f":同意。{_REPLY}",
             101,
         )
-        assert topic_candidate_titles(self.site, source) == (_GROUP,)
+        candidates = topic_candidates(self.site, source)
+        assert tuple(candidates) == (_GROUP,)
         topic = self._source(_GROUP, _BOX, 102)
         indexed = parse_topic_alerts(
             self.site,
-            source,
+            candidates,
             topic_sources={_GROUP: topic},
             project_titles={"Game one"},
         )
@@ -87,7 +88,7 @@ class TestTopicAlerts(TestCase):
         assert alert.participant_count == expected_participants
         assert not parse_topic_alerts(
             self.site,
-            source,
+            candidates,
             topic_sources={_GROUP: topic},
             project_titles={"Unrelated company"},
         )
@@ -106,10 +107,11 @@ class TestTopicAlerts(TestCase):
             101,
         )
         topic = self._source(_GROUP, _BOX, 102)
-        assert topic_candidate_titles(self.site, source) == (_GROUP,)
+        candidates = topic_candidates(self.site, source)
+        assert tuple(candidates) == (_GROUP,)
         result = parse_topic_alerts(
             self.site,
-            source,
+            candidates,
             topic_sources={_GROUP: topic},
             project_titles={"Alpha"},
         )
@@ -146,16 +148,14 @@ class TestTopicAlerts(TestCase):
             + ":我撤回提名。--[[User:Proposer]] 2025年8月28日 06:49 (UTC)\n",
             101,
         )
-        assert not topic_candidate_titles(self.site, source)
-        assert topic_candidate_titles(
-            self.site, source, include_closed=True
-        ) == (_GROUP,)
+        assert not topic_candidates(self.site, source)
+        candidates = topic_candidates(self.site, source, include_closed=True)
+        assert tuple(candidates) == (_GROUP,)
         result = parse_topic_alerts(
             self.site,
-            source,
+            candidates,
             topic_sources={_GROUP: self._source(_GROUP, _BOX, 102)},
             project_titles={"Alpha"},
-            include_closed=True,
         )
         assert [alert.result for alert in result[_GROUP]] == [
             "passed",
@@ -181,14 +181,14 @@ class TestTopicAlerts(TestCase):
             "提名 [[WikiProject:电子游戏/话题/潜在典优话题#甲]]。" + _OPENING,
             101,
         )
-        assert not topic_candidate_titles(self.site, source)
+        assert not topic_candidates(self.site, source)
 
     def test_sitewide_and_archive_discussions_are_omitted(self) -> None:
         """Apply this parser to one live project source only."""
         text = f"== 典范话题提名 ==\n提名 [[{_GROUP}]]。{_OPENING}"
         for title in ("Wikipedia:話題評選", f"{TOPIC_BOARD}/2025年"):
             with self.subTest(title=title):
-                assert not topic_candidate_titles(
+                assert not topic_candidates(
                     self.site,
                     self._source(title, text, 101),
                 )

@@ -40,6 +40,7 @@ GROUP BY ?edition
 """
 
 type SitelinkRow = tuple[str, str, str, str, list[str]]
+type EntityBatch = tuple[list[tuple[str, int | None]], list[SitelinkRow]]
 
 
 def _query_service() -> SparqlQuery:
@@ -48,32 +49,34 @@ def _query_service() -> SparqlQuery:
     Returns:
         A SPARQL client with Wikidata item identity support.
     """
-    return SparqlQuery(endpoint=_QUERY_ENDPOINT, entity_url=_ITEM_BASE_URI)
+    return SparqlQuery(
+        endpoint=_QUERY_ENDPOINT, entity_url=_ITEM_BASE_URI, max_retries=0
+    )
 
 
-def fetch_item_ids(queries: Iterable[str]) -> set[str]:
-    """Resolve the union of item IDs from the supplied scope queries.
+def fetch_revisions(query: str) -> dict[str, int]:
+    """Read item identifiers and their graph revisions for one class.
 
     Returns:
-        Unique Wikidata item IDs.
+        Latest indexed entity version for each item.
 
     Raises:
         ValueError: Wikidata did not return valid item bindings.
     """
-    client = _query_service()
-    items = set()
-    for query in queries:
-        rows = client.select(query)
-        if rows is None:
+    rows = _query_service().select(query)
+    if rows is None:
+        raise ValueError(_INVALID)
+    items = {}
+    for row in rows:
+        uri, version = row.get("item"), row.get("version")
+        item = re.fullmatch(_ITEM_URI, uri) if isinstance(uri, str) else None
+        if (
+            item is None
+            or not isinstance(version, str)
+            or re.fullmatch(r"[1-9][0-9]{0,17}", version) is None
+        ):
             raise ValueError(_INVALID)
-        for row in rows:
-            uri = row.get("item")
-            item = (
-                re.fullmatch(_ITEM_URI, uri) if isinstance(uri, str) else None
-            )
-            if item is None:
-                raise ValueError(_INVALID)
-            items.add(item[1])
+        items[item[1]] = max(items.get(item[1], 0), int(version))
     return items
 
 
@@ -139,51 +142,58 @@ def _article_rows(qid: str, links: dict) -> Iterator[SitelinkRow]:
                 edition[1],
                 title,
                 url,
-                sorted(badges & ARTICLE_BADGES.keys()),
+                sorted(badge for badge in ARTICLE_BADGES if badge in badges),
             )
 
 
-def _batch_rows(
-    items: tuple[str, ...], entities: object
-) -> Iterator[SitelinkRow]:
+def _batch_rows(items: tuple[str, ...], entities: object) -> EntityBatch:
     """Require one result or explicit absence for each requested item.
 
-    Yields:
-        The Wikipedia sitelinks of the returned items.
+    Returns:
+        The actual API revision IDs and the published article links.
 
     Raises:
         ValueError: The API omitted an item or returned invalid fields.
     """
     if not isinstance(entities, dict) or entities.keys() != set(items):
         raise ValueError(_INVALID)
+    revisions = []
+    rows = []
     for qid, entity in entities.items():
-        if not isinstance(entity, dict) or entity.get("id") != qid:
+        if (
+            not isinstance(qid, str)
+            or not isinstance(entity, dict)
+            or entity.get("id") != qid
+        ):
             raise ValueError(_INVALID)
         if "missing" in entity:
+            revisions.append((qid, None))
             continue
+        revision = entity.get("lastrevid")
+        if type(revision) is not int or revision <= 0:
+            raise ValueError(_INVALID)
+        revisions.append((qid, revision))
         links = entity.get("sitelinks")
         if links == []:
             continue
         if not isinstance(links, dict):
             raise ValueError(_INVALID)
-        yield from _article_rows(qid, links)
+        rows.extend(_article_rows(qid, links))
+    return revisions, rows
 
 
-def fetch_sitelinks(item_ids: Iterable[str]) -> list[SitelinkRow]:
-    """Fetch current sitelinks and badges by Wikidata item ID.
+def entity_batches(item_ids: Iterable[str]) -> Iterator[EntityBatch]:
+    """Fetch Wikidata item information in sequential read-only batches.
 
-    Returns:
-        A row per item and Wikipedia edition, including unbadged links.
-
-    Raises:
-        ValueError: A Wikidata response is malformed or incomplete.
-    """  # ruff: ignore[docstring-extraneous-exception]
+    Yields:
+        Revision identities and all nonredirect Wikipedia links for
+        each completed response, including items without article links.
+    """
     site = pywikibot.Site("wikidata", "wikidata")
-    rows = []
     for items in batched(sorted(set(item_ids)), _BATCH_SIZE, strict=False):
         entities = site.loadcontent(
             {"ids": items, "redirects": "no"},
+            "info",
             "sitelinks/urls",
         )
-        rows.extend(_batch_rows(items, entities))
-    return rows
+        yield _batch_rows(items, entities)

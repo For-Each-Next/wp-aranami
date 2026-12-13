@@ -7,7 +7,7 @@ import json
 from collections.abc import Mapping
 from dataclasses import fields
 from typing import TYPE_CHECKING
-from uuid import uuid4
+from uuid import uuid7
 
 import polars as pl
 
@@ -18,12 +18,20 @@ from data.key_articles import ReportData
 from data.new_pages import DailyRecord, LineFacts, PageFacts, PreparedNewPages
 from data.pageview_types import PageviewData, RankingData
 from data.pexbot import PexBotReport
-from data.reports import ReportResult, ReportStore
+from data.reports import (
+    ReportResult,
+    ReportStore,
+    is_field_map,
+    manifest_section,
+)
+from data.revision_invalidations import restriction_identity
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from pathlib import Path
 
-_RECORDS = {
+_SCHEMA = 2
+_RECORDS: dict[str, Callable[..., object]] = {
     record.__name__: record
     for record in (
         AssessmentList,
@@ -54,6 +62,10 @@ def _encode(value: object, tables: dict[str, pl.DataFrame]) -> object:  # ruff: 
     """
     match value:
         case pl.DataFrame():
+            # Prepared views can reference the retained table directly.
+            for key, table in tables.items():
+                if table is value:
+                    return ["table", key]
             key = f"table-{len(tables)}"
             tables[key] = value
             return ["table", key]
@@ -113,7 +125,7 @@ def _decode(value: object, tables: Mapping[str, pl.DataFrame]) -> object:  # ruf
             return {"tuple": tuple, "list": list, "frozenset": frozenset}[
                 name
             ](_decode(entry, tables) for entry in entries)
-        case ["record", name, values]:
+        case ["record", str() as name, values] if is_field_map(values):
             return _RECORDS[name](
                 **{
                     key: _decode(entry, tables)
@@ -141,23 +153,47 @@ def save_inputs(
     name: str,
     cycle: dt.datetime,
     value: object,
+    *,
+    epoch: tuple[int, ...] | None = None,
 ) -> None:
-    """Commit a report's fetched inputs for one UTC hour."""
+    """Commit a report's fetched inputs for a single UTC cycle.
+
+    Order by the source cycle and then by the time-ordered attempt ID.
+    A caller supplying the initial restriction epoch also covers the
+    interval between source collection and encoding.
+
+    Raises:
+        RuntimeError: Newer data or a changed visibility restriction
+            supersedes these inputs.
+    """
+    if epoch is None:
+        epoch = restriction_identity(runtime)
     tables: dict[str, pl.DataFrame] = {}
     payload = json.dumps(_encode(value, tables), ensure_ascii=False)
     tables["inputs"] = pl.DataFrame({"payload": [payload]})
-    _store(runtime).write(
+    if epoch != restriction_identity(runtime):
+        message = f"Revision visibility changed while collecting {name}."
+        raise RuntimeError(message)
+    bundle = _store(runtime).write(
         f"inputs/zhwiki/{name}",
         ReportResult(
             family="report-inputs",
             tables=tables,
-            metadata={"cycle": cycle.isoformat()},
+            metadata={
+                "schema": _SCHEMA,
+                "cycle": cycle.isoformat(),
+                "epoch": list(epoch),
+            },
         ),
         "",
-        run_id=uuid4().hex,
-        started_at=dt.datetime.now(dt.UTC),
+        run_id=uuid7().hex,
+        started_at=cycle,
         target={"site": "zhwiki", "title": name},
+        repair_invalid=True,
     )
+    if not bundle.selected:
+        message = f"Superseded {name} inputs for {cycle.isoformat()}."
+        raise RuntimeError(message)
 
 
 def load_inputs(runtime: Path, name: str, cycle: dt.datetime) -> object:
@@ -167,12 +203,17 @@ def load_inputs(runtime: Path, name: str, cycle: dt.datetime) -> object:
         Decoded structured observations for the cycle.
 
     Raises:
-        FileNotFoundError: No report inputs are available for the hour.
+        FileNotFoundError: No report inputs are available for the cycle.
     """
+    epoch = restriction_identity(runtime)
     bundle = _store(runtime).read(f"inputs/zhwiki/{name}")
+    metadata = manifest_section(bundle.manifest, "metadata") if bundle else {}
     if (
         bundle is None
-        or bundle.manifest["metadata"]["cycle"] != cycle.isoformat()
+        or metadata.get("schema") != _SCHEMA
+        or metadata.get("cycle") != cycle.isoformat()
+        or metadata.get("epoch") != list(epoch)
+        or epoch != restriction_identity(runtime)
     ):
         message = f"Missing {name} inputs for {cycle.isoformat()}."
         raise FileNotFoundError(message)

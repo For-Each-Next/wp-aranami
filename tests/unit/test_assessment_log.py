@@ -20,6 +20,7 @@ from wiki_fixtures import OfflineSite, editable_page
 
 from data.reports import ReportBundle, ReportStore, report_key
 from runtime.reporting import JobContext, assessment_log as job
+from shared.sources.quarry import Replica
 from tasks.zhwiki import assessment_log as source
 from updater.edit_summary import MAX_EDIT_SUMMARY_BYTES, EditSummary
 from updater.services.zhwiki.assessment_log import (
@@ -505,6 +506,10 @@ class TestAssessmentLogState(_AssessmentLogFixture):
         )
         assert prepared.calculated_at == snapshot_at
         assert prepared.result.calculated_at == snapshot_at
+        assert (
+            prepared.result.provenance["observed_at"]
+            == snapshot_at.isoformat()
+        )
 
     def test_invalid_source_does_not_replace_baseline(self) -> None:
         """Reject invalid project identities before storage."""
@@ -1318,10 +1323,7 @@ class TestAssessmentLogJob(_AssessmentLogFixture):
             job.run(title=_TITLE, context=context)
         assert capture.call_args.kwargs["dry"] is True
         assert prepare.call_args.kwargs["dry"] is True
-        assert (
-            capture.call_args.kwargs["observed_at"]
-            == prepare.call_args.kwargs["observed_at"]
-        )
+        assert prepare.call_args.kwargs["snapshot"] is capture.return_value
         page.assert_not_called()
         assert ReportStore().read(_KEY).path == original.path
         preview = ReportStore(dry=True).read(_KEY)
@@ -1380,81 +1382,112 @@ class TestCompactAssessmentLog(_AssessmentLogFixture):
             },
         )
 
-    def test_resolves_only_changed_ids_after_comparing_saved_datasets(
+    def test_scheduled_inputs_retain_the_selected_day_and_revision(
         self,
     ) -> None:
-        """Resolve only the IDs whose assessments changed."""
+        """Keep delayed analysis pinned to the saved source clock."""
+        revision = Mock(text=_TEXT, revision_id=411)
+        captured = _NOW.replace(hour=0, minute=0, second=38)
+        snapshot = self._snapshot(
+            _members((1, "Existing", "B", "High")),
+            captured,
+        )
+        context = JobContext(self.site, _NOW.date(), dry=True)
+        with (
+            patch.object(
+                job, "read_destination", return_value=revision
+            ) as read,
+            patch.object(
+                job, "read_snapshot", return_value=snapshot
+            ) as select,
+            patch.object(source, "read_previous_snapshot", return_value=None),
+            patch.object(
+                job, "read_pages", side_effect=AssertionError("reload")
+            ),
+            patch.object(
+                job, "get_snapshot", side_effect=AssertionError("capture")
+            ),
+        ):
+            inputs = job.fetch(self.site, _NOW)
+            job.run(context=context, inputs=inputs)
+        read.assert_called_once_with(self.site, _TITLE)
+        select.assert_called_once_with("zhwiki", "电子游戏", _NOW.date())
+        edit = context.edits[0]
+        assert edit.original_revision == revision.revision_id
+        assert edit.original_text == revision.text
+        assert edit.result.provenance["observed_at"] == captured.isoformat()
+        assert edit.result.metadata["report_date"] == "2026-10-24"
+
+    def test_resolves_changed_ids_from_captured_daily_rows(self) -> None:
+        """Detect moves and rating changes from saved datasets."""
         prior = _members(
             (1, "Former", "C", "Low"),
             (2, "Old name", "C", "Low"),
             (3, "Same", "B", "High"),
+            (5, "First", "B", "High"),
         )
         current = _members(
             (2, "Current name", "B", "High"),
             (3, "Same", "B", "High"),
             (4, "Added", "Stub", None),
+            (5, "Second", "B", "High"),
         )
-        metadata = _replica_rows(
-            _members(
-                (1, "Current departed name", "C", "Low"),
-                (2, "Current name", "B", "High"),
-                (4, "Added", "Stub", None),
-            ),
-        ).with_columns(
-            pl.concat_str(pl.lit("Talk:"), pl.col("full_title")).alias(
-                "talk_title",
-            ),
-            (pl.col("page_id") * 10).alias("page_revision"),
-            (pl.col("page_id") * 10 + 1).alias("talk_revision"),
-        )
+        before = self._snapshot(prior, _NOW - dt.timedelta(days=1))
+        after = self._snapshot(current, _NOW)
+        for snapshot, members in ((before, prior), (after, current)):
+            snapshot.manifest["family"] = "project-data"
+            snapshot.tables["members"] = (
+                _replica_rows(members)
+                .drop("full_title")
+                .with_columns(
+                    (pl.col("page_id") * 10).alias("rev_id"),
+                    (pl.col("page_id") * 10 + 1).alias("talk_page_rev"),
+                )
+            )
         with (
+            patch.object(
+                source, "read_previous_snapshot", return_value=before
+            ),
+            patch.object(
+                Replica,
+                "query",
+                side_effect=AssertionError("live read"),
+            ),
             patch.object(
                 source,
                 "get_snapshot",
-                return_value=self._snapshot(current, _NOW),
+                side_effect=AssertionError("fresh capture"),
             ),
-            patch.object(
-                source,
-                "read_previous_snapshot",
-                return_value=self._snapshot(
-                    prior,
-                    _NOW - dt.timedelta(days=1),
-                ),
-            ) as previous,
-            patch.object(
-                source,
-                "page_metadata",
-                return_value=metadata,
-            ) as lookup,
         ):
             prepared = source.prepare_data(
                 self.site,
                 "电子游戏",
                 _TITLE,
                 _TEXT,
-                observed_at=_NOW,
+                snapshot=after,
             )
-        previous.assert_called_once()
-        assert set(lookup.call_args.args[1]) == {1, 2, 4}
-        assert prepared.result.tables["source"].columns == [
-            "page_id",
-            "pa_class",
-            "pa_importance",
-        ]
+        assert prepared.result.provenance["observed_at"] == _NOW.isoformat()
+        assert (
+            prepared.result.provenance["comparison_observed_at"]
+            == before.manifest["calculated_at"]
+        )
+        assert prepared.references[2][1:] == (20, 21)
+        assert prepared.report_date == _NOW.date() - dt.timedelta(days=1)
         assert "title" not in prepared.members.columns
-        assert set(prepared.changes["kind"]) == {
-            "added",
-            "removed",
-            "reassessed",
+        assert set(prepared.changes.select("kind", "page_id").iter_rows()) == {
+            ("added", 4),
+            ("removed", 1),
+            ("renamed", 2),
+            ("renamed", 5),
+            ("reassessed", 2),
         }
         removed = prepared.changes.filter(pl.col("kind") == "removed")
-        assert removed.item(0, "old_title") == "Current departed name"
+        assert removed.item(0, "old_title") == "Former"
         rendered = update_text(_TEXT, prepared)
-        assert "\n\n条目页（乙级+1" in rendered
-        assert "高重要度+1" in rendered
-        assert "合计未知：" in rendered
         assert "[[:Current name]]" in rendered
-        assert "重命名" not in rendered
+        assert "[[:Old name]]" in rendered
+        assert "重命名" in rendered
+        assert "Special:PermanentLink/21" in rendered
 
     def test_unknown_prior_totals_do_not_invent_count_changes(self) -> None:
         """Keep changes unknown for older compact observations."""
@@ -1475,11 +1508,6 @@ class TestCompactAssessmentLog(_AssessmentLogFixture):
                 source,
                 "read_previous_snapshot",
                 return_value=previous,
-            ),
-            patch.object(
-                source,
-                "page_metadata",
-                return_value=_replica_rows(current),
             ),
         ):
             prepared = source.prepare_data(
@@ -1540,11 +1568,6 @@ class TestCompactAssessmentLog(_AssessmentLogFixture):
                 "read_previous_snapshot",
                 return_value=before,
             ),
-            patch.object(
-                source,
-                "page_metadata",
-                return_value=_replica_rows(current),
-            ),
         ):
             prepared = source.prepare_data(
                 self.site,
@@ -1595,7 +1618,7 @@ class TestCompactAssessmentLog(_AssessmentLogFixture):
                     "read_previous_snapshot",
                     return_value=previous,
                 ),
-                patch.object(source, "page_metadata") as lookup,
+                patch.object(source, "page_identity_metadata") as lookup,
             ):
                 prepared = source.prepare_data(
                     self.site,
@@ -1613,16 +1636,6 @@ class TestCompactAssessmentLog(_AssessmentLogFixture):
         """Keep removed IDs visible when no current page exists."""
         prior = _members((1, "Deleted", "B", "High"), (2, "Same", "C", None))
         current = _members((2, "Same", "C", None))
-        metadata = pl.DataFrame(
-            schema={
-                "page_id": pl.Int64,
-                "full_title": pl.String,
-                "page_namespace": pl.Int64,
-                "talk_title": pl.String,
-                "page_revision": pl.Int64,
-                "talk_revision": pl.Int64,
-            },
-        )
         with (
             patch.object(
                 source,
@@ -1637,7 +1650,6 @@ class TestCompactAssessmentLog(_AssessmentLogFixture):
                     _NOW - dt.timedelta(days=1),
                 ),
             ),
-            patch.object(source, "page_metadata", return_value=metadata),
         ):
             prepared = source.prepare_data(
                 self.site,
@@ -1651,62 +1663,24 @@ class TestCompactAssessmentLog(_AssessmentLogFixture):
         )
         assert prepared.changes.item(0, "page_namespace") is None
 
-    def test_removed_page_uses_saved_title_or_verified_current_title(
-        self,
-    ) -> None:
-        """Keep deleted titles and follow an existing page's move."""
+    def test_removed_page_uses_last_observed_title(self) -> None:
+        """Render a departure using the captured title and namespace."""
         prior = _members((1, "Original", "B", "High"), (2, "Same", "C", None))
         current = _members((2, "Same", "C", None))
         snapshot = self._snapshot(prior, _NOW - dt.timedelta(days=1))
-        snapshot.tables["members"] = _replica_rows(prior).select(
-            "page_id",
-            "page_title",
-            "page_namespace",
-            "pa_class",
-            "pa_importance",
-        )
-        metadata = pl.DataFrame(
-            [(1, "Draft:天河傳說", 118, "Draft talk:天河傳說", 17, 18)],
-            schema={
-                "page_id": pl.Int64,
-                "full_title": pl.String,
-                "page_namespace": pl.Int64,
-                "talk_title": pl.String,
-                "page_revision": pl.Int64,
-                "talk_revision": pl.Int64,
-            },
-            orient="row",
-        )
-        for observed, title, talk in (
-            (metadata, "Draft:天河傳說", "Draft talk:天河傳說"),
-            (metadata.clear(), "Original", "Talk:Original"),
+        snapshot.tables["members"] = _replica_rows(prior).drop("full_title")
+        with patch.object(
+            source, "read_previous_snapshot", return_value=snapshot
         ):
-            with (
-                self.subTest(title=title),
-                patch.object(
-                    source,
-                    "get_snapshot",
-                    return_value=self._snapshot(current, _NOW),
-                ),
-                patch.object(
-                    source,
-                    "read_previous_snapshot",
-                    return_value=snapshot,
-                ),
-                patch.object(source, "page_metadata", return_value=observed),
-            ):
-                prepared = source.prepare_data(
-                    self.site,
-                    "电子游戏",
-                    _TITLE,
-                    _TEXT,
-                    observed_at=_NOW,
-                )
-            assert prepared.changes.item(0, "old_title") == title
-            assert (
-                f"'''[[:{title}]]'''（[[:{talk}|討論]]）已移除評級。"
-                in update_text(_TEXT, prepared)
+            prepared = source.prepare_data(
+                self.site,
+                "电子游戏",
+                _TITLE,
+                _TEXT,
+                snapshot=self._snapshot(current, _NOW),
             )
+        assert prepared.changes.item(0, "old_title") == "Original"
+        assert "[[:Talk:Original|討論]]" in update_text(_TEXT, prepared)
 
     def test_retained_unknown_removal_is_repaired_without_new_changes(
         self,
@@ -1722,27 +1696,15 @@ class TestCompactAssessmentLog(_AssessmentLogFixture):
             + unrelated
             + '\n\n<!-- aranami end="assessment-log" -->',
         )
-        members = _members((2, "Same", "C", None))
-        metadata = pl.DataFrame(
-            [(8543576, "Draft:天河傳說", "Draft talk:天河傳說")],
-            schema={
-                "page_id": pl.Int64,
-                "full_title": pl.String,
-                "talk_title": pl.String,
-            },
-            orient="row",
-        )
+        members = _members((8543576, "Recovered", "C", None))
+        snapshot = self._snapshot(members, _NOW)
+        snapshot.tables["members"] = _replica_rows(members).drop("full_title")
         with (
-            patch.object(
-                source,
-                "get_snapshot",
-                return_value=self._snapshot(members, _NOW),
-            ),
             patch.object(source, "read_previous_snapshot", return_value=None),
             patch.object(
-                source,
-                "page_metadata",
-                side_effect=[metadata.clear(), metadata],
+                Replica,
+                "query",
+                side_effect=AssertionError("live read"),
             ),
         ):
             prepared = source.prepare_data(
@@ -1750,15 +1712,15 @@ class TestCompactAssessmentLog(_AssessmentLogFixture):
                 "电子游戏",
                 _TITLE,
                 original,
-                observed_at=_NOW,
+                snapshot=snapshot,
             )
         assert prepared.changes.is_empty()
         rendered = update_text(original, prepared)
         assert unrelated in rendered
         assert "\n" + line + "\n" not in rendered
         assert (
-            "'''[[:Draft:天河傳說]]'''"
-            "（[[:Draft talk:天河傳說|討論]]）已移除評級。" in rendered
+            "'''[[:Recovered]]'''"
+            "（[[:Talk:Recovered|討論]]）已移除評級。" in rendered
         )
 
     def test_same_day_summary_migration_uses_preceding_daily_observation(
@@ -1778,11 +1740,6 @@ class TestCompactAssessmentLog(_AssessmentLogFixture):
                 source,
                 "read_previous_snapshot",
                 return_value=before,
-            ),
-            patch.object(
-                source,
-                "page_metadata",
-                return_value=_replica_rows(current),
             ),
         ):
             prepared = source.prepare_data(
@@ -1873,11 +1830,6 @@ class TestCompactAssessmentLog(_AssessmentLogFixture):
                     source,
                     "get_snapshot",
                     return_value=self._snapshot(members, observed),
-                ),
-                patch.object(
-                    source,
-                    "page_metadata",
-                    return_value=_replica_rows(members),
                 ),
             ):
                 prepared = source.prepare_data(

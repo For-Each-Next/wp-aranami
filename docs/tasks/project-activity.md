@@ -1,78 +1,113 @@
-# Project activity sources
+# Project activity and on-wiki reports
 
-Each Aranami dashboard entry describes a Chinese Wikipedia event. The
-collector matches the subject to the Chinese Video games project and retains
-the original discussion link. The dashboard places the workflows in this order.
+Use `/` to follow Chinese Wikipedia's video game project, `/discussions/`
+to find talk topics and `/monitor/` to check a report run. These pages
+read saved data. Opening them never triggers collection or publication.
+[Newsletter drafts](newsletter.md) have a separate editorial workflow.
 
-1. Article deletion, page deletion across other namespaces, suspected
-   copyright violations, AI content removal proposals, and speedy deletion.
-2. Notability concerns and substubs, followed by requests for comment and
-   protected-page edit requests.
-3. Split, merge, and move proposals.
-4. Drafts awaiting review.
-5. Featured article nomination and reassessment, featured list nomination
-   and reassessment, project A-class review, good article nomination and
-   reassessment, project B-plus review, community peer review, project peer
-   review, Did You Know nomination, and project assessment requests. The
-   topic review workflows follow these. See the [project banner][banner]
-   and [assessment process][assessment].
-6. Scheduled main-page appearances.
+## Read the dashboard
 
-The [English Video games Article Alerts][en-alerts] abbreviations below
-identify comparable workflows.
+Every 15 minutes `website-fetch` collects reviews, project alerts,
+consistency checks and main-page appearances. The
+[website publisher](../../src/runtime/reporting/website.py) requires all
+six [live sections](../../src/tasks/website/collect.py) to match one
+Chinese project observation before it replaces
+`data/parsed/dashboard.json`. Check section timestamps when a source is
+late. Traffic has its own daily data date.
 
-| Article Alerts workflow | Chinese source used by Project activity |
-| --- | --- |
-| TFA | Read the dated `Wikipedia:典范条目/YYYY年M月D日` blurbs for today and the following 28 UTC days. A featured article transclusion identifies a scheduled FA. Featured lists share the slot. Only explicitly scheduled featured articles appear in this group. [Scheduling instructions][tfa] |
-| TFAR | Editors assign an approved blurb directly to a date. The scheduling instructions describe no standing TFAR nomination board. The assigned date appears under TFA. [Display settings][tfa-settings] |
-| DYKN | The central candidate page uses `DYKEntry` with the nomination timestamp and nominator. Its article anchor identifies the discussion. [Candidates][dyk] |
-| AfD, CfD, TfD, RfD, MfD | One set of dated page-deletion logs handles articles, categories, templates, redirects and miscellaneous pages. Match the subject in the log, including individual headings in a bundled nomination. The namespace and the deletion tag identify the applicable group. A relist can change the log date while the original nomination remains visible. [Filing instructions][afd] · [Example day][afd-example] |
-| FfD | Local files have a separate set of dated deletion logs and a backlog. Match the project's local file to its heading. [File discussions][ffd] |
-| PROD | The operational local procedure concerns suspected AI-generated content. Read its submission record and active deletion tag. Keep the five-day review period separate from the nomination date. [Chinese procedure][prod] |
-| Notability | Match article membership in the all-dates notability maintenance category. Verify the revision that added the current `Notability` template for the date and editor. [Category][notability] · [Template][notability-template] |
-| Substub | Match article membership in the substub category or one of its monthly subcategories. [Chinese guideline][substub] |
-| FAC, FLC, GAN | Use the featured article, featured list and good article boards' nomination subpages. The signed header, voting window and section are attached to that case. [FA board][fac] · [FL board][flc] · [GA board][gan] |
-| FAR, FLRC, GAR | Reassessments share the corresponding selection board. The subject's current designation and a matching reassessment notice can distinguish a removal review. A negative opinion alone does not establish the type or outcome. [FA procedure][fac] · [FL procedure][flc] · [GA procedure][gan] |
-| ACR | The project's assessment request identifies a current A-class review. Its signed discussion on the subject's talk page supplies the opening and reviewer activity. [Project A-class reviews][acr] |
-| FTC, GTC, FTRC | The Video games project accepts its own topic nominations and reassessments on the project talk page. Topic subpages and their status templates can corroborate a case. The sitewide topic selection page describes a proposed workflow. [Project rules][topics] · [Example nomination][topic-case] · [Sitewide proposal][fg] |
-| RfC | The request is discussed in the signed section carrying the RfC template. The central list indexes those sections. An opening can include a timestamp without a username. [Filing instructions][rfc] |
-| PR | The community peer review board hosts the discussion on its proposal subpage. The project also accepts its own peer reviews on subject talk pages. [Community board][pr] · [Project assessment][assessment] |
-| RM | The move-request page indexes local discussions. Use the verified placement of a matching template for the date and keep the actual discussion link. The subject's banner can specify a different host and fragment. [Move requests][rm] |
-| MRG | The central merge list contains signed proposals, including batched proposals and links to individual discussions. When a subject template matches a proposal, use the verified placement for its date. [Merge requests][merge] |
-| SPL | The split template identifies the subject and optional destinations, including sections. Use its verified placement for the date and look for the proposal on the specified discussion page. Some tags supply only the month or omit the date. [Split procedure][split] |
-| AFC | The pending draft review category and the active `AFC submission` on the draft identify the case. The submitter can differ from the author. The project permits drafts in user space as well as the draft namespace. [AfC reviewers' handbook][afc] |
+- **Project activity** groups reviews, maintenance cases and scheduled
+  featured articles. Follow the discussion, decision or blurb link for
+  context. [Review sources](../../src/shared/review_sources.py) include
+  nomination boards and project categories.
+  [Alerts](../../src/tasks/zhwiki/project_alerts.py) combine tags, logs
+  and discussions for cases such as deletions, moves, merges and splits.
+  Separate requests can share a page or section.
+- Read the opening or tag date separately from the last check. A month
+  or unknown date reflects limited evidence. Recent outcomes remain
+  visible on the day of closure and the next six UTC dates. Where a
+  signature is missing, the first observed closure can start that window.
+  A missing participant total is unknown. A review reply requires a
+  signed comment by someone other than the nominator.
+- [Discussion collection](../../src/tasks/zhwiki/discussions.py) looks
+  back 30 days for signed activity on associated talk pages, including
+  `WikiProject talk:电子游戏`. The dashboard prioritizes the last week
+  and can include older topics. `/discussions/` groups four weeks by
+  latest comment and subject type, excluding matching review threads.
+- The [popular articles panel](../../src/tasks/website/pageviews.py)
+  shows up to 12 project articles from the site's daily top 1,000.
+  `website-pageviews` checks hourly. Missing lists permit a search back
+  through seven completed UTC days. A valid list with no matches is an
+  observed empty result.
 
-Aranami also retains Chinese Wikipedia's speedy deletion, suspected
-copyright violation, protected-page edit request and local assessment
-workflows. The dashboard shows the source check date for substubs and for
-notability flags whose template placement remains unverified. The
-[saved website contract](../architecture.md#saved-website-and-consistency-checks)
-defines provenance, date precision and the distinction between observed
-participation and missing evidence.
+## Locate an automatic report
 
-[en-alerts]: https://en.wikipedia.org/wiki/Wikipedia:WikiProject_Video_games/Article_alerts
-[tfa]: https://zh.wikipedia.org/wiki/Wikipedia:典范条目/存档
-[tfa-settings]: https://zh.wikipedia.org/wiki/Wikipedia:首頁/特色內容展示設定
-[dyk]: https://zh.wikipedia.org/wiki/Wikipedia:新条目推荐/候选
-[afd]: https://zh.wikipedia.org/wiki/Wikipedia:頁面存廢討論#提報過程
-[afd-example]: https://zh.wikipedia.org/wiki/Wikipedia:頁面存廢討論/記錄/2026/11/28
-[ffd]: https://zh.wikipedia.org/wiki/Wikipedia:檔案存廢討論
-[prod]: https://zh.wikipedia.org/wiki/Wikipedia:人工智能生成內容的推定移除
-[notability]: https://zh.wikipedia.org/wiki/Category:所有主題不滿足收錄標準的條目
-[notability-template]: https://zh.wikipedia.org/wiki/Template:Notability/doc
-[substub]: https://zh.wikipedia.org/wiki/Wikipedia:小小作品
-[banner]: https://zh.wikipedia.org/wiki/Template:WikiProject_Video_games
-[fac]: https://zh.wikipedia.org/wiki/Wikipedia:典范条目评选
-[flc]: https://zh.wikipedia.org/wiki/Wikipedia:特色列表评选
-[gan]: https://zh.wikipedia.org/wiki/Wikipedia:優良條目評選
-[acr]: https://zh.wikipedia.org/wiki/WikiProject:电子游戏/认证条目/ACC
-[topics]: https://zh.wikipedia.org/wiki/WikiProject:电子游戏/话题#流程
-[topic-case]: https://zh.wikipedia.org/w/index.php?oldid=94443064#Re-Logic优良话题
-[fg]: https://zh.wikipedia.org/w/index.php?oldid=92069455
-[rfc]: https://zh.wikipedia.org/wiki/Wikipedia:徵求意見
-[pr]: https://zh.wikipedia.org/wiki/Wikipedia:同行评审/提案区
-[assessment]: https://zh.wikipedia.org/wiki/WikiProject:电子游戏/评级#流程
-[rm]: https://zh.wikipedia.org/wiki/Wikipedia:移動請求
-[merge]: https://zh.wikipedia.org/wiki/Wikipedia:合并请求
-[split]: https://zh.wikipedia.org/wiki/Wikipedia:条目拆分
-[afc]: https://zh.wikipedia.org/wiki/WikiProject:建立條目/審核手冊
+All [configured destinations](../../src/shared/config.py) are on Chinese
+Wikipedia under `WikiProject:电子游戏/`. Append the paths below. The
+[Toolforge hub](../../src/runtime/services/refresh.py) uses UTC and
+serializes wiki writes. Every 15 minutes `project-refresh` captures both
+Chinese and English project data. The first successful observation of
+the day supplies the daily snapshot, even after a delay.
+
+### Every 15 minutes
+
+`dyks` updates `新条目推荐` after `page-cache`. Talk categories and
+public revisions supply completed Did You Know entries and nominees.
+The cumulative chart counts each article once at its earliest known date.
+The managed regions are `dyk`, `dykn`, `dyk-chart-x` and `dyk-chart-y`.
+
+### Daily from 00:00 UTC
+
+The hub checks unfinished daily work again at the top of each hour.
+
+- `assessment_lists` maintains six pages under `认证条目/` with suffixes
+  `Bplus`, `BPAN`, `A`, `AL`, `ACC` and `PPR`. Each category supplies
+  its own `assessment-count` and `assessment-list` regions.
+- `assessment_log` compares daily membership, grades, importance and
+  renames in `评级/日志`. The first capture establishes a baseline.
+  The `assessment-log` region retains 30 days by default.
+- `enwp_key_articles` uses both daily snapshots for the same boundary.
+  Both pages sit under `数据库报告/`. `英文维基百科重要条目`
+  covers Top and High importance. `英文维基百科优质条目` covers FA,
+  FL and GA. Check each page's `body`, `count_all` and per-group counters.
+- `pexbot` selects pages in `Category:PexBot数据库报告订阅` at or below
+  `数据库报告`. A PexBot edit within 24 hours or a successful delegation
+  that UTC day prevents another request. **The refresh GET can write
+  to the wiki.** A successful stream end confirms delegation only.
+  Check the destination history for actual edits.
+
+### Hourly while behind
+
+- `new_pages` screens creations and redirect conversions for
+  `新进条目/关键词筛选`. It fills missing dates through yesterday and
+  prunes expired records in `new-pages`. The default window begins one
+  calendar month before the UTC run date. The `days` option overrides it.
+- `pageviews` maintains project and task-force rankings in
+  `热门条目`. Yesterday becomes eligible at 19:00 UTC. The
+  [readiness checks](../../src/tasks/zhwiki/pageviews.py) cover the site
+  total, top list and leading articles. Catch-up proceeds in date order,
+  one save per day. Inspect the `page_views` region and the
+  `<!-- report date YYYY-MM-DD -->` checkpoint if progress stalls.
+
+## Preview or investigate a failed update
+
+Get explicit maintainer authorization before any live change, including
+manual reruns and delegated refreshes. The
+[one-shot runner](../../src/runtime/scheduling/runner.py) defaults to
+live mode and all routines. With configured source access, use
+`run_once(tasks="dyks", dry=True)` for a single preview. This still reads
+sources. Inspect the summary and linked `.wikitext` files in `dry-run/`.
+PexBot previews list proposed actions without contacting its write endpoint.
+
+1. Check the routine, target, observation date and outcome in `/monitor/`
+   and `/logs/`. A failed batch can contain successful destinations.
+   [Report inputs](../../src/data/runtime/report_inputs.py) must match
+   the requested cycle and the latest revision visibility checks.
+2. Check the [managed markers](../../src/shared/support/regions.py).
+   Each named range needs one ordered pair such as
+   `<!-- aranami begin="dyk" -->` and `<!-- aranami end="dyk" -->`.
+   Preserve options and text outside the pair.
+3. The [publisher](../../src/updater/publisher.py) verifies unchanged
+   text or checks the live baseline before a guarded save. On conflict
+   or missing confirmation, check the wiki history and let the next
+   eligible run fetch fresh inputs. Keep saved proposals and confirmed
+   revisions available for comparison.

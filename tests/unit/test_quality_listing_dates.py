@@ -1,32 +1,25 @@
-"""Verify English listing dates and disposable cache recovery."""
+"""Verify English promotion dates against captured talk heads."""
 
 from __future__ import annotations
 
+from contextlib import chdir
 from datetime import date
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase
-from unittest.mock import Mock, patch
+from unittest.mock import patch
 
 import polars as pl
-from sqlalchemy.dialects import mysql
 from wiki_fixtures import OfflineSite
 
-from data.caching import quality_dates as cache
+from data import enwiki
+from data.articles import enwiki_listing_dates as store
 from shared.sources.dyk import TalkPage
-from shared.sources.quarry import enwp
-from tasks.enwiki import quality_listing_dates as dates
+from tasks.enwiki import quality_listing_dates as dates, talks
 
 
 def _pages(*classes: str) -> pl.DataFrame:
-    """Build typed article selections for date-service tests.
-
-    Args:
-        classes: Assessment classes ordered by article identifier.
-
-    Returns:
-        Rows with stable article IDs and English classes.
-    """
+    """Return the report selection in stable article ID order."""
     return pl.DataFrame(
         {"page_id": list(range(1, len(classes) + 1)), "en_class": classes},
         schema={"page_id": pl.Int64, "en_class": pl.String},
@@ -34,14 +27,7 @@ def _pages(*classes: str) -> pl.DataFrame:
 
 
 def _revisions(*oldids: int | None) -> pl.DataFrame:
-    """Build corresponding replica talk-page identities.
-
-    Args:
-        oldids: Latest revision IDs, or missing talk pages.
-
-    Returns:
-        Article and nullable talk-page metadata.
-    """
+    """Return the captured talk heads for the selection."""
     return pl.DataFrame(
         {
             "page_id": list(range(1, len(oldids) + 1)),
@@ -49,292 +35,181 @@ def _revisions(*oldids: int | None) -> pl.DataFrame:
                 identifier + 100 if oldid is not None else None
                 for identifier, oldid in enumerate(oldids, start=1)
             ],
-            "oldid": oldids,
+            "talk_page_rev": oldids,
+            "talk_deleted": [0] * len(oldids),
         },
         schema={
             "page_id": pl.Int64,
             "talk_page_id": pl.Int64,
-            "oldid": pl.Int64,
+            "talk_page_rev": pl.Int64,
+            "talk_deleted": pl.Int64,
         },
     )
 
 
 class TestListingDates(TestCase):
-    """Check source selection, revision reuse, and unknown dates."""
+    """Check exact source identities, reuse and recovery."""
 
-    @staticmethod
-    def test_unknown_dates_reuse_cache_and_changed_subset_refreshes() -> None:
-        """Reuse unknown dates and fetch only changed talks."""
-        site = OfflineSite("en", "wikipedia")
-        talks = [
-            TalkPage(101, 201, "{{GA|5 September 2026}}"),
-            TalkPage(
-                102,
-                202,
-                "{{Article history|action1=FAC"
-                "|action1result=promoted|action1date=September 2026}}",
-            ),
-        ]
-        with (
-            TemporaryDirectory() as directory,
-            patch.object(cache.Path, "cwd", return_value=Path(directory)),
+    def setUp(self) -> None:
+        """Select a temporary runtime and isolate template reads."""
+        self.runtime = Path(self.enterContext(TemporaryDirectory()))
+        self.enterContext(chdir(self.runtime))
+        self.site = OfflineSite("en", "wikipedia")
+        self.aliases = self.enterContext(
             patch.object(
                 dates,
                 "template_aliases",
                 side_effect=lambda _site, title: (title,),
-            ),
-            patch.object(
-                dates,
-                "fetch_en_talk_revisions",
-                side_effect=[
-                    _revisions(201, 202),
-                    _revisions(201, 202),
-                    _revisions(201, 203),
-                ],
-            ),
-            patch.object(
-                dates,
-                "read_talk_pages",
-                side_effect=[talks, [TalkPage(102, 203, "No milestone.")]],
-            ) as reads,
+            )
+        )
+        self.reads = self.enterContext(patch.object(dates, "read_talk_pages"))
+        self.reads.return_value = [
+            TalkPage(101, 201, "{{GA|5 September 2026}}")
+        ]
+
+    def _listing(self, *classes: str, heads: pl.DataFrame) -> pl.DataFrame:
+        """Return dates obtained from one captured membership."""
+        return dates.listing_dates(
+            _pages(*classes), site=self.site, talk_observations=heads
+        )
+
+    def test_unknown_dates_avoid_reparsing_and_rewriting(self) -> None:
+        """Reuse known unknowns and fetch only changed talk heads."""
+        self.reads.side_effect = [
+            [
+                TalkPage(101, 201, "{{GA|5 September 2026}}"),
+                TalkPage(
+                    102,
+                    202,
+                    "{{Article history|action1=FAC"
+                    "|action1result=promoted|action1date=September 2026}}",
+                ),
+            ],
+            [TalkPage(102, 203, "No milestone.")],
+        ]
+        first = self._listing("GA", "FA", heads=_revisions(201, 202))
+        with (
+            patch.object(store, "save") as save,
+            patch.object(dates, "extract_milestone") as parse,
         ):
-            first = dates.listing_dates(_pages("GA", "FA"), site=site)
-            second = dates.listing_dates(_pages("GA", "FA"), site=site)
-            third = dates.listing_dates(_pages("GA", "FA"), site=site)
-            saved = cache.load().sort("page_id")
+            second = self._listing("GA", "FA", heads=_revisions(201, 202))
+            save.assert_not_called()
+            parse.assert_not_called()
+        third = self._listing("GA", "FA", heads=_revisions(201, 203))
+        saved = store.load()
         expected = [date(2026, 9, 5), None]
-        assert first.sort("page_id")["quality_date"].to_list() == expected
+        assert first["quality_date"].to_list() == expected
         assert second.equals(first)
         assert third.equals(first)
-        assert [call.args[1] for call in reads.call_args_list] == [
-            [101, 102],
-            [102],
+        assert [call.args[1] for call in self.reads.call_args_list] == [
+            {101: 201, 102: 202},
+            {102: 203},
         ]
         assert saved["oldid"].to_list() == [201, 203]
         assert saved["quality_date"].to_list() == expected
 
-    @staticmethod
-    def test_class_and_alias_changes_invalidate_cached_dates() -> None:
-        """Reparse text after grade or template-identity changes."""
-        site = OfflineSite("en", "wikipedia")
+    def test_class_and_template_changes_invalidate_dates(self) -> None:
+        """Reparse after a grade, alias or template revision changes."""
         text = (
             "{{Article history|action1=GAN|action1result=listed"
             "|action1date=1 January 2025|action2=FAC|action2result=promoted"
             "|action2date=2 February 2026}}"
         )
-        aliases = Mock(side_effect=lambda _site, title: (title,))
-        with (
-            TemporaryDirectory() as directory,
-            patch.object(cache.Path, "cwd", return_value=Path(directory)),
-            patch.object(dates, "template_aliases", aliases),
-            patch.object(
-                dates,
-                "fetch_en_talk_revisions",
-                return_value=_revisions(201),
-            ),
-            patch.object(
-                dates,
-                "read_talk_pages",
-                return_value=[TalkPage(101, 201, text)],
-            ) as reads,
-        ):
-            ga = dates.listing_dates(_pages("GA"), site=site)
-            fa = dates.listing_dates(_pages("FA"), site=site)
-            aliases.side_effect = lambda _site, title: (title, "Template:AH")
-            aliased = dates.listing_dates(_pages("FA"), site=site)
+        self.reads.return_value = [TalkPage(101, 201, text)]
+        heads = _revisions(201)
+        ga = self._listing("GA", heads=heads)
+        fa = self._listing("FA", heads=heads)
+        self.aliases.side_effect = lambda _site, title: (title, "Template:AH")
+        aliased = self._listing("FA", heads=heads)
+        with patch.object(talks, "canonical_revision", return_value=100):
+            revised = self._listing("FA", heads=heads)
         assert ga.item(0, "quality_date") == date(2025, 1, 1)
         assert fa.item(0, "quality_date") == date(2026, 2, 2)
         assert aliased.equals(fa)
-        expected_reads = 3
-        assert reads.call_count == expected_reads
+        assert revised.equals(fa)
+        expected_reads = 4
+        assert self.reads.call_count == expected_reads
 
-    @staticmethod
-    def test_missing_talk_pages_and_pruning_do_not_read_text() -> None:
-        """Keep unknown dates for absent talks and trim old members."""
-        site = OfflineSite("en", "wikipedia")
-        with (
-            TemporaryDirectory() as directory,
-            patch.object(cache.Path, "cwd", return_value=Path(directory)),
-            patch.object(
-                dates,
-                "template_aliases",
-                side_effect=lambda _site, title: (title,),
-            ),
-            patch.object(
-                dates,
-                "fetch_en_talk_revisions",
-                side_effect=[_revisions(None, None), _revisions(None)],
-            ),
-            patch.object(dates, "read_talk_pages") as reads,
-        ):
-            dates.listing_dates(_pages("GA", "FA"), site=site)
-            result = dates.listing_dates(_pages("GA"), site=site)
-            saved = cache.load()
+    def test_missing_talk_pages_and_pruning_do_not_read_text(self) -> None:
+        """Keep absent talks distinct from unreadable revisions."""
+        self._listing("GA", "FA", heads=_revisions(None, None))
+        result = self._listing("GA", heads=_revisions(None))
+        saved = store.load()
         assert result.to_dicts() == [{"page_id": 1, "quality_date": None}]
         assert saved["page_id"].to_list() == [1]
         assert saved["oldid"].to_list() == [None]
-        reads.assert_not_called()
+        self.reads.assert_not_called()
 
-    @staticmethod
-    def test_cache_records_actual_text_revision_during_replica_lag() -> None:
-        """Keep fresh text associated with its preloaded revision ID."""
-        site = OfflineSite("en", "wikipedia")
-        with (
-            TemporaryDirectory() as directory,
-            patch.object(cache.Path, "cwd", return_value=Path(directory)),
-            patch.object(
-                dates,
-                "template_aliases",
-                side_effect=lambda _site, title: (title,),
-            ),
-            patch.object(
-                dates,
-                "fetch_en_talk_revisions",
-                side_effect=[_revisions(200), _revisions(201)],
-            ),
-            patch.object(
-                dates,
-                "read_talk_pages",
-                return_value=[TalkPage(101, 201, "{{GA|5 September 2026}}")],
-            ) as reads,
-        ):
-            first = dates.listing_dates(_pages("GA"), site=site)
-            saved = cache.load()
-            second = dates.listing_dates(_pages("GA"), site=site)
-        assert saved["oldid"].to_list() == [201]
-        assert second.equals(first)
-        reads.assert_called_once_with(site, [101], revisions={101: 200})
+    def test_hidden_or_unknown_visibility_invalidates_evidence(self) -> None:
+        """Retire restricted facts and permit exact restoration."""
+        for value in (1, 9, None):
+            heads = _revisions(201)
+            self._listing("GA", heads=heads)
+            blocked = heads.with_columns(
+                talk_deleted=pl.lit(value, dtype=pl.Int64)
+            )
+            self.reads.reset_mock()
+            result = self._listing("GA", heads=blocked)
+            assert result["quality_date"].to_list() == [None]
+            assert store.load().is_empty()
+            self.reads.assert_not_called()
+        self._listing("GA", heads=_revisions(201))
+        self.reads.assert_called_once()
 
-    @staticmethod
-    def test_omitted_api_talk_page_remains_eligible_for_retry() -> None:
-        """Retry API omissions without caching false parsing results."""
-        site = OfflineSite("en", "wikipedia")
-        with (
-            TemporaryDirectory() as directory,
-            patch.object(cache.Path, "cwd", return_value=Path(directory)),
-            patch.object(
-                dates,
-                "template_aliases",
-                side_effect=lambda _site, title: (title,),
-            ),
-            patch.object(
-                dates,
-                "fetch_en_talk_revisions",
-                return_value=_revisions(201),
-            ),
-            patch.object(
-                dates,
-                "read_talk_pages",
-                side_effect=[
-                    [],
-                    [TalkPage(101, 201, "{{GA|5 September 2026}}")],
-                ],
-            ) as reads,
-        ):
-            first = dates.listing_dates(_pages("GA"), site=site)
-            saved = cache.load()
-            second = dates.listing_dates(_pages("GA"), site=site)
+    def test_unavailable_source_remains_eligible(self) -> None:
+        """Retry a missing body without caching a false parse result."""
+        self.reads.side_effect = [
+            [],
+            [TalkPage(101, 201, "{{GA|5 September 2026}}")],
+        ]
+        first = self._listing("GA", heads=_revisions(201))
         assert first["quality_date"].to_list() == [None]
-        assert saved.is_empty()
+        assert store.load().is_empty()
+        second = self._listing("GA", heads=_revisions(201))
         assert second["quality_date"].to_list() == [date(2026, 9, 5)]
-        expected_reads = 2
-        assert reads.call_count == expected_reads
 
-    @staticmethod
-    def test_empty_quality_selection_skips_external_reads() -> None:
+    def test_empty_quality_selection_skips_external_reads(self) -> None:
         """Skip external reads for importance-only articles."""
-        with (
-            patch.object(dates, "template_aliases") as aliases,
-            patch.object(dates, "fetch_en_talk_revisions") as revisions,
-            patch.object(dates, "read_talk_pages") as reads,
-            patch.object(dates.pywikibot, "Site") as site,
-        ):
-            frame = dates.listing_dates(_pages("B", "Start"))
+        frame = self._listing("B", "Start", heads=_revisions(201, 202))
         assert frame.schema == {"page_id": pl.Int64, "quality_date": pl.Date}
         assert frame.is_empty()
-        aliases.assert_not_called()
-        revisions.assert_not_called()
-        reads.assert_not_called()
-        site.assert_not_called()
+        self.aliases.assert_not_called()
+        self.reads.assert_not_called()
 
+    def test_corruption_triggers_rebuild_from_selected_head(self) -> None:
+        """Reject damaged evidence and repair from exact revisions."""
+        path = store.path(self.runtime)
+        path.parent.mkdir(parents=True)
+        path.write_text("invalid parquet", encoding="utf-8")
+        with self.assertLogs(dates.__name__, level="WARNING"):
+            result = self._listing("GA", heads=_revisions(201))
+        assert result["quality_date"].to_list() == [date(2026, 9, 5)]
+        assert store.load(runtime=self.runtime)["oldid"].to_list() == [201]
+        self.reads.assert_called_once()
 
-class TestQualityDatesCache(TestCase):
-    """Check null-date persistence and atomic disposable snapshots."""
-
-    @staticmethod
-    def test_malformed_snapshot_rebuilds_with_diagnostic() -> None:
-        """Ignore unreadable files and rebuild authoritative dates."""
+    def test_failed_replacement_keeps_previous_snapshot(self) -> None:
+        """Preserve the committed observation on an I/O failure."""
+        self._listing("GA", heads=_revisions(201))
+        frame = store.load()
         with (
-            TemporaryDirectory() as directory,
-            patch.object(cache.Path, "cwd", return_value=Path(directory)),
+            patch.object(Path, "replace", side_effect=OSError),
+            self.assertRaises(OSError),  # ruff: ignore[pytest-unittest-raises-assertion]
         ):
-            path = (
-                Path(directory)
-                / "cache"
-                / "enwiki-quality-listing-dates"
-                / "20261110T000000.parquet"
+            store.save(
+                frame.with_columns(pl.lit(202, dtype=pl.Int64).alias("oldid"))
             )
-            path.parent.mkdir(parents=True)
-            path.write_text("invalid parquet", encoding="utf-8")
-            with patch("shared.support.cache._LOGGER.warning") as warning:
-                result = cache.load()
-        assert result.is_empty()
-        assert result.schema == cache.SCHEMA
-        warning.assert_called_once()
+        assert store.load().equals(frame)
+        files = list((self.runtime / "data/parsed").glob("*.parquet"))
+        assert files == [store.path(self.runtime)]
 
-    @staticmethod
-    def test_failed_atomic_replacement_preserves_healthy_snapshot() -> None:
-        """Keep the healthy cache and clean up a failed replacement."""
-        frame = pl.DataFrame(
-            [
-                {
-                    "page_id": 1,
-                    "en_class": "GA",
-                    "talk_page_id": 101,
-                    "oldid": 201,
-                    "aliases": "verified aliases",
-                    "quality_date": None,
-                },
-            ],
-            schema=cache.SCHEMA,
-        )
-        with (
-            TemporaryDirectory() as directory,
-            patch.object(cache.Path, "cwd", return_value=Path(directory)),
-        ):
-            cache.save(frame)
-            with patch.object(cache.Path, "replace", side_effect=OSError):
-                cache.save(frame.with_columns(pl.lit(202).alias("oldid")))
-            actual = cache.load()
-            files = list((Path(directory) / "data/parsed").glob("*.parquet"))
-        assert actual.equals(frame)
-        expected_files = 1
-        assert len(files) == expected_files
-
-
-class TestTalkRevisionQuery(TestCase):
-    """Check bounded read-only metadata joins for English talk pages."""
-
-    @staticmethod
-    def test_talk_revisions_use_batched_article_ids_and_nullable_talks() -> (
-        None
-    ):
-        """Read nullable talk identities by namespace and title."""
-        replica = Mock()
-        replica.query.return_value.collect.return_value = _revisions(None)
-        identifiers = list(range(1, 502))
-        with patch.object(enwp, "Replica", return_value=replica):
-            result = enwp.fetch_en_talk_revisions([*identifiers, 1])
-        expected_queries = 2
-        assert replica.query.call_count == expected_queries
-        statement = replica.query.call_args_list[0].args[0]
-        compiled = statement.compile(dialect=mysql.dialect())
-        assert "LEFT OUTER JOIN" in str(compiled)
-        assert "talk.page_title = page.page_title" in str(compiled)
-        assert "talk.page_latest AS oldid" in str(compiled)
-        assert identifiers[:500] in compiled.params.values()
-        assert result.schema == {
-            "page_id": pl.Int64,
-            "talk_page_id": pl.Int64,
-            "oldid": pl.Int64,
-        }
+    def test_preview_reuses_facts_without_mutating_production(self) -> None:
+        """Recheck changed heads in the isolated preview runtime."""
+        self._listing("GA", heads=_revisions(201))
+        self.reads.reset_mock()
+        with enwiki.source_scope(dry=True):
+            self._listing("GA", heads=_revisions(201))
+            self.reads.assert_not_called()
+            self.reads.return_value = [TalkPage(101, 202, "No result.")]
+            self._listing("GA", heads=_revisions(202))
+            assert store.load()["oldid"].to_list() == [202]
+        assert store.load()["oldid"].to_list() == [201]

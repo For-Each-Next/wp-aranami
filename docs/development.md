@@ -1,91 +1,136 @@
-# Developing Aranami
+# Development and verification
 
-Develop and verify offline. See [Architecture](architecture.md) for data
-contracts and [Administration](administration.md) for Toolforge operations.
+Use a POSIX shell in the Aranami checkout. The project is a uv virtual
+project loaded from `src/`. Its AST tests exercise Python 3.15 lazy
+imports. Use the [pinned Python](../.python-version) 3.15.0, uv, Node.js
+26.12.1 or newer, npm and Git. The [CI job](../.github/workflows/ci.yml)
+selects uv 0.13.10 and a pinned WP browser workflow.
 
-## Repository layout
+## Prepare the checkout
 
-```text
-.github/workflows/       CI and distribution rehearsals
-src/runtime/services/   Toolforge entry points, UTC handoff and service health
-src/runtime/fetch/      Project, recognition and website source collection
-src/runtime/reporting/  Report inputs, analysis and publication
-src/runtime/backfills/  Bounded article statistics workers
-src/runtime/observability/  Execution, dataset and schedule status
-src/runtime/scheduling/ Manual commands and the recovery scheduler
-src/tasks/              Source acquisition and reusable calculations
-src/tasks/zhwiki/        Audited Chinese wiki rules and newsletter workflows
-src/data/               Schemas, stores, saved contracts and runtime records
-src/data/caching/        Disposable cache implementations (source code)
-src/shared/             Read-only adapters, configuration and common primitives
-src/updater/            Wiki projection and intentional publication
-src/webservice/         FastAPI HTTP views, localization and saved-data readers
-src/webservice/templates/ Native HTML fallback and fragment templates
-src/webservice/public_html/ CSS, browser scripts, artwork and the Vue bundle
-frontend/               Vue page layouts and components
-scripts/toolforge/      Source validation, promotion and pinned launchers
-scripts/toolforge/services/  Selective service activation and rollout
-scripts/upload_toolforge.py  Source payload preparation and upload
-tests/unit/              Isolated component contracts
-tests/integration/       Cross-component offline workflows
-tests/toolforge/         HTTP, presentation, browser and deployment fixtures
-docs/                   Audience guides and owned component contracts
+```sh
+uv sync --locked
+npm ci
+npm run verify
 ```
 
-## Prepare the workspace
+The [Python configuration](../pyproject.toml) and
+[npm manifest](../package.json) have independent lockfiles. Install
+from both. The test and fixture processes need no development wiki,
+private database, SSH identity or Pywikibot credentials. Keep the
+private tool configuration outside the checkout.
 
-Install the locked Python and Node dependencies. The CI configuration records
-the Python and uv versions used for verification.
-[Repository setup](../README.md#build-and-verify)
-[Verify workflow](../.github/workflows/ci.yml)
+[Verification](../scripts/verify.sh) checks the Python lock and browser
+outputs, runs Ruff lint and formatting checks, parses the deployment
+shell scripts, runs Python unit, integration and Toolforge fixture tests,
+runs the Node tests and builds a dry-run payload. It uses the prepared
+environment with `--no-sync` and a default of two Polars threads.
 
-The project runs from `src` with the locked dependencies. In PyCharm, select
-the project's `.venv`, mark `src` as Sources and
-`tests` as Test Sources, and exclude `.venv`, `.cache`, `.ruff_cache`,
-`node_modules`, `dist`, `build` and runtime data folders. Keep local `.idea`
-settings untracked.
+For a focused test, set the same environment and select a suite by
+filename. Repeat the full verification after the focused checks.
 
-## Implement a change
+```sh
+export PYTHONPATH=src PYWIKIBOT_NO_USER_CONFIG=2 POLARS_MAX_THREADS=2
+uv run --locked --no-sync python -m unittest discover -s tests/unit -p 'test_project_base*.py' -v
+uv run --locked --no-sync python -m unittest discover -s tests/integration -p 'test_refresh_pipeline.py' -v
+uv run --locked --no-sync python -m unittest discover -s tests/toolforge -p 'test_prepared_pages.py' -v
+node --test tests/toolforge/test_frontend.cjs
+```
 
-Start from `trunk` on a task branch and merge after verification. Use
-[Conventional Commits][commits].
+## Inspect pages offline
 
-Read the [affected workflow](workflows.md) and follow the
-[repository source conventions](../AGENTS.md#source-conventions).
+Start the read-only service with an isolated runtime and a loopback
+listener. Visit [the local About page](http://127.0.0.1:8000/about/).
+Missing observations exercise empty or unavailable states. Stop the
+server with Ctrl+C.
 
-Use Python 3.15 syntax where it simplifies a contract. Keep optional workers
-behind lazy imports, type shared data shapes, and use template strings when
-a formatter needs to inspect or escape interpolated values. Toolforge bootstrap
-scripts run before the managed interpreter is installed and target Python 3.13.
+```sh
+runtime_dir=$(mktemp -d)
+PYTHONPATH=src PYWIKIBOT_NO_USER_CONFIG=2 uv run --locked --no-sync python -m webservice.server --host 127.0.0.1 --port 8000 --runtime "$runtime_dir"
+```
 
-Put daily schema changes in `data.project_data`, acquisition in
-`tasks.project_data`, and source selection in `runtime.fetch.project_observations`.
-New jobs declare workload semantics in `shared.config` and Toolforge allocation
-in `shared.toolforge.jobs`. Use `runtime.services` for leases and input
-readiness. [Scheduling and source selection](architecture.md#scheduling-and-source-selection)
+For populated examples use the [presentation fixtures](../tests/toolforge/test_presentation.py)
+and the [interface runner](../scripts/verify_interface.sh). Set
+`ARANAMI_CHROMIUM` to an installed executable if discovery fails.
 
-Test with temporary runtime directories, fake wiki objects, synthetic
-credentials, prepared frames and mocked network boundaries. Verify that
-imports and help stay inert. Cover first baseline, adjacent comparisons,
-gaps and concurrent capture when changing saved observations. Exercise
-restart recovery when changing scheduling. For scheduled wiki reports, use the
-[report verification procedure](../.agents/skills/aranami-wiki-reports/SKILL.md#change-and-verify-a-report-offline).
+```sh
+npm run build:web
+npm run check:web
+npm run verify:interface
+```
 
-Change the standard views in `src/webservice/templates/` and their read-only
-view models in `src/webservice/`. Keep the compatibility views in `frontend/`
-and shared fragment markup in sync when changing links, forms or dialogs.
-Run `npm run build:web` after changing the Vue, Codex, or repair userscript
-inputs and commit the refreshed assets. Run `npm run check:web` to compare
-the generated files with the checked-in copies. Document non-obvious
-JavaScript helpers with JSDoc. [Frontend rendering contract](webservice/frontend.md)
+Rebuild after changing browser inputs. Review the generated `app.js`,
+`codex.css` and `consistency-repair.user.js` alongside those inputs.
+Inspect relevant screenshots under `test-results/aranami-interface/`.
+[Frontend development](webservice/frontend.md) explains the rendering
+paths and [reproduction](../frontend/README.md) covers the downloadable
+source archive.
 
-## Verification and releases
+## Test the owning boundary
 
-Local HTTP and interface tests use loopback. See
-[Verify frontend changes](webservice/frontend.md#verify-changes) for browser
-fixtures and screenshots. Add new runtime files to
-`scripts/toolforge/source-files.json` to include them in deployment. See the
-[workflow commands](workflows.md#build-and-verify-the-distributions) for
-offline checks, Chromium fixtures, and exact source inputs for WP releases.
+Use the [workflow contracts](workflows.md) first. Write Google-style
+Python docstrings and use native Polars expressions for table operations.
+Ruff targets Python 3.15 with a 79-character line length and a
+72-character documentation limit. Check without changing files using
+`uv run --locked --no-sync ruff check --no-fix .` and
+`uv run --locked --no-sync ruff format --check .`.
 
-[commits]: https://www.conventionalcommits.org/en/v1.0.0/
+- Inject local responses, clocks and temporary storage. Block unexpected
+  source calls when testing a reader. An empty payload, a recorded zero,
+  a withheld field and a deferred request need separate fixtures.
+- Preserve exact wikitext spacing and source revision provenance for
+  audited fixtures. Use synthetic hidden data. Never copy restricted
+  text, private logs or credentials into tests.
+- Exercise actual joins, keys, writer ordering and persisted reads.
+  [The integration fixture](../tests/integration/test_refresh_pipeline.py)
+  uses independent SQLite databases and delayed SQL clocks to test two
+  wikis and Wikidata, same-cycle retries and visibility changes.
+- Verify [service budgets and retries](../tests/unit/services/),
+  [payload and activation safety](../tests/unit/deployment/) and
+  [HTTP and browser behavior](../tests/toolforge/) with local doubles.
+  A preview of a real report can still access live sources.
+
+## Pageviews reference cases
+
+[The adapter](../src/shared/sources/pageviews.py) builds paths below
+`https://wikimedia.org/api/rest_v1/metrics/pageviews/`. The following
+reference cases describe the fixture contract. Keep requests mocked
+during verification.
+
+| Source | Interpretation and executable reference |
+| --- | --- |
+| `aggregate/{project}/all-access/user/hourly/{start}/{end}` | Require all 24 UTC hours with matching metadata, including explicit zeros. [Whole-day fixture](../tests/unit/test_project_pageviews.py) |
+| `per-article/{project}/all-access/user/{title}/daily/{start}/{end}` | Encode the raw title. Convert the caller's exclusive stop to an inclusive last date. A 404 supplies no observations. [Article fixtures](../tests/unit/test_pageviews.py) |
+| `top/{project}/all-access/{year}/{month}/{day}` | Use a UTC day or `all-days` for a calendar month. Validate up to 1,000 source ranks. Apply [Topviews](https://pageviews.wmcloud.org/topviews/) exclusions before numbering the remaining articles. [Rank fixtures](../tests/toolforge/test_pageviews.py) |
+
+The adapter records its 2026-10-18 check of Topviews'
+`config/topviews_excludes.yaml`. The filter excludes known namespace
+prefixes, main-page spellings and the configured global exception.
+Ordinary colon titles can qualify and redirects keep independent
+counts. [Pacing tests](../tests/unit/test_pageviews_rate.py) enforce
+20 ms between request starts within a process, including retries.
+
+## Package a release
+
+Keep [the reviewed runtime file list](../scripts/toolforge/source-files.json)
+and [payload policy](../scripts/toolforge/payload-contract.json) aligned
+with the tree. Include added browser build inputs in the nested archive.
+The uploader rejects unexpected runtime files, private paths and
+symlinks. Review the dry-run inventory and manifest hash as part of
+verification.
+
+Use `npm run version:sync -- <rev>` only for an intended WP release
+version. It synchronizes Python and npm metadata, lockfiles and browser
+outputs. Review and commit those changes before checking a distribution.
+
+```sh
+npm run verify:distribution
+```
+
+[Distribution verification](../scripts/verify_distribution.sh) requires
+a clean checkout. It verifies committed HEAD, runs the interface checks,
+unpacks and validates the source archive, then writes `dist/` with
+`aranami-source.tar.gz`, the standalone userscript, license, manifest
+and checksums. Confirm the recorded version and revision before using
+any existing artifact. Packaging ends locally. Follow the
+[Toolforge runbook](administration.md) for authorized uploads.

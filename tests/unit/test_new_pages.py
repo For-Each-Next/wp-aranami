@@ -12,6 +12,7 @@ from unittest.mock import Mock, patch
 
 import mwparserfromhell
 import polars as pl
+from discovery_fixtures import discovery_rows
 from pywikibot.page import Revision
 from pywikibot.site import BaseSite, Namespace
 
@@ -125,6 +126,25 @@ def _update_report(
     )
 
 
+def _record_dates(text: str) -> set[dt.date]:
+    """Return dates parsed from the managed range."""
+    return set(new_pages._extract_sections(text))
+
+
+def _record_counts(
+    text: str, site: BaseSite, days: set[dt.date]
+) -> tuple[int, int]:
+    """Return the measured article and other page counts."""
+    rows = (
+        new_pages
+        .build_result(text, site)
+        .tables["articles"]
+        .filter(pl.col("record_date").is_in(days))
+    )
+    articles = rows.filter(pl.col("namespace") == 0).height
+    return articles, rows.height - articles
+
+
 def _summary_metadata(
     text: str,
     site: BaseSite,
@@ -136,12 +156,12 @@ def _summary_metadata(
     Returns:
         Backend metadata preserving the fixture's observed counts.
     """
-    articles, non_articles = new_pages.record_counts(text, site, {day})
+    articles, non_articles = _record_counts(text, site, {day})
     return new_pages.PreparedNewPages(
         (),
         frozenset(filled_dates),
-        frozenset(new_pages.record_dates(text)),
-        len(new_pages.record_dates(text)),
+        frozenset(_record_dates(text)),
+        len(_record_dates(text)),
         day,
         articles,
         non_articles,
@@ -209,85 +229,65 @@ class TestNewPageRecords(TestCase):
             "Redirect game",
             "Unrelated biography",
         )
-        pages = [
-            Mock(
-                title=title,
-                namespace=4 if identifier == 14 else 0,  # ruff: ignore[magic-value-comparison]
-                redirect=identifier == 16,  # ruff: ignore[magic-value-comparison]
-                revision=(
-                    None
-                    if identifier == 15  # ruff: ignore[magic-value-comparison]
-                    else Mock(
-                        page_id=identifier,
-                        text="任天堂" if identifier != 17 else "Biography",  # ruff: ignore[magic-value-comparison]
-                    )
-                ),
-            )
-            for identifier, title in enumerate(titles, start=11)
-        ]
+        start, review, biography = 11, 14, 17
+        events = discovery_rows(
+            day,
+            [
+                (
+                    identifier,
+                    4 if identifier == review else 0,
+                    title.removeprefix("Wikipedia:"),
+                    identifier != start,
+                )
+                for identifier, title in enumerate(
+                    (*titles, "Hidden page"), start=11
+                )
+            ],
+        ).with_columns(
+            pl.Series(
+                "created_at",
+                [
+                    "20261002000000",
+                    "20261002010203",
+                    "20260805112233",
+                    "20260806112233",
+                ]
+                + ["20261002000000"] * 4,
+            ),
+            pl
+            .when(pl.col("page_id").is_in([15, 16, 18]))
+            .then(1)
+            .otherwise(0)
+            .cast(pl.Int64)
+            .alias("page_deleted"),
+        )
         metadata = pl.DataFrame({
             "full_title": [titles[2], titles[3]],
             "pa_class": ["优良", None],
         })
-        creation_metadata = pl.DataFrame(
-            {
-                "full_title": list(titles[:4]),
-                "page_id": [11, 12, 13, 14],
-                "created_at": [
-                    "2026-10-02 00:00:00",
-                    "2026-10-02 01:02:03",
-                    "2026-08-05 11:22:33",
-                    "2026-08-06 11:22:33",
-                ],
-            },
-            schema={
-                "full_title": pl.String,
-                "page_id": pl.Int64,
-                "created_at": pl.String,
-            },
-        ).with_columns(
-            pl.col("created_at").str.to_datetime(
-                format="%Y-%m-%d %H:%M:%S",
-                time_zone="UTC",
-            ),
-        )
         with (
             patch.object(
-                new_pages,
-                "new_page_ids",
-                return_value=[11, 12],
-            ) as creations,
+                new_pages.project_base, "table", return_value=events
+            ) as saved,
             patch.object(
                 new_pages,
-                "redirect_converted_page_ids",
-                return_value=[12, 13, 14, 15, 16, 17, 13, 18],
-            ) as conversions,
-            patch.object(
-                new_pages,
-                "page_discovery_metadata",
-                return_value=pl.DataFrame(
-                    schema={
-                        "page_id": pl.Int64,
-                        "user_id": pl.Int64,
-                        "occurred_at": pl.Datetime("us", "UTC"),
-                    },
-                ),
-            ),
-            patch.object(
-                new_pages,
-                "read_current_page_ids",
-                return_value=pages,
+                "read_revision_contents",
+                return_value={
+                    i * 10: Mock(
+                        page_id=i,
+                        revision_id=i * 10,
+                        text="Biography" if i == biography else "任天堂",
+                    )
+                    for i in range(11, 19)
+                },
             ) as preload,
             patch.object(
                 new_pages,
                 "query_pages_by_wikiproject",
                 return_value=metadata,
             ),
-            patch.object(
-                new_pages,
-                "page_creation_metadata",
-                return_value=creation_metadata,
-            ) as creation_info,
+            patch.object(new_pages, "page_creation_metadata") as creation_info,
+            patch.object(new_pages, "recover_discovery") as recover,
         ):
             prepared = new_pages.prepare_report(
                 original,
@@ -308,15 +308,15 @@ class TestNewPageRecords(TestCase):
                 today,
                 project="电子游戏",
             )
-        creations.assert_called_once_with(site, day, today)
-        conversions.assert_called_once_with(site, day, today)
-        preload.assert_called_once_with(
-            site,
-            list(range(11, 19)),
-            purpose="new_page_candidates",
-            scope={"new_page_count": 1, "redirect_count": 7},
+        saved.assert_called_once_with(
+            "zhwiki",
+            "discovery",
+            cycle=dt.datetime.combine(today, dt.time(), dt.UTC),
+            daily=True,
         )
-        creation_info.assert_called_once_with(site, list(titles[:4]))
+        recover.assert_not_called()
+        preload.assert_called_once()
+        creation_info.assert_not_called()
         rows = [line for line in updated.splitlines() if line.startswith("*")]
         assert len(rows) == 4  # ruff: ignore[magic-value-comparison]
         assert rows[0].startswith("* [[:New game]]")
@@ -338,7 +338,7 @@ class TestNewPageRecords(TestCase):
             " <!-- 页面ID 14 · 创建时间 2026-08-06 11:22:33 -->"
         )
         assert "搜尋8個頁面，匹配到4個頁面" in updated  # ruff: ignore[ambiguous-unicode-character-string]
-        assert new_pages.record_counts(updated, site, {day}) == (3, 1)
+        assert _record_counts(updated, site, {day}) == (3, 1)
         assert prepared.result.tables["articles"].get_column(
             "redirect_conversion",
         ).to_list() == [False, True, True, True]
@@ -446,7 +446,7 @@ class TestNewPageRecords(TestCase):
         assert f"<!-- keep this --> {annotation}" in updated
         assert f"— 自重定向页改写 {annotation}" in updated
         days = {yesterday, previous, missing}
-        assert new_pages.record_counts(updated, site, days) == (1, 2)
+        assert _record_counts(updated, site, days) == (1, 2)
         assert updated == repeated
 
     def test_unavailable_creation_metadata_never_invents_a_date(self) -> None:
@@ -506,31 +506,15 @@ class TestNewPageRecords(TestCase):
 
     @staticmethod
     def test_empty_creation_and_conversion_day_renders_empty_record() -> None:
-        """Keep empty dates reusable when neither query finds pages."""
+        """Keep an observed empty day without any body requests."""
         day = dt.date(2026, 10, 2)
         with (
-            patch.object(new_pages, "new_page_ids", return_value=[]),
             patch.object(
-                new_pages,
-                "redirect_converted_page_ids",
-                return_value=[],
+                new_pages.project_base,
+                "table",
+                return_value=discovery_rows(day, []),
             ),
-            patch.object(
-                new_pages,
-                "page_discovery_metadata",
-                return_value=pl.DataFrame(
-                    schema={
-                        "page_id": pl.Int64,
-                        "user_id": pl.Int64,
-                        "occurred_at": pl.Datetime("us", "UTC"),
-                    },
-                ),
-            ),
-            patch.object(
-                new_pages,
-                "read_current_page_ids",
-                return_value=[],
-            ) as preload,
+            patch.object(new_pages, "read_revision_contents") as preload,
         ):
             result = rendering.render_record(
                 new_pages.collect_day(Mock(), day),
@@ -538,13 +522,13 @@ class TestNewPageRecords(TestCase):
         assert result.startswith("=== 2026年10月2日 ===\n")
         assert "搜尋0個頁面，匹配到0個頁面。" in result  # ruff: ignore[ambiguous-unicode-character-string]
         assert "自重定向页改写" not in result
-        assert new_pages.record_dates(
+        assert _record_dates(
             managed_region("new-pages", result),
         ) == {day}
-        assert preload.call_args.args[1] == []
+        preload.assert_not_called()
 
     @staticmethod
-    def test_gaps_old_dates_duplicates_and_repeated_hourly_run() -> None:
+    def test_gaps_old_dates_duplicates_and_repeated_run() -> None:
         """Fill gaps, prune old dates, and skip repeated requests."""
         today = dt.date(2026, 10, 3)
         days = [today - dt.timedelta(days=value) for value in range(1, 101)]
@@ -599,12 +583,8 @@ class TestNewPageRecords(TestCase):
                 if heading.level == _DAY_HEADING_LEVEL
             ]) == len(days)
             assert 'aranami begin="new-pages" days="100"' in updated
-            assert new_pages.record_dates(updated) == set(days)
-            assert (
-                new_pages.record_dates(updated)
-                - new_pages.record_dates(original)
-                == missing
-            )
+            assert _record_dates(updated) == set(days)
+            assert _record_dates(updated) - _record_dates(original) == missing
             query_members.assert_called_once_with(site, "Example project")
             build.reset_mock()
             query_members.reset_mock()
@@ -647,9 +627,9 @@ class TestNewPageRecords(TestCase):
                         project="电子游戏",
                     )
                 with self.assertRaises(ValueError):
-                    new_pages.record_dates(original)
+                    _record_dates(original)
                 with self.assertRaises(ValueError):
-                    new_pages.record_counts(original, Mock(), set())
+                    _record_counts(original, Mock(), set())
                 build.assert_not_called()
                 query.assert_not_called()
 
@@ -697,8 +677,8 @@ class TestNewPageRecords(TestCase):
         assert build.call_count == retained_days
         assert updated.startswith(outside)
         assert 'days="3"' in updated
-        assert new_pages.record_dates(original) == set()
-        assert new_pages.record_dates(updated) == {
+        assert _record_dates(original) == set()
+        assert _record_dates(updated) == {
             today - dt.timedelta(days=offset)
             for offset in range(1, retained_days + 1)
         }
@@ -749,9 +729,8 @@ class TestNewPageRecords(TestCase):
                     _summary_metadata(
                         updated,
                         site,
-                        max(new_pages.record_dates(updated)),
-                        new_pages.record_dates(updated)
-                        - new_pages.record_dates(original),
+                        max(_record_dates(updated)),
+                        _record_dates(updated) - _record_dates(original),
                     )
                 ),
             ),
@@ -796,7 +775,7 @@ class TestNewPageRecords(TestCase):
             + _section(earlier)
             + "* [[:Older game]]\n",
         )
-        assert new_pages.record_counts(
+        assert _record_counts(
             text,
             _TitleSite("zh", "wikipedia"),
             {day},
@@ -848,9 +827,8 @@ class TestNewPageRecords(TestCase):
                     _summary_metadata(
                         updated,
                         site,
-                        max(new_pages.record_dates(updated)),
-                        new_pages.record_dates(updated)
-                        - new_pages.record_dates(original),
+                        max(_record_dates(updated)),
+                        _record_dates(updated) - _record_dates(original),
                     )
                 ),
             ),
@@ -918,6 +896,31 @@ class TestNewPageRecords(TestCase):
         grades.assert_not_called()
         icons.assert_not_called()
 
+    @staticmethod
+    def test_scheduled_current_window_needs_live_confirmation() -> None:
+        """Leave completion due if the selected baseline is stale."""
+        day = dt.date(2026, 10, 2)
+        today = day + dt.timedelta(days=1)
+        site = _TitleSite("zh", "wikipedia")
+        context = JobContext(site, today, dry=False)
+        text = managed_region("new-pages", _section(day), {"days": "1"})
+        revision = 42
+        prepared = new_pages.prepare_report(
+            text, site, today, project="电子游戏", source_revision=revision
+        )
+        with (
+            patch.object(JobContext, "publish", return_value=False) as publish,
+            patch.object(new_pages, "completion") as complete,
+        ):
+            assert (
+                new_pages_job.run(context=context, inputs=(text, prepared))
+                is None
+            )
+        complete.assert_not_called()
+        proposal = publish.call_args.args[0]
+        assert proposal.original_text == proposal.text == text
+        assert proposal.original_revision == revision
+
     def test_complete_date_window_job_skips_live_and_dry_publication(
         self,
     ) -> None:
@@ -970,7 +973,6 @@ class TestNewPageRecords(TestCase):
                         new_pages,
                         "query_pages_by_wikiproject",
                     ) as grades,
-                    patch.object(new_pages, "record_counts") as counts,
                 ):
                     new_pages_job.run(context=context)
                 assert context.edits == []
@@ -990,7 +992,6 @@ class TestNewPageRecords(TestCase):
                 build.assert_not_called()
                 metadata.assert_not_called()
                 grades.assert_not_called()
-                counts.assert_not_called()
                 page.save.assert_not_called()
 
     @staticmethod

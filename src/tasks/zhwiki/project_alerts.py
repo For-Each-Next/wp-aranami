@@ -1,4 +1,4 @@
-"""Collect Chinese Wikipedia project activity from live sources."""
+"""Collect Chinese Wikipedia project activity from shared revisions."""
 
 from __future__ import annotations
 
@@ -6,6 +6,7 @@ import datetime as dt
 import re
 from collections import defaultdict
 from dataclasses import dataclass, replace
+from functools import partial
 from hashlib import sha256
 from typing import TYPE_CHECKING
 from urllib.parse import quote, unquote, urlsplit
@@ -15,10 +16,22 @@ from pywikibot import Page
 from pywikibot.page import BaseLink
 from pywikibot.site import Namespace
 
+from data.alert_metadata import AlertEvidence, AlertMetadata, tag_parser
 from data.website import (
     PROJECT_ALERT_TAG_PLACEMENT_KINDS,
     read_timestamp,
     recent_project_closure,
+)
+from shared.alert_sources import (
+    SPLIT_CATEGORY,
+    SUBJECT_CATEGORIES,
+    SUBSTUB_CATEGORY,
+    TALK_CATEGORIES,
+)
+from shared.review_sources import (
+    FILE_LOG_PREFIX,
+    MERGE_REQUESTS,
+    deletion_log_title,
 )
 from shared.sources.quarry.projects import (
     category_members,
@@ -30,17 +43,15 @@ from shared.sources.wiki import read_current_page_ids, read_current_pages
 from shared.support.titles import page_url
 from tasks.zhwiki.afc import parse_afc
 from tasks.zhwiki.alert_evidence import (
-    AlertEvidence,
     match_alert_discussion,
     parse_alerts,
 )
 from tasks.zhwiki.alert_history import ActiveTag, find_tag_openings
 from tasks.zhwiki.deletion_discussions import (
-    deletion_log_title,
     observe_deletion_log,
 )
 from tasks.zhwiki.deletion_log_sources import deletion_log_titles
-from tasks.zhwiki.merge_requests import MERGE_BOARD, parse_merge_board
+from tasks.zhwiki.merge_requests import parse_merge_board
 from tasks.zhwiki.project_alert_submissions import (
     SUBMISSION_BOARDS,
     match_llmprod_submission,
@@ -50,52 +61,23 @@ from tasks.zhwiki.project_alert_submissions import (
 from tasks.zhwiki.topic_alerts import (
     TOPIC_BOARD,
     parse_topic_alerts,
-    topic_candidate_titles,
+    topic_candidates,
 )
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping
+    from pathlib import Path
 
     from pywikibot.site import BaseSite
 
+    from data.alert_metadata import DeletionDiscussion, TagRevision
     from data.website import ProjectAlert
-    from shared.sources.quarry.revisions import PageRevision
+    from shared.sources.revisions import RevisionContent
     from shared.sources.wiki import SourcePage
-    from tasks.zhwiki.deletion_discussions import DeletionDiscussion
 
-_SPLIT_CATEGORY = "需要拆分的条目"
 _SPLIT_MONTH = r"^自[0-9]{4}年[0-9]{1,2}月需要拆分的条目$"
-_SUBSTUB_CATEGORY = "小小作品"
 _ARTICLE_FLAGS = frozenset({"notability", "substub"})
-_SUBJECT_CATEGORIES = {
-    "条目删除候选": "afd",
-    "重定向删除候选": "rfd",
-    "文件删除候选": "ffd",
-    "页面分类删除候选": "cfd",
-    "模板删除候选": "tfd",
-    "用户页删除候选": "mfd",
-    "草稿删除候选": "mfd",
-    "存废讨论": "mfd",
-    "所有刪除候選": "deletion",
-    "快速删除候选": "speedy",
-    "怀疑侵犯版权页面": "copyvio",
-    "所有主題不滿足收錄標準的條目": "notability",
-    _SUBSTUB_CATEGORY: "substub",
-    "全部需要合併的條目頁面": "merge",
-    "需要合併的非條目頁面": "merge",
-    _SPLIT_CATEGORY: "split",
-    "人工智能推定移除等待期": "llmprod",
-    "人工智能推定移除候選": "llmprod",
-    "正在等待審核的草稿": "afc",
-    "移動請求": "move",
-}
-_TALK_CATEGORIES = {
-    "維基百科徵求意見": "rfc",
-    "維基百科編輯被保護頁面請求": "edit_request",
-    "討論中的移動請求": "move",
-    "待处理的移动请求": "move",
-}
-_TALK_KINDS = frozenset(_TALK_CATEGORIES.values())
+_TALK_KINDS = frozenset(TALK_CATEGORIES.values())
 _DELETION_KINDS = frozenset({"afd", "rfd", "ffd", "cfd", "tfd", "mfd"})
 _DELETION_NAMESPACES = {
     Namespace.MAIN: "afd",
@@ -115,7 +97,6 @@ _REDIRECT = re.compile(
     r"^\s*#\s*(?:redirect|重定向|重新[導导]向)\b",
     re.IGNORECASE | re.MULTILINE,
 )
-_FILE_LOG_PREFIX = "Wikipedia:檔案存廢討論/記錄/"
 
 
 @dataclass(frozen=True, slots=True)
@@ -212,18 +193,18 @@ def _category_marks(site: BaseSite, membership: pl.DataFrame) -> pl.DataFrame:
     """
     split_months = category_members(
         site,
-        _SPLIT_CATEGORY,
+        SPLIT_CATEGORY,
         namespace=Namespace.CATEGORY,
     ).filter(pl.col("page_title").str.contains(_SPLIT_MONTH))["page_title"]
     substub_categories = category_members(
-        site, _SUBSTUB_CATEGORY, namespace=Namespace.CATEGORY
+        site, SUBSTUB_CATEGORY, namespace=Namespace.CATEGORY
     )["page_title"]
     subject_categories = (
         dict.fromkeys(substub_categories, "substub")
-        | _SUBJECT_CATEGORIES
+        | SUBJECT_CATEGORIES
         | dict.fromkeys(split_months, "split")
     )
-    categories = subject_categories | _TALK_CATEGORIES
+    categories = subject_categories | TALK_CATEGORIES
     observed = category_observations(
         site,
         categories,
@@ -236,7 +217,7 @@ def _category_marks(site: BaseSite, membership: pl.DataFrame) -> pl.DataFrame:
     marked_talks = (
         observed
         .filter(
-            pl.col("name").is_in(list(_TALK_CATEGORIES)),
+            pl.col("name").is_in(list(TALK_CATEGORIES)),
         )
         .with_columns(pl.col("page_id").alias("marked_page_id"))
         .rename({"page_id": "talk_page_id"})
@@ -272,8 +253,25 @@ def _parse_tag(page: Page, text: str, kind: str) -> tuple[AlertEvidence, ...]:
     elif kind == "llmprod":
         evidence = parse_llmprod(text)
     else:
-        return parse_alerts(page, text, (kind,))
+        return parse_alerts(
+            page, text, _DELETION_KINDS if kind == "deletion" else (kind,)
+        )
     return (evidence,) if evidence is not None else ()
+
+
+def _tag_evidence(
+    facts: AlertMetadata,
+    page: Page,
+    revision: RevisionContent,
+    kind: str,
+) -> tuple[AlertEvidence, ...]:
+    """Return the direct tag evidence at this exact source revision."""
+    title = page.title()
+    return facts.evidence(
+        revision,
+        tag_parser(kind),
+        lambda: {title: _parse_tag(page, revision.text, kind)},
+    ).get(title, ())
 
 
 def _deletion_kind(
@@ -298,6 +296,7 @@ def _read_marked(
     site: BaseSite,
     marks: pl.DataFrame,
     subjects: Iterable[_Subject],
+    facts: AlertMetadata,
 ) -> tuple[list[_Marked], dict[str, SourcePage]]:
     """Preload marked pages and their talks, then read the tags.
 
@@ -367,13 +366,13 @@ def _read_marked(
         ):
             continue
         tags = (
-            _parse_tag(Page(site, revision.title), revision.text, kind)
+            _tag_evidence(facts, Page(site, revision.title), revision, kind)
             if revision is not None
             else ()
         )
         if not tags and revision is not None and category == "deletion":
-            tags = parse_alerts(
-                Page(site, revision.title), revision.text, _DELETION_KINDS
+            tags = _tag_evidence(
+                facts, Page(site, revision.title), revision, "deletion"
             )
         if tags:
             page = Page(site, revision.title)
@@ -537,6 +536,7 @@ def _deletion_rows(  # ruff: ignore[too-many-arguments]
     titles: Iterable[str],
     subjects: Mapping[str, _Subject],
     *,
+    facts: AlertMetadata,
     tagged: Mapping[str, set[str]],
     aliases: Mapping[str, Mapping[str, _Subject]],
     previous: Mapping[str, dict[tuple[str, str], ProjectAlert]],
@@ -563,6 +563,7 @@ def _deletion_rows(  # ruff: ignore[too-many-arguments]
             site,
             sources[title],
             titles=known.keys() | {name for name, _ in saved},
+            facts=facts,
         )
         if known_closed:
             closed[title] = frozenset(
@@ -611,7 +612,7 @@ def _deletion_base(
     marks = tagged.get(subject.page(site).title(), set()) - {"ffd"}
     kind = (
         "ffd"
-        if log.startswith(_FILE_LOG_PREFIX)
+        if log.startswith(FILE_LOG_PREFIX)
         else _deletion_kind(
             subject,
             marked=next(iter(marks)) if len(marks) == 1 else None,
@@ -741,6 +742,7 @@ def _deletion_aliases(
     site: BaseSite,
     subjects: Mapping[str, _Subject],
     marked: list[_Marked],
+    facts: AlertMetadata,
 ) -> dict[str, dict[str, _Subject]]:
     """Match only verified old titles of the exact marked page and log.
 
@@ -754,12 +756,13 @@ def _deletion_aliases(
         if (day := _tagged_day(item)) is not None
     ]
     oldest: dict[int, dt.date] = {}
+    heads = {}
     for item, day in exact:
         page_id = item.subject.page_id
         oldest[page_id] = min(oldest.get(page_id, day), day)
-    if not oldest:
-        return {}
-    aliases = previous_titles(site, oldest)
+        if item.tag and item.tag.current.page_id == page_id:
+            heads[page_id] = item.tag.current
+    aliases = _moved_titles(site, facts, heads, oldest)
     per_log: dict[str, dict[str, set[_Subject]]] = defaultdict(
         lambda: defaultdict(set)
     )
@@ -778,11 +781,41 @@ def _deletion_aliases(
     }
 
 
+def _moved_titles(
+    site: BaseSite,
+    facts: AlertMetadata,
+    heads: dict[int, RevisionContent],
+    oldest: dict[int, dt.date],
+) -> dict[int, tuple[str, ...]]:
+    """Return former titles, batching new checks."""
+    aliases = {}
+    keys = {
+        page_id: facts.observation(head, f"moves:1:{oldest[page_id]}")
+        for page_id, head in heads.items()
+    }
+    for page_id, key in keys.items():
+        if (saved := facts.saved_titles(heads[page_id], key)) is not None:
+            aliases[page_id] = saved
+    pending = {key: day for key, day in oldest.items() if key not in aliases}
+    if pending:
+        fresh = previous_titles(site, pending)
+        for page_id in pending:
+            aliases[page_id] = fresh.get(page_id, ())
+            if page_id in keys:
+                facts.titles(
+                    heads[page_id],
+                    keys[page_id],
+                    partial(fresh.get, page_id, ()),
+                )
+    return aliases
+
+
 def _topics(
     site: BaseSite,
     source: SourcePage,
     sources: dict[str, SourcePage],
     subjects: Mapping[str, _Subject],
+    facts: AlertMetadata,
 ) -> Iterable[ProjectAlert]:
     """Collect topic requests with their member lists.
 
@@ -791,15 +824,17 @@ def _topics(
     """
     if source.revision is None:
         return ()
-    candidates = topic_candidate_titles(site, source, include_closed=True)
+    candidates = topic_candidates(
+        site, source, include_closed=True, facts=facts
+    )
     _load_titles(site, sources, candidates)
     topic_pages = {title: sources[title] for title in candidates}
     matches = parse_topic_alerts(
         site,
-        source,
+        candidates,
         topic_sources=topic_pages,
         project_titles=subjects.keys(),
-        include_closed=True,
+        facts=facts,
     )
     topic_subjects = {
         title: _Subject(
@@ -819,18 +854,24 @@ def _merge_rows(
     site: BaseSite,
     sources: dict[str, SourcePage],
     subjects: Mapping[str, _Subject],
+    facts: AlertMetadata,
 ) -> Iterable[ProjectAlert]:
     """Follow linked merge topics to the signed original proposal.
 
     Yields:
         Central merge cases enriched with their verified hosted threads.
     """
-    board = sources[MERGE_BOARD]
-    if board.revision is None:
+    board = sources[MERGE_REQUESTS]
+    if board.revision is None or board.redirect:
         return
-    matches = parse_merge_board(
-        site, board, titles=subjects.keys(), include_closed=True
+    observed = facts.evidence(
+        board.revision,
+        "merge:1",
+        partial(parse_merge_board, site, board, include_closed=True),
     )
+    matches = {
+        title: rows for title, rows in observed.items() if title in subjects
+    }
     hosted = {
         location.split("#", 1)[0]
         for entries in matches.values()
@@ -850,7 +891,7 @@ def _merge_rows(
             )
             row["discussion_kind"] = "discussion"
             opening = (
-                _merge_original(site, subjects[title], sources, item)
+                _merge_original(site, subjects[title], sources, item, facts)
                 if item.closed_at is None
                 else None
             )
@@ -896,6 +937,7 @@ def _merge_original(
     subject: _Subject,
     sources: Mapping[str, SourcePage],
     entry: AlertEvidence,
+    facts: AlertMetadata,
 ) -> _Discussion | None:
     """Verify the opening of an explicitly linked merge topic.
 
@@ -910,7 +952,7 @@ def _merge_original(
         source is None
         or source.redirect
         or source.revision is None
-        or title == MERGE_BOARD
+        or title == MERGE_REQUESTS
     ):
         return None
     query = replace(
@@ -920,11 +962,8 @@ def _merge_original(
         nominator=None,
         section=None,
     )
-    evidence = match_alert_discussion(
-        query,
-        subject.page(site),
-        Page(site, source.title),
-        source.revision.text,
+    evidence = _discussion_match(
+        facts, query, subject.page(site), source.revision
     )
     if (
         evidence is None
@@ -953,6 +992,7 @@ def _central_rows(  # ruff: ignore[too-many-arguments]
     marked: list[_Marked],
     now: dt.datetime,
     *,
+    facts: AlertMetadata,
     previous_deletions: Mapping[str, dict[tuple[str, str], ProjectAlert]],
 ) -> tuple[list[ProjectAlert], list[ProjectAlert], dict[str, frozenset[str]]]:
     """Read central boards independently of tag coverage.
@@ -961,12 +1001,12 @@ def _central_rows(  # ruff: ignore[too-many-arguments]
         Active cases, recorded results and closed daily log titles.
     """
     daily_logs = sorted(
-        set(deletion_log_titles(site, now, _tagged_dates(marked)))
+        set(deletion_log_titles(site, now, _tagged_dates(marked), facts=facts))
         | previous_deletions.keys()
     )
     boards = (
         *daily_logs,
-        MERGE_BOARD,
+        MERGE_REQUESTS,
         TOPIC_BOARD,
         *SUBMISSION_BOARDS.values(),
     )
@@ -975,20 +1015,21 @@ def _central_rows(  # ruff: ignore[too-many-arguments]
     for item in marked:
         if item.kind in _DELETION_KINDS:
             tagged[item.subject.page(site).title()].add(item.kind)
-    aliases = _deletion_aliases(site, subjects, marked)
+    aliases = _deletion_aliases(site, subjects, marked, facts)
     rows, results, closed = _deletion_rows(
         site,
         sources,
         daily_logs,
         subjects,
+        facts=facts,
         tagged=tagged,
         aliases=aliases,
         previous=previous_deletions,
         now=now,
     )
     board_cases = [
-        *_merge_rows(site, sources, subjects),
-        *_topics(site, sources[TOPIC_BOARD], sources, subjects),
+        *_merge_rows(site, sources, subjects, facts),
+        *_topics(site, sources[TOPIC_BOARD], sources, subjects, facts),
     ]
     for row in board_cases:
         (results if row.get("closed_at") else rows).append(row)
@@ -1000,7 +1041,16 @@ def _central_rows(  # ruff: ignore[too-many-arguments]
     for kind, title in SUBMISSION_BOARDS.items():
         board = sources[title]
         eligible = ai_tags.keys() if kind == "llmprod" else subjects.keys()
-        matches = parse_submissions(site, kind, board, titles=eligible)
+        if board.revision is None or board.redirect or not eligible:
+            continue
+        observed = facts.evidence(
+            board.revision,
+            f"submission:1:{kind}",
+            partial(parse_submissions, site, kind, board),
+        )
+        matches = {
+            name: rows for name, rows in observed.items() if name in eligible
+        }
         if kind == "llmprod":
             matches = {
                 subject: match_llmprod_submission(entries, ai_tags[subject])
@@ -1041,11 +1091,33 @@ def _discussion_titles(site: BaseSite, item: _Marked) -> tuple[str, ...]:
     return tuple(dict.fromkeys(named))
 
 
+def _discussion_match(
+    facts: AlertMetadata,
+    query: AlertEvidence,
+    subject: Page,
+    revision: RevisionContent,
+) -> AlertEvidence | None:
+    """Return the discussion under the same subject and proposal."""
+    title = subject.title()
+    dependency = sha256(repr((title, query)).encode()).hexdigest()
+
+    def parse() -> dict[str, tuple[AlertEvidence, ...]]:
+        """Return the matched topic or a confirmed empty result."""
+        result = match_alert_discussion(
+            query, subject, Page(subject.site, revision.title), revision.text
+        )
+        return {title: (result,)} if result is not None else {}
+
+    rows = facts.evidence(revision, f"discussion:1:{dependency}", parse)
+    return rows[title][0] if title in rows else None
+
+
 def _local_match(
     site: BaseSite,
     item: _Marked,
     sources: Mapping[str, SourcePage],
     titles: Iterable[str],
+    facts: AlertMetadata,
 ) -> _Discussion | None:
     """Verify the actual local topic under a selected discussion page.
 
@@ -1059,11 +1131,8 @@ def _local_match(
         source = sources.get(title)
         if source is None or source.redirect or source.revision is None:
             continue
-        result = match_alert_discussion(
-            item.tag.evidence,
-            item.subject.page(site),
-            Page(site, source.title),
-            source.revision.text,
+        result = _discussion_match(
+            facts, item.tag.evidence, item.subject.page(site), source.revision
         )
         if result is not None and result.discussion_title:
             resolved[result.discussion_title] = _Discussion(
@@ -1076,10 +1145,23 @@ def _local_match(
     return resolved.get(explicit)
 
 
+def _archive_titles(site: BaseSite, title: str) -> list[str]:
+    """Return bounded archive titles under an exact talk page."""
+    prefix = title + "/"
+    pages = pages_with_prefix(site, prefix, recent_limit=_ARCHIVE_SAMPLE)
+    return [
+        name
+        for name in pages["full_title"]
+        if _ARCHIVE.match(name.removeprefix(prefix))
+    ]
+
+
 def _archives(
     site: BaseSite,
     titles: Iterable[str],
-) -> dict[str, list[str]]:
+    sources: Mapping[str, SourcePage],
+    facts: AlertMetadata,
+) -> dict[str, tuple[str, ...]]:
     """Select a bounded set of actual archive subpages under each talk.
 
     Returns:
@@ -1090,13 +1172,16 @@ def _archives(
         page = Page(site, title)
         if not page.isTalkPage():
             continue
-        prefix = title + "/"
-        pages = pages_with_prefix(site, prefix, recent_limit=_ARCHIVE_SAMPLE)
-        found[title] = [
-            name
-            for name in pages["full_title"]
-            if _ARCHIVE.match(name.removeprefix(prefix))
-        ]
+        head = sources[title].revision
+        found[title] = (
+            facts.titles(
+                head,
+                facts.observation(head, f"archives:1:{title}"),
+                partial(_archive_titles, site, title),
+            )
+            if head is not None
+            else tuple(_archive_titles(site, title))
+        )
     return found
 
 
@@ -1104,6 +1189,7 @@ def _local_discussions(
     site: BaseSite,
     marked: list[_Marked],
     sources: dict[str, SourcePage],
+    facts: AlertMetadata,
 ) -> dict[int, _Discussion]:
     """Match batched current and archived talk topics.
 
@@ -1115,7 +1201,7 @@ def _local_discussions(
     found = {}
     unresolved = {}
     for index, (item, group) in enumerate(zip(marked, titles, strict=True)):
-        discussion = _local_match(site, item, sources, group)
+        discussion = _local_match(site, item, sources, group, facts)
         if discussion is not None:
             found[index] = discussion
         elif group and item.kind in {"merge", "split", "move"}:
@@ -1123,6 +1209,8 @@ def _local_discussions(
     archives = _archives(
         site,
         (title for group in unresolved.values() for title in group),
+        sources,
+        facts,
     )
     _load_titles(
         site,
@@ -1131,9 +1219,11 @@ def _local_discussions(
     )
     for index, group in unresolved.items():
         candidates = [
-            name for title in group for name in archives.get(title, [])
+            name for title in group for name in archives.get(title, ())
         ]
-        discussion = _local_match(site, marked[index], sources, candidates)
+        discussion = _local_match(
+            site, marked[index], sources, candidates, facts
+        )
         if discussion is not None:
             found[index] = discussion
     return found
@@ -1141,7 +1231,7 @@ def _local_discussions(
 
 def _tag_opening(
     tag: ActiveTag,
-    edit: PageRevision | None,
+    edit: TagRevision | None,
 ) -> _Discussion:
     """Use edit metadata where it supports the same current proposal.
 
@@ -1232,7 +1322,7 @@ def _tag_row(
     site: BaseSite,
     item: _Marked,
     discussion: _Discussion | None,
-    edit: PageRevision | None,
+    edit: TagRevision | None,
 ) -> ProjectAlert:
     """Build a tagged case from its verified evidence.
 
@@ -1280,6 +1370,7 @@ def _tag_rows(
     marked: list[_Marked],
     sources: dict[str, SourcePage],
     central: list[ProjectAlert],
+    facts: AlertMetadata,
 ) -> list[ProjectAlert]:
     """Collect discussion and tag history for tagged cases.
 
@@ -1295,7 +1386,7 @@ def _tag_rows(
     complete_central = {
         (row["page_id"], row["kind"]) for row in central
     } - missing_openings
-    discussions = _local_discussions(site, marked, sources)
+    discussions = _local_discussions(site, marked, sources, facts)
     pending = {
         index: item.tag
         for index, item in enumerate(marked)
@@ -1312,7 +1403,12 @@ def _tag_rows(
             )
         )
     }
-    history = find_tag_openings(site, list(pending.values()), _parse_tag)
+    history = find_tag_openings(
+        site,
+        list(pending.values()),
+        partial(_tag_evidence, facts),
+        facts=facts,
+    )
     edits = {
         index: history[position]
         for position, index in enumerate(pending)
@@ -1571,6 +1667,7 @@ def collect_alerts(
     *,
     now: dt.datetime | None = None,
     previous: dict | None = None,
+    metadata_path: Path | None = None,
 ) -> dict[str, list[ProjectAlert]]:
     """Read active project cases and recent decisions.
 
@@ -1581,15 +1678,18 @@ def collect_alerts(
         now: Aware observation clock used to select current deletion
         logs.
         previous: Last complete report with earlier case identities.
+        metadata_path: Retained parser facts, or none for memory only.
 
     Returns:
         Complete active cases and optional recent closed cases.
     """
     clock = (now or dt.datetime.now(dt.UTC)).astimezone(dt.UTC)
     previous = previous or {}
+    facts = AlertMetadata(site.dbName(), metadata_path, observed_at=clock)
     prior_deletions = _previous_deletion_logs(previous, clock)
     subjects = {} if membership.is_empty() else _subjects(site, membership)
     if not subjects and not prior_deletions:
+        facts.save()
         retained = _recent_alert_results([], [], previous, clock)
         return (
             {"items": [], "closed_items": retained}
@@ -1598,7 +1698,7 @@ def collect_alerts(
         )
     marked, sources = (
         _read_marked(
-            site, _category_marks(site, membership), subjects.values()
+            site, _category_marks(site, membership), subjects.values(), facts
         )
         if subjects
         else ([], {})
@@ -1610,6 +1710,7 @@ def collect_alerts(
         marked,
         clock,
         previous_deletions=prior_deletions,
+        facts=facts,
     )
     marked = [
         item
@@ -1621,10 +1722,11 @@ def collect_alerts(
             (),
         )
     ]
-    local = _tag_rows(site, marked, sources, central)
+    local = _tag_rows(site, marked, sources, central, facts)
     items = _coalesce(central, local)
     report = {"items": items}
     retained = _recent_alert_results(items, results, previous, clock)
     if retained:
         report["closed_items"] = retained
+    facts.save()
     return report

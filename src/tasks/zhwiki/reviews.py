@@ -49,6 +49,11 @@ from pywikibot import Page
 
 from data.website import REVIEW_TYPES, recent_project_closure
 from shared.assessment_profiles import assessment_profile
+from shared.review_sources import (
+    COMMUNITY_SOURCES,
+    PROJECT_CATEGORIES,
+    TALK_TEMPLATES,
+)
 from shared.sources.quarry.projects import category_members, query_tags
 from shared.support.titles import page_url
 from tasks.zhwiki.article_milestones import explicit_account, explicit_question
@@ -67,13 +72,7 @@ if TYPE_CHECKING:
 _LOGGER = logging.getLogger(__name__)
 _ASSESSMENTS = assessment_profile("zhwiki", "电子游戏")
 
-COMMUNITY_SOURCES = {
-    "fac": "Wikipedia:典范条目评选/提名区",
-    "flc": "Wikipedia:特色列表评选/提名区",
-    "gan": "Wikipedia:優良條目評選/提名區",
-    "pr": "Wikipedia:同行评审/提案区",
-    "dykc": "Wikipedia:新条目推荐/候选",
-}
+
 # Shared board preloads use the same layout for reassessments.
 # The talk template redirects were checked on 29 November 2026.
 _REASSESSMENTS = {
@@ -81,25 +80,11 @@ _REASSESSMENTS = {
     "flc": ("flrc", "FL"),
     "gan": ("gar", "GA"),
 }
-_TALK_TEMPLATES: dict[str, tuple[str, str]] = {
-    "fac": ("FAC", "Featured article candidates"),
-    "far": ("FAR", "Featured article review"),
-    "flc": ("FLC", "Featured list candidates"),
-    "flrc": ("FLR", "Featured list removal candidates"),
-    "gan": ("GAN", "GA nominee"),
-    "gar": ("GAR", "GA reassessment"),
-}
 _REVIEW_TAGS: tuple[TagSpec, ...] = tuple(
     (kind, "talk", "tl", title)
-    for kind, names in _TALK_TEMPLATES.items()
+    for kind, names in TALK_TEMPLATES.items()
     for title in names
 )
-PROJECT_CATEGORIES = {
-    "acc": "Category:请求甲级评审的电子游戏条目",
-    "bpan": "Category:请求乙上级评审的电子游戏条目",
-    "ppr": "Category:请求专题同侪评审的电子游戏条目",
-    "reassess": "Category:请求重新评级的电子游戏条目",
-}
 _SIGNATURE = re.compile(
     r"(\d{4})年\s*(\d{1,2})月\s*(\d{1,2})日\s*"
     r"(?:\([^()]*\)\s*)?(\d{1,2}):(\d{2})\s*\(UTC\)",
@@ -929,6 +914,7 @@ def collect_reviews(  # ruff: ignore[too-many-arguments]
     now: dt.datetime,
     retain: Callable[[pl.DataFrame], None] | None = None,
     observed: Mapping[str, int | None] | None = None,
+    should_yield: Callable[[], bool] | None = None,
 ) -> dict[str, object]:
     """Collect all current nominations with revision-aware source reuse.
 
@@ -942,6 +928,7 @@ def collect_reviews(  # ruff: ignore[too-many-arguments]
         now: Actual UTC collection time, never an inferred start date.
         retain: Save complete source evidence before public projection.
         observed: Source heads already verified for this observation.
+        should_yield: Leave time to checkpoint before expiry.
 
     Returns:
         Complete review rows ordered by type, oldest start, then title.
@@ -954,6 +941,7 @@ def collect_reviews(  # ruff: ignore[too-many-arguments]
         if cache_directory
         else None,
         now,
+        should_yield=should_yield,
     )
     requests = {
         (Page(site, source).title(), kind): partial(
@@ -1071,6 +1059,7 @@ def collect_reviews(  # ruff: ignore[too-many-arguments]
     links = ReplyLinkCache(
         cache_directory / "review-comment-links" if cache_directory else None,
         now,
+        should_yield=should_yield,
     )
     public = _reply_links(site, public, ordered, cache=links)
     links.save()

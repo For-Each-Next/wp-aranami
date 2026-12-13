@@ -11,7 +11,9 @@ if TYPE_CHECKING:
     from collections.abc import Mapping
 
 PAGEVIEWS_START_HOUR = 19
-ARTICLE_REFRESH_MINUTES = 5
+ARTICLE_REFRESH_MINUTES = 15
+REFRESH_SECONDS = ARTICLE_REFRESH_MINUTES * 60
+REFRESH_MINUTE = f"*/{ARTICLE_REFRESH_MINUTES}"
 ARTICLE_HISTORY_HOURS = (11, 23)
 HOMEPAGE_FORECAST_DAYS = 2
 
@@ -23,7 +25,7 @@ class TaskDefinition:
     Attributes:
         pages: Destination titles keyed by report names.
         hour: Selected UTC cron hours, or every hour.
-        minute: Minute within each selected hour.
+        minute: Cron minutes within each selected hour.
         prefixes: Allowed slash-delimited PexBot subscription roots.
         misfire_grace_time: Maximum accepted scheduler delay in seconds.
         cutoff: Dataset boundary or current-source freshness contract.
@@ -33,7 +35,7 @@ class TaskDefinition:
 
     pages: Mapping[str, str]
     hour: str = "*"
-    minute: int = 0
+    minute: int | str = 0
     prefixes: tuple[str, ...] = ()
     misfire_grace_time: int | None = None
     cutoff: str = "Current source observations; publication is independent."
@@ -44,7 +46,7 @@ class TaskDefinition:
 TASK_DEFINITIONS: dict[str, TaskDefinition] = {
     "dyks": TaskDefinition(
         pages={"report": "WikiProject:电子游戏/新条目推荐"},
-        minute=0,
+        minute=REFRESH_MINUTE,
         idle=True,
     ),
     "new_pages": TaskDefinition(
@@ -113,7 +115,7 @@ class CollectionDefinition:
 
     Attributes:
         hour: Selected UTC cron hours, or every hour.
-        minute: UTC minute within each selected hour.
+        minute: Cron minutes within each selected UTC hour.
         interval: Seconds between due checks for an interval job.
         cutoff: Source boundary or freshness rule, separate from the
             actual time collection finishes.
@@ -124,7 +126,7 @@ class CollectionDefinition:
 
     cutoff: str
     hour: str = "*"
-    minute: int = 0
+    minute: int | str = 0
     interval: float | None = None
     idle: bool = False
     idle_priority: int = 0
@@ -153,12 +155,15 @@ ARTICLE_GRADE_CATEGORIES = {
 
 COLLECTION_DEFINITIONS: dict[str, CollectionDefinition] = {
     "project-data": CollectionDefinition(
-        cutoff=(
-            "Page lists and replica revision IDs first each UTC hour; "
-            "first complete daily snapshot at midnight."
-        ),
+        hour="0",
+        cutoff="First complete project observation at the UTC day boundary.",
+    ),
+    "project-refresh": CollectionDefinition(
+        minute=REFRESH_MINUTE,
+        cutoff="Capture memberships and page revisions from each replica.",
     ),
     "newsletter-history": CollectionDefinition(
+        minute=REFRESH_MINUTE,
         cutoff="Current evidence; revisions retain historical cutoffs.",
     ),
     "newsletter-daily": CollectionDefinition(
@@ -170,6 +175,7 @@ COLLECTION_DEFINITIONS: dict[str, CollectionDefinition] = {
         ),
     ),
     "website": CollectionDefinition(
+        minute=REFRESH_MINUTE,
         blocks_reports=False,
         cutoff="Refresh due datasets independently after their last success.",
     ),
@@ -178,17 +184,22 @@ COLLECTION_DEFINITIONS: dict[str, CollectionDefinition] = {
         cutoff="Retry the latest eligible homepage top list each UTC hour.",
     ),
     "website-badges": CollectionDefinition(
-        hour="0",
+        minute=REFRESH_MINUTE,
         blocks_reports=False,
-        cutoff="Refresh Wikidata video game article badges daily.",
+        cutoff="Join live project assessments to daily Wikidata badges.",
     ),
     "web-query": CollectionDefinition(
-        minute=40,
+        minute=REFRESH_MINUTE,
         blocks_reports=False,
         cutoff="Refresh the Article List query index from the saved cohort.",
     ),
+    "page-cache": CollectionDefinition(
+        minute=REFRESH_MINUTE,
+        blocks_reports=False,
+        cutoff="Publish validated default pages from the saved datasets.",
+    ),
     "quality-analysis": CollectionDefinition(
-        minute=2,
+        minute=f"2-59/{ARTICLE_REFRESH_MINUTES}",
         idle=True,
         idle_priority=1,
         cutoff=(
@@ -197,7 +208,7 @@ COLLECTION_DEFINITIONS: dict[str, CollectionDefinition] = {
         ),
     ),
     "quality-authorship": CollectionDefinition(
-        minute=2,
+        minute=f"2-59/{ARTICLE_REFRESH_MINUTES}",
         idle=True,
         idle_priority=1,
         cutoff=(
@@ -243,13 +254,13 @@ PROJECT_DATA_TASKFORCES: dict[tuple[str, str], tuple[str, ...]] = {
 }
 
 WEBSITE_REFRESH_INTERVALS: dict[str, float] = {
-    "reviews": 3600,
-    "project_alerts": 3600,
-    "consistency": 3600,
-    "recognized": 3600,
-    "dyk": 3600,
+    "reviews": REFRESH_SECONDS,
+    "project_alerts": REFRESH_SECONDS,
+    "consistency": REFRESH_SECONDS,
+    "recognized": REFRESH_SECONDS,
+    "dyk": REFRESH_SECONDS,
     "pageviews": 86400,
-    "news_history": 3600,
+    "news_history": REFRESH_SECONDS,
     "newsletter": 86400,
 }
 

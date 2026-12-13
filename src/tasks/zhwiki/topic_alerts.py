@@ -14,6 +14,7 @@ from __future__ import annotations
 import datetime as dt
 import re
 from collections import defaultdict
+from functools import partial
 from typing import TYPE_CHECKING
 
 import mwparserfromhell
@@ -22,10 +23,10 @@ from mwparserfromhell.wikicode import Wikicode
 from pywikibot import Page
 from pywikibot.site import Namespace
 
+from data.alert_metadata import AlertEvidence
 from shared.config import PROJECT_TALK_PAGES
 from shared.support.templates import active_templates
 from tasks.zhwiki.alert_evidence import (
-    AlertEvidence,
     _local_page,
     _name,
     _opening_body,
@@ -46,6 +47,7 @@ if TYPE_CHECKING:
 
     from pywikibot.site import BaseSite
 
+    from data.alert_metadata import AlertMetadata, AlertRows
     from shared.sources.wiki import SourcePage
 
 TOPIC_BOARD = PROJECT_TALK_PAGES["zhwiki"]
@@ -322,58 +324,73 @@ def _members(site: BaseSite, source: SourcePage) -> set[str]:
     return members
 
 
-def topic_candidate_titles(
+def topic_candidates(
     site: BaseSite,
     source: SourcePage,
     *,
     include_closed: bool = False,
-) -> tuple[str, ...]:
-    """Find topic subpages cited in open or signed closed discussions.
+    facts: AlertMetadata | None = None,
+) -> AlertRows:
+    """Return each nominated group's proposals in source order."""
+    if (
+        source.revision is None
+        or source.redirect
+        or source.title != Page(site, TOPIC_BOARD).title()
+    ):
+        return {}
 
-    Returns:
-        Distinct group titles in nomination order.
-    """
-    return tuple(
-        dict.fromkeys(
-            title
-            for title, _ in _candidates(
-                site, source, include_closed=include_closed
-            )
-        )
-    )
+    def parse() -> AlertRows:
+        """Return all distinct proposals grouped by topic."""
+        evidence = defaultdict(list)
+        for title, alert in _candidates(
+            site, source, include_closed=include_closed
+        ):
+            evidence[title].append(alert)
+        return {title: tuple(alerts) for title, alerts in evidence.items()}
+
+    if facts is None:
+        return parse()
+    return facts.evidence(source.revision, f"topics:1:{include_closed}", parse)
 
 
 def parse_topic_alerts(
     site: BaseSite,
-    source: SourcePage,
+    candidates: AlertRows,
     *,
     topic_sources: Mapping[str, SourcePage],
     project_titles: Collection[str],
-    include_closed: bool = False,
-) -> dict[str, tuple[AlertEvidence, ...]]:
+    facts: AlertMetadata | None = None,
+) -> AlertRows:
     """Match signed topic reviews to current project members.
 
     Args:
         site: Source wiki client for canonical local titles.
-        source: The Video games WikiProject talk revision.
+        candidates: Checked topic requests keyed by page title.
         topic_sources: Current topic subpages keyed by canonical title.
         project_titles: Current project subject titles.
-        include_closed: Include discussions with signed, dated outcomes.
+        facts: Saved membership facts for checked topic subpages.
 
     Returns:
         Each applicable topic's distinct discussions, in source
         order. The topic title represents the entire nominated group.
     """
-    matching = {
-        title
-        for title, page in topic_sources.items()
-        if page.title == title
-        and not _members(site, page).isdisjoint(project_titles)
-    }
-    evidence = defaultdict(list)
-    for title, alert in _candidates(
-        site, source, include_closed=include_closed
-    ):
-        if title in matching:
-            evidence[title].append(alert)
-    return {title: tuple(alerts) for title, alerts in evidence.items()}
+    matches = {}
+    for title, alerts in candidates.items():
+        page = topic_sources.get(title)
+        if (
+            page is None
+            or page.title != title
+            or page.redirect
+            or page.revision is None
+        ):
+            continue
+        members = (
+            _members(site, page)
+            if facts is None
+            else facts.titles(
+                page.revision, "members:1", partial(_members, site, page)
+            )
+        )
+        if any(member in project_titles for member in members):
+            matches[title] = alerts
+    return matches

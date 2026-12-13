@@ -17,8 +17,8 @@ from data import consistency as consistency_records
 from data.caching import consistency as consistency_cache
 from data.caching.extracts import MAX_EXTRACT_BYTES
 from data.newsletter import schema as newsletter
-from data.prepared import read_values, values_path
 from shared.config import HOMEPAGE_FORECAST_DAYS
+from shared.review_sources import FEATURED_SCHEDULE_DAYS
 from shared.support.files import atomic_writer, read_json_object
 from shared.support.timestamps import parse_utc_timestamp
 
@@ -29,50 +29,8 @@ MAX_SNAPSHOT_BYTES = 8 * 1024 * 1024
 
 
 def read_snapshot(path: Path) -> dict[str, object]:
-    """Read a prepared JSON document or a retained legacy Parquet view.
-
-    Returns:
-        Complete frontend values with retired maintenance data removed.
-    """
-    current = path.with_suffix(".json") if path.suffix == ".parquet" else path
-    try:
-        value = read_json_object(current, MAX_SNAPSHOT_BYTES)
-    except FileNotFoundError:
-        value = read_values(path, MAX_SNAPSHOT_BYTES)
-    return _current_dashboard(value)
-
-
-def _current_dashboard(value: dict[str, object]) -> dict[str, object]:
-    """Remove retired maintenance observations from a frontend document.
-
-    Aggregate collection counters cannot separate the retired task from
-    its peers, so legacy snapshots omit those optional counters.
-
-    Returns:
-        A detached current document, or unchanged non-dashboard values.
-    """
-    reports = value.get("reports")
-    if value.get("schema") != SNAPSHOT_SCHEMA or not (
-        "backlog" in value
-        or (isinstance(reports, dict) and "backlog" in reports)
-    ):
-        return value
-    result = {
-        name: item
-        for name, item in value.items()
-        if name not in {"backlog", "collection"}
-    }
-    if isinstance(reports, dict):
-        result["reports"] = {
-            name: item for name, item in reports.items() if name != "backlog"
-        }
-    if isinstance(result.get("errors"), list):
-        result["errors"] = [
-            item
-            for item in result["errors"]
-            if not isinstance(item, dict) or item.get("section") != "backlog"
-        ]
-    return result
+    """Return a bounded JSON snapshot without starting collection."""
+    return read_json_object(path, MAX_SNAPSHOT_BYTES)
 
 
 SNAPSHOT_SCHEMA = 2
@@ -93,7 +51,6 @@ APPEARANCE_SECTIONS = {
 }
 SHOWCASE_SECTIONS = ("featured", "good", "news", "history", "dyk")
 SHOWCASE_LIMIT = 6
-FEATURED_SCHEDULE_DAYS = 28
 _FORECAST_SECTIONS = {
     "recognized": ("upcoming", "featured_schedule"),
     "dyk": ("dyk",),
@@ -212,7 +169,7 @@ class ProjectAlert(TypedDict):
 
 
 def read_timestamp(value: object) -> dt.datetime | None:
-    """Read a UTC seconds timestamp ending in ``Z`` or ``+00:00``.
+    """Read a canonical UTC timestamp ending in ``Z`` or ``+00:00``.
 
     Args:
         value: Untrusted JSON field.
@@ -223,7 +180,7 @@ def read_timestamp(value: object) -> dt.datetime | None:
     stamp = parse_utc_timestamp(value)
     if stamp is None:
         return None
-    canonical = stamp.isoformat(timespec="seconds")
+    canonical = stamp.isoformat()
     zulu = canonical.removesuffix("+00:00") + "Z"
     return stamp if value in {canonical, zulu} else None
 
@@ -573,10 +530,7 @@ def _valid_appearance_cache(
             )
         ):
             return False
-    forecasts = value.get(
-        "homepage_forecasts",
-        value.get("newsletter_forecasts", {}),
-    )
+    forecasts = value.get("homepage_forecasts", {})
     return (
         isinstance(forecasts, dict)
         and all(
@@ -1173,6 +1127,43 @@ def _valid_dashboard_report(  # ruff: ignore[too-many-return-statements]
     return valid_report_data(name, data, 1)
 
 
+def _valid_dashboard_forecasts(snapshot: dict) -> bool:
+    """Validate the forecast rows against their own source periods.
+
+    Returns:
+        Whether each section has complete, well-formed forecast rows.
+    """
+    forecasts = snapshot.get("homepage_forecasts", {})
+    if not isinstance(forecasts, dict):
+        return False
+    expected = {
+        section: name
+        for name, sections in _FORECAST_SECTIONS.items()
+        for section in sections
+    }
+    return all(
+        section in expected
+        and valid_homepage_forecast(
+            section,
+            rows,
+            dt.date.fromisoformat(
+                snapshot["reports"][expected[section]]["period"]["end"]
+            ),
+        )
+        for section, rows in forecasts.items()
+    )
+
+
+def dashboard_forecasts(snapshot: dict | None) -> dict:
+    """Read forecasts from the same validated dashboard generation.
+
+    Returns:
+        A homepage projection for readers, or an empty mapping.
+    """
+    forecasts = (snapshot or {}).get("homepage_forecasts")
+    return {"homepage": forecasts} if forecasts else {}
+
+
 def validate_dashboard_snapshot(value: object) -> bool:
     """Validate the public saved dashboard without creating clients.
 
@@ -1212,7 +1203,7 @@ def validate_dashboard_snapshot(value: object) -> bool:
     try:  # ruff: ignore[too-many-statements-in-try-clause]
         reports_valid = all(
             _valid_dashboard_report(name, value) for name in REPORT_KEYS
-        )
+        ) and _valid_dashboard_forecasts(value)
         sources, errors = value["sources"], value["errors"]
         popular = value.get("pageviews")
         popularity_url = popular["source_url"] if popular else None
@@ -1345,72 +1336,7 @@ def read_report_cache(
             return None
     except OSError, ValueError, TypeError, AttributeError, RecursionError:
         return None
-    signature = record.get("review_source_signature")
-    if "review_source_signature" in record and (
-        not isinstance(signature, str)
-        or re.fullmatch(r"[0-9a-f]{64}", signature) is None
-    ):
-        record.pop("review_source_signature")
     return record
-
-
-def saved_homepage_forecasts(data: dict) -> dict:
-    """Select private forecasts while supporting older mixed reports.
-
-    Returns:
-        Future rows grouped by section.
-    """
-    for key in ("homepage_forecasts", "newsletter_forecasts"):
-        if key in data:
-            return data[key]
-    homepage = data.get("homepage", {})
-    return {
-        section: [
-            row
-            for row in rows
-            if row.get("date_kind") in {"scheduled", "estimated"}
-        ]
-        for section, rows in homepage.items()
-        if section in {"upcoming", "dyk", "news", "history"}
-    }
-
-
-def read_homepage_forecasts(
-    root: Path,
-    now: dt.datetime,
-    *,
-    require_valid: bool = False,
-) -> dict:
-    """Read saved forecasts for current homepage and newsletter views.
-
-    Args:
-        root: Directory containing the private homepage report files.
-        now: Current aware UTC clock.
-        require_valid: Reject an invalid report during live refresh.
-
-    Returns:
-        Saved forecast sections, or an empty mapping before collection.
-
-    Raises:
-        ValueError: A present forecast report failed validation.
-    """
-    if any(
-        path.is_symlink() for path in (root, root.parent, root.parent.parent)
-    ):
-        return {}
-    forecasts = {}
-    for name in APPEARANCE_SECTIONS:
-        path = root / f"{name}.json"
-        record = read_report_cache(path, name, None, now)
-        if record is None:
-            if require_valid and values_path(path).exists():
-                message = "Invalid saved homepage forecast report."
-                raise ValueError(message)
-            continue
-        if record["data"] is None:
-            continue
-        forecasts.update(saved_homepage_forecasts(record["data"]))
-    return {"homepage": forecasts} if forecasts else {}
 
 
 def save_report_cache(path: Path | None, record: dict[str, object]) -> None:
@@ -1454,7 +1380,6 @@ def save_snapshot(path: Path, snapshot: dict[str, object]) -> None:
         OSError: The destination is linked or cannot be replaced.
         ValueError: The snapshot exceeds the reader's size limit.
     """
-    snapshot = _current_dashboard(snapshot)
     content = json.dumps(
         snapshot,
         ensure_ascii=False,
@@ -1464,8 +1389,6 @@ def save_snapshot(path: Path, snapshot: dict[str, object]) -> None:
     if len(content) > MAX_SNAPSHOT_BYTES:
         message = "The dashboard snapshot exceeds its eight MiB limit."
         raise ValueError(message)
-    if path.suffix == ".parquet":
-        path = path.with_suffix(".json")
     if path.is_symlink() or path.parent.is_symlink():
         message = "Dashboard snapshots require regular paths."
         raise OSError(message)

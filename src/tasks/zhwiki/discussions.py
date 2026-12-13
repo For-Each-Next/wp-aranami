@@ -29,13 +29,13 @@ from pywikibot import Page
 from data.website import read_timestamp
 from shared.assessment_profiles import assessment_profile
 from shared.config import PROJECT_TALK_PAGES
+from shared.review_sources import COMMUNITY_SOURCES
 from shared.sources.discussions import read_comments
 from shared.sources.quarry.revisions import page_info
 from shared.sources.revisions import has_revision_cache
 from shared.support.titles import page_url
 from tasks.zhwiki.review_cache import ITEM_SCHEMA, ReviewCache
 from tasks.zhwiki.reviews import (
-    COMMUNITY_SOURCES,
     _activity,
     _plain_heading,
     _row,
@@ -492,13 +492,14 @@ def _active_heads(
     return recent
 
 
-def collect_discussions(
+def collect_discussions(  # ruff: ignore[too-many-arguments]
     site: BaseSite,
     membership: pl.DataFrame,
     *,
     now: dt.datetime,
     cache_directory: Path | None = None,
     observed: Mapping[str, int] | None = None,
+    should_yield: Callable[[], bool] | None = None,
 ) -> list[dict]:
     """Collect active topics across all current project namespaces.
 
@@ -508,6 +509,7 @@ def collect_discussions(
         now: Actual aware UTC observation time.
         cache_directory: Disposable parser cache root, or none.
         observed: Verified recent talk heads for the complete project.
+        should_yield: Leave time to checkpoint before expiry.
 
     Returns:
         Complete topics active within 30 days, ordered by grade and
@@ -530,6 +532,7 @@ def collect_discussions(
         if cache_directory
         else None,
         now,
+        should_yield=should_yield,
     )
     rows = cache.read(
         {

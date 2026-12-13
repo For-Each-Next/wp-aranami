@@ -1269,3 +1269,72 @@ class CollectionTests(TestCase):
             for call in self.site.simple_request.call_args_list
             if not call.kwargs.get("redirects")
         )
+
+
+class ReviewCheckpointTests(TestCase):
+    """Resume partial passes and discard inactive source results."""
+
+    def test_durable_resume_prunes_hidden_sources_without_reparsing(
+        self,
+    ) -> None:
+        """Resume stopped work and release restricted parsed facts."""
+        sources = {"Talk:One": 51, "Talk:Two": 52, "Talk:Three": 53}
+
+        def request(**kwargs: object) -> Mock:
+            """Provide the requested revisions as exact API records.
+
+            Returns:
+                A completed API result.
+            """
+            rows = [
+                {"revid": vid, "slots": {"main": {"content": title}}}
+                for title, vid in sources.items()
+                if vid in kwargs["revids"]
+            ]
+            return Mock(
+                submit=Mock(
+                    return_value={"query": {"pages": [{"revisions": rows}]}}
+                )
+            )
+
+        site = Mock()
+        site.simple_request.side_effect = request
+        directory = self.enterContext(tempfile.TemporaryDirectory())
+        parse = Mock(return_value=[])
+        requests = {(title, "ppr"): parse for title in sources}
+        path = Path(directory) / "checkpoint"
+        stop = Mock(side_effect=[False, False, True])
+        with self.assertRaises(TimeoutError):
+            ReviewCache(site, path, _NOW, should_yield=stop).read(
+                requests, observed=sources
+            )
+        parse.assert_called_once_with("Talk:One")
+        parse.reset_mock()
+        site.simple_request.reset_mock()
+        second = ReviewCache(site, path, _NOW)
+        second.read(requests, observed=sources)
+        second.save()
+        assert [c.args[0] for c in parse.call_args_list] == [
+            "Talk:Two",
+            "Talk:Three",
+        ]
+        assert site.simple_request.call_args.kwargs["revids"] == [52, 53]
+        selected = latest_cache_path(path)
+        assert selected is not None
+        parse.reset_mock()
+        site.simple_request.reset_mock()
+        final = ReviewCache(site, path, _NOW + dt.timedelta(days=40))
+        final.read(requests, observed=sources)
+        final.save()
+        assert latest_cache_path(path) == selected
+        parse.assert_not_called()
+        site.simple_request.assert_not_called()
+        reduced = ReviewCache(site, path, _NOW + dt.timedelta(days=41))
+        remaining = {key: parse for key in requests if key[0] != "Talk:Two"}
+        reduced.read(remaining, observed=sources)
+        reduced.save()
+        saved = latest_cache_path(path)
+        assert saved is not None
+        assert set(_cached_rows(saved)["source"]) == {"Talk:One", "Talk:Three"}
+        parse.assert_not_called()
+        site.simple_request.assert_not_called()

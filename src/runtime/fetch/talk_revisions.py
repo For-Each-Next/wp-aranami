@@ -17,15 +17,21 @@ lazy import pywikibot
 
 from data.collection_leases import collection_lease
 from data.revisions import TALK_INVENTORY_SCHEMA, RevisionStore
-from runtime.fetch.project_observations import collect_project_membership
 from runtime.observability.collection_status import collection_run
-from shared.config import PROJECT_DATA_SCOPES, PROJECT_TALK_PAGES
+from shared.config import (
+    ARTICLE_REFRESH_MINUTES,
+    PROJECT_DATA_SCOPES,
+    PROJECT_TALK_PAGES,
+)
 from shared.identity import configure_pywikibot
+from shared.project_base import select_members
+from shared.review_sources import source_titles
+from shared.sources.cycle import selected_base
 from shared.sources.quarry.revisions import (
     TALK_REVISION_BATCH_SIZE,
     latest_talk_revision_ids,
     page_info,
-    revision_text_visibility,
+    revision_metadata,
     talk_revision_ids,
     talk_revision_inventory,
 )
@@ -33,21 +39,18 @@ from shared.sources.revisions import (
     read_revision_contents,
     revision_text_cache,
 )
-from shared.sources.template_aliases import template_alias_cache
 from shared.support.cache import ParquetCache
 from shared.support.files import atomic_json, read_json_object
 from shared.toolforge.jobs import ARTICLE_HISTORY, TALK_REVISIONS, job_name
 from shared.toolforge.state import STATE_DIRECTORY
-lazy from data.caching import project_observations as hourly_cache
+lazy from data import project_base, revision_invalidations
 lazy from data.project_data import read_snapshot
-lazy from tasks.articles import assessment_history, revision_timeline
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
     from pywikibot.site import BaseSite
 
-    from shared.sources.revisions import RevisionContent
 
 _LOGGER = logging.getLogger(__name__)
 _PAGE_BATCH = 256
@@ -57,7 +60,7 @@ _WIKI_SECONDS = 45
 _BACKFILL_SECONDS = 900
 _CURSOR_BYTES = 512
 _TEXT_BATCH = 50
-_TEXT_BATCHES = 16
+_TEXT_BATCHES = 32
 _INPUT_SLICE_SECONDS = 20
 _INPUT_PASS_SECONDS = 150
 _PENDING_INVENTORY = ParquetCache(
@@ -88,22 +91,22 @@ def _cursor(path: Path) -> ScanProgress:
     """Resume at the saved page and last committed revision.
 
     Returns:
-        A checkpoint that accepts the earlier two-field cursor format.
+        A validated file cursor or the initial scan position.
     """
     try:
         value = read_json_object(path, _CURSOR_BYTES)
     except OSError, ValueError, RecursionError:
         return ScanProgress()
-    integers = [
-        value.get(key, 0) for key in ("page_id", "after", "pages", "revisions")
-    ]
+    integers: list[int] = []
+    for key in ("page_id", "after", "pages", "revisions"):
+        number = value.get(key, 0)
+        if type(number) is not int or number < 0:
+            return ScanProgress()
+        integers.append(number)
     complete = value.get("complete", False)
-    if (
-        all(type(number) is int and number >= 0 for number in integers)
-        and type(complete) is bool
-    ):
-        return ScanProgress(*integers, complete=complete)
-    return ScanProgress()
+    if type(complete) is not bool:
+        return ScanProgress()
+    return ScanProgress(*integers, complete=complete)
 
 
 def archive(
@@ -125,14 +128,11 @@ def archive(
 
     Returns:
         The committed checkpoint for this slice. English scans record
-        one current revision per page. Backfills reuse a completed
-        checkpoint and recurring scans start over.
+        one current revision per page. Completed backfills are reused.
     """
     previous = _cursor(cursor)
     if previous.complete:
-        if backfill_deadline is not None:
-            return previous
-        previous = ScanProgress()
+        return previous
     position = bisect_left(page_ids, previous.page_id)
     after = (
         previous.after
@@ -179,33 +179,13 @@ def archive(
     return progress
 
 
-def _timeline_members(
-    runtime: Path,
-    cycle: dt.datetime,
-    fallback: pl.DataFrame,
-) -> pl.DataFrame:
-    """Select the saved membership for one chart collection pass.
-
-    Returns:
-        Current-hour member heads or the committed daily fallback.
-    """
-    if cycle.hour == 0:
-        return fallback
-    cache, path = hourly_cache.cache("zhwiki", "电子游戏", cycle)
-    members = cache.read(runtime / path)
-    if members.is_empty():
-        return fallback
-    return members.rename({"page_rev_latest": "rev_id"})
-
-
-def _archive_project(  # ruff: ignore[too-many-arguments] - Separate recurring and manual boundaries.
+def _archive_project(
     runtime: Path,
     language: str,
     project: str,
     boundary: dt.date,
     *,
-    backfill_deadline: float | None,
-    cycle: dt.datetime | None,
+    backfill_deadline: float,
 ) -> ScanProgress:
     """Scan the project's member talks and central talk page.
 
@@ -231,7 +211,7 @@ def _archive_project(  # ruff: ignore[too-many-arguments] - Separate recurring a
     pages = sorted(talks)
     store = RevisionStore.for_wiki(runtime, wiki)
     mode = "-latest" if language == "en" else ""
-    suffix = f"-backfill-{boundary}" if backfill_deadline is not None else ""
+    suffix = f"-backfill-{boundary}"
     cursor = (
         runtime
         / STATE_DIRECTORY
@@ -252,69 +232,32 @@ def _archive_project(  # ruff: ignore[too-many-arguments] - Separate recurring a
             len(pages),
             progress.revisions,
         )
-        if progress.complete or backfill_deadline is None:
-            if cycle is not None and (language, project) == (
-                "zh",
-                "电子游戏",
-            ):
-                members = snapshot.tables["members"]
-                try:
-                    revision_timeline.refresh(
-                        site,
-                        _timeline_members(runtime, cycle, members),
-                        runtime=runtime,
-                    )
-                finally:
-                    with (
-                        revision_text_cache(None, factory=lambda _wiki: store),
-                        template_alias_cache(
-                            runtime / "cache/template-aliases",
-                        ),
-                    ):
-                        assessment_history.refresh(
-                            site,
-                            members,
-                            runtime=runtime,
-                            observed_at=dt.datetime.fromisoformat(
-                                snapshot.manifest["finished_at"],
-                            ),
-                        )
+        if progress.complete:
             return progress
         if monotonic() >= backfill_deadline:
             message = f"The {wiki} talk revision backfill needs another run."
             raise TimeoutError(message)
 
 
-def run(now: dt.datetime, *, backfill: dt.date | None = None) -> None:
-    """Advance talk inventories and the saved project timeline inputs.
-
-    Args:
-        now: The current UTC cycle used by the recurring archive.
-        backfill: Exact UTC snapshot boundary for a full recovery.
+def run(backfill: dt.date) -> None:
+    """Rebuild talk indexes from a specific completed UTC boundary.
 
     Raises:
         ExceptionGroup: A configured wiki could not finish its work.
     """
     runtime = Path.cwd()
-    boundary = backfill if backfill is not None else now.date()
-    deadline = (
-        monotonic() + _BACKFILL_SECONDS if backfill is not None else None
-    )
+    deadline = monotonic() + _BACKFILL_SECONDS
     configure_pywikibot()
     failures = []
-    with collection_run(
-        TALK_REVISIONS,
-        trigger="manual" if backfill is not None else "scheduled",
-    ):
+    with collection_run(TALK_REVISIONS, trigger="manual"):
         for language, project in PROJECT_DATA_SCOPES:
             try:
                 _archive_project(
                     runtime,
                     language,
                     project,
-                    boundary,
+                    backfill,
                     backfill_deadline=deadline,
-                    cycle=now if backfill is None else None,
                 )
             except Exception as error:
                 _LOGGER.exception(
@@ -327,37 +270,90 @@ def run(now: dt.datetime, *, backfill: dt.date | None = None) -> None:
             raise ExceptionGroup(message, failures)
 
 
-def _retire_hidden(store: RevisionStore, identifiers: pl.Series) -> None:
-    """Clear restricted text and allow later public restoration."""
+def _retire_hidden(store: RevisionStore, identifiers: pl.Series) -> set[int]:
+    """Clear restricted text and allow later public restoration.
+
+    Returns:
+        Newly applied restrictions, including first observations.
+    """
     cache = store.article_cache
-    for identifier in identifiers.unique():
-        archive = store.metadata(identifier) or {}
+    changed = set()
+    unique = identifiers.unique().to_list()
+    known = store.metadata_many(unique)
+    for identifier in unique:
+        archive = known.get(identifier, {})
         present = cache is not None and cache.metadata(identifier) is not None
         if archive.get("status") != "unavailable" or present:
-            store.unavailable(identifier)
+            changed.add(identifier)
+            store.unavailable(identifier, queue=False)
+    return changed
+
+
+def _invalidate_talks(store: RevisionStore, changed: pl.DataFrame) -> None:
+    """Retire exact dependent observations before exposing new heads."""
+    if store.runtime is None or changed.is_empty():
+        return
+    # A hidden revision transferred between owners can invalidate both.
+    for rowset in (
+        changed.unique("revision_id", keep="first"),
+        changed.filter(pl.col("revision_id").is_duplicated()).unique(
+            "revision_id", keep="last"
+        ),
+    ):
+        if not rowset.is_empty():
+            revision_invalidations.invalidate_talks(
+                store.runtime,
+                store.wiki,
+                dict(rowset.select("revision_id", "page_id").iter_rows()),
+            )
 
 
 def _confirm_absence(
     site: BaseSite,
     store: RevisionStore,
-    identifiers: pl.Series,
-) -> dict[int, RevisionContent | None]:
-    """Recheck missing IDs before clearing any managed bodies.
+    missing: pl.DataFrame,
+) -> None:
+    """Verify removals once, preserving bodies transferred by merges.
 
-    Returns:
-        Exact visibility and ownership for revisions with local bodies.
+    Raises:
+        InventoryChangedError: A revision still has its prior owner.
     """
+    if missing.is_empty():
+        return
+    owners = dict(missing.select("revision_id", "page_id").iter_rows())
+    exact = revision_metadata(site, owners)
+    if any(
+        row["page_id"] == owners[revision] for revision, row in exact.items()
+    ):
+        message = "The exact replica lookup disagrees with the talk scan."
+        raise InventoryChangedError(message)
+    for identifier, row in exact.items():
+        if not row["text_visible"]:
+            store.unavailable(identifier)
+    candidates = owners.keys() - exact.keys()
+    known = store.metadata_many(candidates)
     cache = store.article_cache
-    known = [
+    pending = [
         identifier
-        for identifier in identifiers.unique()
-        if (store.metadata(identifier) or {}).get("status") == "available"
+        for identifier in candidates
+        if known.get(identifier, {}).get("status") == "available"
         or (cache is not None and cache.metadata(identifier) is not None)
     ]
-    if not known:
-        return {}
-    with revision_text_cache(None, factory=lambda _wiki: store):
-        return read_revision_contents(site, known, require_availability=True)
+    if pending:
+        checked = read_revision_contents(
+            site,
+            pending,
+            require_availability=True,
+            use_cache=False,
+        )
+        for identifier, content in checked.items():
+            if content is None:
+                store.unavailable(identifier)
+            elif content.page_id == owners[identifier]:
+                message = (
+                    "The exact revision lookup disagrees with the talk scan."
+                )
+                raise InventoryChangedError(message)
 
 
 def _reconcile_inventory(
@@ -366,38 +362,22 @@ def _reconcile_inventory(
     pages: list[int],
     observed: pl.DataFrame,
 ) -> None:
-    """Apply visibility changes for fully scanned talks.
-
-    Raises:
-        InventoryChangedError: A supposedly omitted ID is still present.
-    """
+    """Apply visibility changes for fully scanned talks."""
     _retire_hidden(
         store,
         observed.filter(~pl.col("text_visible"))["revision_id"],
     )
-    missing = store.missing_talk_revisions(pages, observed)
-    # A history merge can move a revision. Check its live status before
-    # treating absence from one page as a restriction on its body.
-    exact = revision_text_visibility(site, missing["revision_id"])
-    if not missing.join(
-        exact,
-        on=["page_id", "revision_id"],
-        how="semi",
-    ).is_empty():
-        message = "The exact replica lookup disagrees with the talk scan."
-        raise InventoryChangedError(message)
-    checked = _confirm_absence(site, store, missing["revision_id"])
-    if any(
-        (content := checked.get(identifier)) is not None
-        and content.page_id == page_id
-        for page_id, identifier in missing.iter_rows()
-    ):
-        message = "The exact revision lookup disagrees with the talk scan."
-        raise InventoryChangedError(message)
+    _confirm_absence(
+        site, store, store.missing_talk_revisions(pages, observed)
+    )
     store.record_talk_revisions(
         observed.select("page_id", "revision_id").rows(),
     )
-    store.record_talk_inventory(pages, observed)
+    store.record_talk_inventory(
+        pages,
+        observed,
+        invalidate=partial(_invalidate_talks, store),
+    )
 
 
 def _scan_marker(page_id: int) -> pl.DataFrame:
@@ -413,12 +393,56 @@ def _scan_marker(page_id: int) -> pl.DataFrame:
     )
 
 
-def _scan_inventory(
+def _matching_pages(
+    completed: list[int],
+    rows: pl.DataFrame,
+    heads: pl.DataFrame,
+    store: RevisionStore,
+) -> list[int]:
+    """Reject changed heads while retiring newly restricted evidence.
+
+    Returns:
+        Completed histories agreeing with their pinned source cycle,
+        plus historical talks that left the current project.
+    """
+    expected = heads.filter(pl.col("page_id").is_in(completed))
+    current = rows.filter(pl.col("revision_id") == pl.col("talk_head"))
+    drift = expected.join(
+        current,
+        on=["page_id", "revision_id", "text_visible", "parent_id"],
+        how="anti",
+    )
+    mixed = (
+        rows
+        .group_by("page_id")
+        .agg(pl.col("talk_head").n_unique())
+        .filter(
+            pl.col("talk_head") != 1,
+        )
+    )
+    changed = set(drift["page_id"]) | set(mixed["page_id"])
+    if changed:
+        hidden = rows.filter(
+            pl.col("page_id").is_in(changed), ~pl.col("text_visible")
+        )
+        _retire_hidden(store, hidden["revision_id"])
+        _invalidate_talks(store, hidden)
+        _LOGGER.info(
+            "%s deferred %s talks with changed heads.",
+            store.wiki,
+            len(changed),
+        )
+    return [page for page in completed if page not in changed]
+
+
+def _scan_inventory(  # ruff: ignore[too-many-arguments] - Explicit scope and cursor.
     site: BaseSite,
     pages: list[int],
     store: RevisionStore,
     path: Path,
     should_yield: Callable[[], bool] | None = None,
+    *,
+    heads: pl.DataFrame | None = None,
 ) -> bool:
     """Commit complete page ranges and save a trailing unfinished talk.
 
@@ -438,7 +462,8 @@ def _scan_inventory(
         pl.col("page_id") == (pages[start] if start < len(pages) else 0),
         pl.col("revision_id") > 0,
     )
-    after = pending["revision_id"].max() or 0
+    last = pending["revision_id"].max()
+    after = last if isinstance(last, int) else 0
     observed = [pending]
     deadline = monotonic() + _INPUT_SLICE_SECONDS
     for _ in range(_MAX_BATCHES):
@@ -460,6 +485,8 @@ def _scan_inventory(
             after = 0
     accumulated = pl.concat(observed)
     completed = pages[start:position]
+    if completed and heads is not None:
+        completed = _matching_pages(completed, accumulated, heads, store)
     if completed:
         try:
             _reconcile_inventory(
@@ -484,39 +511,96 @@ def _scan_inventory(
         position,
         len(pages),
     )
-    return next_page == 0
+    return next_page == 0 and len(completed) == position - start
 
 
 def _talk_heads(
-    site: BaseSite,
     members: pl.DataFrame,
+    pages: pl.DataFrame,
     wiki: str,
 ) -> pl.DataFrame:
-    """Collect exact member talk and central project talk heads.
+    """Select member and central talks from one Replica observation.
 
     Returns:
-        One positive replica head per existing talk page.
+        One row per existing talk with its parent and text visibility.
+        Missing revision metadata cannot authorize local text reuse.
     """
+    namespace, title = source_titles(wiki)[0]
+    central = pages.filter(
+        pl.col("page_namespace") == namespace,
+        pl.col("page_title") == title,
+    ).select(
+        "page_id",
+        pl.col("page_latest").alias("revision_id"),
+        ((pl.col("deleted") & 1) == 0).alias("text_visible"),
+        pl.col("page_parent_id").alias("parent_id"),
+    )
     heads = members.select(
         pl.col("talk_page_id").alias("page_id"),
         pl.col("talk_revision").alias("revision_id"),
-    ).drop_nulls()
-    (central,) = page_info(site, [PROJECT_TALK_PAGES[wiki]])
-    if central.get("pageid") and central.get("lastrevid"):
-        heads = pl.concat([
-            heads,
-            pl.DataFrame(
-                [(central["pageid"], central["lastrevid"])],
-                schema=heads.schema,
-                orient="row",
-            ),
-        ])
-    return heads.unique("page_id", keep="last")
+        ((pl.col("talk_deleted") & 1) == 0).alias("text_visible"),
+        pl.col("talk_parent_id").alias("parent_id"),
+    )
+    return (
+        pl
+        .concat([heads, central])
+        .filter(pl.col("page_id") > 0, pl.col("revision_id") > 0)
+        .unique("page_id", keep="last")
+    )
+
+
+def _apply_heads(
+    site: BaseSite,
+    store: RevisionStore,
+    changed: pl.DataFrame,
+) -> list[int]:
+    """Extend confirmed histories from the newly observed parent link.
+
+    Returns:
+        Talks requiring a bounded history scan because they contain
+        gaps or a non-linear history.
+    """
+    direct = changed.filter(
+        pl.col("text_visible").is_not_null(),
+        pl.col("parent_id").is_not_null(),
+        (pl.col("parent_id") == pl.col("revision_id_prior").fill_null(0))
+        | (pl.col("revision_id") == pl.col("revision_id_prior")),
+    )
+    if not direct.is_empty():
+        pages = direct["page_id"].to_list()
+        previous = (
+            store
+            .talk_inventory()
+            .filter(pl.col("page_id").is_in(pages))
+            .join(direct, on=["page_id", "revision_id"], how="anti")
+            .join(
+                direct.select("page_id", pl.col("revision_id").alias("head")),
+                on="page_id",
+            )
+            .with_columns(pl.col("head").alias("talk_head"))
+            .select(list(TALK_INVENTORY_SCHEMA))
+        )
+        additions = direct.select(
+            "page_id",
+            "revision_id",
+            "text_visible",
+            "parent_id",
+            pl.col("revision_id").alias("talk_head"),
+        )
+        _reconcile_inventory(
+            site, store, pages, pl.concat([previous, additions])
+        )
+    return (
+        changed
+        .join(direct, on="page_id", how="anti")["page_id"]
+        .sort()
+        .to_list()
+    )
 
 
 def _refresh_current_talks(
     site: BaseSite,
-    members: pl.DataFrame,
+    heads: pl.DataFrame,
     store: RevisionStore,
     should_yield: Callable[[], bool] | None,
 ) -> bool:
@@ -525,34 +609,44 @@ def _refresh_current_talks(
     Returns:
         Whether the selected changed talk pages are fully reconciled.
     """
-    heads = _talk_heads(site, members, store.wiki)
-    visibility = revision_text_visibility(site, heads["revision_id"])
-    _retire_hidden(
-        store,
-        visibility.filter(~pl.col("text_visible"))["revision_id"],
+    prior = store.observed_talk_heads().join(
+        store.talk_inventory().select("page_id", "revision_id", "parent_id"),
+        on=["page_id", "revision_id"],
     )
-    current = heads.join(visibility, on=["page_id", "revision_id"], how="left")
-    changed = current.join(
-        store.observed_talk_heads(),
+    changed = heads.join(
+        prior,
         on="page_id",
         how="left",
         suffix="_prior",
     ).filter(
         pl.col("revision_id").ne_missing(pl.col("revision_id_prior"))
-        | pl.col("text_visible").ne_missing(pl.col("text_visible_prior")),
+        | pl.col("text_visible").ne_missing(pl.col("text_visible_prior"))
+        | pl.col("parent_id").ne_missing(pl.col("parent_id_prior")),
     )
+    if changed.is_empty():
+        return True
+    pages = _apply_heads(site, store, changed)
+    if not pages:
+        return True
+    hidden = changed.filter(
+        pl.col("page_id").is_in(pages),
+        ~pl.col("text_visible"),
+    )
+    _retire_hidden(store, hidden["revision_id"])
+    _invalidate_talks(store, hidden)
     return _scan_inventory(
         site,
-        changed["page_id"].sort().to_list(),
+        pages,
         store,
         store.root / "pending-talk-revision-scan.parquet",
         should_yield,
+        heads=heads,
     )
 
 
 def _refresh_historical_talks(
     site: BaseSite,
-    members: pl.DataFrame,
+    heads: pl.DataFrame,
     store: RevisionStore,
     window: str,
     should_yield: Callable[[], bool] | None,
@@ -571,7 +665,7 @@ def _refresh_historical_talks(
     pages = (
         pl
         .concat([
-            _talk_heads(site, members, store.wiki)["page_id"],
+            heads["page_id"],
             store.observed_talk_heads()["page_id"],
             store.talk_revisions()["page_id"].unique(),
         ])
@@ -585,6 +679,7 @@ def _refresh_historical_talks(
         store,
         store.root / "pending-historical-talk-scan.parquet",
         should_yield,
+        heads=heads,
     )
     if complete:
         atomic_json(receipt, {"window": window}, max_bytes=_CURSOR_BYTES)
@@ -641,146 +736,217 @@ def _slice_finished(
     )
 
 
-def _fill_talk_bodies(
-    site: BaseSite,
-    store: RevisionStore,
-    should_yield: Callable[[], bool] | None,
-) -> None:
-    """Backfill readable bodies from the committed talk inventory."""
-    pending = store.talk_inventory().filter(
-        pl.col("text_visible") & ~pl.col("body_retained"),
-    )
-    path = store.root / "talk-text-progress.json"
-    deadline = monotonic() + _INPUT_SLICE_SECONDS
-    done: list[int] = []
-    for identifiers, advance in _text_batches(pending, path):
-        if _slice_finished(deadline, should_yield):
-            break
-        with revision_text_cache(None, factory=lambda _wiki: store):
-            fetched = read_revision_contents(
-                site,
-                identifiers,
-                require_availability=True,
-            )
-        done.extend(
-            identifier
-            for identifier, content in fetched.items()
-            if content is not None
-        )
-        if advance:
-            _checkpoint_text(path, identifiers[-1])
-    store.record_talk_bodies(done)
-    _LOGGER.info("%s retained %s talk revision bodies.", store.wiki, len(done))
-
-
-def _article_batch(
+def _body_batch(
     site: BaseSite,
     store: RevisionStore,
     rows: pl.DataFrame,
 ) -> list[int]:
-    """Reuse SQL-validated text and fetch missing article heads.
+    """Reuse validated bodies and request only exact unretained IDs.
 
     Returns:
-        The exact article IDs with retained, verified text.
+        The revision IDs with confirmed and retained public text.
     """
+    owners = dict(rows.select("revision_id", "page_id").iter_rows())
+    packed = store.mirrored_texts(owners, durable=True)
     verified = []
     missing = {}
-    for identifier, page, visible in rows.select(
-        "revision_id",
-        "page_id",
-        "text_visible",
-    ).iter_rows():
-        if visible and store.reuse_article_body(identifier, page):
+    for row in rows.iter_rows(named=True):
+        identifier = row["revision_id"]
+        if packed[identifier] is not None:
             verified.append(identifier)
         else:
-            missing[identifier] = page
-    if not missing:
-        return verified
-    fetched = read_revision_contents(
-        site,
-        missing,
-        require_availability=True,
-        use_cache=False,
-    )
-    for identifier, content in fetched.items():
-        if content is None:
-            store.unavailable(identifier)
-        elif (content.page_id, content.revision_id) == (
-            missing[identifier],
-            identifier,
-        ):
-            store.put_content(content.store_fields())
-            verified.append(identifier)
+            if row.get("timestamp") is None:
+                row.pop("timestamp", None)
+            missing[identifier] = row
+    if missing:
+        with revision_text_cache(None, factory=lambda _wiki: store):
+            fetched = read_revision_contents(
+                site,
+                list(missing),
+                require_availability=True,
+                metadata=missing,
+            )
+        verified.extend(
+            revision for revision, body in fetched.items() if body is not None
+        )
     return verified
 
 
-def _fill_article_bodies(
+def _audit_loose_bodies(
     site: BaseSite,
-    members: pl.DataFrame,
     store: RevisionStore,
+    rows: pl.DataFrame,
+    should_yield: Callable[[], bool] | None,
+    *,
+    talk: bool,
+) -> None:
+    """Repair one bounded sample of loose files after primary work."""
+    if store.project_archive is not None or (
+        should_yield is not None and should_yield()
+    ):
+        return
+    kind = "talk" if talk else "article"
+    path = store.root / f"{kind}-body-audit.json"
+    try:
+        cursor = read_json_object(path, _CURSOR_BYTES)
+    except FileNotFoundError, ValueError, RecursionError:
+        cursor = {}
+    today = dt.datetime.now(dt.UTC).date().isoformat()
+    if cursor.get("finished_on") == today:
+        return
+    after = cursor.get("after", 0)
+    if type(after) is not int or not 0 <= after < (1 << 63):
+        after = 0
+    candidates = rows.filter(
+        pl.col("revision_id") > after,
+        pl.col("text_visible"),
+        pl.col("body_retained"),
+    )
+    sample = candidates.bottom_k(_TEXT_BATCH, by="revision_id")
+    if not sample.is_empty():
+        _body_batch(site, store, sample)
+    progress = (
+        {"after": sample["revision_id"].max()}
+        if candidates.height > _TEXT_BATCH
+        else {"finished_on": today}
+    )
+    atomic_json(path, progress, max_bytes=_CURSOR_BYTES)
+
+
+def _fill_bodies(
+    site: BaseSite,
+    store: RevisionStore,
+    articles: pl.DataFrame,
+    talks: pl.DataFrame,
     should_yield: Callable[[], bool] | None,
 ) -> None:
-    """Verify article text availability and archive selected heads."""
+    """Collect subjects and talks in one bounded exact-ID queue.
+
+    Raises:
+        InventoryChangedError: Selected IDs span conflicting owners.
+    """
+    pending = pl.concat([
+        rows.filter(
+            pl.col("text_visible"),
+            ~pl.col("body_retained"),
+        ).select("revision_id")
+        for rows in (articles, talks)
+    ])
+    if pending.is_empty():
+        return
+    path = store.root / "revision-text-progress.json"
+    deadline = monotonic() + _INPUT_SLICE_SECONDS * 2
+    batches = _text_batches(pending, path)
+    selected = pl.col("revision_id").is_in([
+        key for batch, _ in batches for key in batch
+    ])
+    subjects = articles.filter(selected)
+    discussion = talks.filter(selected)
+    rows = pl.concat([subjects, discussion], how="diagonal")
+    if rows["revision_id"].is_duplicated().any():
+        message = "Revision inventory contains conflicting owners."
+        raise InventoryChangedError(message)
+    done = []
+    try:
+        for identifiers, advance in batches:
+            if _slice_finished(deadline, should_yield):
+                break
+            done.extend(
+                _body_batch(
+                    site,
+                    store,
+                    rows.filter(pl.col("revision_id").is_in(identifiers)),
+                ),
+            )
+            if advance:
+                _checkpoint_text(path, identifiers[-1])
+    finally:
+        if done:
+            store.record_article_bodies(
+                subjects.filter(pl.col("revision_id").is_in(done))[
+                    "revision_id"
+                ].to_list()
+            )
+            store.record_talk_bodies(
+                discussion.filter(pl.col("revision_id").is_in(done))[
+                    "revision_id"
+                ].to_list()
+            )
+    _LOGGER.info(
+        "%s retained %s revision bodies from %s pending.",
+        store.wiki,
+        len(done),
+        pending.height,
+    )
+
+
+def _article_heads(
+    members: pl.DataFrame,
+    store: RevisionStore,
+) -> pl.DataFrame:
+    """Select subject visibility and ancestry from the shared base.
+
+    Returns:
+        Confirmed public subjects with their body coverage.
+    """
     articles = (
         members
         .filter(
             pl.col("page_namespace") == 0,
             pl.col("page_is_redirect") == 0,
+            pl.col("page_id") > 0,
+            pl.col("page_revision") > 0,
         )
-        .select("page_id", pl.col("page_revision").alias("revision_id"))
-        .filter((pl.col("page_id") > 0) & (pl.col("revision_id") > 0))
+        .select(
+            "page_id",
+            pl.col("page_revision").alias("revision_id"),
+            ((pl.col("page_deleted") & 1) == 0).alias("text_visible"),
+            pl.col("page_parent_id").alias("parent_id"),
+            pl.col("page_rev_timestamp").alias("timestamp"),
+        )
         .sort("revision_id")
     )
-    prior = store.article_head_revisions()
-    retired = prior.join(articles, on="revision_id", how="anti")
-    visibility = revision_text_visibility(
-        site,
-        pl.concat([articles["revision_id"], retired["revision_id"]]),
-    )
-    _retire_hidden(
-        store,
-        visibility.filter(~pl.col("text_visible"))["revision_id"],
-    )
-    _confirm_absence(
-        site,
-        store,
-        retired.join(visibility, on="revision_id", how="anti")["revision_id"],
-    )
-    public = articles.join(
-        visibility.filter(pl.col("text_visible")),
-        on=["page_id", "revision_id"],
-        how="semi",
-    )["revision_id"]
-    selected = store.select_article_revisions(articles, public).join(
-        visibility,
-        on=["page_id", "revision_id"],
-        how="left",
-    )
-    pending = selected.filter(
-        pl.col("text_visible").is_null()
-        | (pl.col("text_visible") & ~pl.col("body_retained")),
-    )
-    path = store.root / "article-text-progress.json"
-    deadline = monotonic() + _INPUT_SLICE_SECONDS
-    done: list[int] = []
-    for identifiers, advance in _text_batches(pending, path):
-        if _slice_finished(deadline, should_yield):
-            break
-        done.extend(
-            _article_batch(
-                site,
-                store,
-                pending.filter(pl.col("revision_id").is_in(identifiers)),
-            ),
+    restricted = articles.filter(~pl.col("text_visible"))
+    changed = _retire_hidden(store, restricted["revision_id"])
+    if changed and store.runtime is not None:
+        affected = dict(
+            restricted
+            .filter(pl.col("revision_id").is_in(changed))
+            .select("revision_id", "page_id")
+            .iter_rows()
         )
-        if advance:
-            _checkpoint_text(path, identifiers[-1])
-    store.record_article_bodies(done)
-    _LOGGER.info(
-        "%s retained %s current article bodies.",
-        store.wiki,
-        len(done),
+        revision_invalidations.invalidate(
+            store.runtime,
+            store.wiki,
+            set(affected.values()),
+            restricted=affected,
+        )
+    keys = ["page_id", "revision_id"]
+    public = articles.filter(pl.col("text_visible"))
+    selected = store.select_article_revisions(
+        articles.select(keys), public["revision_id"]
     )
+    return public.join(selected, on=keys)
+
+
+def _fill_revision_bodies(
+    site: BaseSite,
+    members: pl.DataFrame,
+    store: RevisionStore,
+    should_yield: Callable[[], bool] | None,
+) -> None:
+    """Advance missing bodies before rotating through durable files."""
+    articles = _article_heads(members, store)
+    talks = store.talk_inventory().select(
+        "page_id",
+        "revision_id",
+        "parent_id",
+        "text_visible",
+        "body_retained",
+    )
+    _fill_bodies(site, store, articles, talks, should_yield)
+    _audit_loose_bodies(site, store, articles, should_yield, talk=False)
+    _audit_loose_bodies(site, store, talks, should_yield, talk=True)
 
 
 def refresh_inputs(
@@ -794,8 +960,7 @@ def refresh_inputs(
 
     Args:
         now: UTC cycle used to select the shared project observations.
-        membership_reader: Optional complete live membership reader for
-            polling more frequently than the shared hourly observation.
+        membership_reader: Reader pinned to the current project base.
         historical: Reconcile all talk history for this UTC window.
         should_yield: Optional caller signal to stop at the next batch.
 
@@ -823,26 +988,31 @@ def refresh_inputs(
 def _revision_members(
     site: BaseSite,
     project: str,
-    now: dt.datetime,
+    now: dt.datetime | None,
     reader: Callable[[BaseSite, str], pl.DataFrame] | None,
-) -> pl.DataFrame:
-    """Validate a shared or live observation before any cache pruning.
+) -> tuple[pl.DataFrame, pl.DataFrame]:
+    """Validate a published observation before changing coverage.
 
     Returns:
-        The complete project membership from the selected source.
+        Complete membership and talk heads from the same capture.
 
     Raises:
-        ValueError: The selected project had no membership rows.
+        ValueError: The selected project has no usable capture.
     """
+    wiki = site.dbName()
+    base = selected_base(wiki) or project_base.read(wiki, cycle=now)
+    if base is None:
+        message = f"Revision collection requires a published {wiki} base."
+        raise ValueError(message)
     members = (
         reader(site, project)
         if reader is not None
-        else collect_project_membership(site, project, now=now)
+        else select_members(base.members, wiki, project)
     )
     if members.is_empty():
         message = "Revision collection requires complete membership."
         raise ValueError(message)
-    return members
+    return members, _talk_heads(members, base.pages, wiki)
 
 
 def _refresh_inputs(
@@ -867,17 +1037,21 @@ def _refresh_inputs(
     window = now.astimezone(dt.UTC).strftime("%Y%m%dT%H")
     deadline = monotonic() + _INPUT_PASS_SECONDS
     job = ARTICLE_HISTORY if historical else TALK_REVISIONS
+    # Alternate first admission when the backlog spans several slices.
+    scopes = PROJECT_DATA_SCOPES
+    if (now.minute // ARTICLE_REFRESH_MINUTES) % 2:
+        scopes = tuple(reversed(scopes))
     with collection_run(job, trigger="scheduled") as execution:
-        for language, project in PROJECT_DATA_SCOPES:
+        for language, project in scopes:
             if _slice_finished(deadline, should_yield):
                 complete = False
                 break
             try:
                 site = pywikibot.Site(language, "wikipedia")
-                members = _revision_members(
+                members, heads = _revision_members(
                     site,
                     project,
-                    now,
+                    None if historical else now,
                     membership_reader,
                 )
                 store = RevisionStore.for_wiki(runtime, site.dbName())
@@ -894,7 +1068,7 @@ def _refresh_inputs(
                     partial(
                         _refresh_historical_talks,
                         site,
-                        members,
+                        heads,
                         store,
                         window,
                         should_yield,
@@ -905,18 +1079,17 @@ def _refresh_inputs(
                     partial(
                         _refresh_current_talks,
                         site,
-                        members,
+                        heads,
                         store,
                         should_yield,
                     ),
                     partial(
-                        _fill_article_bodies,
+                        _fill_revision_bodies,
                         site,
                         members,
                         store,
                         should_yield,
                     ),
-                    partial(_fill_talk_bodies, site, store, should_yield),
                 )
             for stage in stages:
                 if _slice_finished(deadline, should_yield):

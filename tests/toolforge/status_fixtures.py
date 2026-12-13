@@ -138,7 +138,7 @@ def executions(count: int) -> dict:
 
 
 def report_card_snapshot() -> dict:
-    """Exercise daily and hourly cards across saved outcomes.
+    """Exercise daily and quarter-hour cards across saved outcomes.
 
     Returns:
         Synthetic saved observations for browser layout verification.

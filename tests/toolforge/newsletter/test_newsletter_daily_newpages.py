@@ -54,8 +54,8 @@ class TestDailyNewArticleRefresh(TestCase):
 
     @staticmethod
     def test_later_draft_keeps_daily_membership_observation_time() -> None:
-        """Distinguish a reused snapshot from fresh register reads."""
-        captured = dt.datetime(2026, 11, 4, 0, 3, tzinfo=dt.UTC)
+        """Use the same SQL cutoff for membership and the register."""
+        captured = dt.datetime(2026, 11, 4, 0, 3, 11, 321, tzinfo=dt.UTC)
         prepared = captured.replace(hour=13)
         result = collect_source_facts(
             DailyRegisterReader(),
@@ -68,7 +68,7 @@ class TestDailyNewArticleRefresh(TestCase):
             current_observed_at=captured,
         )
         facts = result["issues"]["2027-01"]
-        assert facts["updated_at"] == prepared.isoformat()
+        assert facts["updated_at"] == captured.isoformat()
         assert facts["overview_observed_at"] == captured.isoformat()
         assert facts["year_review"]["overview_observed_at"] == (
             captured.isoformat()
@@ -77,7 +77,7 @@ class TestDailyNewArticleRefresh(TestCase):
             captured.isoformat()
         )
         assert facts["new_pages_data"]["source_observed_at"] == (
-            prepared.isoformat()
+            captured.isoformat()
         )
         assert valid_newsletter(result)
 

@@ -6,8 +6,12 @@
 from __future__ import annotations
 
 import datetime as dt
+import hashlib
+from dataclasses import replace
 from pathlib import Path
+from shutil import copytree
 from tempfile import TemporaryDirectory
+from time import time_ns
 from unittest import TestCase
 from unittest.mock import patch
 
@@ -24,10 +28,17 @@ from sqlalchemy import (
 )
 from wiki_fixtures import OfflineSite
 
-from data.articles import quality_details, revision_timeline as store
+from data import revision_invalidations
+from data.articles import (
+    quality_details,
+    revision_history,
+    revision_timeline as store,
+)
+from shared.sources import revisions as content
 from shared.sources.quarry import Replica, revisions
 from shared.sources.revisions import RevisionContent
-from tasks.articles import revision_timeline as collector
+from tasks import prose
+from tasks.articles import revision_timeline as collector, source_history
 
 
 class ArticleRevisionTimelineTests(TestCase):
@@ -97,8 +108,48 @@ class ArticleRevisionTimelineTests(TestCase):
         self.enterContext(
             patch.object(revisions, "_replica", return_value=adapter),
         )
+        self.available: dict[int, RevisionContent] = {}
         self.bodies = self.enterContext(
-            patch.object(collector, "read_revision_contents", return_value={}),
+            patch.object(content, "_download", side_effect=self._download),
+        )
+
+    def _download(
+        self,
+        _site: OfflineSite,
+        batch: list[int],
+        *_args: object,
+        **_kwargs: object,
+    ) -> tuple[dict[int, RevisionContent | None], set[int]]:
+        """Simulate a fresh API response and exercise durable retention.
+
+        Returns:
+            Exact fixture records or a missing public sample.
+        """
+        return {
+            key: (
+                replace(self.available[key], read_started_ns=time_ns())
+                if key in self.available
+                else None
+            )
+            for key in batch
+        }, set()
+
+    @staticmethod
+    def _body(
+        page_id: int, revision: int, at: dt.datetime, text: str
+    ) -> RevisionContent:
+        """Build a verifiable archived body.
+
+        Returns:
+            An exact source body matching its main slot hash.
+        """
+        return RevisionContent(
+            page_id,
+            "Game",
+            revision,
+            at,
+            hashlib.sha1(text.encode(), usedforsecurity=False).hexdigest(),
+            text,
         )
 
     def _append(
@@ -221,14 +272,18 @@ class ArticleRevisionTimelineTests(TestCase):
             (15, 7, b"20110304000000", 0, None),
             (21, 39, b"20230502010203", 0, None),
         ])
-        with patch.object(
-            collector,
-            "article_revision_years",
-            wraps=revisions.article_revision_years,
-        ) as source:
+        with (
+            patch.object(
+                source_history,
+                "article_histories",
+                wraps=revisions.article_histories,
+            ) as source,
+            patch.object(collector, "article_revision_years") as aggregate,
+        ):
             self._refresh(15)
             self._refresh(15)
-        source.assert_called_once_with(self.site, {39: (21, 0), 7: (15, 0)})
+        aggregate.assert_not_called()
+        source.assert_called_once_with(self.site, {39: 21, 7: 15})
         assert list(source.call_args.args[1]) == [39, 7]
         history = store.load(self.runtime, 7)
         assert history is not None
@@ -246,12 +301,12 @@ class ArticleRevisionTimelineTests(TestCase):
             (23, 7, b"20120304000000", 4, 456),
         ])
         with patch.object(
-            collector,
-            "article_revision_years",
-            wraps=revisions.article_revision_years,
+            source_history,
+            "article_histories",
+            wraps=revisions.article_histories,
         ) as source:
             self._refresh(23)
-        source.assert_called_once_with(self.site, {7: (23, 15)})
+        assert source.call_args.kwargs["anchor"].revision_id == 15
         history = store.load(self.runtime, 7)
         assert history is not None
         assert history["created_at"] == "2009-01-01T00:00:00+00:00"
@@ -278,14 +333,16 @@ class ArticleRevisionTimelineTests(TestCase):
                 "head": [15, 21],
             }),
         )["page_id"].to_list() == [39]
-        assert quality_details.creation_years(
+        details, years = quality_details.presentation(
             self.runtime,
             pl.DataFrame({
                 "page_id": [7, 39],
                 "article_revision_id": [15, 21],
             }),
-            {},
-        ).to_dicts() == [{"page_id": 39, "creation_year": 2023}]
+            observed_at=dt.datetime.now(dt.UTC),
+        )
+        assert set(details) == {"39"}
+        assert years.to_dicts() == [{"page_id": 39, "creation_year": 2023}]
 
     def test_missing_heads_and_backwards_changes_preserve_consistency(
         self,
@@ -356,29 +413,23 @@ class ArticleRevisionTimelineTests(TestCase):
         ])
         with patch.object(collector, "_collect_prose"):
             self._refresh(15)
-        self.bodies.return_value = {
-            10: RevisionContent(
+        self.available = {
+            10: self._body(
                 7,
-                "Game",
                 10,
                 dt.datetime(2009, 1, 2, tzinfo=dt.UTC),
-                "",
                 "<!-- No prose -->",
             ),
-            11: RevisionContent(
+            11: self._body(
                 7,
-                "Game",
                 11,
                 dt.datetime(2009, 2, 3, tzinfo=dt.UTC),
-                "",
                 "中文 ABC 123\n==参考资料==\n不計算",
             ),
-            12: RevisionContent(
+            12: self._body(
                 39,
-                "Other",
                 12,
                 dt.datetime(2010, 1, 2, tzinfo=dt.UTC),
-                "",
                 "不同頁面",
             ),
         }
@@ -396,13 +447,11 @@ class ArticleRevisionTimelineTests(TestCase):
     def test_english_list_policy_changes_at_the_same_head(self) -> None:
         """Recalculate words under the new template policy."""
         self._append([(15, 7, b"20110102000000", 0, 100)])
-        self.bodies.return_value = {
-            15: RevisionContent(
+        self.available = {
+            15: self._body(
                 7,
-                "Game",
                 15,
                 dt.datetime(2011, 1, 2, tzinfo=dt.UTC),
-                "",
                 "Words count {{Example|one two}}<ref>skip it</ref>",
             ),
         }
@@ -413,6 +462,9 @@ class ArticleRevisionTimelineTests(TestCase):
             "page_is_redirect": [False],
             "rev_id": [15],
         })
+        measure = self.enterContext(
+            patch.object(prose, "measure", wraps=prose.measure)
+        )
         for grade, count in [("GA", 2), ("List", 4), ("GA", 2)]:
             collector.refresh(
                 site,
@@ -425,6 +477,8 @@ class ArticleRevisionTimelineTests(TestCase):
             ] == [
                 {"at": "2011-01-02T00:00:00+00:00", "count": count},
             ]
+        self.bodies.assert_called_once()
+        assert measure.call_count == 2
 
     def test_rechecks_visibility_without_clearing_counts_on_read_failure(
         self,
@@ -467,6 +521,273 @@ class ArticleRevisionTimelineTests(TestCase):
         assert history["years"] == [{"year": 2011, "edits": 1}]
         self.bodies.assert_not_called()
 
+    def test_unchanged_archive_rebuilds_projection_without_new_requests(
+        self,
+    ) -> None:
+        """Recover charts from durable facts without reparsing."""
+        self._append([
+            (15, 7, b"20110102000000", 0, 50),
+            (21, 39, b"20230502010203", 0, None),
+        ])
+        self.available = {
+            15: self._body(
+                7, 15, dt.datetime(2011, 1, 2, tzinfo=dt.UTC), "文字"
+            ),
+        }
+        members = pl.DataFrame({
+            "page_id": [7, 39],
+            "page_namespace": [0, 0],
+            "page_is_redirect": [False, False],
+            "pa_class": ["丙", "典范"],
+            "page_revision": [15, 21],
+            "page_deleted": [0, 0],
+        })
+        with (
+            patch.object(prose, "measure", wraps=prose.measure) as measured,
+            patch.object(
+                source_history,
+                "article_histories",
+                wraps=revisions.article_histories,
+            ) as histories,
+            patch.object(collector, "article_revision_years") as annual,
+            patch.object(collector, "revision_text_visibility") as visibility,
+        ):
+            collector.refresh(self.site, members, runtime=self.runtime)
+            paths = list((self.runtime / "data").rglob("*.parquet"))
+            versions = [path.stat().st_ino for path in paths]
+            collector.refresh(self.site, members, runtime=self.runtime)
+            assert versions == [path.stat().st_ino for path in paths]
+            restored = self.runtime / "restart"
+            copytree(self.runtime / "data", restored / "data")
+            store.invalidate_history(restored, {7})
+            assert store.load(restored, 7) is None
+            assert store.load(restored, 39) is not None
+            collector.refresh(self.site, members, runtime=restored)
+            assert store.load(restored, 7) == store.load(self.runtime, 7)
+        histories.assert_called_once()
+        annual.assert_not_called()
+        visibility.assert_not_called()
+        self.bodies.assert_called_once()
+        measured.assert_called_once()
+
+    def test_same_head_reconciliation_applies_import_and_transfer(
+        self,
+    ) -> None:
+        """Detect imported older edits and remove reassigned samples."""
+        self._append([
+            (15, 7, b"20110102000000", 0, 50),
+            (21, 39, b"20230502010203", 0, None),
+        ])
+        self._refresh(15)
+        self._append([(30, 7, b"20050501000000", 0, 1)])
+        self._reconcile(7, 15)
+        self._refresh(15)
+        assert store.load(self.runtime, 7)["years"] == [
+            {"year": 2005, "edits": 1},
+            {"year": 2011, "edits": 1},
+        ]
+        self._append([(31, 7, b"20110103000000", 0, 51)])
+        with self.engine.begin() as connection:
+            connection.execute(
+                update(self.revision)
+                .where(self.revision.c.rev_id == 31)
+                .values(rev_parent_id=15),
+            )
+        with patch.object(
+            store, "commit", wraps=store.commit
+        ) as update_series:
+            self._refresh(31)
+        assert update_series.call_args.args[1]["after"].to_list() == [15]
+        assert store.load(self.runtime, 7)["years"] == [
+            {"year": 2005, "edits": 1},
+            {"year": 2011, "edits": 2},
+        ]
+        with self.engine.begin() as connection:
+            connection.execute(
+                update(self.revision)
+                .where(self.revision.c.rev_id == 30)
+                .values(rev_page=39),
+            )
+        self._reconcile(7, 31)
+        self._reconcile(39, 21)
+        self._refresh(31)
+        assert store.load(self.runtime, 7)["years"] == [
+            {"year": 2011, "edits": 2},
+        ]
+        assert store.load(self.runtime, 39)["years"] == [
+            {"year": 2005, "edits": 1},
+            {"year": 2023, "edits": 1},
+        ]
+
+    def _reconcile(self, page_id: int, head: int) -> None:
+        """Replace the public prefix just as a rotating check would."""
+        current = revisions.article_histories(self.site, {page_id: head})
+        revision_history.update(
+            self.runtime,
+            "zhwiki",
+            page_id,
+            lambda _: current[page_id],
+        )
+
+    def test_hidden_and_restored_samples_invalidate_exact_page(self) -> None:
+        """Revoke chart measurements at unchanged heads."""
+        self._append([
+            (10, 7, b"20100102000000", 0, 50),
+            (15, 7, b"20110102000000", 0, None),
+            (21, 39, b"20230502010203", 0, None),
+        ])
+        self.available = {
+            10: self._body(
+                7, 10, dt.datetime(2010, 1, 2, tzinfo=dt.UTC), "中文"
+            ),
+        }
+        self._refresh(15)
+        assert store.load(self.runtime, 7)["prose"][0]["count"] == 2
+        for flag in (1, 0):
+            with self.engine.begin() as connection:
+                connection.execute(
+                    update(self.revision)
+                    .where(self.revision.c.rev_id == 10)
+                    .values(rev_deleted=flag),
+                )
+            self._reconcile(7, 15)
+            assert store.load(self.runtime, 7) is None
+            self._refresh(15)
+            if flag:
+                assert store.load(self.runtime, 7)["prose"] == []
+                assert store.load(self.runtime, 7)["sizes"] == []
+        assert self.bodies.call_count == 2
+        assert store.load(self.runtime, 7)["prose"][0]["count"] == 2
+
+    def test_aggregate_fallback_includes_imports_without_double_count(
+        self,
+    ) -> None:
+        """Handle pages larger than the retained-history row bound."""
+        self._append([
+            (15, 7, b"20110102000000", 0, 50),
+            (21, 39, b"20230502010203", 0, None),
+            (30, 7, b"20010101000000", 0, 23),
+        ])
+        with patch.object(
+            source_history, "prime_histories", return_value={7, 39}
+        ):
+            self._refresh(15)
+            self._append([(31, 7, b"20120101000000", 0, 51)])
+            self._refresh(31)
+        assert store.load(self.runtime, 7)["years"] == [
+            {"year": 2001, "edits": 1},
+            {"year": 2011, "edits": 1},
+            {"year": 2012, "edits": 1},
+        ]
+
+    def test_base_restriction_expires_a_recent_prose_sample(self) -> None:
+        """Drop a hidden head before its scheduled sample check."""
+        self._append([(15, 7, b"20110102000000", 0, 50)])
+        self.available = {
+            15: self._body(
+                7, 15, dt.datetime(2011, 1, 2, tzinfo=dt.UTC), "文字"
+            ),
+        }
+        members = pl.DataFrame({
+            "page_id": [7],
+            "page_namespace": [0],
+            "page_is_redirect": [False],
+            "pa_class": ["丙"],
+            "page_revision": [15],
+            "page_deleted": [0],
+        })
+        with patch.object(collector, "revision_text_visibility") as source:
+            collector.refresh(self.site, members, runtime=self.runtime)
+            assert store.load(self.runtime, 7)["prose"][0]["count"] == 2
+            with self.engine.begin() as connection:
+                connection.execute(
+                    update(self.revision)
+                    .where(self.revision.c.rev_id == 15)
+                    .values(rev_deleted=1)
+                )
+            collector.refresh(
+                self.site,
+                members.with_columns(pl.lit(1).alias("page_deleted")),
+                runtime=self.runtime,
+            )
+        source.assert_not_called()
+        self.bodies.assert_called_once()
+        assert store.load(self.runtime, 7)["prose"] == []
+        assert store.load(self.runtime, 7)["sizes"] == []
+
+    def test_rejects_modified_counts_and_rebuilds_from_history(self) -> None:
+        """Detect content damage even when Parquet remains readable."""
+        self._append([(15, 7, b"20110102000000", 0, 50)])
+        self._refresh(15)
+        path = store.path_for(self.runtime, 7)
+        metadata = pl.read_parquet_metadata(path)
+        metadata.pop("ARROW:schema", None)
+        damaged = pl.read_parquet(path).with_columns(pl.col("edits") + 1)
+        damaged.write_parquet(path, metadata=metadata)
+        with self.assertRaises(ValueError):
+            store.load(self.runtime, 7)
+        with self.assertLogs(
+            "data.articles.revision_timeline",
+            level="WARNING",
+        ):
+            self._refresh(15)
+        assert store.load(self.runtime, 7)["years"] == [
+            {"year": 2011, "edits": 1}
+        ]
+
+    def test_restriction_during_source_read_defers_publication(self) -> None:
+        """Preserve concurrent restrictions during collection."""
+        self._append([
+            (15, 7, b"20110102000000", 0, 50),
+            (21, 39, b"20230502010203", 0, None),
+        ])
+        prime = source_history.prime_histories
+
+        def interrupt(*args: object, **kwargs: object) -> set[int]:
+            result = prime(*args, **kwargs)
+            revision_invalidations.notify(self.runtime)
+            return result
+
+        with patch.object(source_history, "prime_histories", interrupt):
+            self._refresh(15)
+        assert store.load(self.runtime, 7) is None
+        with patch.object(source_history, "article_histories") as histories:
+            self._refresh(15)
+        histories.assert_not_called()
+        assert store.load(self.runtime, 7)["years"] == [
+            {"year": 2011, "edits": 1},
+        ]
+
+    def test_detail_links_require_matching_project_clock(self) -> None:
+        """Use one cohort for links and annual metadata."""
+        self._append([(15, 7, b"20110102000000", 0, 50)])
+        self._refresh(15)
+        observed_at = dt.datetime.now(dt.UTC)
+        links = pl.DataFrame({
+            "page_id": [7, 39],
+            "english_title": ["Game", "Other"],
+            "english_grade": ["GA", "B"],
+        })
+        with patch.object(
+            quality_details.project_links,
+            "counterparts",
+            return_value=links,
+        ) as selected:
+            details, years = quality_details.presentation(
+                self.runtime,
+                pl.DataFrame({"page_id": [7], "article_revision_id": [15]}),
+                observed_at=observed_at,
+            )
+        selected.assert_called_once_with(
+            self.runtime,
+            "zhwiki",
+            observed_at=observed_at,
+        )
+        assert set(details) == {"7"}
+        assert details["7"]["english_grade"] == "GA"
+        assert details["7"]["years"] == [{"year": 2011, "edits": 1}]
+        assert years.rows() == [(7, 2011)]
+
     def test_rejects_corrupt_saved_parquet(self) -> None:
         """Reject corrupt Parquet for an otherwise known page."""
         path = store.path_for(self.runtime, 7)
@@ -474,3 +795,11 @@ class ArticleRevisionTimelineTests(TestCase):
         path.write_bytes(b"invalid")
         with self.assertRaises(pl.exceptions.PolarsError):
             store.load(self.runtime, 7)
+        self._append([(15, 7, b"20110102000000", 0, 50)])
+        with self.assertLogs(
+            "data.articles.revision_timeline", level="WARNING"
+        ):
+            self._refresh(15)
+        assert store.load(self.runtime, 7)["years"] == [
+            {"year": 2011, "edits": 1},
+        ]

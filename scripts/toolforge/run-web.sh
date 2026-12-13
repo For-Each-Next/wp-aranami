@@ -9,6 +9,5 @@ port=8000
 if [ "${1-}" = --webservice ]; then
     shift
     port=8080
-    export ARANAMI_LOCAL_ARTICLE_QUERY=1
 fi
 exec "$runtime_python" -m webservice.server --host 0.0.0.0 --port "$port" --runtime "$tool_dir" "$@"

@@ -17,13 +17,14 @@ import polars as pl
 
 from data import project_assessments, project_data
 from shared.assessment_profiles import assessment_profile
+from shared.review_sources import CHALLENGE_TITLE as TITLE
 from tasks.consistency_evidence import issue, source_evidence
+from tasks.zhwiki.homepage import parsed_titles
 
 if TYPE_CHECKING:
     from data.reports import ReportBundle
     from shared.sources.wiki import WikiReader
 
-TITLE = "WikiProject:电子游戏/里程碑/基础条目扩充挑战"
 CHECK_ID = "quarterly_challenge"
 FIELDS = (
     "fa",
@@ -363,7 +364,15 @@ def collect_quarter_check(
         )
         return [], check
     try:
-        dates = parse_quarter_dates(text)
+        saved = parsed_titles(
+            TITLE + ":quarter-dates-1",
+            read.revision_id(TITLE),
+            text,
+            lambda source: [
+                day.isoformat() for day in parse_quarter_dates(source)
+            ],
+        )
+        dates = [dt.date.fromisoformat(day) for day in saved]
     except ValueError:
         check["status"] = "unsupported"
         return [], check

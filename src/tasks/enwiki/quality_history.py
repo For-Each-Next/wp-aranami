@@ -3,8 +3,6 @@
 from __future__ import annotations
 
 import datetime as dt
-import hashlib
-import json
 import logging
 import re
 from time import monotonic
@@ -14,16 +12,13 @@ import mwparserfromhell
 import polars as pl
 from pywikibot.exceptions import Error
 from pywikibot.site import Namespace
-from sqlalchemy.exc import SQLAlchemyError
 
 from data.articles import history_store
 from data.articles.quality_history import ENGLISH_GRADES, prepare_directory
 from data.articles.storage import ENGLISH_HISTORY_PATH
-from data.caching.quality_dates import former_quality_candidates
 from data.paths import flat_path
 from shared.config import ARTICLE_REFRESH_MINUTES
 from shared.sources.assessment_history import HistoryBudget
-from shared.sources.quarry.projects import category_observations
 from shared.sources.revisions import read_revision_contents
 from shared.sources.wiki import template_aliases
 from shared.support.dates import parse_complete_date
@@ -35,6 +30,7 @@ from shared.support.templates import (
     template_page,
 )
 from tasks.enwiki.quality_dates import PROFILE, QUALITY_TARGETS
+from tasks.enwiki.talks import parser_identity
 from tasks.quality_milestones import normalize_action_name, normalize_result
 
 if TYPE_CHECKING:
@@ -204,54 +200,30 @@ def _template_roles(
         for name in names
         if (page := template_page(name, site)) is not None
     }
-    identity = hashlib.sha256(json.dumps(aliases, sort_keys=True).encode())
-    return templates, f"enwiki-quality-history:1:{identity.hexdigest()}"
+    identity = parser_identity(
+        site, f"history:2:{mwparserfromhell.__version__}", _TEMPLATES, aliases
+    )
+    return templates, f"enwiki-quality-history:2:{identity}"
 
 
-def _category_candidates(site: BaseSite) -> pl.DataFrame:
+def _category_candidates(categories: pl.DataFrame) -> pl.DataFrame:
     """Find subject IDs in the audited former-recognition categories.
 
     Returns:
         Candidate identities. Each underlying talk still needs evidence.
     """
-    return (
-        category_observations(site, _FORMER_CATEGORIES)
-        .filter(
-            pl.col("page_namespace").is_in([Namespace.MAIN, Namespace.TALK])
-        )
-        .select(
-            pl
-            .when(pl.col("page_namespace") == Namespace.TALK)
-            .then(pl.col("article_page_id"))
-            .otherwise(pl.col("page_id"))
-            .alias("page_id")
-        )
+    return categories.filter(
+        pl.col("name").is_in([
+            name.replace(" ", "_") for name in _FORMER_CATEGORIES
+        ]),
+        pl.col("page_namespace").is_in([Namespace.MAIN, Namespace.TALK]),
+    ).select(
+        pl
+        .when(pl.col("page_namespace") == Namespace.TALK)
+        .then(pl.col("article_page_id"))
+        .otherwise(pl.col("page_id"))
+        .alias("page_id")
     )
-
-
-def _former_members(
-    site: BaseSite, runtime: Path, now: dt.datetime
-) -> pl.DataFrame:
-    """Read cached replica candidates independently of current grades.
-
-    Returns:
-        Candidate IDs or typed absence when replica discovery fails.
-    """
-    try:
-        return former_quality_candidates(
-            runtime, now.date(), lambda: _category_candidates(site)
-        )
-    except (
-        Error,
-        OSError,
-        SQLAlchemyError,
-        ValueError,
-        pl.exceptions.PolarsError,
-    ):
-        _LOG.warning(
-            "English former-recognition discovery pending.", exc_info=True
-        )
-        return pl.DataFrame(schema={"page_id": pl.Int64})
 
 
 def _pending_heads(
@@ -326,7 +298,6 @@ def _collect(
         Bounded exact observations, including proven empty histories.
     """
     bodies = read_revision_contents(site, batch["revision_id"])
-    observed_at = dt.datetime.now(dt.UTC)
     rows = []
     for row in batch.iter_rows(named=True):
         revision = row["revision_id"]
@@ -341,7 +312,7 @@ def _collect(
             continue
         rows.append({
             **row,
-            "observed_at": observed_at,
+            "observed_at": scope_at,
             "contract": contract,
             "events": _extract_events(
                 body.text, site, templates, scope_at.date()
@@ -350,13 +321,14 @@ def _collect(
     return pl.DataFrame(rows, schema=history_store.SCHEMA)
 
 
-def refresh(
+def refresh(  # ruff: ignore[too-many-arguments] - Explicit source frames and budget.
     site: BaseSite,
     members: pl.DataFrame,
     scope_at: dt.datetime,
     runtime: Path,
     *,
     should_yield: Callable[[], bool],
+    categories: pl.DataFrame,
 ) -> None:
     """Checkpoint English quality observations and prepare history.
 
@@ -367,21 +339,31 @@ def refresh(
         message = "English quality history requires enwiki."
         raise ValueError(message)
     budget = HistoryBudget(monotonic() + _BUDGET_SECONDS, should_yield)
-    now = dt.datetime.now(dt.UTC)
     path = flat_path(runtime / ENGLISH_HISTORY_PATH)
+    hidden = (
+        members
+        .filter((pl.col("talk_deleted") & 1) != 0)
+        .select(
+            pl.col("talk_page_id").alias("page_id"),
+            pl.col("talk_page_rev").alias("revision_id"),
+        )
+        .drop_nulls()
+    )
+    history_store.invalidate(path, hidden, observed_at=scope_at)
+    members = members.filter((pl.col("talk_deleted") & 1) == 0)
     try:  # ruff: ignore[too-many-statements-in-try-clause] - Repair the projection even when acquisition yields.
         template_roles = _template_roles(site, budget)
         if template_roles is None or not budget.admit():
             return
         templates, contract = template_roles
-        former = _former_members(site, runtime, now)
+        former = _category_candidates(categories)
         pending = _pending_heads(
             members, history_store.load(path), former, contract
         )
         if pending.is_empty() or not budget.admit():
             return
         fresh = _collect(
-            site, _batch(pending, now), templates, contract, scope_at
+            site, _batch(pending, scope_at), templates, contract, scope_at
         )
         if not fresh.is_empty():
             history_store.merge_save(path, fresh, wiki="enwiki")

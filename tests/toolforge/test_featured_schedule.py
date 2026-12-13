@@ -3,19 +3,15 @@
 from __future__ import annotations
 
 import datetime as dt
-from typing import TYPE_CHECKING
 from unittest import TestCase
+from unittest.mock import Mock
 
 import polars as pl
+from pywikibot.exceptions import NoPageError
 from test_section_cache import DashboardFixture
 from wiki_fixtures import article_url
 
-from data.website import read_homepage_forecasts, valid_homepage_forecast
-from shared.sources.revisions import RevisionContent
-from shared.sources.wiki import SourcePage
-
-if TYPE_CHECKING:
-    from collections.abc import Iterable
+from data.website import dashboard_forecasts, valid_homepage_forecast
 
 _START = dt.date(2026, 10, 13)
 _TODAY = "Wikipedia:典范条目/2026年10月13日"
@@ -29,33 +25,6 @@ def _daily_title(day: dt.date) -> str:
     return f"Wikipedia:典范条目/{day.year}年{day.month}月{day.day}日"
 
 
-def _source(
-    title: str,
-    text: str | None = None,
-    revision: int = 0,
-) -> SourcePage:
-    """Build a source page fixture.
-
-    Returns:
-        The dated slot with its source revision, when available.
-    """
-    content = (
-        RevisionContent(
-            page_id=revision,
-            title=title,
-            revision_id=revision,
-            timestamp=dt.datetime(2026, 8, 23, 12, 50, 58, tzinfo=dt.UTC),
-            sha1="0" * 40,
-            text=text,
-        )
-        if text is not None
-        else None
-    )
-    return SourcePage(
-        title=title, namespace=4, redirect=False, revision=content
-    )
-
-
 class FeaturedScheduleRefreshTests(DashboardFixture):
     """Connect verified wiki slots to the saved forecast reader."""
 
@@ -65,28 +34,34 @@ class FeaturedScheduleRefreshTests(DashboardFixture):
         self.clock = dt.datetime.combine(_START, dt.time(19), dt.UTC)
         self.membership.return_value = pl.DataFrame({
             "page_id": [1, 2],
+            "page_revision": [101, 102],
+            "page_touched": [self.clock, self.clock],
+            "page_deleted": [0, 0],
+            "page_is_redirect": [0, 0],
             "page_namespace": [0, 0],
             "full_title": [_SUBJECT, "Game list"],
         })
         aliases = {"Nintendo DSi": _SUBJECT}
         self.reader.resolve.side_effect = lambda name: aliases.get(name, name)
         self.sources = {_TODAY: _TODAY_SOURCE}
-        self.preload = self._patch(
-            "tasks.zhwiki.homepage.read_current_pages",
-            side_effect=self._read_sources,
-        )
+        self.preload = self.reader.prime
+        self.reader.side_effect = self._read_source
+        self.reader.revision_id.side_effect = lambda title: self.sources[
+            title
+        ][1]
 
-    def _read_sources(
-        self, _site: object, titles: Iterable[str]
-    ) -> list[SourcePage]:
-        """Load selected fixture slots in order.
+    def _read_source(self, title: str) -> str:
+        """Read a primed daily source.
 
         Returns:
-            One source observation per requested date.
+            Original markup for an assigned date.
+
+        Raises:
+            NoPageError: The selected date has no source.
         """
-        return [
-            _source(title, *self.sources.get(title, ())) for title in titles
-        ]
+        if title not in self.sources:
+            raise NoPageError(Mock())
+        return self.sources[title][0]
 
     def test_saved_schedule_covers_today_and_sparse_future_dates(self) -> None:
         """Save only explicit project FAs across the full window."""
@@ -113,15 +88,15 @@ class FeaturedScheduleRefreshTests(DashboardFixture):
                 "date_kind": "scheduled",
             }
         ]
-        self._collect(only_reports=_ONLY_RECOGNIZED)
+        snapshot = self._collect(only_reports=_ONLY_RECOGNIZED)
 
         self.preload.assert_called_once()
-        requested = tuple(self.preload.call_args.args[1])
+        requested = tuple(self.preload.call_args.args[0])
         assert requested == tuple(
             _daily_title(_START + dt.timedelta(days=offset))
             for offset in range(29)
         )
-        forecasts = read_homepage_forecasts(self.cache, self.clock)["homepage"]
+        forecasts = dashboard_forecasts(snapshot)["homepage"]
         assert forecasts["featured_schedule"] == [
             {
                 "title": _SUBJECT,
@@ -147,39 +122,40 @@ class FeaturedScheduleRefreshTests(DashboardFixture):
 
     def test_read_failure_retains_saved_schedule_and_recovers(self) -> None:
         """Distinguish unknown, retained and empty schedules."""
-        self.preload.side_effect = None
-        self.preload.return_value = [_source(_TODAY, *_TODAY_SOURCE)]
+        self.sources[_TODAY] = (_TODAY_SOURCE[0], 0)
         with self.assertLogs("tasks.website.collect", level="WARNING"):
-            self._collect(only_reports=_ONLY_RECOGNIZED)
+            snapshot = self._collect(only_reports=_ONLY_RECOGNIZED)
         assert (
             "featured_schedule"
-            not in read_homepage_forecasts(self.cache, self.clock)["homepage"]
+            not in dashboard_forecasts(snapshot)["homepage"]
         )
 
-        self.preload.side_effect = self._read_sources
-        self._collect(dt.timedelta(hours=1), only_reports=_ONLY_RECOGNIZED)
-        observed = read_homepage_forecasts(
-            self.cache, self.clock + dt.timedelta(hours=1)
-        )["homepage"]["featured_schedule"]
+        self.sources[_TODAY] = _TODAY_SOURCE
+        snapshot = self._collect(
+            dt.timedelta(hours=1), only_reports=_ONLY_RECOGNIZED
+        )
+        observed = dashboard_forecasts(snapshot)["homepage"][
+            "featured_schedule"
+        ]
         assert len(observed) == 1
 
         self.preload.side_effect = OSError("offline")
         with self.assertLogs("tasks.website.collect", level="WARNING"):
-            self._collect(dt.timedelta(hours=2), only_reports=_ONLY_RECOGNIZED)
+            snapshot = self._collect(
+                dt.timedelta(hours=2), only_reports=_ONLY_RECOGNIZED
+            )
         assert (
-            read_homepage_forecasts(
-                self.cache, self.clock + dt.timedelta(hours=2)
-            )["homepage"]["featured_schedule"]
+            dashboard_forecasts(snapshot)["homepage"]["featured_schedule"]
             == observed
         )
 
         self.sources.clear()
-        self.preload.side_effect = self._read_sources
-        self._collect(dt.timedelta(hours=3), only_reports=_ONLY_RECOGNIZED)
+        self.preload.side_effect = None
+        snapshot = self._collect(
+            dt.timedelta(hours=3), only_reports=_ONLY_RECOGNIZED
+        )
         assert (
-            read_homepage_forecasts(
-                self.cache, self.clock + dt.timedelta(hours=3)
-            )["homepage"]["featured_schedule"]
+            dashboard_forecasts(snapshot)["homepage"]["featured_schedule"]
             == []
         )
 

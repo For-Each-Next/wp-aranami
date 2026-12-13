@@ -78,7 +78,7 @@ class ArticleAssessmentHistoryTests(TestCase):
             }
             assert (
                 response.headers["cache-control"]
-                == "public, max-age=60, must-revalidate"
+                == "public, max-age=0, must-revalidate"
             )
             validator = {"If-None-Match": response.headers["etag"]}
             conditional = self.client.get(_URL, headers=validator)

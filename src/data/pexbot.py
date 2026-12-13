@@ -14,11 +14,13 @@ class PexBotReport:
         title: Normalized subscribed report title.
         checked_at: Actual UTC instant ending the history window.
         already_updated: Whether PexBot edited it in the last 24 hours.
+        observed_at: Replica completion time for the subscription list.
     """
 
     title: str
     checked_at: datetime
     already_updated: bool
+    observed_at: datetime | None = None
 
 
 if TYPE_CHECKING:

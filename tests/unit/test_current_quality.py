@@ -17,16 +17,16 @@ import polars as pl
 
 from data.articles import (
     assessment_history,
-    authorship_store,
     current_authorship,
     current_quality as store,
     history_store,
     quality_analysis,
     quality_authors,
-    quality_details,
+    quality_selection,
     rating_history,
+    revision_timeline,
 )
-from data.reports import ReportResult, ReportStore
+from data.revision_invalidations import notify
 from webservice import quality_directory
 from webservice.pages import render_quality_analysis
 from webservice.presentation import Interface
@@ -115,7 +115,11 @@ def _evidence() -> pl.DataFrame:
             {
                 "page_id": page_id,
                 "revision_id": revision,
-                "contract": current_authorship.CONTRACT,
+                "contract": (
+                    current_authorship.LIST_CONTRACT
+                    if page_id == 4
+                    else current_authorship.CONTRACT
+                ),
                 "eligible_bytes": 10_000,
                 "creation_revision": page_id + 10,
                 "revision_timestamp": _CUTOFF,
@@ -264,15 +268,16 @@ def _selected_tables(
     return {
         name: pl.DataFrame(rows)
         for name, rows in payload["defaults"][int(all_grades)].items()
+        if name in store._SCHEMAS
     }
 
 
 class AssessmentClockTests(TestCase):
-    """Verify preserved and newly collected assessment clocks."""
+    """Bind assessment output to the source query completion."""
 
     @staticmethod
-    def test_saved_date_clock_retains_actual_source_observation() -> None:
-        """Persist source time independently of award and render."""
+    def test_earlier_assessment_keeps_the_replica_snapshot_time() -> None:
+        """Persist the Replica clock through later source processing."""
         acquired = _NOW - dt.timedelta(hours=2)
         history = _banner_history(1, "優良", _CUTOFF)
         with TemporaryDirectory() as directory:
@@ -303,15 +308,15 @@ class AssessmentClockTests(TestCase):
             )
             assert store.refresh_saved_quality(runtime)
             saved = store.read_current_quality(runtime)
-            assert saved["analysis"]["coverage_updated_at"]["dates"] == (
-                acquired.isoformat()
-            )
+            assert saved["analysis"]["coverage"]["dated"] == 1
+            assert saved["analysis"]["observed_at"] == _NOW.isoformat()
+            assert saved["authorship"]["observed_at"] == _NOW.isoformat()
 
     @staticmethod
-    def test_new_explicit_ga_head_advances_date_coverage_after_parsing() -> (
+    def test_new_ga_head_updates_coverage_without_changing_source_time() -> (
         None
     ):
-        """Count a verified new GA transition at its processing time."""
+        """Count newly proved banner dates on the same cohort."""
         parsed = _NOW + dt.timedelta(minutes=4)
         history = _banner_history(1, "優良", _CUTOFF)
         members = (
@@ -332,7 +337,7 @@ class AssessmentClockTests(TestCase):
             assert store.refresh_saved_quality(runtime)
             before = store.read_current_quality(runtime)["analysis"]
             assert before["coverage"]["dated"] == 0
-            assert before["coverage_updated_at"]["dates"] is None
+            assert before["observed_at"] == _NOW.isoformat()
             assessment_history.commit(
                 runtime,
                 replace(history, checked_head=501, parsed_at=parsed),
@@ -340,7 +345,7 @@ class AssessmentClockTests(TestCase):
             assert store.refresh_saved_quality(runtime)
             after = store.read_current_quality(runtime)["analysis"]
             assert after["coverage"]["dated"] == 1
-            assert after["coverage_updated_at"]["dates"] == parsed.isoformat()
+            assert after["observed_at"] == before["observed_at"]
 
 
 class CreatorProjectionTests(TestCase):
@@ -377,136 +382,6 @@ class CreatorProjectionTests(TestCase):
 
 class CurrentQualityTests(TestCase):
     """Keep every section bound to the same selected current pages."""
-
-    @staticmethod
-    def test_date_clock_requires_matching_acquired_history() -> None:
-        """Exclude other grades, dates and talk heads from freshness."""
-        acquired = _NOW - dt.timedelta(hours=2)
-        matching = {
-            "page_id": 1,
-            "title": "Game 1",
-            "talk_page_id": 201,
-            "revision_id": 301,
-            "observed_at": acquired,
-            "contract": "fixture",
-            "events": [
-                {
-                    **dict.fromkeys(history_store.EVENT_SCHEMA),
-                    "kind": "quality",
-                    "date": _DAY,
-                    "grade": "GA",
-                    "action": "added",
-                },
-            ],
-        }
-        history = pl.DataFrame(
-            [
-                matching,
-                {
-                    **matching,
-                    "page_id": 3,
-                    "talk_page_id": 203,
-                    "revision_id": 303,
-                    "observed_at": _NOW,
-                },
-                {
-                    **matching,
-                    "page_id": 4,
-                    "talk_page_id": 204,
-                    "revision_id": 305,
-                    "observed_at": _NOW,
-                },
-            ],
-            schema=history_store.SCHEMA,
-        )
-        ratings = store._proven_rating_dates(
-            pl.DataFrame(schema=rating_history.INFERENCE_SCHEMA),
-        )
-        assert (
-            store._listing_date_clock(_articles(), history, ratings)
-            == acquired
-        )
-        assert (
-            store._listing_date_clock(
-                _articles().filter(pl.col("page_id") != 1),
-                history,
-                ratings,
-            )
-            is None
-        )
-
-    @staticmethod
-    def test_date_clock_uses_completed_listing_scan_not_cohort_time() -> None:
-        """Retain exact scan clocks and list-grade equivalence."""
-        acquired = _NOW - dt.timedelta(hours=3)
-        inference = {
-            **dict.fromkeys(rating_history.INFERENCE_SCHEMA),
-            "page_id": 2,
-            "talk_page_id": 202,
-            "scanned_talk_rev_id": 302,
-            "class": "乙",
-            "observed_at": _NOW,
-            "banner_transition_status": "proven",
-            "banner_entry_timestamp": dt.datetime.combine(
-                _DAY,
-                dt.time(),
-                dt.UTC,
-            ),
-            "attempted_at": acquired,
-        }
-        history = pl.DataFrame(
-            [
-                {
-                    "page_id": 4,
-                    "title": "Game 4",
-                    "talk_page_id": 204,
-                    "revision_id": 304,
-                    "observed_at": acquired - dt.timedelta(hours=1),
-                    "contract": "fixture",
-                    "events": [
-                        {
-                            **dict.fromkeys(history_store.EVENT_SCHEMA),
-                            "kind": "quality",
-                            "date": _DAY,
-                            "grade": "A",
-                            "action": "added",
-                        },
-                    ],
-                },
-            ],
-            schema=history_store.SCHEMA,
-        )
-        articles = _articles().with_columns(
-            pl
-            .when(pl.col("page_id") == 4)
-            .then(pl.lit("AL"))
-            .otherwise(pl.col("grade"))
-            .alias("grade"),
-        )
-        ranges = pl.DataFrame(
-            [inference],
-            schema=rating_history.INFERENCE_SCHEMA,
-        )
-        ratings = store._proven_rating_dates(ranges)
-        assert (
-            store._listing_date_clock(articles, history, ratings) == acquired
-        )
-        assert store._listing_date_clock(
-            articles.filter(pl.col("page_id") == 4),
-            history,
-            ratings,
-        ) == acquired - dt.timedelta(hours=1)
-        partial = ranges.with_columns(
-            pl.lit("partial").alias("banner_transition_status"),
-        )
-        assert (
-            store._listing_date_clock(
-                articles.filter(pl.col("page_id") == 2),
-                history,
-                store._proven_rating_dates(partial),
-            )
-            is None
-        )
 
     @staticmethod
     def test_publish_uses_newly_saved_rating_dates() -> None:
@@ -578,10 +453,7 @@ class CurrentQualityTests(TestCase):
                 article["page_id"]: article for article in analysis["articles"]
             }
             assert analysis["coverage"]["dated"] == 2
-            assert (
-                analysis["coverage_updated_at"]["dates"]
-                == acquired.isoformat()
-            )
+            assert analysis["observed_at"] == _NOW.isoformat()
             assert rows[1]["listed_date"] == _DAY.isoformat()
             assert rows[1]["assessment_date"] is None
             assert rows[1]["listed_review_link"] == "#Review"
@@ -781,25 +653,107 @@ class CurrentQualityTests(TestCase):
         )
 
     @staticmethod
-    def test_density_preserves_zero_unknown_and_constant_samples() -> None:
-        """Preserve real distributions and unknown lengths."""
-        frame = pl.DataFrame({
-            "grade": ["FA", "FA", "FA", "GA", "AL"],
-            "prose_characters": [0, 100, None, 10, None],
-        })
-        rows = store._length_density(frame, "grade")
-        assert rows["grade"].to_list() == ["FA", "GA"]
-        varied, constant = rows["density"].to_list()
-        assert varied[0]["position"] == 0
-        assert varied[-1]["position"] == 100
-        assert all(point["position"] == 10 for point in constant)
-        for points in (varied, constant):
-            assert max(point["density"] for point in points) == 1
-            assert all(0 <= point["density"] <= 1 for point in points)
-        assert store._length_density(
-            frame.filter(pl.col("grade") == "AL"),
-            "grade",
-        ).is_empty()
+    def test_saved_groups_match_dynamic_density_and_reuse_samples() -> None:
+        """Reuse unchanged curves while replacing changed histograms."""
+        articles = _articles().with_columns(
+            pl.col("grade").replace({"FL": "GA"})
+        )
+        with TemporaryDirectory() as directory:
+            runtime = Path(directory)
+            quality_analysis.checkpoint(
+                runtime, members=articles, updates=articles, observed_at=_NOW
+            )
+            assert store.refresh_saved_quality(runtime)
+            result = store.read_current_quality(runtime)["analysis"]
+            cells = result["selection"]["cells"]
+            assert all("density" not in cell for cell in cells)
+            groups = result["length_groups"]
+            assert groups == quality_selection.violin_groups(
+                [
+                    row
+                    for row in cells
+                    if row["grade"] in quality_analysis.QUALITY_GRADES
+                ],
+                first_year=_NOW.year,
+                last_year=_NOW.year,
+            )
+            ga = groups["grade"]["GA"]
+            assert ga["minimum"] == 0
+            assert ga["maximum"] == 100
+            assert len(ga["density"]) == 100
+            assert "FA" not in groups["grade"]
+            assert groups["importance"]["Top"]["density"] == []
+            path = runtime / "cache/zhwiki-article-density.json"
+            identity = path.stat().st_mtime_ns
+            later = _NOW + dt.timedelta(minutes=15)
+            updated = articles.with_columns(pl.lit(later).alias("observed_at"))
+            quality_analysis.checkpoint(
+                runtime, members=updated, observed_at=later
+            )
+            with patch.object(
+                quality_selection,
+                "_violin_density",
+                side_effect=AssertionError,
+            ):
+                assert store.refresh_saved_quality(runtime)
+            assert path.stat().st_mtime_ns == identity
+            current = store.read_current_quality(runtime)["analysis"]
+            assert current["observed_at"] == later.isoformat()
+            assert current["length_groups"] == groups
+            changed = updated.with_columns(
+                pl
+                .when(pl.col("page_id") == 1)
+                .then(125)
+                .otherwise(pl.col("prose_characters"))
+                .alias("prose_characters"),
+                (pl.col("article_revision_id") + 1).alias(
+                    "article_revision_id"
+                ),
+            )
+            quality_analysis.checkpoint(
+                runtime,
+                members=changed,
+                updates=changed,
+                observed_at=later,
+            )
+            with patch.object(
+                quality_selection,
+                "_violin_density",
+                wraps=quality_selection._violin_density,
+            ) as sample:
+                assert store.refresh_saved_quality(runtime)
+            assert sample.call_count == 2
+            fresh = store.read_current_quality(runtime)["analysis"]
+            assert fresh["length_groups"]["grade"]["GA"]["maximum"] == 125
+            path.write_bytes(b"invalid")
+            assert store.refresh_saved_quality(runtime)
+            repaired = store.read_current_quality(runtime)["analysis"]
+            assert repaired["length_groups"] == fresh["length_groups"]
+            assert path.read_bytes() != b"invalid"
+
+    @staticmethod
+    def test_source_comparison_matches_both_replica_clocks() -> None:
+        """Discard a comparison belonging to a different projection."""
+        with TemporaryDirectory() as directory:
+            runtime = Path(directory)
+            quality_analysis.checkpoint(
+                runtime, members=_articles(), observed_at=_NOW
+            )
+            assert store.refresh_saved_quality(runtime)
+            comparison = {
+                "available": True,
+                "rows": [],
+                "category_observed_at": _NOW.isoformat(),
+                "pageassessments_observed_at": _NOW.isoformat(),
+            }
+            with patch.object(
+                store.assessment_comparison, "read", return_value=comparison
+            ):
+                saved = store.read_current_quality(runtime)["analysis"]
+                assert saved["assessment_comparison"] == comparison
+                comparison["category_observed_at"] = _CUTOFF.isoformat()
+                stale = store.read_current_quality(runtime)["analysis"]
+                assert not stale["assessment_comparison"]["available"]
 
     @staticmethod
     def test_presets_share_catalog_and_use_current_grades() -> None:
@@ -983,9 +937,18 @@ class CurrentQualityTests(TestCase):
             .filter(pl.col("page_id") == 1)
             .with_columns(pl.lit("AL").alias("grade"))
         )
-        tables = store.prepare_current_quality(
+        incompatible = store.prepare_current_quality(
             articles,
             _evidence(),
+            _activity(),
+            observed_at=_NOW,
+        )
+        assert not incompatible["articles"][0]["authorship_available"]
+        tables = store.prepare_current_quality(
+            articles,
+            _evidence().with_columns(
+                pl.lit(current_authorship.LIST_CONTRACT).alias("contract")
+            ),
             _activity(),
             observed_at=_NOW,
         )
@@ -996,63 +959,6 @@ class CurrentQualityTests(TestCase):
         authors = selected["authors"].row(0, named=True)
         assert authors["grades"]["AL"] == 1
         assert authors["grades"]["A"] == 0
-
-    @staticmethod
-    def test_legacy_successful_evidence_survives_schema_migration() -> None:
-        """Keep successful evidence while adding unknown fields."""
-        with TemporaryDirectory() as directory:
-            runtime = Path(directory)
-            articles = (
-                _articles()
-                .filter(pl.col("grade") != "B")
-                .with_columns(
-                    pl.lit(80, dtype=pl.Int64).alias("prose_words"),
-                    pl.lit(300, dtype=pl.Int64).alias("prose_bytes"),
-                    pl.lit(_NOW).alias("measured_at"),
-                )
-            )
-            tables = quality_analysis._summaries(articles)
-            tables["articles"] = tables["articles"].drop(
-                "prose_characters",
-                "listed_review_link",
-            )
-            tables["years"] = tables["years"].drop("B", "BL")
-            ReportStore(runtime / "data/parsed").write(
-                quality_analysis._KEY,
-                ReportResult(
-                    family="quality-analysis",
-                    tables=tables,
-                    metadata={"observed_at": _NOW.isoformat()},
-                ),
-                "",
-                run_id="a" * 32,
-                started_at=_NOW,
-                target={"site": "zhwiki", "title": "legacy analysis"},
-            )
-            migrated = quality_analysis.load_articles(runtime)
-            assert migrated["prose_characters"].null_count() == migrated.height
-            assert migrated["prose_words"].to_list() == [80] * migrated.height
-            b = _b_tables()
-            old_evidence = b["evidence"].drop(
-                "creation_revision",
-                "creation_timestamp",
-            )
-            b["evidence"] = old_evidence
-            ReportStore(runtime / "data/parsed").write(
-                current_authorship._KEY,
-                ReportResult(family="current-authorship", tables=b),
-                "",
-                run_id="b" * 32,
-                started_at=_NOW,
-                target={"site": "zhwiki", "title": "legacy attribution"},
-            )
-            retained = current_authorship.load(runtime)
-            assert (
-                retained["evidence"]
-                .drop("creation_revision", "creation_timestamp")
-                .equals(old_evidence)
-            )
-            assert retained["evidence"]["creation_revision"].null_count() == 1
 
     @staticmethod
     def test_saved_reader_never_joins_groups_or_writes() -> None:
@@ -1074,12 +980,7 @@ class CurrentQualityTests(TestCase):
                 runtime / quality_authors.ACTIVITY_PATH,
                 _activity(),
             )
-            with patch.object(
-                authorship_store,
-                "load",
-                side_effect=AssertionError,
-            ):
-                assert store.refresh_saved_quality(runtime)
+            assert store.refresh_saved_quality(runtime)
             before = {
                 str(path): path.stat().st_mtime_ns
                 for path in runtime.rglob("*")
@@ -1135,85 +1036,73 @@ class CurrentQualityTests(TestCase):
             } == before
 
     @staticmethod
-    def test_schema_one_presets_read_only_saved_current_credits() -> None:
-        """Use the exact-current rows in both legacy grade presets."""
-        selection = store.prepare_current_quality(
-            _articles(),
-            _evidence(),
-            _activity(),
-            observed_at=_NOW,
-        )
-        stale = [
-            {
-                **row,
-                "authorship_available": row["page_id"] == 3,
-                "authorship_end_revision": 53 if row["page_id"] == 3 else None,
-            }
-            for row in selection["articles"]
-        ]
-        defaults = [
-            {
-                **preset,
-                "articles": [row for row in stale if row["grade"] in grades],
-                "authors": [{"name": "Earlier contributor"}],
-                "coverage": [
-                    {**preset["coverage"][0], "authorship_collected": 1},
-                ],
-            }
-            for preset, grades in zip(
-                selection["defaults"],
-                (quality_analysis.QUALITY_GRADES, quality_analysis.GRADES),
-                strict=True,
+    def test_activity_uses_only_public_current_head_contributors() -> None:
+        """Read a name once and ignore credited users on older heads."""
+        with TemporaryDirectory() as directory:
+            runtime = Path(directory)
+            quality_analysis.checkpoint(
+                runtime,
+                members=_articles(),
+                observed_at=_NOW,
             )
-        ]
+            assert store.author_activity_names(runtime).is_empty()
+            evidence = _evidence()
+            current_authorship.checkpoint(runtime, evidence=evidence)
+            assert store.author_activity_names(runtime)["name"].to_list() == [
+                "Alice",
+            ]
+            retained = current_authorship.load(runtime)["evidence"]
+            assert retained.sort(current_authorship.KEY).equals(
+                evidence.sort(current_authorship.KEY)
+            )
+
+    @staticmethod
+    def test_restriction_invalidates_the_inflight_catalog() -> None:
+        """Require fresh source verification after a restriction."""
+        with TemporaryDirectory() as directory:
+            runtime = Path(directory)
+            quality_analysis.checkpoint(
+                runtime,
+                members=_articles(),
+                observed_at=_NOW,
+            )
+            assert store.refresh_saved_quality(runtime)
+            identity = store.current_quality_identity(runtime)
+            original = (runtime / store._PATH).read_bytes()
+            with patch.object(
+                store, "_validate", side_effect=lambda _: notify(runtime)
+            ):
+                assert not store.refresh_saved_quality(runtime)
+            assert store.current_quality_identity(runtime) != identity
+            assert (runtime / store._PATH).read_bytes() == original
+            assert not store.read_current_quality(runtime)["available"]
+            assert not list(store.read_quality_presets(runtime))
+            assert store.refresh_saved_quality(runtime)
+            assert store.read_current_quality(runtime)["available"]
+
+    @staticmethod
+    def test_superseded_catalog_is_unavailable_until_rebuilt() -> None:
+        """Keep the old selector untouched until projection succeeds."""
         with TemporaryDirectory() as directory:
             runtime = Path(directory)
             path = runtime / store._PATH
             path.parent.mkdir(parents=True)
             path.write_text(
-                json.dumps({
-                    "schema": 1,
-                    "observed_at": _NOW.isoformat(),
-                    "prepared_at": _NOW.isoformat(),
-                    "details": {
-                        "authorship_lookup": {
-                            "current": {"3": "retry"},
-                            "listed": {"2": "no_date"},
-                        },
-                    },
-                    "coverage_updated_at": {
-                        "authorship_current": _NOW.isoformat(),
-                        "authorship_listed": _DAY.isoformat(),
-                    },
-                    "selection": {
-                        **selection,
-                        "articles": stale,
-                        "authors": [{"name": "Earlier contributor"}],
-                        "current_articles": selection["articles"],
-                        "current_authors": selection["authors"],
-                        "defaults": defaults,
-                    },
-                }),
+                json.dumps({"schema": store._SCHEMA_VERSION - 1}),
                 encoding="utf-8",
             )
-            before = path.read_bytes()
-            presets = list(store.read_quality_presets(runtime))
-            assert path.read_bytes() == before
-        assert [all_grades for all_grades, _ in presets] == [False, True]
-        for all_grades, data in presets:
-            analysis = data["analysis"]
-            expected = selection["defaults"][int(all_grades)]
-            collected = 3 if all_grades else 2
-            assert analysis["coverage"]["authorship_collected"] == collected
-            assert (
-                analysis["coverage_updated_at"]["authorship"]
-                == _NOW.isoformat()
+            original = path.read_bytes()
+            assert not store.read_current_quality(runtime)["available"]
+            assert not list(store.read_quality_presets(runtime))
+            assert not store.refresh_saved_quality(runtime)
+            assert path.read_bytes() == original
+            quality_analysis.checkpoint(
+                runtime,
+                members=_articles(),
+                observed_at=_NOW,
             )
-            assert analysis["article_metadata"] == {
-                "3": {"authorship_status": "retry"},
-            }
-            assert analysis["articles"] == expected["articles"]
-            assert data["authorship"]["authors"] == expected["authors"]
+            assert store.refresh_saved_quality(runtime)
+            assert store.read_current_quality(runtime)["available"]
 
     @staticmethod
     def test_missing_date_status_uses_exact_talk_identity() -> None:
@@ -1376,21 +1265,29 @@ class ReviewedBannerDateTests(TestCase):
                 members=articles,
                 observed_at=_NOW,
             )
-            quality_details.save(
+            revision_timeline.commit(
                 runtime,
-                pl.DataFrame([
-                    {
-                        "page_id": page_id,
-                        "year": year,
-                        "edits": 1,
-                        "first_edit": dt.datetime(year, 1, 1, tzinfo=dt.UTC),
-                        "last_edit": dt.datetime(year, 1, 1, tzinfo=dt.UTC),
-                        "english_title": None,
-                        "english_grade": None,
-                    }
-                    for page_id, year in ((1, 2007), (3, 2008))
-                ]),
-                _NOW,
+                pl.DataFrame(
+                    [
+                        {
+                            "page_id": page_id,
+                            "year": year,
+                            "edits": 1,
+                            "first_edit": dt.datetime(
+                                year, 1, 1, tzinfo=dt.UTC
+                            ),
+                            "last_edit": dt.datetime(
+                                year, 1, 1, tzinfo=dt.UTC
+                            ),
+                            "head": page_id + 100,
+                            "maximum_id": page_id + 100,
+                            "after": 0,
+                        }
+                        for page_id, year in ((1, 2007), (3, 2008))
+                    ],
+                    schema=revision_timeline.UPDATE_SCHEMA,
+                ),
+                checked_at=_NOW,
             )
             current_authorship.checkpoint(
                 runtime,
@@ -1539,5 +1436,5 @@ class ReviewedBannerDateTests(TestCase):
         )
         with patch.object(assessment_history, "load", return_value=verified):
             assert list(store._reviewed_banner_dates(articles, runtime)) == [
-                (4, _DAY, None),
+                (4, _DAY),
             ]

@@ -24,8 +24,8 @@ if TYPE_CHECKING:
     from pywikibot.site import Namespace
 
 _NOW = dt.datetime(2026, 11, 9, 12, tzinfo=dt.UTC)
-_FEATURED = homepage_archives._ROOTS["Wikipedia:典范条目/"][1]
-_GOOD = homepage_archives._ROOTS["Wikipedia:优良条目/"][1]
+_FEATURED = homepage_archives._INTRODUCTIONS
+_GOOD = homepage_archives._INTRODUCTIONS
 
 
 class _ArchiveSite(OfflineSite):
@@ -259,6 +259,7 @@ class HistoricalHomepageAcquisitionTests(TestCase):
     def setUp(self) -> None:
         """Use a source cycle with resolved article identities."""
         self.read = Mock()
+        self.read.should_yield.return_value = False
         self.read.site = _ArchiveSite("zh", "wikipedia")
         self.read.resolve.side_effect = lambda value: {"水": "Water"}.get(
             value,
@@ -285,6 +286,18 @@ class HistoricalHomepageAcquisitionTests(TestCase):
             ),
         )
 
+    @staticmethod
+    def _heads(*pages: Mock) -> dict[str, dict]:
+        """Return the exact dated heads for the source fixtures."""
+        return {
+            page.title: {
+                "revision_id": page.revision.revision_id,
+                "timestamp": page.revision.timestamp,
+                "title": page.title,
+            }
+            for page in pages
+        }
+
     def test_initial_inventory_preserves_daily_source_identity(self) -> None:
         """Retain the date, exact oldid and canonical article."""
         featured = self._page(
@@ -301,16 +314,16 @@ class HistoricalHomepageAcquisitionTests(TestCase):
         with (
             patch.object(
                 homepage_archives,
-                "pages_with_prefix",
-                side_effect=[
-                    pl.DataFrame({"full_title": [featured.title]}),
-                    pl.DataFrame({"full_title": [good.title]}),
-                ],
+                "dated_archive_revisions",
+                return_value=self._heads(featured, good),
             ),
             patch.object(
                 homepage_archives,
-                "read_current_pages",
-                side_effect=[[featured], [good]],
+                "read_revision_contents",
+                side_effect=[
+                    {52642498: featured.revision},
+                    {19446787: good.revision},
+                ],
             ),
         ):
             result = homepage_archives._acquire(
@@ -367,18 +380,16 @@ class HistoricalHomepageAcquisitionTests(TestCase):
         with (
             patch.object(
                 homepage_archives,
-                "pages_with_prefix",
-                side_effect=[
-                    pl.DataFrame({"full_title": [featured.title]}),
-                    pl.DataFrame({
-                        "full_title": [original.title, reused.title],
-                    }),
-                ],
+                "dated_archive_revisions",
+                return_value=self._heads(featured, original, reused),
             ),
             patch.object(
                 homepage_archives,
-                "read_current_pages",
-                side_effect=[[featured], [original, reused]],
+                "read_revision_contents",
+                side_effect=[
+                    {52642405: featured.revision},
+                    {86043386: original.revision, 22181271: reused.revision},
+                ],
             ) as preload,
         ):
             result = homepage_archives._acquire(
@@ -408,9 +419,9 @@ class HistoricalHomepageAcquisitionTests(TestCase):
             original.title,
             reused.title,
         ]
-        assert preload.call_args_list == [
-            ((self.read.site, (featured.title,)),),
-            ((self.read.site, (original.title, reused.title)),),
+        assert [list(call.args[1]) for call in preload.call_args_list] == [
+            [52642405],
+            [86043386, 22181271],
         ]
 
     def test_unknown_format_keeps_previous_complete_generation(self) -> None:
@@ -431,8 +442,13 @@ class HistoricalHomepageAcquisitionTests(TestCase):
             with (
                 patch.object(
                     homepage_archives,
-                    "read_current_pages",
-                    return_value=[page],
+                    "current_title_revisions",
+                    return_value=self._heads(page),
+                ),
+                patch.object(
+                    homepage_archives,
+                    "read_revision_contents",
+                    return_value={12345678: page.revision},
                 ),
                 self.assertRaisesRegex(
                     ValueError,

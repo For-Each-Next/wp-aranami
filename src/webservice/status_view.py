@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import datetime as dt
 import operator
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 from webservice.job_history import (
     REPORTS_PAGE_SIZE,
@@ -160,24 +160,29 @@ def _report_coverage(
         runs: Retained executions belonging to this routine.
 
     Returns:
-        Confirmed daily report date or completed hourly check, when
+        Confirmed daily date or most recent successful source time, when
         one is available. Later failures do not erase earlier coverage.
     """
-    completed = [run for run in runs if run["outcome"] == "succeeded"]
     if identifier == "dyks":
-        finished = (timestamp(run.get("finished_at")) for run in completed)
         instant = max(
-            (value for value in finished if value is not None),
+            (
+                source
+                for run in runs
+                if run["outcome"] == "succeeded"
+                for stage in cast("list[dict]", run.get("stages", []))
+                if stage["kind"] == "database_updated"
+                and (metadata := stage.get("source", {}).get("metadata"))
+                and (source := timestamp(metadata.get("observed_at")))
+                is not None
+            ),
             default=None,
         )
         if instant is None:
             return None
         return interface.text(
-            "reports.updated_hourly",
+            "reports.updated_source",
             date=interface.date(instant.date().isoformat()),
-            hour=f"{instant.hour:02d}:00 UTC"
-            if interface.locale == "en"
-            else instant.hour,
+            time=instant.strftime("%H:%M:%S"),
         )
     days = [run["report_date"] for run in runs if run.get("report_date")]
     return (

@@ -7,19 +7,14 @@ from unittest import TestCase
 from unittest.mock import Mock, patch
 
 import polars as pl
+from discovery_fixtures import discovery_rows
 from wiki_fixtures import OfflineSite
 
 from data.new_pages import DailyRecord
-from shared.sources.quarry import projects
 from shared.support.regions import managed_region
 from tasks.zhwiki import new_pages
 
 _SITE = OfflineSite("zh", "wikipedia")
-_EVENT_SCHEMA = {
-    "page_id": pl.Int64,
-    "user_id": pl.Int64,
-    "occurred_at": pl.Datetime("us", "UTC"),
-}
 
 
 class TestNewPageEvents(TestCase):
@@ -73,84 +68,80 @@ class TestNewPageEvents(TestCase):
 
     @staticmethod
     def test_namespace_groups_then_responsible_user_and_event_time() -> None:
-        """Place drafts after articles and exclude discussion pages."""
-        namespaces = [10, 118, 0, 0, 0, 0, 1]
-        pages = [
-            Mock(
-                title=f"Game {identifier}",
-                namespace=namespace,
-                redirect=False,
-                revision=Mock(page_id=identifier, text="电子游戏"),
-            )
-            for identifier, namespace in enumerate(namespaces, 1)
-        ]
-        events = pl.DataFrame(
-            {
-                "page_id": list(range(1, 8)),
-                "user_id": [1, 1, 20, 10, 10, None, 2],
-                "occurred_at": [
-                    dt.datetime(2026, 11, 1, hour, tzinfo=dt.UTC)
-                    for hour in [0, 0, 0, 2, 1, 0, 0]
-                ],
-            },
-            schema=_EVENT_SCHEMA,
+        """Prioritize rewrites, then sort each group by actor."""
+        day = dt.date(2026, 11, 1)
+        rewritten = 4
+        events = discovery_rows(
+            day,
+            (
+                (
+                    identifier,
+                    namespace,
+                    f"Game {identifier}",
+                    identifier == rewritten,
+                )
+                for identifier, namespace in enumerate(
+                    [10, 118, 0, 0, 0, 0], 1
+                )
+            ),
+        ).with_columns(
+            pl.Series("user_id", [1, 1, 20, 10, 10, None]),
+            pl.Series(
+                "occurred_at",
+                [f"20261101{hour:02}0000" for hour in (0, 0, 0, 2, 1, 0)],
+            ),
         )
+        events = pl.concat([
+            events,
+            discovery_rows(day, [(4, 0, "Game 4", False)]),
+        ])
         with (
+            patch.object(new_pages.project_base, "table", return_value=events),
+            patch.object(new_pages, "recover_discovery") as recovery,
             patch.object(
                 new_pages,
-                "new_page_ids",
-                return_value=list(range(1, 8)),
-            ),
-            patch.object(
-                new_pages,
-                "redirect_converted_page_ids",
-                return_value=[4],
-            ),
-            patch.object(
-                new_pages,
-                "page_discovery_metadata",
-                return_value=events,
-            ),
-            patch.object(
-                new_pages,
-                "read_current_page_ids",
-                return_value=pages,
-            ),
+                "read_revision_contents",
+                return_value={
+                    i * 10: Mock(
+                        page_id=i,
+                        revision_id=i * 10,
+                        text="电子游戏",
+                    )
+                    for i in range(1, 7)
+                },
+            ) as bodies,
         ):
-            record = new_pages.collect_day(_SITE, dt.date(2026, 11, 1))
+            record = new_pages.collect_day(_SITE, day, require_saved=True)
         assert [page.page_id for page in record.pages] == [5, 4, 3, 6, 2, 1]
         assert record.pages[1].converted
-
-    @staticmethod
-    def test_discovery_metadata_selects_first_event_and_nullable_actor() -> (
-        None
-    ):
-        """Distinguish tagged conversions from initial creations."""
-        with patch(
-            "shared.sources.quarry.query._fetch",
-            return_value=(
-                ("page_id", "user_id", "occurred_at"),
-                [
-                    (1, 20, "20261101120000"),
-                    (1, 10, "20261101010000"),
-                    (2, None, "20261101020000"),
-                ],
-            ),
-        ) as fetch:
-            result = projects.page_discovery_metadata(
-                _SITE,
-                [1, 2],
-                [2],
-                dt.date(2026, 11, 1),
-                dt.date(2026, 11, 2),
-            )
-        statement = fetch.call_args.args[1]
-        sql = str(statement)
-        assert "actor.actor_user" in sql
-        assert "revision.rev_actor = actor.actor_id" in sql
-        assert "mw-removed-redirect" in statement.compile().params.values()
-        assert result["user_id"].to_list() == [10, None]
-        assert result["occurred_at"].to_list() == [
-            dt.datetime(2026, 11, 1, 1, tzinfo=dt.UTC),
-            dt.datetime(2026, 11, 1, 2, tzinfo=dt.UTC),
+        recovery.assert_not_called()
+        bodies.assert_called_once()
+        assert list(bodies.call_args.kwargs["metadata"]) == [
+            50,
+            40,
+            30,
+            60,
+            20,
+            10,
         ]
+
+    def test_missing_current_selection_does_not_launch_recovery(self) -> None:
+        """Unavailable daily inputs leave publication due for retry."""
+        day = dt.date(2026, 11, 1)
+        with (
+            patch.object(
+                new_pages.project_base,
+                "table",
+                side_effect=FileNotFoundError,
+            ),
+            patch.object(
+                new_pages,
+                "recover_discovery",
+                return_value=discovery_rows(day, []),
+            ) as recovery,
+        ):
+            with self.assertRaises(FileNotFoundError):  # ruff: ignore[pytest-unittest-raises-assertion]
+                new_pages.collect_day(_SITE, day, require_saved=True)
+            recovery.assert_not_called()
+            assert new_pages.collect_day(_SITE, day).discovery_count == 0
+            recovery.assert_called_once_with("zhwiki", dt.date(2026, 11, 2))

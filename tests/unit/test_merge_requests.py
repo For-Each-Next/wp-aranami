@@ -6,9 +6,10 @@ from unittest import TestCase
 from pywikibot.site import Namespace
 from wiki_fixtures import OfflineSite
 
+from shared.review_sources import MERGE_REQUESTS
 from shared.sources.revisions import RevisionContent
 from shared.sources.wiki import SourcePage
-from tasks.zhwiki.merge_requests import MERGE_BOARD, parse_merge_board
+from tasks.zhwiki.merge_requests import parse_merge_board
 
 _STAMP = dt.datetime(2026, 11, 28, tzinfo=dt.UTC)
 
@@ -20,10 +21,10 @@ def _source(text: str) -> SourcePage:
         A fixed board identity with the supplied wikitext.
     """
     return SourcePage(
-        MERGE_BOARD,
+        MERGE_REQUESTS,
         Namespace.PROJECT,
         redirect=False,
-        revision=RevisionContent(24473, MERGE_BOARD, 42, _STAMP, "", text),
+        revision=RevisionContent(24473, MERGE_REQUESTS, 42, _STAMP, "", text),
     )
 
 
@@ -178,7 +179,7 @@ class TestMergeRequests(TestCase):
         )
         assert blue.nominator == "~2026-12-3"
         assert blue.section == "2026年11月_2"
-        assert blue.discussion_title == f"{MERGE_BOARD}#2026年11月_2"
+        assert blue.discussion_title == f"{MERGE_REQUESTS}#2026年11月_2"
         assert blue.reason == "定義相近。"
 
         including_closed = parse_merge_board(

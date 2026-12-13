@@ -1,7 +1,6 @@
 """Verify saved observations, completed periods and shared SQL."""
 
 # Exercise exact persisted contracts and historical identities.
-# ruff: file-ignore[pytest-unittest-raises-assertion]
 
 import datetime as dt
 import hashlib
@@ -15,9 +14,8 @@ import polars as pl
 from wiki_fixtures import OfflineSite
 
 from data import project_data
-from data.caching import project_observations
 from shared.config import PROJECT_DATA_TASKFORCES
-from shared.sources.quarry import freshness
+from shared.project_base import select_members
 from shared.support.activity import activity_observer
 from shared.support.assessment_encoding import decode_assessments
 from shared.support.parquet_tables import read_table
@@ -30,8 +28,8 @@ class TestDataLayout(TestCase):
     """Preserve historical nulls and confirmed revisions."""
 
     @staticmethod
-    def test_one_sql_captures_parent_and_children() -> None:
-        """Fetch related assessments once and save Enum taskforces."""
+    def test_one_base_captures_parent_and_children() -> None:
+        """Save Enum taskforces from a single captured project group."""
         columns = (
             "page_id",
             "page_namespace",
@@ -98,10 +96,22 @@ class TestDataLayout(TestCase):
                 {("zhwiki", "电子游戏"): ("Games/A",)},
                 clear=True,
             ),
-            patch("tasks.project_data.require_boundary") as ready,
             patch(
-                "shared.sources.quarry.query._fetch",
-                return_value=(columns, rows),
+                "tasks.project_data.project_base.project_members",
+                return_value=(
+                    _NOW,
+                    select_members(
+                        pl.DataFrame(
+                            rows, schema=columns, orient="row"
+                        ).with_columns(
+                            pl.col("page_rev_timestamp").str.to_datetime(
+                                "%Y%m%d%H%M%S", time_zone="UTC"
+                            )
+                        ),
+                        "zhwiki",
+                        "电子游戏",
+                    ),
+                ),
             ) as fetch,
         ):
             root = Path(directory)
@@ -133,8 +143,7 @@ class TestDataLayout(TestCase):
             )
             assert child is None
             fetch.assert_called_once()
-            ready.assert_called_once()
-            assert fetch.call_args.args[1].is_select
+            assert fetch.call_args.kwargs["daily"]
 
     @staticmethod
     def test_historical_read_preserves_unknown_talk_revision() -> None:
@@ -204,57 +213,3 @@ class TestDataLayout(TestCase):
             assert members["talk_page_rev"].to_list() == [None]
             assert members["page_rev_timestamp"].to_list() == [None]
             assert members["talk_page_id"].to_list() == [2]
-
-    @staticmethod
-    def test_hour_labels_name_completed_hour() -> None:
-        """Use the preceding completed hour at each boundary."""
-        _, midnight = project_observations.cache("zhwiki", "电子游戏", _NOW)
-        _, next_hour = project_observations.cache(
-            "zhwiki",
-            "电子游戏",
-            _NOW + dt.timedelta(hours=1),
-        )
-        assert midnight.name == "2026111323.parquet"
-        assert next_hour.name == "2026111400.parquet"
-
-    def test_daily_readiness_waits_for_the_boundary(self) -> None:
-        """Reject daily capture before replication reaches midnight."""
-        for timestamp, ready in (
-            ("2026-11-13T23:59:59", False),
-            ("2026-11-14T00:00:00", True),
-        ):
-            with patch.object(freshness, "Replica") as replica:
-                query = replica.return_value.query
-                query.return_value.collect.return_value = pl.DataFrame({
-                    "last_updated": [timestamp],
-                })
-                if ready:
-                    freshness.require_boundary("zhwiki", _NOW.date())
-                else:
-                    with self.assertRaises(
-                        freshness.ReplicaBehindBoundaryError,
-                    ):
-                        freshness.require_boundary("zhwiki", _NOW.date())
-                statement = replica.return_value.query.call_args.args[0]
-                assert statement.is_select
-                assert "heartbeat_p.heartbeat" in str(statement)
-                assert "meta_p.wiki" not in str(statement)
-
-    @staticmethod
-    def test_readiness_reports_its_boundary_with_logging_enabled() -> None:
-        """Validate the real adapter's public scope before SQL runs."""
-        observer = Mock()
-        with (
-            activity_observer(observer),
-            patch(
-                "shared.sources.quarry.query._fetch",
-                return_value=(
-                    ("last_updated",),
-                    [("2026-11-14T00:00:00",)],
-                ),
-            ),
-        ):
-            freshness.require_boundary("enwiki", _NOW.date())
-        fact = observer.call_args.args[1]
-        assert fact["purpose"] == "daily_replica_readiness"
-        assert fact["scope"] == {"boundary": "2026-11-14"}

@@ -1,11 +1,10 @@
 """Retain complete article-history snapshots in a durable Parquet file.
 
 Use ``load`` for revision reuse and ``merge_save`` after source reads.
-Store this file beneath runtime ``reports/``, outside disposable
-caches. Every observed source revision remains on disk, including
-unknown dates and confirmed empty histories. Readers receive each talk
-page's latest snapshot. Earlier revisions and departed project members
-remain available for historical analysis.
+The archive retains public talk observations independently of temporary
+caches. A withdrawal retains only the source key and observation time.
+Readers never select an earlier public version as the current state of
+a withdrawn talk.
 """
 
 # Public contracts include errors propagated from filesystem operations.
@@ -16,7 +15,7 @@ from __future__ import annotations
 import datetime as dt
 import hashlib
 import json
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Literal, cast
 
 import polars as pl
 
@@ -33,6 +32,7 @@ from shared.support.parquet_tables import (
 )
 
 if TYPE_CHECKING:
+    from io import BufferedReader
     from pathlib import Path
     from typing import BinaryIO
 
@@ -66,7 +66,11 @@ _MAX_EVENTS = 1_000_000
 _MAX_PAGE_EVENTS = 1000
 _MAX_CONTRIBUTORS = 100
 _MAX_FILE_ROWS = 300_000
-_STORAGE_SCHEMA = 2
+_PREVIOUS_SCHEMA = 2
+_STORAGE_SCHEMA = 3
+_RECORD_KINDS = ["talk", "homepage", "withdrawn"]
+_SOURCE = ["talk_page_id", "revision_id"]
+_WITHDRAWAL = [*_SOURCE, "observed_at"]
 _MAX_VERSION_TEXT = 80
 _SNAPSHOT_KEY = ["talk_page_id", "revision_id", "contract"]
 _SHARED_FIELDS = {"page_id", "title", "observed_at"}
@@ -138,6 +142,15 @@ def _file_rows(talk: pl.DataFrame, appearances: pl.DataFrame) -> pl.DataFrame:
     return pl.concat([talk, appearances])
 
 
+def _withdrawals(frame: pl.DataFrame) -> pl.DataFrame:
+    """Select withdrawal markers separately from either fact domain.
+
+    Returns:
+        Canonical rows that prevent fallback to obsolete snapshots.
+    """
+    return frame.filter(pl.col("record_kind") == "withdrawn")
+
+
 def _canonical(frame: pl.DataFrame) -> pl.DataFrame:
     """Validate old snapshots or explicit multi-domain canonical rows.
 
@@ -156,7 +169,7 @@ def _canonical(frame: pl.DataFrame) -> pl.DataFrame:
         or frame.estimated_size() > _MAX_MEMORY_BYTES
         or frame.filter(
             pl.col("record_kind").is_null()
-            | ~pl.col("record_kind").is_in(["talk", "homepage"])
+            | ~pl.col("record_kind").is_in(_RECORD_KINDS)
             | (
                 (pl.col("record_kind") == "talk")
                 & pl.any_horizontal(
@@ -174,6 +187,22 @@ def _canonical(frame: pl.DataFrame) -> pl.DataFrame:
         ).height
     ):
         message = "Invalid canonical article-history record domains."
+        raise ValueError(message)
+    withdrawn = _withdrawals(frame)
+    if withdrawn.height and (
+        withdrawn.select(_SOURCE).n_unique() != withdrawn.height
+        or withdrawn.filter(
+            pl.any_horizontal(pl.col(*_WITHDRAWAL).is_null())
+            | pl.any_horizontal(pl.col(*_SOURCE) <= 0)
+            | pl.any_horizontal(
+                pl.col(name).is_not_null()
+                for name in _FILE_SCHEMA
+                if name != "record_kind" and name not in _WITHDRAWAL
+            )
+        ).height
+        or withdrawn.join(_talk_rows(frame), on=_SOURCE, how="semi").height
+    ):
+        message = "Invalid article-history withdrawal markers."
         raise ValueError(message)
     _validate(_talk_rows(frame))
     homepage_data.validate(_homepage_rows(frame))
@@ -366,11 +395,20 @@ def _validate_metadata(metadata: dict[str, str], frame: pl.DataFrame) -> None:
             manifest = json.loads(metadata["aranami"])
             written_at = dt.datetime.fromisoformat(manifest["written_at"])
             valid = (
-                manifest["schema"] == _STORAGE_SCHEMA
+                (
+                    (
+                        manifest["schema"] == _STORAGE_SCHEMA
+                        and manifest["record_kinds"] == _RECORD_KINDS
+                    )
+                    or (
+                        manifest["schema"] == _PREVIOUS_SCHEMA
+                        and manifest["record_kinds"] == ["talk", "homepage"]
+                        and _withdrawals(frame).is_empty()
+                    )
+                )
                 and manifest["family"] == "article-history"
                 and manifest["columns"]
                 == {name: str(dtype) for name, dtype in _FILE_SCHEMA.items()}
-                and manifest["record_kinds"] == ["talk", "homepage"]
                 and type(manifest["row_count"]) is int
                 and manifest["row_count"] == frame.height
                 and isinstance(manifest["version"], str)
@@ -456,7 +494,9 @@ def _validated_digest(path: Path, stream: BinaryIO) -> str:
     _validate_metadata(metadata, frame)
     _canonical(frame)
     stream.seek(0)
-    return hashlib.file_digest(stream, "sha256").hexdigest()
+    return hashlib.file_digest(
+        cast("BufferedReader", stream), "sha256"
+    ).hexdigest()
 
 
 def content_digest(path: Path) -> str | None:
@@ -483,18 +523,46 @@ def content_digest(path: Path) -> str | None:
         raise ValueError(message) from error
 
 
-def _latest(versions: pl.DataFrame) -> pl.DataFrame:
-    """Select the newest source revision for every talk page.
+def _heads(sources: pl.DataFrame) -> pl.DataFrame:
+    """Rank talk observations and withdrawals by query completion.
 
     Returns:
-        Stable talk-page order with archived insertion ties preserved.
+        One row per talk, breaking observation ties by revision ID.
     """
-    return (
-        versions
-        .sort("revision_id", "observed_at", maintain_order=True)
-        .unique(subset="talk_page_id", keep="last", maintain_order=True)
-        .sort("talk_page_id")
-    )
+    return sources.sort(
+        "observed_at", "revision_id", maintain_order=True
+    ).unique(subset="talk_page_id", keep="last", maintain_order=True)
+
+
+def _latest(canonical: pl.DataFrame) -> pl.DataFrame:
+    """Select the current heads from the canonical archive.
+
+    Returns:
+        Each talk's last observed public head, including restored lower
+        revisions. Withdrawn heads remain absent.
+    """
+    sources = canonical.filter(pl.col("record_kind") != "homepage")
+    return _talk_rows(_heads(sources)).sort("talk_page_id")
+
+
+def current_with_homepage(path: Path) -> tuple[pl.DataFrame, pl.DataFrame]:
+    """Read talk heads and appearance evidence from the same generation.
+
+    Returns:
+        Current public talk observations and all appearance records.
+    """
+    canonical = _canonical(_read(path))
+    return _latest(canonical), _homepage_rows(canonical)
+
+
+def current_with_versions(path: Path) -> tuple[pl.DataFrame, pl.DataFrame]:
+    """Read the current selection and its reusable public archive.
+
+    Returns:
+        Selected heads and public snapshots of every observed revision.
+    """
+    canonical = _canonical(_read(path))
+    return _latest(canonical), _talk_rows(canonical)
 
 
 def load(path: Path) -> pl.DataFrame:
@@ -511,7 +579,7 @@ def load(path: Path) -> pl.DataFrame:
         OSError: The path is unsafe or cannot be read.
         ValueError: Existing durable data is corrupt or exceeds bounds.
     """
-    return _latest(read_versions(path))
+    return _latest(_canonical(_read(path)))
 
 
 def _write(path: Path, frame: pl.DataFrame) -> None:
@@ -529,7 +597,7 @@ def _write(path: Path, frame: pl.DataFrame) -> None:
         "written_at": dt.datetime.now(dt.UTC).isoformat(),
         "row_count": frame.height,
         "columns": {name: str(dtype) for name, dtype in _FILE_SCHEMA.items()},
-        "record_kinds": ["talk", "homepage"],
+        "record_kinds": _RECORD_KINDS,
     }
     metadata = parquet_metadata(
         frame,
@@ -538,6 +606,113 @@ def _write(path: Path, frame: pl.DataFrame) -> None:
     )
     with stage_table(path, frame, metadata, max_bytes=_MAX_BYTES) as temporary:
         install_table(temporary, path)
+
+
+def _markers(
+    keys: pl.DataFrame,
+    sources: pl.DataFrame,
+    observed_at: dt.datetime | None,
+) -> pl.DataFrame:
+    """Construct withdrawal markers for the affected source keys.
+
+    Returns:
+        Rows without titles, events, attribution or other derived facts.
+        Historical invalidations preserve the observation clock of the
+        old record so a newer head keeps its place.
+    """
+    if observed_at is None:
+        affected = (
+            sources
+            .join(keys, on=_SOURCE, how="semi")
+            .group_by(*_SOURCE)
+            .agg(pl.col("observed_at").max())
+        )
+    else:
+        affected = keys.join(
+            sources, on="talk_page_id", how="semi"
+        ).with_columns(pl.lit(observed_at).alias("observed_at"))
+    return affected.select(
+        pl.lit("withdrawn").alias("record_kind"),
+        *(
+            pl.col(name)
+            if name in _WITHDRAWAL
+            else pl.lit(None, dtype=dtype).alias(name)
+            for name, dtype in _FILE_SCHEMA.items()
+            if name != "record_kind"
+        ),
+    )
+
+
+def invalidate(
+    path: Path,
+    revisions: pl.DataFrame,
+    *,
+    observed_at: dt.datetime | None = None,
+) -> None:
+    """Withdraw sources and dependent evidence under the writer lock.
+
+    Args:
+        path: Archive scoped to one wiki.
+        revisions: Confirmed unavailable page and revision identities.
+        observed_at: Replica completion time for current heads. Omit it
+            for historical changes to preserve later observations.
+
+    Raises:
+        ValueError: A source key or observation timestamp is invalid.
+    """
+    if revisions.is_empty():
+        return
+    _safe_path(path)
+    if not path.exists():
+        return
+    keys = revisions.select(
+        pl.col("page_id").alias("talk_page_id"), "revision_id"
+    ).unique()
+    if (
+        keys.schema != pl.Schema({name: SCHEMA[name] for name in _SOURCE})
+        or keys.filter(
+            pl.any_horizontal(pl.all().is_null() | (pl.all() <= 0))
+        ).height
+        or (
+            observed_at is not None
+            and observed_at.utcoffset() != dt.timedelta(0)
+        )
+    ):
+        message = "Invalid article history withdrawal."
+        raise ValueError(message)
+    with exclusive_file_lock(path.with_name(f".{path.name}.lock")):
+        canonical = _canonical(_read(path))
+        sources = canonical.filter(pl.col("record_kind") != "homepage")
+        if observed_at is not None:
+            newer = sources.filter(pl.col("observed_at") > observed_at)
+            keys = keys.join(newer, on=_SOURCE, how="anti")
+            markers = _withdrawals(sources).filter(
+                pl.col("observed_at") == observed_at
+            )
+        else:
+            markers = _withdrawals(sources)
+        keys = keys.join(markers, on=_SOURCE, how="anti")
+        if keys.is_empty():
+            return
+        withdrawn = _markers(keys, sources, observed_at)
+        kept = sources.join(keys, on=_SOURCE, how="anti")
+        homepage = canonical.filter(pl.col("record_kind") == "homepage")
+        public = homepage.join(
+            keys.select(
+                pl.col("revision_id").alias("homepage_source_revision")
+            ),
+            on="homepage_source_revision",
+            how="anti",
+        )
+        if (
+            kept.height == sources.height
+            and withdrawn.is_empty()
+            and public.height == homepage.height
+        ):
+            return
+        updated = pl.concat([kept, withdrawn, public])
+        if not canonical.equals(updated):
+            _write(path, _canonical(updated))
 
 
 def merge_save(
@@ -569,18 +744,37 @@ def merge_save(
     with exclusive_file_lock(path.with_name(f".{path.name}.lock")):
         canonical = _canonical(_read(path))
         previous = _talk_rows(canonical)
+        withdrawn = _withdrawals(canonical)
+        if not withdrawn.is_empty() and not refreshed.is_empty():
+            blocked = withdrawn.select(
+                *_SOURCE, pl.col("observed_at").alias("_withdrawn_at")
+            )
+            refreshed = (
+                refreshed
+                .join(blocked, on=_SOURCE, how="left")
+                .filter(
+                    pl.col("_withdrawn_at").is_null()
+                    | (pl.col("observed_at") > pl.col("_withdrawn_at"))
+                )
+                .drop("_withdrawn_at")
+            )
+            withdrawn = withdrawn.join(refreshed, on=_SOURCE, how="anti")
         merged = (
             pl
-            .concat([refreshed, previous])
+            .concat([previous, refreshed])
             .sort("observed_at", maintain_order=True)
-            .unique(subset=_SNAPSHOT_KEY, keep="last", maintain_order=True)
+            .unique(subset=_SOURCE, keep="last", maintain_order=True)
         )
         if wiki == "zhwiki":
             merged = retain_active(merged, path)
         _validate(merged)
         if not path.exists() or not previous.equals(merged):
-            _write(path, _file_rows(merged, _homepage_rows(canonical)))
-        return _latest(merged)
+            canonical = pl.concat([
+                _file_rows(merged, _homepage_rows(canonical)),
+                withdrawn,
+            ])
+            _write(path, canonical)
+        return _latest(canonical)
 
 
 def merge_homepage(
@@ -610,7 +804,22 @@ def merge_homepage(
     with exclusive_file_lock(path.with_name(f".{path.name}.lock")):
         canonical = _canonical(_read(path))
         previous = _homepage_rows(canonical)
+        withdrawn = _withdrawals(canonical)
+        if not withdrawn.is_empty():
+            observed = observed.join(
+                withdrawn.select(
+                    pl.col("revision_id").alias("source_revision")
+                ),
+                on="source_revision",
+                how="anti",
+            )
         merged = homepage_data.merge(previous, observed, news=news)
         if not path.exists() or not merged.equals(previous):
-            _write(path, _file_rows(_talk_rows(canonical), merged))
+            _write(
+                path,
+                pl.concat([
+                    _file_rows(_talk_rows(canonical), merged),
+                    withdrawn,
+                ]),
+            )
         return merged

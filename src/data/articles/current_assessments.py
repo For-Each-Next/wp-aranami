@@ -1,6 +1,6 @@
 """Retain the latest complete project membership and assessment state.
 
-Hourly collection replaces this projection from Chinese Video games
+Each quarter-hour capture projects Chinese Video games
 membership. Saved-data consumers use it to gate historical
 credits without treating earlier badges as current assessments.
 """

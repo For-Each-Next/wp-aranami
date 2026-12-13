@@ -31,7 +31,8 @@ from __future__ import annotations
 import datetime as dt
 import operator
 import re
-from contextlib import suppress
+from contextlib import contextmanager, suppress
+from contextvars import ContextVar
 from typing import TYPE_CHECKING
 
 import mwparserfromhell
@@ -39,16 +40,16 @@ import polars as pl
 from mwparserfromhell.nodes import Comment, Tag, Template, Text, Wikilink
 from pywikibot.exceptions import NoPageError
 
-from shared.sources.wiki import read_current_pages
+from data.homepage_metadata import HomepageSubjects
+from shared.sources.wiki import WikiReader
 from shared.support.wikitext import COMMENT_RE, REF_RE, SELF_CLOSING_REF_RE
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Iterator
+    from pathlib import Path
 
     from mwparserfromhell.nodes import Node
     from mwparserfromhell.wikicode import Wikicode
-
-    from shared.sources.wiki import WikiReader
 
     type HistoryReader = Callable[
         [str, dt.date, dt.date],
@@ -78,6 +79,51 @@ _HEADLINE_BOUNDARY = re.compile(
     r"^[ \t]*(?=\{\{\s*(?:template\s*:\s*)?\*mp\s*(?:\||\}\}))",
     re.IGNORECASE | re.MULTILINE,
 )
+
+
+_SUBJECTS: ContextVar[HomepageSubjects | None] = ContextVar(
+    "homepage_subjects",
+    default=None,
+)
+
+
+@contextmanager
+def saved_subjects(path: Path | None) -> Iterator[None]:
+    """Share exact subject extractions across website calculations.
+
+    Yields:
+        A writer scope that commits after all reports succeed.
+    """
+    store = HomepageSubjects(path) if path is not None else None
+    token = _SUBJECTS.set(store)
+    try:
+        yield
+        if store is not None:
+            store.commit()
+    finally:
+        _SUBJECTS.reset(token)
+
+
+def parsed_titles(
+    title: str,
+    revision: int | None,
+    text: str,
+    parse: Callable[[str], list[str]],
+) -> list[str]:
+    """Reuse raw titles while resolving mutable redirects separately.
+
+    Returns:
+        Ordered article links as written in the selected revision.
+    """
+    store = _SUBJECTS.get()
+    if store is not None and type(revision) is int and revision > 0:
+        return store.titles(title, revision, text, parse)
+    return parse(text)
+
+
+def _revision(read: Callable[[str], str], title: str) -> int | None:
+    """Return the verified head when the source retains provenance."""
+    return read.revision_id(title) if isinstance(read, WikiReader) else None
 
 
 def _date_label(day: dt.date) -> str:
@@ -256,6 +302,42 @@ def _finish(
     return frame.sort(["date", "title"], descending=[True, False]).to_dicts()
 
 
+def _prime_days(
+    read: Callable[[str], str],
+    root: str,
+    start: dt.date,
+    end: dt.date,
+    read_at: SnapshotReader | None = None,
+) -> None:
+    """Select each historical slot at its own exclusive UTC boundary."""
+    if not isinstance(read, WikiReader):
+        return
+    slots = [
+        (
+            root
+            + (
+                f"{day.month}月{day.day}日"
+                if root == _HISTORY_ROOT
+                else _date_label(day)
+            ),
+            day,
+        )
+        for day in _days(start, end)
+    ]
+    if read_at is None:
+        read.prime(title for title, _day in slots)
+    else:
+        read.prime_history(
+            (
+                title,
+                dt.datetime.combine(
+                    day + dt.timedelta(days=1), dt.time(), dt.UTC
+                ),
+            )
+            for title, day in slots
+        )
+
+
 def _day_text(
     title: str,
     day: dt.date,
@@ -286,7 +368,7 @@ def _display(
     day: dt.date,
     read: Callable[[str], str],
     read_at: SnapshotReader | None,
-) -> Wikicode:
+) -> tuple[str, str]:
     """Read a daily display using the homepage's yesterday fallback.
 
     Args:
@@ -296,18 +378,23 @@ def _display(
         read_at: Optional snapshots before an exclusive UTC boundary.
 
     Returns:
-        Parsed daily display, using yesterday only if today is missing.
+        Subject and display kind, with yesterday as the fallback.
+
+    Raises:
+        ValueError: The display has no explicit subject.
     """
+    source = root + _date_label(day)
     try:
-        text = _day_text(root + _date_label(day), day, read, read_at)
+        text = _day_text(source, day, read, read_at)
     except NoPageError:
-        text = _day_text(
-            root + _date_label(day - dt.timedelta(days=1)),
-            day,
-            read,
-            read_at,
-        )
-    return mwparserfromhell.parse(text)
+        source = root + _date_label(day - dt.timedelta(days=1))
+        text = _day_text(source, day, read, read_at)
+    kinds = _FEATURED_TYPES if root == _FEATURED_ROOT else {_GOOD_ROOT: "ga"}
+    result = _scheduled_slot(read, source, text, kinds)
+    if result is None:
+        message = "The daily homepage display has an unknown source format."
+        raise ValueError(message)
+    return result
 
 
 def _scheduled_subject(
@@ -340,6 +427,7 @@ def _scheduled_subject(
 
 
 def _scheduled_slot(
+    read: Callable[[str], str],
     source: str,
     text: str,
     kinds: dict[str, str],
@@ -352,14 +440,24 @@ def _scheduled_slot(
     Raises:
         ValueError: An existing assignment uses unsupported markup.
     """
-    code = mwparserfromhell.parse(text)
-    if next(_display_nodes(code), None) is None:
-        return None
+
+    def parse(value: str) -> list[str]:
+        """Extract the raw assignment.
+
+        Returns:
+            The title and kind or an empty slot.
+        """
+        code = mwparserfromhell.parse(value)
+        if next(_display_nodes(code), None) is None:
+            return []
+        return list(_scheduled_subject(code, kinds))
+
     try:
-        return _scheduled_subject(code, kinds)
+        result = parsed_titles(source, _revision(read, source), text, parse)
     except ValueError as error:
-        message = f"Unsupported scheduled homepage source: {source}."
+        message = f"Daily display {source} has an unknown source format."
         raise ValueError(message) from error
+    return (result[0], result[1]) if result else None
 
 
 def collect_featured(  # ruff: ignore[too-many-arguments]
@@ -391,12 +489,10 @@ def collect_featured(  # ruff: ignore[too-many-arguments]
     Raises:
         ValueError: The interval or display contract is unsupported.
     """
+    _prime_days(read, _FEATURED_ROOT, start, end, read_at)
     displays = []
     for day in _days(start, end):
-        title, kind = _scheduled_subject(
-            _display(_FEATURED_ROOT, day, read, read_at),
-            _FEATURED_TYPES,
-        )
+        title, kind = _display(_FEATURED_ROOT, day, read, read_at)
         displays.append((day, title, kind))
     _prime_subjects((title for _day, title, _kind in displays), resolve_many)
     records = [
@@ -436,12 +532,10 @@ def collect_good(  # ruff: ignore[too-many-arguments]
     Raises:
         ValueError: The interval or display contract is unsupported.
     """
+    _prime_days(read, _GOOD_ROOT, start, end, read_at)
     displays = []
     for day in _days(start, end):
-        title, kind = _scheduled_subject(
-            _display(_GOOD_ROOT, day, read, read_at),
-            {_GOOD_ROOT: "ga"},
-        )
+        title, kind = _display(_GOOD_ROOT, day, read, read_at)
         displays.append((day, title, kind))
     _prime_subjects((title for _day, title, _kind in displays), resolve_many)
     records = [
@@ -488,13 +582,14 @@ def collect_upcoming(  # ruff: ignore[too-many-arguments]
         (_FEATURED_ROOT, _FEATURED_TYPES),
         (_GOOD_ROOT, {_GOOD_ROOT: "ga"}),
     ):
+        _prime_days(read, root, start, end)
         for day in _days(start, end):
             source = root + _date_label(day)
             try:
                 text = read(source)
             except NoPageError:
                 continue
-            if slot := _scheduled_slot(source, text, kinds):
+            if slot := _scheduled_slot(read, source, text, kinds):
                 title, kind = slot
                 displays.append((day, title, kind))
     _prime_subjects((title for _day, title, _kind in displays), resolve_many)
@@ -533,17 +628,19 @@ def collect_featured_schedule(
         _FEATURED_ROOT + _date_label(day): day for day in _days(start, end)
     }
     displays = []
-    for (source, day), page in zip(
-        slots.items(), read_current_pages(read.site, slots), strict=True
-    ):
-        if page.title != source:
-            message = f"Expected the dated featured source {source}."
-            raise ValueError(message)
-        if page.revision is None:
+    read.prime(slots)
+    for source, day in slots.items():
+        try:
+            text = read(source)
+        except NoPageError:
             continue
-        slot = _scheduled_slot(source, page.revision.text, _FEATURED_TYPES)
+        revision = read.revision_id(source)
+        if type(revision) is not int or revision <= 0:
+            message = f"Missing source revision for {source}."
+            raise ValueError(message)
+        slot = _scheduled_slot(read, source, text, _FEATURED_TYPES)
         if slot is not None and slot[1] == "fa":
-            displays.append((slot[0], day, source, page.revision.revision_id))
+            displays.append((slot[0], day, source, revision))
     _prime_subjects((title for title, *_ in displays), read.resolve_many)
     records = [
         {
@@ -599,12 +696,31 @@ def _dyk_subjects(text: str) -> list[str]:
     ]
 
 
+def bulletin_subjects(title: str, revision: dict) -> list[str]:
+    """Parse one exact bulletin for both displays and consistency.
+
+    Returns:
+        Unresolved primary subjects in source order.
+    """
+    parser = {
+        "Template:Dyk": _dyk_subjects,
+        "Template:Itn": _headline_subjects,
+        "Template:Itn/Ongoing": _separated_subjects,
+        "Template:Itn/Recentdeaths": _separated_subjects,
+    }[title]
+    return parsed_titles(
+        title,
+        revision.get("revision"),
+        revision["text"],
+        parser,
+    )
+
+
 def _bulletin_intervals(  # ruff: ignore[too-many-arguments]
     title: str,
     start: dt.date,
     end: dt.date,
     read: Callable[[str], str],
-    parser: Callable[[str], list[str]],
     *,
     url: Callable[[str], str],
     resolve: Callable[[str], str] | None,
@@ -618,7 +734,6 @@ def _bulletin_intervals(  # ruff: ignore[too-many-arguments]
         start: Inclusive UTC display date.
         end: Exclusive UTC display date.
         read: Read-only current wikitext provider.
-        parser: Primary-subject parser for this display template.
         resolve: Optional canonical-title and redirect resolver.
         url: URL builder bound to the collector's existing wiki client.
         resolve_many: Optional batch primer for the canonical resolver.
@@ -659,7 +774,7 @@ def _bulletin_intervals(  # ruff: ignore[too-many-arguments]
             message = "Display history needs source text and UTC timestamps."
             raise ValueError(message)
         states.append({"_revision": index, "_timestamp": timestamp})
-        parsed.append((index, parser(text)))
+        parsed.append((index, bulletin_subjects(title, revision)))
     _prime_subjects(
         (subject for _index, titles in parsed for subject in titles),
         resolve_many,
@@ -829,7 +944,6 @@ def collect_dyk(  # ruff: ignore[too-many-arguments]
         start,
         end,
         read,
-        _dyk_subjects,
         url=url,
         resolve=resolve,
         resolve_many=resolve_many,
@@ -889,6 +1003,26 @@ def _queue_interval(count: int, previous_hours: int | None) -> int:
     return 6
 
 
+def _observed_interval(ordered: list[dict]) -> int | None:
+    """Recognise the current phase of the alternating DYK cadence.
+
+    Returns:
+        Hours between recent updates when within clock tolerance.
+    """
+    if len(ordered) > 1:
+        last = ordered[-1]["timestamp"]
+        hours = (last - ordered[-2]["timestamp"]).total_seconds() / 3600
+        with suppress(ValueError, OverflowError):
+            rounded = round(hours)
+            difference = abs(hours - rounded)
+            if difference < _CADENCE_PHASE_TOLERANCE_HOURS and rounded in {
+                2,
+                3,
+            }:
+                return rounded
+    return None
+
+
 def collect_dyk_forecast(  # ruff: ignore[too-many-arguments]
     revisions: list[dict],
     members: set[str] | None,
@@ -930,29 +1064,26 @@ def collect_dyk_forecast(  # ruff: ignore[too-many-arguments]
         raise ValueError(message)
     ordered = sorted(revisions, key=operator.itemgetter("timestamp"))
     latest = ordered[-1]
-    queued = _passed_dyk_queue(read(_DYK_CANDIDATES))
-    current = _dyk_subjects(latest["text"])
+    text = read(_DYK_CANDIDATES)
+    queued = parsed_titles(
+        _DYK_CANDIDATES,
+        _revision(read, _DYK_CANDIDATES),
+        text,
+        _passed_dyk_queue,
+    )
+    current = bulletin_subjects("Template:Dyk", latest)
     _prime_subjects([*queued, *current], resolve_many)
     displayed = {
         _title(resolve(title) if resolve else title) for title in current
     }
     queue = [
-        _title(resolve(title) if resolve else title)
+        target
         for title in queued
-        if _title(resolve(title) if resolve else title) not in displayed
+        if (target := _title(resolve(title) if resolve else title))
+        not in displayed
     ]
     last = latest["timestamp"]
-    previous = None
-    if len(ordered) > 1:
-        hours = (last - ordered[-2]["timestamp"]).total_seconds() / 3600
-        with suppress(ValueError, OverflowError):
-            rounded = round(hours)
-            difference = abs(hours - rounded)
-            if difference < _CADENCE_PHASE_TOLERANCE_HOURS and rounded in {
-                2,
-                3,
-            }:
-                previous = rounded
+    previous = _observed_interval(ordered)
     records = []
     for index, title in enumerate(queue):
         interval = _queue_interval(len(queue) - index, previous)
@@ -1103,16 +1234,15 @@ def collect_news(  # ruff: ignore[too-many-arguments]
             start,
             end,
             read,
-            parser,
             url=url,
             resolve=resolve,
             resolve_many=resolve_many,
             history=history,
         )
-        for title, parser in (
-            ("Template:Itn", _headline_subjects),
-            ("Template:Itn/Ongoing", _separated_subjects),
-            ("Template:Itn/Recentdeaths", _separated_subjects),
+        for title in (
+            "Template:Itn",
+            "Template:Itn/Ongoing",
+            "Template:Itn/Recentdeaths",
         )
     ]
     return _appearance_starts(intervals, members)
@@ -1160,6 +1290,7 @@ def collect_history(  # ruff: ignore[too-many-arguments]
     if member_ids is not None and not callable(resolve_page_id):
         message = "Anniversary article-ID selection requires an ID resolver."
         raise ValueError(message)
+    _prime_days(read, _HISTORY_ROOT, start, end, read_at)
     displays = [
         (day, _anniversary_subjects(day, read, read_at))
         for day in _days(start, end)
@@ -1212,6 +1343,24 @@ def _anniversary_subjects(
         raise
     if scheduled and not text.strip():
         return []
+    source = _HISTORY_ROOT + label
+    return parsed_titles(
+        source,
+        _revision(read, source),
+        text,
+        lambda value: _anniversary(value, label),
+    )
+
+
+def _anniversary(text: str, label: str) -> list[str]:
+    """Select event subjects for a verified calendar label.
+
+    Returns:
+        Primary bold links from the anniversary display.
+
+    Raises:
+        ValueError: The calendar label differs from the source.
+    """
     template = _template(mwparserfromhell.parse(text), "Otd/format")
     if (
         not template.has("date")
@@ -1251,6 +1400,7 @@ def collect_history_forecast(  # ruff: ignore[too-many-arguments]
     Returns:
         Scheduled subjects, skipping missing and blank daily pages.
     """
+    _prime_days(read, _HISTORY_ROOT, start, end)
     displays = [
         (day, _anniversary_subjects(day, read, scheduled=True))
         for day in _days(start, end)

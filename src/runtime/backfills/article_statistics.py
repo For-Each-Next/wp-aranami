@@ -13,13 +13,14 @@ from shared.support.files import atomic_json, read_json_object
 from shared.support.timestamps import parse_utc_timestamp
 from shared.toolforge.jobs import (
     ARTICLE_ASSESSMENT_HISTORY,
-    PROJECT_HOURLY,
+    PROJECT_REFRESH,
 )
 from shared.toolforge.state import (
+    MAINTENANCE_DEADLINE_MINUTE,
     STATE_DIRECTORY,
+    article_data_cycle,
     completed,
     fetch_outcome,
-    hour,
 )
 lazy from data.articles import (
     assessment_history,
@@ -29,11 +30,13 @@ lazy from data.articles import (
     rating_history,
 )
 lazy from data.articles.authorship_store import complete_contributor_evidence
+lazy from data.project_base import observed_at
 lazy from runtime.backfills.quality_analysis import (
     refresh_assessment_histories,
 )
 lazy from runtime.services.lifecycle import enabled
 lazy from runtime.services.workloads import collect_article_inputs
+lazy from tasks.articles.assessment_history import saved_parser_contract
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -43,8 +46,6 @@ _LOGGER = logging.getLogger(__name__)
 _PENDING_DATE_STATES = {"pending", "in_progress", "awaiting_update"}
 _RECEIPT = STATE_DIRECTORY / "article-statistics-coverage.json"
 _RECEIPT_BYTES = 2048
-_FIRST_MINUTE = 2
-_DEADLINE_MINUTE = 58
 _AUTHORSHIP = "quality-authorship"
 _WORK = (
     ("quality-analysis", ("prose_unchecked",)),
@@ -67,15 +68,20 @@ def _contributor_coverage(
         articles.select(
             "page_id",
             pl.col("article_revision_id").alias("revision_id"),
+            current_authorship.policy_contract(),
         )
         if articles is not None
-        else tables["targets"].select(current_authorship.KEY)
+        else tables["targets"].select(
+            *current_authorship.KEY,
+            current_authorship.policy_contract(),
+        )
     )
+    identity = [*current_authorship.KEY, "contract"]
     missing = targets.join(
         complete_contributor_evidence(tables["evidence"]).select(
-            current_authorship.KEY,
+            identity,
         ),
-        on=current_authorship.KEY,
+        on=identity,
         how="anti",
     )
     unchecked = missing.join(
@@ -155,7 +161,7 @@ def _backfill_coverage(
     articles = quality_analysis.load_articles(runtime)
     observed = articles["observed_at"].max()
     tables = current_authorship.load(runtime, include_editor_attempts=True)
-    dated, _clock, missing_dates = current_quality.project_assessment_dates(
+    dated, missing_dates = current_quality.project_assessment_dates(
         articles,
         tables["members"],
         runtime,
@@ -164,12 +170,15 @@ def _backfill_coverage(
     talks = articles.select(talk_keys).filter(
         pl.all_horizontal(pl.col(*talk_keys) > 0),
     )
+    # The store verifies visibility. Match the active alias and parser
+    # contract separately so stable observations never expire by age.
+    parser = saved_parser_contract(runtime)
     checked = (
         assessment_history
         .load_backfill(runtime)
         .filter(
-            pl.col("parser_checked_at") >= hour(observed)
-            if observed is not None
+            pl.col("parser_contract") == parser
+            if parser is not None
             else pl.lit(value=False),
         )
         .join(talks, on=talk_keys, how="semi")
@@ -262,61 +271,63 @@ def _cohort_current(
     observed: dt.datetime | None,
     cycle: dt.datetime,
     now: dt.datetime,
+    source: dt.datetime | None,
 ) -> bool:
-    """Check that the saved cohort belongs to the selected UTC hour.
+    """Check that the saved cohort belongs to the selected refresh.
 
     Returns:
         Whether the cohort can be used for current coverage decisions.
     """
     return (
         observed is not None
+        and observed == source
         and cycle <= observed <= now
-        and cycle == hour(now)
+        and cycle == article_data_cycle(now)
     )
 
 
-def _receipt_complete(receipt: Mapping[str, object]) -> bool:
-    """Validate completion evidence from either backfill entry point.
+def _current_receipt(
+    receipt: Mapping[str, object],
+    cycle: dt.datetime,
+    source: dt.datetime | None,
+) -> bool:
+    """Validate the source and processing boundaries of a checkpoint.
 
     Returns:
-        Whether the saved receipt confirms that the backlog was checked.
+        Whether the cohort and measurement belong to this cycle.
     """
     now = parse_utc_timestamp(receipt.get("observed_at"))
-    if (
-        receipt.get("done") is not True
-        or now is None
-        or not _coverage_complete(receipt)
-    ):
-        return False
-    if "cycle" not in receipt and "cohort_observed_at" not in receipt:
-        return True
-    cycle = parse_utc_timestamp(receipt.get("cycle"))
     observed = parse_utc_timestamp(receipt.get("cohort_observed_at"))
-    return cycle is not None and _cohort_current(observed, cycle, now)
+    return (
+        receipt.get("cycle") == cycle.isoformat()
+        and now is not None
+        and _cohort_current(observed, cycle, now, source)
+    )
 
 
-def backfill_complete(runtime: Path, cycle: dt.datetime | None = None) -> bool:
+def backfill_complete(runtime: Path, cycle: dt.datetime) -> bool:
     """Check whether maintenance has finished the requested work.
 
     Args:
         runtime: Root containing the coverage receipt.
-        cycle: UTC hour of the current contributor refresh, if required.
+        cycle: UTC boundary of the current project refresh.
 
     Returns:
-        Whether the initial backlog and any requested hourly refresh are
-        checked. Older receipts still certify the initial pass.
+        Whether all eligible observations in this cohort were checked.
     """
     receipt = _read_receipt(runtime)
-    return _receipt_complete(receipt) and (
-        cycle is None or receipt.get("authorship_cycle") == cycle.isoformat()
+    return (
+        receipt.get("done") is True
+        and _coverage_complete(receipt)
+        and _current_receipt(
+            receipt, cycle, observed_at("zhwiki", cycle=cycle, runtime=runtime)
+        )
     )
 
 
 def _next_group(
     coverage: Mapping[str, object],
     previous: object,
-    *,
-    authorship_due: bool = False,
 ) -> str | None:
     """Select pending work in cyclic order after the preceding group.
 
@@ -328,8 +339,7 @@ def _next_group(
         (
             name
             for name, pending in _WORK[offset:] + _WORK[:offset]
-            if (name == _AUTHORSHIP and authorship_due)
-            or not _counts_checked(coverage, pending)
+            if not _counts_checked(coverage, pending)
         ),
         None,
     )
@@ -352,13 +362,13 @@ def _collect_group(name: str) -> bool:
     return True
 
 
-def _inputs_ready(runtime: Path, cycle: dt.datetime) -> bool:
-    """Confirm current project observations and an idle hourly fetch.
+def inputs_ready(runtime: Path, cycle: dt.datetime) -> bool:
+    """Confirm that a refresh committed its base and released the hub.
 
     Returns:
         Whether the committed sources are ready for backfill.
     """
-    project_ready = completed(runtime, f"fetch-{PROJECT_HOURLY}", cycle)
+    project_ready = completed(runtime, f"fetch-{PROJECT_REFRESH}", cycle)
     return project_ready and fetch_outcome(runtime, cycle) in {
         "succeeded",
         "failed",
@@ -368,60 +378,43 @@ def _inputs_ready(runtime: Path, cycle: dt.datetime) -> bool:
 def advance(runtime: Path, cycle: dt.datetime) -> None:
     """Advance one Article Statistics group under the caller's lease.
 
-    Use current coverage to skip checked initial groups. Give current
-    authorship one bounded slice each hour even after initial coverage.
-    Measuring afterward keeps the coverage reader's work outside the
-    nested worker's lifetime.
+    Measure a new cohort before launching a worker. A checked cohort
+    needs no extra acquisition. Within a cycle, reuse the last coverage
+    measurement to rotate pending work across processes and restarts.
 
     Args:
         runtime: Runtime root and worker's current directory.
-        cycle: UTC hour of committed foreground project inputs.
+        cycle: UTC boundary of committed foreground project inputs.
     """
     now = dt.datetime.now(dt.UTC)
     if (
-        cycle != hour(now)
-        or not _FIRST_MINUTE <= now.minute < _DEADLINE_MINUTE
+        cycle != article_data_cycle(now)
+        or now.minute >= MAINTENANCE_DEADLINE_MINUTE
         or not enabled(runtime)
-        or not _inputs_ready(runtime, cycle)
+        or not inputs_ready(runtime, cycle)
     ):
         return
-    receipt = _read_receipt(runtime)
-    cycle_stamp = cycle.isoformat()
-    authorship_cycle = receipt.get("authorship_cycle")
-    authorship_due = authorship_cycle != cycle_stamp
-    if _receipt_complete(receipt):
-        if authorship_due and _collect_group(_AUTHORSHIP):
-            atomic_json(
-                runtime / _RECEIPT,
-                {
-                    **receipt,
-                    "authorship_cycle": cycle_stamp,
-                    "next_group": None,
-                },
-                max_bytes=_RECEIPT_BYTES,
-            )
+    source = observed_at("zhwiki", cycle=cycle, runtime=runtime)
+    if source is None or source > now:
         return
-    observed = parse_utc_timestamp(receipt.get("cohort_observed_at"))
-    current = receipt.get("cycle") == cycle_stamp and _cohort_current(
-        observed,
-        cycle,
-        now,
-    )
-    group = (
-        None
-        if receipt.get("done") is True
-        else _next_group(
-            receipt if current else {},
-            receipt.get("group"),
-            authorship_due=authorship_due,
-        )
-    )
-    success = group is None or _collect_group(group)
-    if success and group == _AUTHORSHIP:
-        authorship_cycle = cycle_stamp
-    coverage, observed = _measure_coverage(runtime)
+    receipt = _read_receipt(runtime)
+    previous = receipt.get("group")
+    if _current_receipt(receipt, cycle, source):
+        if receipt.get("done") is True and _coverage_complete(receipt):
+            return
+        group = _next_group(receipt, previous)
+    else:
+        group = None
+    if group is None:
+        coverage, observed = _measure_coverage(runtime)
+        current = _cohort_current(observed, cycle, now, source)
+        group = _next_group(coverage if current else {}, previous)
+    success = True
+    if group is not None:
+        success = _collect_group(group)
+        coverage, observed = _measure_coverage(runtime)
     now = dt.datetime.now(dt.UTC)
-    current = _cohort_current(observed, cycle, now)
+    current = _cohort_current(observed, cycle, now, source)
     done = success and current and _coverage_complete(coverage)
     _LOGGER.info("Article Statistics backfill: %s", coverage)
     atomic_json(
@@ -431,13 +424,11 @@ def advance(runtime: Path, cycle: dt.datetime) -> None:
             "done": done,
             "observed_at": now.isoformat(),
             "cohort_observed_at": observed.isoformat() if observed else None,
-            "cycle": cycle_stamp,
-            "authorship_cycle": authorship_cycle,
+            "cycle": cycle.isoformat(),
             "group": group,
             "next_group": _next_group(
                 coverage if current else {},
                 group,
-                authorship_due=authorship_cycle != cycle_stamp,
             ),
         },
         max_bytes=_RECEIPT_BYTES,

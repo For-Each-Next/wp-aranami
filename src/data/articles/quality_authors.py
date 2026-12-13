@@ -1,12 +1,12 @@
-"""Store editor activity and apply retained B-class proofs."""
+"""Store public editor activity for current article contributors."""
 
 from __future__ import annotations
 
+import logging
 from typing import TYPE_CHECKING
 
 import polars as pl
 
-from data.articles import authorship_corrections
 from data.articles.storage import MILESTONES_PATH
 from shared.support.files import exclusive_file_lock
 from shared.support.parquet import parquet_metadata, validate_parquet_metadata
@@ -23,6 +23,18 @@ ACTIVITY_SCHEMA = {
 }
 _MAX_ROWS = 10_000
 _MAX_BYTES = 8 * 1024 * 1024
+_LOGGER = logging.getLogger(__name__)
+
+
+def valid_account_name() -> pl.Expr:
+    """Return an expression selecting valid public account names."""
+    name = pl.col("name")
+    return (
+        name.is_not_null()
+        & name.str.len_bytes().is_between(1, 1000)
+        & name.str.strip_chars().ne("")
+        & ~name.str.contains(r"[\[\]{}|<>\x00-\x1f\x7f]")
+    )
 
 
 def _validate_activity(frame: pl.DataFrame, max_rows: int) -> None:
@@ -37,10 +49,7 @@ def _validate_activity(frame: pl.DataFrame, max_rows: int) -> None:
         or frame.estimated_size() > _MAX_BYTES * 4
         or frame["name"].n_unique() != frame.height
         or frame.filter(
-            pl.col("name").is_null()
-            | ~pl.col("name").str.len_bytes().is_between(1, 1000)
-            | pl.col("name").str.strip_chars().eq("")
-            | pl.col("name").str.contains(r"[\[\]{}|<>\x00-\x1f\x7f]")
+            ~valid_account_name()
             | pl.col("observed_at").is_null()
             | (pl.col("last_active") > pl.col("observed_at")).fill_null(
                 value=False,
@@ -70,7 +79,10 @@ def load_activity(path: Path, *, max_rows: int = _MAX_ROWS) -> pl.DataFrame:
         raise OSError(message)
     if not path.exists():
         return pl.DataFrame(schema=ACTIVITY_SCHEMA)
-    if not path.is_file() or path.stat().st_size > _MAX_BYTES:
+    if not path.is_file():
+        message = "Quality-author activity requires a regular file."
+        raise OSError(message)
+    if path.stat().st_size > _MAX_BYTES:
         message = "Quality-author activity exceeds its file bound."
         raise ValueError(message)
     try:
@@ -104,19 +116,31 @@ def save_activity(
     Raises:
         OSError: Storage is unsafe or unavailable.
         ValueError: Observations or their encoded file exceed bounds.
-    """  # ruff: ignore[docstring-extraneous-exception]
+    """
     _validate_activity(refreshed, max_rows)
     if path.is_symlink() or path.parent.is_symlink():
         message = "Quality-author activity requires regular paths."
         raise OSError(message)
     path.parent.mkdir(parents=True, exist_ok=True)
     with exclusive_file_lock(path.with_name(f".{path.name}.lock")):
+        try:
+            previous = load_activity(path, max_rows=max_rows)
+        except ValueError:
+            # This table holds indexed current observations only. A
+            # successful SQL capture can repopulate it in rotation.
+            if refreshed.is_empty():
+                raise
+            _LOGGER.warning("Rebuilding corrupt activity at %s.", path)
+            previous = pl.DataFrame(schema=ACTIVITY_SCHEMA)
         merged = (
             pl
-            .concat([load_activity(path, max_rows=max_rows), refreshed])
-            .sort("observed_at")
+            .concat([previous, refreshed])
+            .sort("observed_at", maintain_order=True)
             .unique(subset="name", keep="last", maintain_order=True)
+            .tail(max_rows)
         )
+        if merged.equals(previous):
+            return
         _validate_activity(merged, max_rows)
         with stage_table(
             path,
@@ -125,29 +149,3 @@ def save_activity(
             max_bytes=_MAX_BYTES,
         ) as staged:
             install_table(staged, path)
-
-
-def apply_b_proofs(
-    tables: dict[str, pl.DataFrame],
-    proofs: pl.DataFrame,
-) -> dict[str, pl.DataFrame]:
-    """Prepare a derived B evidence view without changing raw tables.
-
-    Args:
-        tables: Current B membership and raw revision evidence.
-        proofs: Saved provenance ledger loaded by this reader's caller.
-
-    Returns:
-        Original tables when no proofs exist, otherwise a new mapping
-        with exact-revision corrected evidence and coverage metadata.
-    """
-    if proofs.is_empty():
-        return tables
-    return {
-        **tables,
-        "evidence": authorship_corrections.apply(
-            tables["evidence"],
-            proofs,
-            revision_column="revision_id",
-        ),
-    }

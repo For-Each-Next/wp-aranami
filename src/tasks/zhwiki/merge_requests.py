@@ -28,9 +28,9 @@ from mwparserfromhell.wikicode import Wikicode
 from pywikibot import Page
 from pywikibot.site import Namespace
 
+from data.alert_metadata import AlertEvidence
 from shared.support.wikitext import clean_value
 from tasks.zhwiki.alert_evidence import (
-    AlertEvidence,
     _linked_page,
     _local_page,
     _name,
@@ -48,10 +48,9 @@ if TYPE_CHECKING:
 
     from pywikibot.site import BaseSite
 
+    from data.alert_metadata import Direction
     from shared.sources.wiki import SourcePage
-    from tasks.zhwiki.alert_evidence import Direction
 
-MERGE_BOARD = "Wikipedia:合并请求"
 _REQUESTS_HEADING = re.compile(r"建[議议]合[併并]的[條条]目")
 _MONTH_HEADING = re.compile(r"[0-9]{4}年\s*(?:0?[1-9]|1[0-2])月")
 _REQUESTS_LEVEL = 2
@@ -347,7 +346,7 @@ def parse_merge_board(
     site: BaseSite,
     source: SourcePage,
     *,
-    titles: Collection[str],
+    titles: Collection[str] | None = None,
     include_closed: bool = False,
 ) -> dict[str, tuple[AlertEvidence, ...]]:
     """Match current central merge requests to canonical project titles.
@@ -355,7 +354,7 @@ def parse_merge_board(
     Args:
         site: Chinese Wikipedia site with title and namespace metadata.
         source: Merge board status and its retained current revision.
-        titles: Canonical project titles, including namespace prefixes.
+        titles: Eligible subjects, or none to index the entire board.
         include_closed: Include proposals with signed completion.
 
     Returns:
@@ -363,12 +362,12 @@ def parse_merge_board(
         sides of directed proposals. Each observation keeps its board
         heading and any explicit link to a discussion section.
     """
-    if source.revision is None or source.redirect or not titles:
+    if source.revision is None or source.redirect:
         return {}
     board = Page(site, source.title)
     code = mwparserfromhell.parse(source.revision.text)
     anchors = _section_anchors(code)
-    selected = frozenset(titles)
+    selected = frozenset(titles) if titles is not None else None
     result: dict[str, list[AlertEvidence]] = defaultdict(list)
     active = False
     for section in code.get_sections(
@@ -401,7 +400,7 @@ def parse_merge_board(
 
 def _record_batch(
     result: dict[str, list[AlertEvidence]],
-    selected: frozenset[str],
+    selected: frozenset[str] | None,
     batch: list[tuple[str, Wikicode]],
     board: Page,
     anchor: str,
@@ -421,7 +420,7 @@ def _record_batch(
     for left, right, notice in _proposals(batch, board):
         discussion = notice.discussion or f"{board.title()}#{anchor}"
         for subject, direction, targets in _related(left, right):
-            if subject not in selected:
+            if selected is not None and subject not in selected:
                 continue
             related = tuple(
                 title for title in targets if title.split("#", 1)[0] != subject

@@ -1,46 +1,49 @@
-# Aranami development
+# Aranami engineering instructions
 
-[Workflows](docs/workflows.md) defines entry points, data boundaries, and
-verification. [Development](docs/development.md) covers local setup.
-[Architecture](docs/architecture.md) covers data ownership, field
-semantics, and source contracts.
+Read [the product workflow](docs/workflows.md) and update the relevant
+contract before changing its implementation and tests. Follow the
+[package boundaries](docs/architecture.md) and local instructions in the
+affected directories. Treat the published interface, source identity,
+storage shape and failure behavior as part of the contract.
 
-## Repository and runtime
+## Development
 
-Develop and verify source offline. Toolforge hosts acquisition and
-publication. Follow the [Toolforge operations guide](docs/administration.md)
-for the midnight collection window and runtime boundaries. Use the
-[Aranami deployment skill](.agents/skills/aranami-toolforge-deployment/SKILL.md)
-for source packaging, promotion and recovery.
+- Use Python 3.15.0, Google-style docstrings and native Polars expressions.
+  Keep lazy imports side-effect free. Preserve aware UTC instants,
+  exact wiki, page and revision identities, and source visibility.
+- Keep shared WP dependencies pinned to reviewed revisions. Review
+  [deployment manifests](scripts/toolforge/payload-contract.json) for
+  source additions or moves. Edit browser inputs and rebuild generated
+  outputs with `npm run build:web`. Preserve attribution and licenses.
+- Install with `uv sync --locked` and `npm ci`, then run `npm run verify`.
+  Use local fixtures for wiki, SQL and HTTP behavior. Run
+  `npm run verify:interface` for visible changes. A distribution check
+  uses committed files in a clean checkout. See [development](docs/development.md).
 
-Use the scoped instructions for [runtime](src/runtime/AGENTS.md),
-[data](src/data/AGENTS.md), [tasks](src/tasks/AGENTS.md), and
-[wiki projection and publication](src/updater/AGENTS.md).
+## Operations
 
-## Source conventions
+Keep private configuration, credentials, logs, source archives and
+runtime state out of version control. Never expose restricted revision
+data. Require explicit maintainer authorization for live access,
+publication, deployment, job changes, recovery or deletion. Report
+previews can still contact external sources.
 
-Use Python 3.15 and Google-style docstrings. Document each Python module
-and public callable, along with private contracts whose behavior or
-side effects need explanation. Keep type information in annotations.
-[Python style guide][docstrings]
+Protect midnight collection from **23:59 through 00:01:59 UTC**.
+Keep deployments and job changes outside this window. Preserve active
+source generations, their environments and two rollback predecessors.
+Follow the [runbook](docs/administration.md) and distinguish verified
+outcomes from partial coverage or deferred work.
 
-Use explicit Polars schemas, native expressions, and ordinary column
-keys. Preserve unknown observations and observed zeroes separately.
-Use lazy scans for file-backed processing where they reduce work and
-preserve eager source-adapter contracts. Keep durable data and
-disposable cache ownership in their named packages. [Polars API][polars]
+## Task guides
 
-Keep the README focused on user results and UTC schedules. Write
-maintained guides in English and use the owning contract for details.
+Choose the procedure that matches the requested operation.
 
-## Changes and verification
-
-Keep Toolforge source deployments on the locked virtual uv project
-with `pywikibot[mwoauth]`. See the
-[verification and release commands](docs/workflows.md#build-and-verify-the-distributions).
-
-[docstrings]: https://google.github.io/styleguide/pyguide.html#38-comments-and-docstrings
-[polars]: https://docs.pola.rs/api/python/stable/reference/index.html
+- [Recover retained data](.agents/skills/aranami-data-recovery/SKILL.md)
+- [Verify browser behavior](.agents/skills/aranami-frontend-verification/SKILL.md)
+- [Review newsletter output](.agents/skills/aranami-newsletter-editorial/SKILL.md)
+- [Review proposed talk-page repairs](.agents/skills/aranami-review-wiki-repairs/SKILL.md)
+- [Operate a Toolforge generation](.agents/skills/aranami-toolforge-deployment/SKILL.md)
+- [Maintain wiki reports](.agents/skills/aranami-wiki-reports/SKILL.md)
 
 <!-- wp:workflow configs/agent-workflow.md sha256=dd4415bf64b2bac69b3d986e57034d85a2fa5296d00fe3e0945ce0b361a431ae -->
 

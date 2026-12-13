@@ -1,6 +1,9 @@
 """Check observations of project maintenance categories."""
 
 import datetime as dt
+from dataclasses import replace
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest import TestCase
 from unittest.mock import call, patch
 from urllib.parse import unquote, urlsplit
@@ -10,14 +13,14 @@ from pywikibot import Page
 from pywikibot.site import Namespace
 from wiki_fixtures import offline_site
 
+from data.alert_metadata import AlertEvidence, AlertMetadata
 from data.website import valid_report_data
+from shared.review_sources import MERGE_REQUESTS, deletion_log_title
 from shared.sources.quarry.revisions import PageRevision, RevisionWindow
 from shared.sources.revisions import RevisionContent
 from shared.sources.wiki import SourcePage
-from tasks.zhwiki import alert_history, project_alerts
-from tasks.zhwiki.deletion_discussions import deletion_log_title
-from tasks.zhwiki.merge_requests import MERGE_BOARD
-from webservice.pages import render_dashboard
+from tasks.zhwiki import alert_history, deletion_discussions, project_alerts
+lazy from webservice.pages import render_dashboard
 
 _NOW = dt.datetime(2026, 11, 29, tzinfo=dt.UTC)
 
@@ -137,6 +140,174 @@ class TestAlertSources(TestCase):
                     for title in titles
                 ],
             )
+        )
+
+    def test_previous_public_facts_skip_body_reads_after_restart(self) -> None:
+        """Recheck history and reuse facts by revision."""
+        data = Path(self.enterContext(TemporaryDirectory()))
+        path = data / "parsed/alerts.parquet"
+        path.parent.mkdir()
+        epoch = data / "revisions/restricted-epoch"
+        epoch.parent.mkdir()
+        day = deletion_log_title(_NOW.date())
+        board = _source(
+            day,
+            500,
+            501,
+            "== [[:New member]] ==\n[[User:One]] 2026年11月28日 08:00 (UTC)\n",
+        )
+        tag = _source("Game", 1, 102, "{{Notability}}", parent_id=101)
+        stamp = _NOW - dt.timedelta(days=1)
+        old = _source("Game", 1, 101, "Game", stamp=stamp)
+        self._sources(
+            [board, tag],
+            _marks((1, "所有主題不滿足收錄標準的條目", _NOW)),
+            logs=(day,),
+        )
+        rows = [
+            PageRevision(
+                1,
+                102,
+                101,
+                _NOW,
+                15,
+                text_visible=True,
+                author="Tagger",
+                comment="",
+            ),
+            PageRevision(
+                1,
+                101,
+                0,
+                stamp,
+                4,
+                text_visible=True,
+                author="Creator",
+                comment="",
+            ),
+        ]
+        site = offline_site()
+        clock = _NOW
+
+        def refresh(*titles: str) -> dict:
+            """Return the selected public evidence after a restart."""
+            return project_alerts.collect_alerts(
+                site, _cohort("Game", *titles), now=clock, metadata_path=path
+            )
+
+        lookup = self.enterContext(
+            patch.object(
+                alert_history,
+                "bounded_page_revisions",
+                side_effect=lambda _site, windows, **_opts: dict.fromkeys(
+                    windows, rows
+                ),
+            )
+        )
+        with patch.object(
+            alert_history,
+            "read_revision_contents",
+            return_value={101: old.revision},
+        ) as read:
+            first = refresh()
+        lookup.assert_called_once()
+        read.assert_called_once()
+        assert read.call_args.args[1] == [101]
+        assert read.call_args.kwargs["metadata"][101]["timestamp"] == stamp
+        assert first["items"][0]["nominator"] == "Tagger"
+        initial = path.stat().st_ino
+        with (
+            patch.object(
+                alert_history,
+                "read_revision_contents",
+                side_effect=AssertionError,
+            ),
+            patch.object(
+                project_alerts, "_parse_tag", side_effect=AssertionError
+            ),
+            patch.object(
+                deletion_discussions, "_read_log", side_effect=AssertionError
+            ),
+        ):
+            clock += dt.timedelta(minutes=15)
+            assert refresh() == first
+            updated = refresh("New member")
+            assert {row["nominator"] for row in updated["items"]} == {
+                "Tagger",
+                "One",
+            }
+            assert path.stat().st_ino == initial
+            lookup.assert_called_once()
+            rows[0] = replace(rows[0], author=None)
+            clock += dt.timedelta(hours=6)
+            assert not refresh()["items"][0].get("nominator")
+            rows[0] = replace(rows[0], author="Tagger")
+            rows[1] = replace(rows[1], text_visible=False)
+            epoch.touch()
+            with patch.object(alert_history, "mark_revision_hidden") as hidden:
+                assert not refresh()["items"][0].get("nominator")
+            hidden.assert_called_once_with(site, 101)
+        rows[1] = replace(rows[1], text_visible=True)
+        with patch.object(
+            alert_history,
+            "read_revision_contents",
+            return_value={101: old.revision},
+        ) as restored:
+            assert refresh() == first
+        restored.assert_called_once()
+
+    def test_metadata_recomputes_only_changed_dependencies(self) -> None:
+        """Invalidate changes to inputs, schema or parser versions."""
+        path = Path(self.enterContext(TemporaryDirectory())) / "alerts.parquet"
+        source = _source("Game", 1, 102, "Text").revision
+        saved = AlertMetadata("zhwiki", path)
+        entries = {
+            "Game": (
+                AlertEvidence("split", targets=("Next",), started_at=_NOW),
+            )
+        }
+        assert (
+            saved.evidence(source, "tag:1:split", lambda: entries) == entries
+        )
+        assert saved.titles(source, "backlog:1", lambda: ["Other"]) == (
+            "Other",
+        )
+        saved.save()
+        initial = path.stat().st_ino
+        fresh = AlertMetadata("zhwiki", path)
+        assert fresh.evidence(source, "tag:1:split", self.fail) == entries
+        assert fresh.titles(source, "backlog:1", self.fail) == ("Other",)
+        fresh.save()
+        assert path.stat().st_ino == initial
+
+        def expect_miss(
+            wiki: str, revision: RevisionContent, parser: str
+        ) -> None:
+            """Verify no facts are reused for a different dependency."""
+            facts = AlertMetadata(wiki, path)
+            assert facts.evidence(revision, parser, dict) == {}
+
+        expect_miss("enwiki", source, "tag:1:split")
+        expect_miss("zhwiki", source, "tag:2:split")
+        for fields in (
+            {"page_id": 2},
+            {"title": "New"},
+            {"parent_id": 12},
+            {"text": "Different"},
+        ):
+            expect_miss("zhwiki", replace(source, **fields), "tag:1:split")
+        path.write_bytes(b"corrupt")
+        recovered = AlertMetadata("zhwiki", path)
+        assert (
+            recovered.evidence(source, "tag:1:split", lambda: entries)
+            == entries
+        )
+        recovered.save()
+        assert (
+            AlertMetadata("zhwiki", path).evidence(
+                source, "tag:1:split", self.fail
+            )
+            == entries
         )
 
     def test_central_underlies_open_rounds_and_blocks_stale_tag(self) -> None:
@@ -259,7 +430,7 @@ class TestAlertSources(TestCase):
         hosted_revision = 9302
         expected_members = 2
         board = _source(
-            MERGE_BOARD,
+            MERGE_REQUESTS,
             901,
             9201,
             "== 建議合併的条目 ==\n=== 2026年11月 ===\n"
@@ -298,6 +469,7 @@ class TestAlertSources(TestCase):
 
     def test_deletion_after_page_move_keeps_original_log_anchor(self) -> None:
         """Use the public move log to find the old heading."""
+        path = Path(self.enterContext(TemporaryDirectory())) / "alerts.parquet"
         daily = deletion_log_title(_NOW.date())
         board = _source(
             daily,
@@ -314,18 +486,76 @@ class TestAlertSources(TestCase):
             former={1: ("Old game",)},
         )
         data = project_alerts.collect_alerts(
-            offline_site(), _cohort("New game"), now=_NOW
+            offline_site(), _cohort("New game"), now=_NOW, metadata_path=path
         )
         assert valid_report_data("project_alerts", data, 1)
         (row,) = data["items"]
         assert row["title"] == "New game"
         assert row["nominator"] == "Proposer"
         assert row["discussion_url"].endswith("#Old_game")
+        with patch.object(
+            project_alerts, "previous_titles", side_effect=AssertionError
+        ):
+            assert (
+                project_alerts.collect_alerts(
+                    offline_site(),
+                    _cohort("New game"),
+                    now=_NOW + dt.timedelta(minutes=15),
+                    metadata_path=path,
+                )
+                == data
+            )
+
+    def test_archive_selection_follows_the_verified_talk_head(self) -> None:
+        """Repeat archive discovery only for new talk heads."""
+        path = Path(self.enterContext(TemporaryDirectory())) / "alerts.parquet"
+        site = offline_site()
+        subject = _source("Game", 1, 510, "{{Split|date=2026-11-29}}")
+        title = "Talk:Game"
+        talk = _source(title, 101, 610, "Talk")
+        self._sources([subject, talk], _marks((1, "需要拆分的条目", _NOW)))
+
+        def select() -> dict:
+            """Return one report after reopening metadata."""
+            return project_alerts.collect_alerts(
+                site, _cohort("Game"), now=_NOW, metadata_path=path
+            )
+
+        with (
+            patch.object(
+                alert_history,
+                "bounded_page_revisions",
+                side_effect=lambda _site, windows, **_opts: {
+                    window: [] for window in windows
+                },
+            ),
+            patch.object(
+                project_alerts,
+                "pages_with_prefix",
+                return_value=pl.DataFrame({
+                    "full_title": [f"{title}/Archive 1"]
+                }),
+            ) as scan,
+            patch.object(
+                project_alerts,
+                "read_current_page_ids",
+                return_value=[subject, talk],
+            ) as source,
+        ):
+            first = select()
+            assert select() == first
+            scan.assert_called_once()
+            scan.reset_mock()
+            scan.return_value = pl.DataFrame(schema={"full_title": pl.String})
+            source.return_value = [subject, _source(title, 101, 611, "New")]
+            assert select() == first
+            assert select() == first
+            scan.assert_called_once()
 
     def test_signed_merge_cases_can_share_one_board_section(self) -> None:
         """Keep separate proposals with a shared board anchor."""
         board = _source(
-            MERGE_BOARD,
+            MERGE_REQUESTS,
             901,
             9201,
             "== 建議合併的条目 ==\n=== 2026年11月 ===\n"
@@ -628,7 +858,7 @@ class TestAlertSources(TestCase):
             patch.object(
                 alert_history,
                 "read_revision_contents",
-                side_effect=lambda _site, ids: {
+                side_effect=lambda _site, ids, **_options: {
                     i: contents[i].revision for i in ids
                 },
             ) as history,

@@ -21,11 +21,11 @@ from data.articles import (
 )
 from runtime.backfills import article_statistics as statistics
 from shared.support.files import atomic_json, read_json_object
-from shared.toolforge.jobs import ARTICLE_ASSESSMENT_HISTORY, PROJECT_HOURLY
-from shared.toolforge.state import hour
+from shared.toolforge.jobs import ARTICLE_ASSESSMENT_HISTORY, PROJECT_REFRESH
+from shared.toolforge.state import article_data_cycle
 
 _NOW = dt.datetime(2026, 11, 25, 12, 20, tzinfo=dt.UTC)
-_CYCLE = hour(_NOW)
+_CYCLE = article_data_cycle(_NOW)
 _PREVIOUS = _NOW - dt.timedelta(hours=1)
 _LISTED = _NOW - dt.timedelta(days=365)
 _PARSER = "a" * 64
@@ -58,6 +58,7 @@ def _save_prose(runtime: Path) -> pl.DataFrame:
                 "grade": grade,
                 "importance": "Low",
                 "article_revision_id": 100 + page_id,
+                "source_bytes": 50,
                 "talk_page_id": 200 + page_id if has_talk else None,
                 "talk_revision_id": 300 + page_id if has_talk else None,
                 "observed_at": _NOW,
@@ -252,13 +253,20 @@ class ArticleStatisticsCoverageTests(TestCase):
                         ),
                         (2, 202, 292, _PARSER, True, _NOW, None),
                         (3, 203, 303, _PARSER, False, _NOW, None),
-                        (4, 204, 304, _PARSER, True, _PREVIOUS, None),
+                        (4, 204, 304, _PARSER, True, _LISTED, None),
                     ],
                     schema=assessment_history.BACKFILL_SCHEMA,
                     orient="row",
                 ),
             )
-            coverage, observed = statistics._backfill_coverage(runtime)
+            with patch.object(
+                statistics, "saved_parser_contract", return_value=_PARSER
+            ) as parser:
+                coverage, observed = statistics._backfill_coverage(runtime)
+                parser.return_value = "b" * 64
+                changed, _ = statistics._backfill_coverage(runtime)
+        assert changed["strip_unchecked"] == 4
+        assert changed["strip_charted"] == 0
         assert observed == _NOW
         assert coverage == {
             "targets": 5,
@@ -274,9 +282,28 @@ class ArticleStatisticsCoverageTests(TestCase):
             "history_dated": 1,
             "history_unchecked": 2,
             "strip_targets": 4,
-            "strip_charted": 1,
-            "strip_unchecked": 2,
+            "strip_charted": 2,
+            "strip_unchecked": 1,
         }
+
+    @staticmethod
+    def test_changed_list_policy_reopens_current_attribution() -> None:
+        """Changing the list policy invalidates the saved score."""
+        with TemporaryDirectory() as directory:
+            runtime = Path(directory)
+            articles = _save_prose(runtime)
+            _save_authorship(runtime, articles)
+            tables = current_authorship.load(
+                runtime, include_editor_attempts=True
+            )
+            changed = articles.filter(pl.col("page_id") == 1).with_columns(
+                pl.lit("BL").alias("grade"),
+            )
+            coverage = statistics._contributor_coverage(tables, changed)
+        assert coverage["targets"] == 1
+        assert coverage["attributed"] == 0
+        assert coverage["unchecked"] == 1
+        assert coverage["editors_covered"] == 1
 
 
 class ArticleStatisticsSliceTests(TestCase):
@@ -292,6 +319,9 @@ class ArticleStatisticsSliceTests(TestCase):
         )
         self.ready = self.enterContext(
             patch.object(statistics, "completed", return_value=True),
+        )
+        self.source = self.enterContext(
+            patch.object(statistics, "observed_at", return_value=_NOW),
         )
         self.fetch = self.enterContext(
             patch.object(
@@ -334,6 +364,7 @@ class ArticleStatisticsSliceTests(TestCase):
     ) -> None:
         """Rotate work and resume from disk between worker calls."""
         self.coverage.side_effect = [
+            ({**_COMPLETE, "prose_unchecked": 1}, _NOW),
             (
                 {**_COMPLETE, "prose_unchecked": 1, "history_unchecked": 2},
                 _NOW,
@@ -359,7 +390,6 @@ class ArticleStatisticsSliceTests(TestCase):
             assert saved["done"] is done
             assert saved["cohort_observed_at"] == _NOW.isoformat()
             assert saved["cycle"] == _CYCLE.isoformat()
-        assert statistics.backfill_complete(self.runtime)
         assert statistics.backfill_complete(self.runtime, _CYCLE)
         statistics.advance(self.runtime, _CYCLE)
         assert self.workers.mock_calls == [
@@ -368,53 +398,83 @@ class ArticleStatisticsSliceTests(TestCase):
             call.collect("quality-analysis"),
             call.strips(),
         ]
-        assert self.coverage.call_count == len(expected)
+        assert self.coverage.call_count == len(expected) + 1
 
-    def test_initial_completion_keeps_hourly_authorship_due(self) -> None:
-        """Continue contributor collection after initial completion."""
-        self._save({
-            **_COMPLETE,
-            "done": True,
-            "observed_at": _NOW.isoformat(),
-        })
-        assert statistics.backfill_complete(self.runtime)
-        assert not statistics.backfill_complete(self.runtime, _CYCLE)
-
-        self.workers.collect.side_effect = OSError("source unavailable")
-        with self.assertLogs(statistics.__name__, level="ERROR"):
-            statistics.advance(self.runtime, _CYCLE)
-        assert not statistics.backfill_complete(self.runtime, _CYCLE)
-
-        self.workers.collect.side_effect = None
+    def test_unchanged_history_needs_no_collection_in_later_cycles(
+        self,
+    ) -> None:
+        """Read coverage once per new cohort and reuse the result."""
+        self.coverage.return_value = (_COMPLETE, _NOW)
         statistics.advance(self.runtime, _CYCLE)
         assert statistics.backfill_complete(self.runtime, _CYCLE)
         statistics.advance(self.runtime, _CYCLE)
-
-        following = _CYCLE + dt.timedelta(hours=1)
-        self.clock.datetime.now.return_value = _NOW + dt.timedelta(hours=1)
+        self.coverage.assert_called_once_with(self.runtime)
+        following = _CYCLE + dt.timedelta(minutes=15)
+        observation = following + dt.timedelta(seconds=2)
+        self.source.return_value = observation
+        self.clock.datetime.now.return_value = observation
+        self.coverage.return_value = (_COMPLETE, observation)
         assert not statistics.backfill_complete(self.runtime, following)
         statistics.advance(self.runtime, following)
+        statistics.advance(self.runtime, following)
         assert statistics.backfill_complete(self.runtime, following)
-        assert (
-            self.workers.mock_calls == [call.collect("quality-authorship")] * 3
-        )
-        self.coverage.assert_not_called()
-        assert self._read()["observed_at"] == _NOW.isoformat()
+        assert not self.workers.mock_calls
+        assert self.coverage.call_count == 2
+        assert self._read()["cohort_observed_at"] == observation.isoformat()
+
+    def test_later_cycle_advances_only_changed_group(self) -> None:
+        """Previous completion cannot mask new contributor targets."""
+        self.coverage.side_effect = [
+            (_COMPLETE, _NOW),
+            ({**_COMPLETE, "unchecked": 1}, _NOW + dt.timedelta(minutes=15)),
+            (_COMPLETE, _NOW + dt.timedelta(minutes=15)),
+        ]
+        statistics.advance(self.runtime, _CYCLE)
+        following = _CYCLE + dt.timedelta(minutes=15)
+        self.clock.datetime.now.return_value = _NOW + dt.timedelta(minutes=15)
+        self.source.return_value = _NOW + dt.timedelta(minutes=15)
+        statistics.advance(self.runtime, following)
+        assert statistics.backfill_complete(self.runtime, following)
+        assert self.workers.mock_calls == [call.collect("quality-authorship")]
 
     def test_stale_cohort_rotates_without_certifying_completion(self) -> None:
         """Keep making progress when saved coverage lags a cycle."""
         self.coverage.return_value = (_COMPLETE, _PREVIOUS)
         for _worker in _ALL_WORKERS:
             statistics.advance(self.runtime, _CYCLE)
-            assert not statistics.backfill_complete(self.runtime)
+            assert not statistics.backfill_complete(self.runtime, _CYCLE)
         assert self.workers.mock_calls == _ALL_WORKERS
         assert self._read()["next_group"] == "quality-analysis"
 
-    def test_waits_for_the_current_hour_and_committed_foreground_inputs(
+    def test_completion_is_bound_to_the_exact_source(self) -> None:
+        """Reject a different SQL completion even in the same slot."""
+        self.source.return_value = None
+        statistics.advance(self.runtime, _CYCLE)
+        self.coverage.assert_not_called()
+        assert not self.receipt.exists()
+        self.source.return_value = _NOW
+        self.coverage.return_value = (_COMPLETE, _NOW)
+        statistics.advance(self.runtime, _CYCLE)
+        assert statistics.backfill_complete(self.runtime, _CYCLE)
+        self.source.return_value = _NOW - dt.timedelta(seconds=1)
+        assert not statistics.backfill_complete(self.runtime, _CYCLE)
+        statistics.advance(self.runtime, _CYCLE)
+        assert not self._read()["done"]
+
+    def test_corrupted_receipt_recovers_from_saved_evidence(self) -> None:
+        """Recover counts without launching any history workers."""
+        self._save(_COMPLETE)
+        self.receipt.write_text("{", encoding="utf-8")
+        self.coverage.return_value = (_COMPLETE, _NOW)
+        statistics.advance(self.runtime, _CYCLE)
+        assert statistics.backfill_complete(self.runtime, _CYCLE)
+        assert not self.workers.mock_calls
+
+    def test_waits_for_current_cycle_and_committed_foreground_inputs(
         self,
     ) -> None:
         """Defer for paused, late, and unready work."""
-        statistics.advance(self.runtime, hour(_PREVIOUS))
+        statistics.advance(self.runtime, _CYCLE - dt.timedelta(minutes=15))
         for minute in (0, 1, 58, 59):
             self.clock.datetime.now.return_value = _NOW.replace(minute=minute)
             statistics.advance(self.runtime, _CYCLE)
@@ -432,29 +492,37 @@ class ArticleStatisticsSliceTests(TestCase):
         assert not self.receipt.exists()
         self.ready.assert_called_with(
             self.runtime,
-            f"fetch-{PROJECT_HOURLY}",
+            f"fetch-{PROJECT_REFRESH}",
             _CYCLE,
         )
         self.fetch.assert_called_once_with(self.runtime, _CYCLE)
 
-    def test_crossing_hour_only_checkpoints_progress(self) -> None:
+    def test_crossing_cycle_only_checkpoints_progress(self) -> None:
         """Avoid completing from inputs that expire during a slice."""
         self.clock.datetime.now.side_effect = [
             _NOW,
-            _NOW + dt.timedelta(hours=1),
+            _NOW + dt.timedelta(minutes=15),
         ]
-        self.coverage.return_value = (_COMPLETE, _NOW)
+        self.coverage.side_effect = [
+            ({**_COMPLETE, "prose_unchecked": 1}, _NOW),
+            (_COMPLETE, _NOW),
+        ]
         self.fetch.return_value = "failed"
         statistics.advance(self.runtime, _CYCLE)
         self.workers.collect.assert_called_once_with("quality-analysis")
         assert self._read()["group"] == "quality-analysis"
-        assert not statistics.backfill_complete(self.runtime)
+        assert not statistics.backfill_complete(self.runtime, _CYCLE)
 
     def test_failed_worker_preserves_rotation_and_retries(self) -> None:
         """Let later streams progress even when one worker fails."""
         self.workers.collect.side_effect = OSError("source unavailable")
         self.coverage.return_value = (
-            {**_COMPLETE, "prose_unchecked": 1, "strip_unchecked": 1},
+            {
+                **_COMPLETE,
+                "prose_unchecked": 1,
+                "strip_unchecked": 1,
+                "unchecked": 1,
+            },
             _NOW,
         )
         with self.assertLogs(statistics.__name__, level="ERROR"):
@@ -471,25 +539,33 @@ class ArticleStatisticsSliceTests(TestCase):
         self.workers.collect.assert_called_with("quality-authorship")
         assert self._read()["next_group"] == "quality-analysis"
 
-    def test_legacy_completion_without_counts_is_remeasured(self) -> None:
-        """Remeasure older receipts without public editor coverage."""
-        legacy = {**_COMPLETE, "done": True, "observed_at": _NOW.isoformat()}
-        legacy.pop("editors_unchecked")
-        self._save(legacy)
-        assert not statistics.backfill_complete(self.runtime)
+    def test_missing_cohort_identity_is_remeasured(self) -> None:
+        """Remeasure coverage when a receipt lacks its source clock."""
+        self._save({
+            **_COMPLETE,
+            "done": True,
+            "observed_at": _NOW.isoformat(),
+        })
+        assert not statistics.backfill_complete(self.runtime, _CYCLE)
         self.coverage.return_value = (_COMPLETE, _NOW)
         statistics.advance(self.runtime, _CYCLE)
-        assert statistics.backfill_complete(self.runtime)
+        assert statistics.backfill_complete(self.runtime, _CYCLE)
         assert not self.workers.mock_calls
         self.coverage.assert_called_once_with(self.runtime)
 
     def test_completion_requires_a_nonempty_cohort_and_integer_zeroes(
         self,
     ) -> None:
-        """Accept legacy verified counts and reject unsound receipts."""
-        complete = {**_COMPLETE, "done": True, "observed_at": _NOW.isoformat()}
+        """Verify source and completion clocks and typed counts."""
+        complete = {
+            **_COMPLETE,
+            "done": True,
+            "cycle": _CYCLE.isoformat(),
+            "observed_at": _NOW.isoformat(),
+            "cohort_observed_at": _NOW.isoformat(),
+        }
         self._save(complete)
-        assert statistics.backfill_complete(self.runtime)
+        assert statistics.backfill_complete(self.runtime, _CYCLE)
         invalid = (
             {"done": False},
             {"prose_targets": 0},
@@ -500,6 +576,12 @@ class ArticleStatisticsSliceTests(TestCase):
             {"history_unchecked": None},
             {"editors_unchecked": 1},
             {"observed_at": "invalid"},
+            {"cycle": _PREVIOUS.isoformat()},
+            {
+                "cohort_observed_at": (
+                    _NOW - dt.timedelta(minutes=15)
+                ).isoformat()
+            },
             {
                 "cohort_observed_at": _PREVIOUS.isoformat(),
                 "cycle": _CYCLE.isoformat(),
@@ -508,4 +590,4 @@ class ArticleStatisticsSliceTests(TestCase):
         for overrides in invalid:
             with self.subTest(overrides=overrides):
                 self._save({**complete, **overrides})
-                assert not statistics.backfill_complete(self.runtime)
+                assert not statistics.backfill_complete(self.runtime, _CYCLE)

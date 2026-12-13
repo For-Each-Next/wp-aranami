@@ -20,6 +20,7 @@ from data.caching.game_titles import (
     save_game_titles,
     source_identity,
 )
+from shared.config import REFRESH_SECONDS
 from shared.sources.language_conversion import (
     BATCH_SIZE,
     conversion_revisions,
@@ -27,7 +28,7 @@ from shared.sources.language_conversion import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable
+    from collections.abc import Callable, Iterable
     from pathlib import Path
 
     from pywikibot.site import BaseSite
@@ -63,14 +64,16 @@ def refresh_game_titles(
     *,
     path: Path = DEFAULT_PATH,
     now: dt.datetime | None = None,
+    should_yield: Callable[[], bool] | None = None,
 ) -> None:
-    """Check dependencies hourly and checkpoint uncovered label batches.
+    """Check dependencies and save uncovered labels each cycle.
 
     Args:
         site: Existing Chinese Wikipedia client on Toolforge.
         titles: Canonical project titles to make available to all views.
         path: ASCII cache-generation directory outside the source tree.
         now: Aware clock override for offline verification.
+        should_yield: Stop between committed batches near the deadline.
 
     Raises:
         ValueError: Dependencies changed during a conversion batch.
@@ -95,9 +98,8 @@ def refresh_game_titles(
         ).select("title")
         if (
             saved.checked_at is not None
-            and dt.timedelta(0)
-            <= clock - saved.checked_at
-            < dt.timedelta(hours=1)
+            and clock.timestamp() // REFRESH_SECONDS
+            == saved.checked_at.timestamp() // REFRESH_SECONDS
             and requested.join(current, on="title", how="anti").is_empty()
         ):
             return
@@ -119,6 +121,8 @@ def refresh_game_titles(
         save_game_titles(path, rows, before, now or dt.datetime.now(dt.UTC))
         return
     for batch in batched(pending["title"].to_list(), BATCH_SIZE, strict=False):
+        if should_yield is not None and should_yield():
+            return
         labels, sources = _convert(site, batch)
         if set(sources) != before.keys():
             # Observe new dependencies before parsing the batch again.

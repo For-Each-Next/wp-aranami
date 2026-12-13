@@ -1,23 +1,21 @@
-"""Check replica readiness before daily capture.
-
-Use the public heartbeat on the selected wiki's replica host. Each host
-exposes its own shard heartbeat without a cross-host mapping table.
-"""
+"""Validate the shard heartbeat returned with the project rows."""
 
 from __future__ import annotations
 
 import datetime as dt
+from typing import TYPE_CHECKING
 
-import polars as pl
 from sqlalchemy import Column, MetaData, Table, select
 
-from shared.sources.quarry import Replica
 from shared.sources.quarry.tables import StringDecoder
 
-_METADATA = MetaData()
+if TYPE_CHECKING:
+    import polars as pl
+    from sqlalchemy.sql import Select
+
 _HEARTBEAT = Table(
     "heartbeat",
-    _METADATA,
+    MetaData(),
     Column("shard", StringDecoder),
     Column("last_updated", StringDecoder),
     schema="heartbeat_p",
@@ -28,35 +26,37 @@ class ReplicaBehindBoundaryError(RuntimeError):
     """Indicate that replication has not reached midnight."""
 
 
-def require_boundary(database: str, boundary: dt.date) -> None:
+def heartbeat_rows() -> Select:
+    """Read each shard heartbeat inside the project statement.
+
+    Returns:
+        A small selection from the local replica host.
+    """
+    return select(_HEARTBEAT.c.last_updated)
+
+
+def _timestamp(value: str) -> dt.datetime:
+    """Treat unqualified heartbeat times as UTC.
+
+    Returns:
+        The heartbeat instant, preserving an explicit offset.
+    """
+    parsed = dt.datetime.fromisoformat(value)
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=dt.UTC)
+
+
+def validate_heartbeat(
+    database: str, boundary: dt.date, rows: pl.DataFrame
+) -> None:
     """Require replication through the completed UTC day.
 
-    Hourly observations deliberately do not call this readiness gate.
-    The scheduler retries a failed daily capture promptly.
-
-    Args:
-        database: Exact wiki replica database without the suffix.
-        boundary: Midnight following the completed data day.
-
     Raises:
-        ReplicaBehindBoundaryError: Replication is behind the boundary.
+        ReplicaBehindBoundaryError: Replication is missing or behind.
     """
-    statement = select(_HEARTBEAT.c.last_updated)
-    rows = (
-        Replica(database)
-        .query(
-            statement,
-            schema_overrides={"last_updated": pl.String},
-            purpose="daily_replica_readiness",
-            scope={"boundary": boundary.isoformat()},
-        )
-        .collect()
-    )
-    values = rows["last_updated"].drop_nulls().to_list()
     cutoff = dt.datetime.combine(boundary, dt.time(), dt.UTC)
-    if not values or any(
-        dt.datetime.fromisoformat(value).replace(tzinfo=dt.UTC) < cutoff
-        for value in values
+    if rows.is_empty() or any(
+        not value or _timestamp(value) < cutoff
+        for value in rows["last_updated"]
     ):
         message = (
             f"{database} has not replicated through {cutoff.isoformat()}."

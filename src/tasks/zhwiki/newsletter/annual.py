@@ -44,6 +44,9 @@ if TYPE_CHECKING:
 
     from pywikibot.site import BaseSite
 
+    from data.homepage_metadata import GameReleases, NewsletterMetadata
+    from shared.sources.wiki import WikiReader
+
 _ASSESSMENTS = assessment_profile("zhwiki", "电子游戏")
 _DYK_SCHEMA = {
     "title": pl.String,
@@ -375,13 +378,14 @@ def apply_dyk_categories(
     return bool(matched)
 
 
-def enrich_year_dyk(
+def enrich_year_dyk(  # ruff: ignore[too-many-arguments]
     rows: list[dict] | None,
     read: Callable[[str, dt.datetime], str] | None,
     through: dt.date,
     assessments: pl.DataFrame | None,
     *,
     projects: pl.DataFrame | None = None,
+    releases: tuple[WikiReader, GameReleases] | None = None,
 ) -> list[dict] | None:
     """Attach game years, project memberships, and quality grades.
 
@@ -393,6 +397,8 @@ def enrich_year_dyk(
         projects: Current subject-project rows with full_title and
             project columns, or none when membership is unobserved.
             Only the configured exact database project names are used.
+        releases: Source reader and durable measurements for visible
+            Chinese Wikipedia article revisions in this pass.
 
     Returns:
         Original observations with nullable game metadata and grades.
@@ -410,17 +416,26 @@ def enrich_year_dyk(
     )
     boundary = dt.datetime.combine(through, dt.time.min, dt.UTC)
     metadata = []
-    for title in (
-        frame.select("title").unique().sort("title").get_column("title")
-    ):
+    titles = frame["title"].unique().sort()
+    if releases is not None:
+        source, store = releases
+        source.prime_history((title, boundary) for title in titles)
+    for title in titles:
         try:
-            is_game, year = (
-                _game_release(read(title, boundary))
-                if read is not None
-                else (None, None)
-            )
+            text = read(title, boundary) if read is not None else None
         except NoPageError:
+            text = None
+        if text is None:
             is_game, year = None, None
+        elif releases is None:
+            is_game, year = _game_release(text)
+        else:
+            is_game, year = store.measure(
+                source.source_page_ids.get(title),
+                source.revision_id(title),
+                text,
+                _game_release,
+            )
         metadata.append({
             "title": title,
             "is_game": is_game,
@@ -499,6 +514,8 @@ def collect_year_new_pages(
     read: Callable[[str, dt.datetime], str],
     issue: Issue,
     through: dt.date,
+    *,
+    metadata: tuple[WikiReader, NewsletterMetadata] | None = None,
 ) -> list[dict]:
     """Count twelve months from one historical register observation.
 
@@ -506,6 +523,7 @@ def collect_year_new_pages(
         read: Historical source reader accepting an exclusive boundary.
         issue: January publication following the reviewed year.
         through: Exclusive observation date within the reporting year.
+        metadata: Retained dated rows at the same historical cutoff.
 
     Returns:
         Four quarterly count records, retaining gaps and future months.
@@ -529,6 +547,7 @@ def collect_year_new_pages(
         collect_new_pages(
             lambda title, _boundary: source(title),
             quarter,
+            metadata=metadata,
             through=max(quarter.start, min(quarter.end, through)),
         )
         for quarter in year_quarters(issue)

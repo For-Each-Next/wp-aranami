@@ -31,6 +31,13 @@ def action_result(
     Returns:
         Complete action metadata for production or preview storage.
     """
+    provenance = {
+        "wiki": wiki,
+        "source": "preceding-24-hours-revision-history",
+        "endpoint": endpoint,
+    }
+    if report.observed_at is not None:
+        provenance["observed_at"] = report.observed_at.isoformat()
     return ReportResult(
         family="pexbot",
         tables={
@@ -52,10 +59,6 @@ def action_result(
             ),
         },
         metadata={"delegated": True, "confirmed_edit_count": None},
-        provenance={
-            "wiki": wiki,
-            "source": "preceding-24-hours-revision-history",
-            "endpoint": endpoint,
-        },
+        provenance=provenance,
         calculated_at=datetime.now(UTC),
     )

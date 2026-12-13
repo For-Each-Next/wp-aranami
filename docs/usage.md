@@ -1,195 +1,94 @@
-# Using Aranami
+# Use Aranami
 
-Aranami maintains Wikipedia project reports and provides saved dashboard,
-maintenance and newsletter data. Use this guide to inspect or run it on
-Toolforge. Local development remains offline; account access and service
-replacement are in [Administration](administration.md).
+Open [Aranami](https://aranami.toolforge.org/) to follow WikiProject
+Video games on Chinese Wikipedia. The site reads saved observations.
+Reloading a page requests the latest available view. It does not start a
+collection or publish an edit. Obtain explicit maintainer authorization
+before making any live changes.
 
-## Project articles
+## Follow reviews and discussions
 
-Open **Project articles** or **English Wikipedia articles** from **Article
-lists** to explore assessments, listing dates, prose measurements and
-contributors for that wiki. Expand **Filters** and enter article titles or
-contributor names, then choose grades and importance levels. Separate
-alternatives with `|`. Set the contribution scope or use **Only created
-articles** to narrow a contributor search. Select **Search** to apply the
-filters. **Reset** clears the search and selects every grade and importance
-level. Select a segment of the creation-year chart to open matching articles.
+1. On **Dashboard**, check the update time for the section you are reading.
+   Sections can cover different dates. A partial update can leave earlier
+   observations visible. A preparation notice means there is no usable
+   dashboard snapshot yet.
+2. Under **Article reviews**, follow the review link to the source
+   discussion. Look for the opening and latest comment times, participation
+   counts and any recorded outcome. An ended vote can still lack a result.
+3. **Active discussions** highlights recent topics from the past seven
+   days. Open **Recent discussions** (`/discussions/`) for the past 28
+   days. Article topics are grouped by week. Drafts, projects and portals,
+   categories and templates, and other discussions have separate sections.
+   “New” means opened within 48 hours. An active topic has a comment in the
+   past seven days, at least three participants and at least ten comments.
+4. Check the dates on Main Page appearances and the period shown above
+   pageview rankings. Follow the view count or site rank to inspect its
+   source. **Project activity** links to relevant discussions and events.
+   See [project activity and on-wiki reports](tasks/project-activity.md)
+   for the contributing sources and destinations.
 
-Use **Set advanced condition** to combine conditions for creation time, last
-edit time, contributions or wiki relationships. Dates use UTC. Select
-**Pre-check** to inspect the references, **Set** to return the expression to
-the form, and **Search** to apply it.
-[Advanced filter reference](webservice/quality-analysis.md#advanced-filter)
+Use the language menu to switch between English, 简体中文 and 繁體中文.
+The choice is remembered. Wiki titles and source text can remain in their
+original language. On narrow screens, open **Contents** beside the wordmark.
+With the keyboard, use **Skip to content**, or open a navigation menu and
+use the arrow keys, Home, End and Escape. The link control beside an
+eligible heading copies a Toolforge wikilink without the language choice.
+If clipboard access fails, copy the offered text manually.
 
-Contributor links open matching articles and the last-active date links to
-the account's contributions. The directory uses the latest saved public
-Wiki Replica activity and the selected wiki's prose thresholds.
-[Contributor measurements](webservice/quality-analysis.md#prose-units-and-attribution)
+## Find an article or a translation opportunity
 
-Open **Cross-language badges** from the **Article lists** menu. Each row shows a
-Wikidata video game topic with its Chinese article link when available. A
-color swatch beside the link shows the project assessment. Check one or more
-badge types to see how many other Wikipedia editions have any of those badges.
-The language codes link to those editions in order of estimated language users.
-To find topics recognized in English or Japanese, check `en` and `ja` in the
-language picker. Clear a language checkbox to remove it from the selection.
-The QID opens the Wikidata item.
+Open **Article lists** or follow an article count on the dashboard.
 
-## Inspect results and logs
+| Goal | Steps |
+| --- | --- |
+| Find a Chinese project article | Choose **Project articles** (`/article-list/`). Select grade and importance cells, narrow the title or contributor search, then open the article details to inspect saved assessment and revision evidence. |
+| Find an English counterpart | Choose **English Wikipedia articles** (`/article-list-enwiki/`). Filter the English project and look in the Chinese title column for a saved match. |
+| Trace a recognition | Use **High-quality articles** (`/quality-history/`) or **High-quality English Wikipedia articles** (`/quality-history-enwiki/`). Search the current list separately from recorded additions and removals. A page can appear more than once in the event history. |
+| Find a topic missing in Chinese | Choose **Cross-language badges** (`/badges/`). Select badge types, a language and the missing Chinese article status. Apply filters, then follow the Wikidata QID or an edition link. An existing article without a project banner has its own status. |
 
-The [dashboard](https://aranami.toolforge.org/) shows active reviews and
-discussions beside popular articles and homepage appearances. Discussions
-with comments in the past seven days appear in newest-comment order.
-[Recent discussions](https://aranami.toolforge.org/discussions/) keeps four
-weeks of article discussions alongside discussions from other namespaces.
+On the badge page, an edition filter selects topics with a qualifying
+badge in a chosen edition. The count and links cover all qualifying
+non-Chinese editions for those topics. For search syntax, measurement
+coverage and contributor definitions, see the
+[article and quality guide](webservice/quality-analysis.md).
 
-Open [High-quality articles](https://aranami.toolforge.org/quality-history/)
-from the dashboard count or the Article lists menu. The overview shows new
-recognitions and year-end standings from saved Article history. The article
-list shows current high-quality articles and lists, with filters for title,
-quality, listing date and task force. Title searches can distinguish case
-and Chinese script or use a regular expression. Event records link to their
-source revisions.
+## Review proposed work
 
-Open [High-quality English Wikipedia articles](https://aranami.toolforge.org/quality-history-enwiki/)
-from the Article lists menu or English Wikipedia articles. The same page
-layout shows the English Video games project's featured articles, featured
-lists and good articles. Use the same title, quality, listing date and task
-force filters. Title matching supports case and regular expressions. The
-last column links to the saved Chinese counterpart when one is available.
-The charts and events cover the English project talk pages observed so far.
+- In **Tools → Maintenance tag checks** (`/checks/`), open a repair
+  summary and verify its evidence. A prepared repair can open a Wikipedia
+  diff through the optional userscript. See
+  [maintenance review](webservice/maintenance.md) for manual alternatives
+  and expired proposals.
+- In **Tools → Newsletter drafts** (`/newsletter/`), choose an issue or
+  archive link and a saved data date. Check the coverage and generation
+  time before copying a draft. Compare it with the linked destination.
+  Chart downloads can include the plotting source and file-page text.
+  See the [newsletter guide](webservice/newsletter.md).
 
-The Article lists menu also links to
-[Project articles](https://aranami.toolforge.org/article-list/) and
-[English Wikipedia articles](https://aranami.toolforge.org/article-list-enwiki/).
-Browse English articles and their main contributors, or compare their Chinese
-counterparts and project grades. Search by either title and combine the
-English and Chinese assessment filters. Open
-[maintenance checks](https://aranami.toolforge.org/checks/) from Tools to see
-issues grouped by type. [Their guide](webservice/maintenance.md) explains the evidence.
-The footer's [Operational status](https://aranami.toolforge.org/monitor/) page
-shows the deployed version, Web uptime and links to Toolforge status tools.
-Its Site reports section lists report destinations, schedules, latest results
-and recent executions. Select a result to inspect its action log and
-publication details.
-[Logs](https://aranami.toolforge.org/logs/)
-provides structured activity and downloadable diagnostic segments. A check with
-no changed content need not save an edit; missing evidence remains unknown.
+## Investigate a report
 
-As the `aranami` tool account:
+1. Follow **Operational status** in the footer to `/monitor/`.
+   **Update status** shows report targets, results and scheduled checks.
+   Follow a destination link to read the on-wiki report or select the
+   status to inspect the latest recorded run.
+2. For a particular attempt, open **Run history** and select a result
+   from the last seven days in UTC. Check **Publication results** per
+   destination. A completed run may have needed no edits. An unconfirmed
+   save needs verification against the destination history before anyone
+   retries it.
+3. Under **Recorded actions**, follow a linked Parquet file to
+   `/data/`. Check the source observation time, capture dates, schema and
+   stored rows. A missing time or a null value is unknown. A file link can
+   disappear when the saved capture is no longer available.
+4. Choose **View run logs** to keep the run ID and UTC date, or open
+   **Run logs** (`/logs/`) to search by date and keyword. Expand **Run ID**
+   for an exact invocation. Use the archive below the results for whole
+   activity or diagnostic segments. A truncated preview shows recent
+   matches only. Selecting a filename opens the text and **Download**
+   saves that segment.
 
-```shell
-cd /data/project/aranami
-toolforge jobs list
-toolforge jobs logs aranami-hub
-toolforge jobs logs aranami-data-maintenance
-toolforge jobs logs aranami-web
-toolforge jobs logs aranami-webservice
-tail -n 100 logs/diagnostics/YYYYMMDD.000.log
-```
-
-Choose a UTC log date and segment. `state/observability/status.json` retains the
-four independent status domains; logs explain their activity. See the [saved-data map](data/storage.md) for project observations,
-traffic facts, report results and newsletter archives. Read these through data APIs rather than editing them.
-
-## Routine names and UTC triggers
-
-The table gives source boundaries and earliest eligibility. The hub dispatches
-due reports. Data maintenance runs its own UTC schedule.
-[Job launch plan](administration.md#register-toolforge-services)
-
-| Identifier | UTC trigger | Result |
-|---|---|---|
-| `project-data` collection | Every hour :00; daily at 00:00:00 | Shared page lists, replica revision IDs and categories; complete daily snapshots |
-| `assessment_log` | Daily idle after 00:00 | Adjacent saved assessment differences |
-| `dyks` | Hourly :00, deferred | Revision-aware completed DYK entries, nominees and statistics |
-| `new_pages` | Idle after 00:00; hourly retries while behind | Keyword-selected creations and redirect conversions |
-| `assessment_lists` | Daily idle after 00:00 | Quality and project-review lists |
-| `enwp_key_articles` | Daily idle after 00:00 | English importance/quality comparisons |
-| `pageviews` | 19:00 normally; hourly :00 retries while behind | Project and task-force rankings from verified traffic |
-| `pexbot` | Daily idle after 00:00 | Delegated maintenance refresh requests |
-| Newsletter collection | Daily idle after 00:00, due retries | Updated saved facts for eligible unpublished drafts |
-| Article data | Every five minutes when a worker is available | Current article and talk revision text, assessment dates, prose counts, authorship, and saved Article Statistics |
-| Talk history reconciliation | Due at 11:00 and 23:00 | Rechecks prior revision inventory and visibility, then resumes incomplete batches on subsequent polls |
-| Website collection | Every hour :00 | Saved reviews, showcases and maintenance data |
-| Cross-language badges | Daily after project inputs, with hourly retries | Saved Wikipedia sitelinks and badges for Wikidata video game topics |
-| Data maintenance | Completeness audit at :38 hourly | Saved data coverage and repair requests, with article backfill between checks |
-
-Use the report names with `run_once(tasks=...)`. Scheduled reports run as
-their inputs commit. Midnight reports use the daily observation. Later
-hours share current-hour Parquet. Article data uses fresh replica observations
-and pauses through the midnight collection window. PexBot skips reports it
-updated within the preceding 24 hours.
-
-Each filename names the completed UTC day, captured at the next midnight.
-Every file comes from a fresh full query. Missed dates stay missing; actual
-query time is recorded separately from midnight.
-
-Pageviews uses titles, classes, importance and task-force flags from the saved
-closing observation for its report date, even on delayed retries. For example,
-November 2 traffic uses `20261102.parquet`, captured at November 3 midnight.
-Missing historical files block the report. Acquisition and calculation require
-source readiness from 19:00 UTC, including catch-up.
-Each report batch fetches the full required daily history so corrections to
-earlier counts reach the rankings. Detailed daily observations are saved
-independently of wiki publication and can be reused by other consumers.
-
-## Preview selected routines
-
-Submit a one-off Toolforge job using the pinned runtime launcher:
-
-```shell
-toolforge jobs run aranami-preview --image python3.13 --no-filelog --mount=all \
-  --command 'tool_dir=/data/project/aranami; set -eu; . "$tool_dir/app/scripts/toolforge/runtime-env.sh"; export PYWIKIBOT_DIR="$tool_dir"; exec "$runtime_python" -c "from runtime import run_once; run_once(dry=True, tasks=[\"new_pages\", \"pageviews\"])"'
-toolforge jobs logs aranami-preview
-```
-
-Previews can read existing production snapshots and save their results under
-`dry-run/`. A live run is required to advance production datasets, publication
-baselines or completion status, or to request a PexBot refresh. Inspect
-summaries and exact `.wikitext` proposals, then delete the completed job
-definition before reuse.
-
-## Run an immediate update
-
-When the routine is idle, use the same one-off pattern with
-`run_once(dry=False, tasks=["assessment_lists"])` to publish scheduled output
-to Wikipedia. `run_once` accepts keyword arguments `date`, `dry`, `tasks`,
-and `clear_cache`. Use `tasks=None` to select all configured routines. Pass a
-`datetime.date` as the UTC report anchor. By default, it uses the current UTC
-date. Project membership comes from the required saved observation, and
-Pageviews readiness uses the actual UTC invocation time. Immediate runs
-preserve recurring schedules. Reserve cache clearing for deliberate
-revalidation.
-
-## Managed report settings
-
-Generated ranges are paired comments, for example:
-
-```wikitext
-<!-- aranami begin="assessment-log" days="30" -->
-...generated history...
-<!-- aranami end="assessment-log" -->
-```
-
-New pages uses `new-pages` and retains the previous calendar month by default;
-`days` can override that window. Traffic uses `page_views` and
-`history-days="800"`, plus `<!-- report date YYYY-MM-DD -->`. Missing,
-duplicate, reversed or ambiguous required markers prevent publication. Preserve
-attributes and text outside ranges; keep functional section tags outside them.
-Creating initial markers or historical backfills is separate wiki maintenance.
-
-Assessment changes compare page IDs and retain the last observed titles of
-departing pages. Only adjacent unchanged snapshots may record `無變更`.
-DYK charts require `dyk`, `dykn`, `dyk-chart-x` and `dyk-chart-y` ranges with
-comma-space CSV chart values.
-
-## Prepare a newsletter
-
-Open [Newsletter drafts](https://aranami.toolforge.org/newsletter/) for
-quarterly wikitext and January's separate annual feature. Use the
-[newsletter editorial skill](../.agents/skills/aranami-newsletter-editorial/SKILL.md)
-to choose a saved date, review the evidence and prepare the draft for handoff.
-The [drafts guide](webservice/newsletter.md) covers the page controls and
-archives. [Newsletter collection](tasks/newsletter.md) explains source history.
+If a section stays unavailable, record the page URL, language, UTC time
+and any run ID. **About Aranami** (`/about/`) provides the source,
+maintainer contact and [credits](webservice/branding.md). The
+[web reference](webservice/frontend.md) covers saved data, request limits
+and response formats.

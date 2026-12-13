@@ -304,6 +304,11 @@ def report_result(data: ReportData, spec: ReportSpec) -> ReportResult:
         provenance={
             "sources": ["enwiki", "zhwiki", "wikidatawiki"],
             "collection": "Wiki Replica and English listing history",
+            **(
+                {"observed_at": data.calculated_at.isoformat()}
+                if data.calculated_at is not None
+                else {}
+            ),
         },
         calculated_at=data.calculated_at,
     )

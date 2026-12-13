@@ -10,14 +10,13 @@ from tempfile import TemporaryDirectory
 from unittest import TestCase
 from unittest.mock import Mock, patch
 
-import polars as pl
 from sqlalchemy import select
 from wiki_fixtures import editable_page
 
 from data.runtime.status import read_status
 from runtime.reporting import JobContext, ProposedEdit, job_run
 from shared.sources.quarry import Replica, tables
-from shared.sources.wiki import read_page_ids
+from shared.sources.wiki import SourcePage, read_current_page_ids
 from shared.support.activity import (
     activity_observer,
     report_activity,
@@ -36,25 +35,29 @@ class TestSourceActivity(TestCase):
         site.dbName.return_value = "zhwiki"
         page = Mock(pageid=123)
         page.title.return_value = "Example"
+        source = SourcePage("Example", 0, redirect=False, revision=Mock())
         scope = {"new_page_count": 1, "redirect_count": 0}
         with (
             activity_observer(observer),
-            patch("shared.sources.wiki.pywikibot.Page", return_value=page),
             patch(
-                "shared.sources.wiki.page_metadata",
-                return_value=pl.DataFrame({"full_title": ["Example"]}),
+                "shared.sources.wiki.current_page_revisions",
+                return_value={},
             ),
+            patch(
+                "shared.sources.wiki._preloaded_source", return_value=source
+            ),
+            patch.object(site, "load_pages_from_pageids", return_value=[page]),
             patch(
                 "shared.sources.wiki.pagegenerators.PreloadingGenerator",
                 return_value=[page],
             ),
         ):
-            assert read_page_ids(
+            assert read_current_page_ids(
                 site,
                 [123],
                 purpose="new_page_candidates",
                 scope=scope,
-            ) == [page]
+            ) == [source]
         reads = [call.args for call in observer.call_args_list]
         assert [kind for kind, _ in reads] == ["source_read", "source_loaded"]
         assert all(source["scope"] == scope for _, source in reads)

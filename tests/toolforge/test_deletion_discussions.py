@@ -9,10 +9,10 @@ from urllib.parse import unquote, urlsplit
 
 from wiki_fixtures import offline_site
 
+from shared.review_sources import deletion_log_title
 from shared.sources.revisions import RevisionContent
 from shared.sources.wiki import SourcePage
 from tasks.zhwiki.deletion_discussions import (
-    deletion_log_title,
     inspect_deletion_log,
     observe_deletion_log,
 )

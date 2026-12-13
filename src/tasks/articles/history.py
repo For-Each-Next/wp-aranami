@@ -1,10 +1,7 @@
-"""Backfill and incrementally retain Chinese project article histories.
+"""Derive Chinese project history from pinned public talk revisions.
 
-Call ``collect_article_history`` during newsletter collection to reuse
-unchanged talk-page revisions and fetch changed sources in batches. Run
-``python -m tasks.articles.history`` on Toolforge to
-populate the durable Parquet file before the next newsletter refresh.
-Imports and command-line help perform no collection or file writes.
+Complete batches checkpoint independently. Each successful extraction
+can be reused across scope changes, restoration and later refreshes.
 """
 
 # Public collection propagates durable filesystem failures.
@@ -12,34 +9,43 @@ Imports and command-line help perform no collection or file writes.
 
 from __future__ import annotations
 
-import argparse
 import datetime as dt
 import hashlib
 import json
 import logging
-import sys
-from pathlib import Path
 from typing import TYPE_CHECKING
 
 import polars as pl
-import pywikibot
 
-from data.articles.history_store import EVENT_SCHEMA, SCHEMA, load, merge_save
+from data import project_base
+from data.articles.history_store import (
+    EVENT_SCHEMA,
+    SCHEMA,
+    current_with_versions,
+    invalidate,
+    merge_save,
+)
 from data.articles.storage import HISTORY_PATH
+from shared.assessment_profiles import (
+    HISTORY_CATEGORY_CANDIDATES,
+    ZHWIKI_VIDEO_GAMES,
+)
 from shared.sources.quarry.projects import (
-    latest_revisions,
-    query_history_redirects,
-    query_pages_by_wikiproject,
+    history_redirects,
     query_tags,
 )
 from shared.sources.revisions import read_revision_contents
+from shared.sources.template_aliases import canonical_revision
 from shared.sources.wiki import template_aliases
-from tasks.zhwiki.article_history import CATEGORY_CANDIDATES, extract_events
+from tasks.zhwiki.article_history import extract_events
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Sequence
+    from collections.abc import Callable
+    from pathlib import Path
 
     from pywikibot.site import BaseSite
+
+    from shared.sources.quarry.projects import TagSpec
 
 DEFAULT_PATH = HISTORY_PATH
 _PARSER_CONTRACT = (
@@ -55,9 +61,33 @@ _FLAT_SCHEMA = {
 } | EVENT_SCHEMA
 
 
+_TEMPLATES = ("Article history", "DYKtalk", "ITNtalk")
+_IDENTITY = ["page_id", "title", "talk_page_id", "revision_id", "contract"]
+
+
+def parser_contract(
+    aliases: tuple[tuple[str, ...], ...], *, site: BaseSite
+) -> str:
+    """Bind events to parser rules, assessment profile and alias sets.
+
+    Returns:
+        A stable digest for the Article history, DYK and ITN inputs.
+        Page title and exact source revision are matched separately.
+    """
+    context = [
+        _PARSER_CONTRACT,
+        ZHWIKI_VIDEO_GAMES.identifier,
+        *(canonical_revision(site, title) for title in _TEMPLATES),
+        *(sorted(set(names)) for names in aliases),
+    ]
+    return hashlib.sha256(json.dumps(context).encode()).hexdigest()
+
+
 def history_membership(
     site: BaseSite,
     membership: pl.DataFrame,
+    *,
+    cycle: dt.datetime | None = None,
 ) -> pl.DataFrame:
     """Include retired redirect articles in observed history scope.
 
@@ -68,16 +98,25 @@ def history_membership(
     Args:
         site: Wiki whose replica supplies redirect associations.
         membership: Complete current project membership observation.
+        cycle: UTC quarter selecting the matching daily redirect table.
 
     Returns:
         Current members plus local mainspace redirects with talk pages.
+
+    Raises:
+        ValueError: The selected daily capture is unavailable.
     """
-    redirects = query_history_redirects(site, membership)
-    return pl.concat([membership, redirects], how="diagonal_relaxed").unique(
-        "page_id",
-        keep="first",
-        maintain_order=True,
+    daily = project_base.observed_table(
+        site.dbName(), "redirects", cycle=cycle, daily=True
     )
+    if daily is None:
+        message = "Recognition history requires the daily redirect table."
+        raise ValueError(message)
+    observed_at, rows = daily
+    redirects = history_redirects(site, membership, rows).with_columns(
+        pl.lit(observed_at).alias("redirect_observed_at"),
+    )
+    return pl.concat([membership, redirects], how="diagonal_relaxed")
 
 
 def prepared_news(
@@ -122,15 +161,22 @@ def prepared_news(
     ]
 
 
-def _project_members(membership: pl.DataFrame) -> pl.DataFrame:
-    """Select canonical article and talk identities without ambiguity.
+def _project_members(
+    membership: pl.DataFrame, now: dt.datetime
+) -> pl.DataFrame:
+    """Select canonical subject, talk and revision identities.
 
     Returns:
-        Unique current main-namespace members with existing talk pages.
+        Current main-namespace members with existing talk pages.
 
     Raises:
-        ValueError: Multiple article identities share one talk page.
+        ValueError: A selected talk revision is missing or ambiguous.
     """
+    observed = (
+        pl.col("redirect_observed_at").fill_null(now)
+        if "redirect_observed_at" in membership.columns
+        else pl.lit(now)
+    )
     members = (
         membership
         .filter(
@@ -141,16 +187,28 @@ def _project_members(membership: pl.DataFrame) -> pl.DataFrame:
             "page_id",
             pl.col("full_title").alias("title"),
             "talk_page_id",
-            (
-                (pl.col("page_is_redirect") == 1).fill_null(value=False)
-                if "page_is_redirect" in membership.columns
-                else pl.lit(value=False)
-            ).alias("redirect_source"),
+            "talk_title",
+            pl.col("talk_revision").alias("revision_id"),
+            "talk_rev_timestamp",
+            "talk_parent_id",
+            ((pl.col("talk_deleted") & 1) == 0)
+            .fill_null(value=False)
+            .alias("visible"),
+            (pl.col("page_is_redirect") == 1).alias("redirect_source"),
+            observed.alias("observed_at"),
         )
         .unique()
     )
-    if members.get_column("talk_page_id").n_unique() != members.height:
-        message = "Newsletter history requires unique article/talk identities."
+    if (
+        members["talk_page_id"].n_unique() != members.height
+        or members["revision_id"].n_unique() != members.height
+        or members.filter(
+            pl.col("revision_id").is_null() | (pl.col("revision_id") <= 0)
+        ).height
+    ):
+        message = (
+            "Newsletter history revision query omitted or duplicated pages."
+        )
         raise ValueError(message)
     return members
 
@@ -159,36 +217,31 @@ def _candidates(
     site: BaseSite,
     members: pl.DataFrame,
     saved: pl.DataFrame,
-    aliases: tuple[tuple[str, ...], ...],
 ) -> pl.DataFrame:
-    """Select history-bearing articles and previously saved sources.
+    """Identify retained sources, redirects and newly tagged talks.
 
     Returns:
-        Current and retired redirect identities with independent talks.
+        Exact candidate identities in deterministic acquisition order.
     """
-    tags = [("history", "talk", "cat", title) for title in CATEGORY_CANDIDATES]
-    tags.extend(
-        ("history", "talk", "tl", title)
-        for names in aliases
-        for title in names
+    known = members.filter(
+        pl.col("redirect_source")
+        | pl.col("talk_page_id").is_in(saved["talk_page_id"].implode())
     )
-    tagged = query_tags(site, members, tags).filter(
+    remaining = members.join(known, on="talk_page_id", how="anti")
+    if remaining.is_empty():
+        return known.sort("talk_page_id")
+    tags: list[TagSpec] = [
+        ("history", "talk", "cat", title)
+        for title in HISTORY_CATEGORY_CANDIDATES
+    ]
+    tags.extend(
+        ("history", "talk", "tl", f"Template:{title}") for title in _TEMPLATES
+    )
+    tagged = query_tags(site, remaining, tags).filter(
         pl.col("tags").list.len() > 0,
     )
-    retained = members.join(
-        saved.select("talk_page_id"),
-        on="talk_page_id",
-        how="semi",
-    )
-    return (
-        pl
-        .concat([
-            tagged.select(members.columns),
-            retained,
-            members.filter(pl.col("redirect_source")),
-        ])
-        .unique()
-        .sort("talk_page_id")
+    return pl.concat([known, tagged.select(members.columns)]).sort(
+        "talk_page_id"
     )
 
 
@@ -196,8 +249,6 @@ def _refresh(
     site: BaseSite,
     members: pl.DataFrame,
     aliases: tuple[tuple[str, ...], ...],
-    contract: str,
-    now: dt.datetime,
 ) -> pl.DataFrame:
     """Parse the exact revision bodies selected by the fresh query.
 
@@ -208,19 +259,30 @@ def _refresh(
         ValueError: A known revision is unavailable or belongs to
             another talk page.
     """
-    if members.is_empty():
-        return pl.DataFrame(schema=SCHEMA)
-    requested = dict(
-        members.select("talk_page_id", "revision_id").iter_rows(),
+    metadata = {
+        row["revision_id"]: row
+        for row in members.select(
+            pl.col("talk_page_id").alias("page_id"),
+            "revision_id",
+            pl.col("talk_title").alias("title"),
+            pl.col("talk_rev_timestamp").alias("timestamp"),
+            pl.col("talk_parent_id").alias("parent_id"),
+            pl.col("visible").alias("text_visible"),
+        ).iter_rows(named=True)
+    }
+    pages = read_revision_contents(
+        site, list(metadata), metadata=metadata, require_availability=True
     )
-    pages = read_revision_contents(site, list(requested.values()))
     titles = dict(members.select("talk_page_id", "title").iter_rows())
-    if set(pages) != set(requested.values()) or any(
-        (page := pages[revision]) is None
-        or page.page_id != talk_id
-        or page.revision_id != revision
-        for talk_id, revision in requested.items()
-    ):
+    verified = [
+        page
+        for revision, page in pages.items()
+        if page is not None
+        and revision in metadata
+        and page.page_id == metadata[revision]["page_id"]
+        and page.revision_id == revision
+    ]
+    if len(verified) != len(metadata) or len(verified) != len(pages):
         message = (
             "Newsletter history revision content omitted or mismatched "
             "talk pages."
@@ -239,53 +301,36 @@ def _refresh(
                     include_reviews=True,
                 ),
             }
-            for page in pages.values()
+            for page in verified
         ],
         schema={
             key: SCHEMA[key]
             for key in ("talk_page_id", "revision_id", "events")
         },
     )
-    return (
-        parsed
-        .join(
-            members.drop("revision_id"),
-            on="talk_page_id",
-            how="inner",
-            validate="1:1",
-        )
-        .with_columns(
-            pl.datetime(
-                now.year,
-                now.month,
-                now.day,
-                now.hour,
-                now.minute,
-                now.second,
-                now.microsecond,
-                time_zone="UTC",
-            ).alias("observed_at"),
-            pl.lit(contract).alias("contract"),
-        )
-        .select(*SCHEMA)
-    )
+    return parsed.join(
+        members.drop("revision_id"),
+        on="talk_page_id",
+        how="inner",
+        validate="1:1",
+    ).select(*SCHEMA)
 
 
-def _flatten(saved: pl.DataFrame, members: pl.DataFrame) -> pl.DataFrame:
-    """Return recorded events under current project article titles.
+def _flatten(saved: pl.DataFrame, candidates: pl.DataFrame) -> pl.DataFrame:
+    """Require the selected source versions after concurrent writes.
 
     Returns:
-        Typed events including unknown dates, without empty-source rows.
+        Dated and undated events under the exact observed page titles.
+
+    Raises:
+        ValueError: The archive selection differs from this observation.
     """
+    selected = saved.join(candidates, on=_IDENTITY, how="semi")
+    if selected.height != candidates.height:
+        message = "A history snapshot superseded this source observation."
+        raise ValueError(message)
     return (
-        saved
-        .drop("title")
-        .join(
-            members,
-            on=["page_id", "talk_page_id"],
-            how="inner",
-            validate="1:1",
-        )
+        selected
         .explode("events", empty_as_null=False)
         .filter(pl.col("events").is_not_null())
         .unnest("events")
@@ -294,85 +339,44 @@ def _flatten(saved: pl.DataFrame, members: pl.DataFrame) -> pl.DataFrame:
     )
 
 
-def _selected_history(
-    retained: pl.DataFrame,
-    candidates: pl.DataFrame,
-    refreshed: pl.DataFrame,
-) -> pl.DataFrame:
-    """Require complete selected evidence after concurrent writes.
-
-    Returns:
-        Archived snapshots, including unchanged revisions retained by
-        earlier parsers and in earlier months.
-
-    Raises:
-        ValueError: Retained selection has an older source revision.
-    """
-    selected = retained
-    missing = candidates.join(
-        selected.select("page_id", "talk_page_id"),
-        on=["page_id", "talk_page_id"],
-        how="anti",
-    )
-    obsolete = (
-        refreshed
-        .select(
-            "talk_page_id",
-            pl.col("revision_id").alias("requested_revision"),
-        )
-        .join(
-            selected.select("talk_page_id", "revision_id"),
-            on="talk_page_id",
-            how="inner",
-        )
-        .filter(
-            pl.col("revision_id") < pl.col("requested_revision"),
-        )
-    )
-    if not missing.is_empty() or not obsolete.is_empty():
-        message = "A history snapshot superseded this source observation."
-        raise ValueError(message)
-    return selected
-
-
-def _refresh_batches(  # ruff: ignore[too-many-arguments]
+def _refresh_batches(
     site: BaseSite,
-    pending: pl.DataFrame,
+    candidates: pl.DataFrame,
     aliases: tuple[tuple[str, ...], ...],
-    contract: str,
-    now: dt.datetime,
+    observations: tuple[pl.DataFrame, pl.DataFrame],
     *,
     path: Path | None,
-) -> tuple[pl.DataFrame, pl.DataFrame]:
-    """Checkpoint complete batches without advancing failed pages.
+) -> pl.DataFrame:
+    """Resume exact heads and retain completed batches independently.
 
     Returns:
-        The selected retained history and this pass's refreshed rows.
-        A failed later batch leaves earlier durable observations intact
-        so later acquisition reuses their exact revision evidence.
+        Selected archive rows after reading only unprocessed revisions.
     """
-    completed = []
-    completed_pages = 0
-    retained = pl.DataFrame(schema=SCHEMA)
-    for batch in pending.iter_slices(n_rows=_HISTORY_BATCH_SIZE):
-        refreshed_batch = _refresh(site, batch, aliases, contract, now)
-        if path is not None:
-            retained = merge_save(path, refreshed_batch)
-        completed.append(refreshed_batch)
-        completed_pages += refreshed_batch.height
-        _LOGGER.info(
-            "Newsletter history source batch retained: %d of %d pages.",
-            completed_pages,
-            pending.height,
+    retained, versions = observations
+    pending = candidates.join(retained, on=_IDENTITY, how="anti")
+    if path is not None and not pending.is_empty():
+        restored = pending.select(*_IDENTITY, "observed_at").join(
+            versions.select(*_IDENTITY, "events"),
+            on=_IDENTITY,
+            how="inner",
+            validate="1:1",
         )
-    refreshed = (
-        pl.concat(completed) if completed else pl.DataFrame(schema=SCHEMA)
+        if not restored.is_empty():
+            retained = merge_save(path, restored.select(*SCHEMA))
+            pending = pending.join(restored, on=_IDENTITY, how="anti")
+    _LOGGER.info(
+        "Newsletter article histories: %d reused, %d to refresh.",
+        candidates.height - pending.height,
+        pending.height,
     )
-    if path is None:
-        retained = refreshed
-    elif not completed:
-        retained = merge_save(path, refreshed)
-    return retained, refreshed
+    completed = []
+    for batch in pending.iter_slices(n_rows=_HISTORY_BATCH_SIZE):
+        fresh = _refresh(site, batch, aliases)
+        if path is None:
+            completed.append(fresh)
+        else:
+            retained = merge_save(path, fresh)
+    return pl.concat(completed) if completed else retained
 
 
 def collect_article_history(
@@ -394,11 +398,8 @@ def collect_article_history(
         Supplied history scope's complete recorded events. Unknown dates
         remain null. Removed project members remain retained on disk.
         Use ``history_membership`` to include associated redirects.
-        Exact revision matches remain reusable without age expiry or
-        parser/alias invalidation. Archived facts retain their original
-        extraction contract. Successful source batches retain their
-        observation dates; interrupted acquisition resumes from
-        unfinished pages.
+        Reuse requires the same subject and talk identities, title,
+        source revision, parser and template dependencies.
 
     Raises:
         ValueError: Site, clock, identities, or coverage are invalid.
@@ -412,104 +413,33 @@ def collect_article_history(
         message = "Newsletter history requires zhwiki and an aware clock."
         raise ValueError(message)
     now = now.astimezone(dt.UTC)
-    saved = load(path) if path is not None else pl.DataFrame(schema=SCHEMA)
-    members = _project_members(membership)
-    if members.is_empty():
-        if path is not None:
-            merge_save(path, pl.DataFrame(schema=SCHEMA))
+    members = _project_members(membership, now)
+    if path is not None:
+        hidden = members.filter(~pl.col("visible"))
+        for (stamp,), rows in hidden.group_by("observed_at"):
+            invalidate(
+                path,
+                rows.select(
+                    pl.col("talk_page_id").alias("page_id"), "revision_id"
+                ),
+                observed_at=stamp,
+            )
+    public = members.filter(pl.col("visible"))
+    if public.is_empty():
         return pl.DataFrame(schema=_FLAT_SCHEMA)
-    aliases = (
-        template_aliases(site, "Template:Article history"),
-        template_aliases(site, "Template:DYKtalk"),
-        template_aliases(site, "Template:ITNtalk"),
+    aliases = tuple(
+        template_aliases(site, f"Template:{title}") for title in _TEMPLATES
     )
-    contract = hashlib.sha256(
-        json.dumps([_PARSER_CONTRACT, *map(sorted, aliases)]).encode(),
-    ).hexdigest()
-    candidates = _candidates(site, members, saved, aliases)
-    ids = candidates.get_column("talk_page_id").to_list()
-    revisions = latest_revisions(site, ids, talk_pages=True).rename(
-        {"page_id": "talk_page_id", "page_latest": "revision_id"},
+    contract = parser_contract(aliases, site=site)
+    observations = (
+        current_with_versions(path)
+        if path is not None
+        else (pl.DataFrame(schema=SCHEMA), pl.DataFrame(schema=SCHEMA))
     )
-    if (
-        revisions.height != len(ids)
-        or set(revisions.get_column("talk_page_id")) != set(ids)
-        or revisions.filter(
-            pl.col("revision_id").is_null() | (pl.col("revision_id") <= 0),
-        ).height
-        or revisions.get_column("revision_id").n_unique() != revisions.height
-    ):
-        message = (
-            "Newsletter history revision query omitted or duplicated pages."
-        )
-        raise ValueError(message)
-    unchanged = saved.join(
-        revisions,
-        on=["talk_page_id", "revision_id"],
-        how="inner",
-    ).join(
-        candidates.select("page_id", "talk_page_id"),
-        on=["page_id", "talk_page_id"],
-        how="semi",
+    candidates = _candidates(site, public, observations[1]).with_columns(
+        pl.lit(contract).alias("contract")
     )
-    pending = candidates.join(
-        revisions,
-        on="talk_page_id",
-        how="inner",
-        validate="1:1",
-    ).join(
-        unchanged.select("talk_page_id"),
-        on="talk_page_id",
-        how="anti",
+    retained = _refresh_batches(
+        site, candidates, aliases, observations, path=path
     )
-    _LOGGER.info(
-        "Newsletter article histories: %d reused, %d to refresh.",
-        unchanged.height,
-        pending.height,
-    )
-    retained, refreshed = _refresh_batches(
-        site,
-        pending,
-        aliases,
-        contract,
-        now,
-        path=path,
-    )
-    selected = _selected_history(
-        retained,
-        candidates,
-        refreshed,
-    )
-    return _flatten(selected, members)
-
-
-def main(argv: Sequence[str] | None = None) -> int:
-    """Populate retained newsletter histories from Toolforge sources.
-
-    Args:
-        argv: Optional explicit command-line arguments.
-
-    Returns:
-        Zero after collecting and saving all recorded history.
-    """
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--output", type=Path, default=DEFAULT_PATH)
-    options = parser.parse_args(argv)
-    site = pywikibot.Site("zh", "wikipedia")
-    events = collect_article_history(
-        site,
-        history_membership(
-            site,
-            query_pages_by_wikiproject(site, "电子游戏"),
-        ),
-        now=dt.datetime.now(dt.UTC),
-        path=options.output,
-    )
-    sys.stdout.write(
-        f"Retained {events.height} recorded events in {options.output}.\n",
-    )
-    return 0
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())
+    return _flatten(retained, candidates)

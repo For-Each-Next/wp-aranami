@@ -31,6 +31,7 @@ https://zh.wikipedia.org/w/index.php?oldid=88772603
 from __future__ import annotations
 
 import re
+from datetime import date
 from html import unescape
 from ipaddress import ip_address
 from typing import TYPE_CHECKING
@@ -53,28 +54,10 @@ from shared.support.templates import (
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
-    from datetime import date
 
     from mwparserfromhell.wikicode import Wikicode
     from pywikibot.site import BaseSite
 
-CATEGORY_CANDIDATES = (
-    "Category:典範條目討論",
-    "Category:特色列表討論",
-    "Category:優良條目討論",
-    "Category:已撤銷的典範條目",
-    "Category:已撤銷的特色列表",
-    "Category:已撤銷的優良條目",
-    "Category:典範條目落選",
-    "Category:特色列表落選",
-    "Category:優良條目落選",
-    "Category:通過甲級評審的條目",
-    "Category:通過乙上級評審的條目",
-    "Category:过去的新闻动态条目",
-    "Category:推薦的新條目",
-    "Category:Selected anniversaries articles",
-    "Category:歷史上的今天條目",
-)
 _ACTION_ALIASES = {
     "FAN": "FAC",
     "FARC": "FAR",
@@ -464,7 +447,7 @@ def extract_events(  # ruff: ignore[too-many-arguments] - Preserve existing alia
     histories = {template_page(name, site) for name in history_aliases}
     dyks = {template_page(name, site) for name in dyk_aliases}
     itns = {template_page(name, site) for name in itn_aliases}
-    events = []
+    events: list[dict[str, object]] = []
     history_index = 0
     dyk_index = 0
     itn_index = 0
@@ -584,9 +567,9 @@ def _dyk_contributors(
         nomination-round association cannot be established uniquely.
     """
     days = {event["date"] for event in events if event["kind"] == "dyk"}
-    if not article_title or len(days) != 1 or None in days:
+    day = next(iter(days)) if len(days) == 1 else None
+    if not article_title or not isinstance(day, date):
         return None
-    day = next(iter(days))
     names = {
         template_page("Template:DYKEntry", site),
         template_page("Template:DYKEntry/archive", site),
@@ -635,7 +618,7 @@ def itntalk_events(template: Template, index: int) -> list[dict[str, object]]:
     Returns:
         Recorded news notices with stable template/slot identities.
     """
-    events = []
+    events: list[dict[str, object]] = []
     parameters = {
         normalize_param_name(parameter.name): str(parameter.value).strip()
         for parameter in template.params

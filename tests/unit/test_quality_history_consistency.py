@@ -40,7 +40,7 @@ def _context(
         "pa_importance": ["高"],
         "page_is_redirect": [0],
         "talk_page_id": [20],
-        "talk_revision": [101],
+        "talk_revision": [201],
     })
     talk = f"Talk:{title}"
     observations = (
@@ -132,6 +132,61 @@ class QualityHistoryConsistencyTests(TestCase):
                 assert findings[0]["expected_field"] == "BPAR"
 
     @staticmethod
+    def test_assessment_revision_is_distinct_from_verified_talk() -> None:
+        """Track assessment evidence and checked pages separately."""
+        context = _context("No history")
+        context.members = context.members.with_columns(
+            pl.lit(200).alias("pa_page_revision")
+        )
+        findings, outcome = _check(context)
+        assert outcome["status"] == "complete"
+        assert findings[0]["source_revision"] == 200
+        assert findings[0]["source_title"] == "Special:PermanentLink/200"
+        assert findings[0]["checked_revision"] == 201
+
+    @staticmethod
+    def test_verified_grade_reuses_the_same_public_head() -> None:
+        """Validate a stable grade with no talk reads or reparsing."""
+        prior = _context("No history")
+        _check(prior)
+        current = _context(None)
+        current.members = current.members.with_columns(
+            pl.lit(_NOW).alias("talk_rev_timestamp"),
+            pl.lit(0).alias("talk_is_redirect"),
+            pl.lit(0).alias("talk_deleted"),
+        )
+        current.metadata.previous = prior.metadata.current
+        with (
+            patch.object(
+                consistency, "_observations", side_effect=AssertionError
+            ),
+            patch.object(
+                consistency,
+                "_quality_history_grades",
+                side_effect=AssertionError,
+            ),
+        ):
+            findings, outcome = consistency._quality_history_check(current)
+        assert outcome["status"] == "complete"
+        assert findings[0]["checked_revision"] == 201
+        assert findings[0]["checked_timestamp"] == _NOW.isoformat()
+
+    @staticmethod
+    def test_hidden_assessed_head_is_not_a_source_permalink() -> None:
+        """Withhold a hidden assessment source independently."""
+        context = _context("No history")
+        context.members = context.members.with_columns(
+            pl.lit(200).alias("pa_page_revision"),
+            pl.lit(200).alias("page_revision"),
+            pl.lit(1).alias("page_deleted"),
+        )
+        findings, outcome = _check(context)
+        assert outcome["status"] == "complete"
+        assert findings[0]["source_revision"] is None
+        assert "oldid" not in findings[0]["source_url"]
+        assert findings[0]["checked_revision"] == 201
+
+    @staticmethod
     def test_current_a_requires_war_instead_of_bpar() -> None:
         """Keep successful actions attached to the matching grade."""
         findings, outcome = _check(_context(_BPLUS, "A"))
@@ -199,5 +254,5 @@ class QualityHistoryConsistencyTests(TestCase):
         assert findings[0]["page_id"] == 10
         assert findings[0]["title"] == "Renamed game"
         assert findings[0]["checked_revision"] == 201
-        assert findings[0]["source_revision"] == 101
+        assert findings[0]["source_revision"] == 201
         context.read.save.assert_not_called()

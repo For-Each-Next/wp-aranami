@@ -162,6 +162,7 @@ def prepare_report(
             tables={"members": data.rows},
             metadata={
                 "category": config.category_title,
+                "category_key": config.category_key,
                 "icon_template": config.icon_template,
                 "review_grade": config.review_grade,
             },

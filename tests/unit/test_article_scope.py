@@ -1,4 +1,4 @@
-"""Verify migration evidence retention and legacy scope tombstones."""
+"""Verify historical evidence retention and scope tombstones."""
 
 # Exact day boundaries and unittest exceptions express the policy.
 # ruff: file-ignore[magic-value-comparison, pytest-unittest-raises-assertion]
@@ -13,7 +13,7 @@ import polars as pl
 
 from data.articles import history_store as history, milestone_store as store
 from data.articles.scope import load, reconcile_scope
-from data.articles.storage import AUTHORSHIP_PATH
+from data.articles.storage import HISTORY_PATH, MILESTONES_PATH
 from shared.support.parquet import parquet_metadata
 
 
@@ -34,7 +34,7 @@ class ArticleScopeTests(TestCase):
             "date": [dt.date(2025, 1, 1)] * 2,
             "revision_id": [10, 20],
         })
-        store.sync_events(self.events, self.root / "milestones.parquet")
+        store.sync_events(self.events, self.root / MILESTONES_PATH.name)
 
     def observe(self, ids: list[int], days: int) -> None:
         """Reconcile one full fixture membership observation."""
@@ -65,32 +65,61 @@ class ArticleScopeTests(TestCase):
         self.observe([1, 2], 364)
         self.observe([1], 365)
         self.observe([1], 729)
-        assert store.load(self.root / "milestones.parquet").height == 2
+        assert store.load(self.root / MILESTONES_PATH.name).height == 2
         assert load(self.root).filter(pl.col("page_id") == 2)[
             "first_out_of_scope"
         ].item() == self.stamp + dt.timedelta(days=365)
 
-    def test_scope_reads_historical_listing_authorship(self) -> None:
-        """Read historical listing evidence in the scope ledger."""
-        with patch(
-            "data.articles.authorship_store.load",
+    def test_scope_tracks_historical_talks_outside_membership(self) -> None:
+        """Keep historical pages in the scope ledger."""
+        with patch.object(
+            history,
+            "read_versions",
             return_value=pl.DataFrame({"page_id": [3]}),
-        ) as listing:
+        ) as versions:
             self.observe([1], 0)
-        listing.assert_called_once_with(self.root / AUTHORSHIP_PATH.name)
-        assert load(self.root).filter(pl.col("page_id") == 3).height == 1
+        versions.assert_called_once_with(self.root / HISTORY_PATH.name)
+        assert load(self.root)["page_id"].to_list() == [1, 2, 3]
 
-    def test_alpha_retains_evidence_after_grace_period(self) -> None:
+    def test_repeated_refreshes_skip_unchanged_historical_inventory(
+        self,
+    ) -> None:
+        """Enroll new members each quarter and historical IDs daily."""
+        self.observe([1], 0)
+        previous = (self.root / "scope.parquet").read_bytes()
+        with (
+            patch.object(history, "read_versions") as versions,
+            patch.object(store, "load") as milestones,
+        ):
+            self.observe([1], 0)
+            assert (self.root / "scope.parquet").read_bytes() == previous
+            reconcile_scope(
+                pl.DataFrame({"page_id": [1, 4]}),
+                self.root,
+                observed_at=self.stamp + dt.timedelta(minutes=15),
+            )
+        versions.assert_not_called()
+        milestones.assert_not_called()
+        assert load(self.root)["page_id"].to_list() == [1, 2, 4]
+        with patch.object(
+            history,
+            "read_versions",
+            return_value=pl.DataFrame({"page_id": [3]}),
+        ):
+            self.observe([1], 1)
+        assert load(self.root)["page_id"].to_list() == [1, 2, 3, 4]
+
+    def test_retains_evidence_after_grace_period(self) -> None:
         """Keep historical rows until dependent drafts are retired."""
         self.observe([1], 0)
         self.observe([1], 800)
-        assert store.load(self.root / "milestones.parquet").height == 2
+        assert store.load(self.root / MILESTONES_PATH.name).height == 2
         assert (
             load(self.root).filter(pl.col("page_id") == 2)["purged_at"].item()
             is None
         )
 
-    def test_alpha_preserves_legacy_tombstones_without_cleanup(self) -> None:
+    def test_preserves_retained_tombstones_without_cleanup(self) -> None:
         """Retain old removal decisions without resuming pruning."""
         self.observe([1], 0)
         self._retain_tombstone()
@@ -104,8 +133,8 @@ class ArticleScopeTests(TestCase):
             load(self.root).filter(pl.col("page_id") == 2)["purged_at"].item()
             == previous
         )
-        store.sync_events(self.events, self.root / "milestones.parquet")
-        assert store.load(self.root / "milestones.parquet").height == 1
+        store.sync_events(self.events, self.root / MILESTONES_PATH.name)
+        assert store.load(self.root / MILESTONES_PATH.name).height == 1
 
     def test_return_clears_retained_tombstone(self) -> None:
         """Accept a returning page after its saved removal decision."""
@@ -115,8 +144,8 @@ class ArticleScopeTests(TestCase):
         restored = load(self.root).filter(pl.col("page_id") == 2)
         assert restored["first_out_of_scope"].item() is None
         assert restored["purged_at"].item() is None
-        store.sync_events(self.events, self.root / "milestones.parquet")
-        assert store.load(self.root / "milestones.parquet").height == 2
+        store.sync_events(self.events, self.root / MILESTONES_PATH.name)
+        assert store.load(self.root / MILESTONES_PATH.name).height == 2
 
     def test_empty_or_failed_observation_never_changes_scope(self) -> None:
         """Reject incomplete membership before touching durable data."""
@@ -132,7 +161,7 @@ class ArticleScopeTests(TestCase):
                 complete=False,
             )
         assert (self.root / "scope.parquet").read_bytes() == original
-        assert store.load(self.root / "milestones.parquet").height == 2
+        assert store.load(self.root / MILESTONES_PATH.name).height == 2
 
     def test_history_cannot_be_restored_behind_retained_tombstone(
         self,
@@ -152,7 +181,7 @@ class ArticleScopeTests(TestCase):
             ],
             schema=history.SCHEMA,
         )
-        path = self.root / "history.parquet"
+        path = self.root / HISTORY_PATH.name
         history.merge_save(path, snapshot)
         self.observe([1], 0)
         self._retain_tombstone()

@@ -370,6 +370,33 @@ class TestReportLifecycle(TestCase):
         page.get.assert_called_once_with(force=True)
         page.save.assert_not_called()
 
+    def test_unavailable_or_superseded_dyk_cycle_never_saves(self) -> None:
+        """Check SQL evidence at acquisition and publication."""
+        now = dt.datetime(2026, 10, 20, 12, tzinfo=dt.UTC)
+        context = _context()
+        with (
+            patch.object(dyks.project_base, "observed_at", return_value=None),
+            patch.object(dyks, "read_destination") as read,
+            self.assertRaisesRegex(ValueError, "committed observation"),
+        ):
+            dyks.fetch(context.site, now, cycle=now)
+        read.assert_not_called()
+        stale = Mock(
+            result=ReportResult(
+                "dyk", {}, provenance={"observed_at": now.isoformat()}
+            )
+        )
+        with (
+            patch.object(
+                dyks.project_base,
+                "observed_at",
+                return_value=now + dt.timedelta(minutes=15),
+            ),
+            self.assertRaisesRegex(ValueError, "Superseded DYK"),
+        ):
+            dyks.run(context=context, inputs=("Text", 118, stale))
+        assert not context.edits
+
     def test_unchanged_dyk_reuses_retained_text_and_checks_live_metadata(
         self,
     ) -> None:
@@ -395,7 +422,11 @@ class TestReportLifecycle(TestCase):
             members={},
             previous_members={},
             changes=DykChanges(0, 0, (), (), (), ()),
-            result=ReportResult("dyk", {}),
+            result=ReportResult(
+                "dyk",
+                {},
+                provenance={"observed_at": now.isoformat()},
+            ),
             content_unchanged=True,
         )
         metadata = {
@@ -419,8 +450,9 @@ class TestReportLifecycle(TestCase):
                 dyks.data, "prepare_report", return_value=prepared
             ) as prepare,
             patch("updater.publisher.pywikibot.Page", return_value=page),
+            patch.object(dyks.project_base, "observed_at", return_value=now),
         ):
-            inputs = dyks.fetch(context.site, now)
+            inputs = dyks.fetch(context.site, now, cycle=now)
             dyks.run(context=context, inputs=inputs)
         lookup.assert_called_once_with(context.site, [title])
         body.assert_not_called()

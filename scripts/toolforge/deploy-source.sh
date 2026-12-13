@@ -60,6 +60,78 @@ wait_stopped() {
     test -z "$remaining"
 }
 
+# A pod can report Ready after a cached NFS selector pinned its predecessor.
+# Wait for selector convergence before retrying a stale process. Only the
+# fixed result leaves the container, never its arguments or environment.
+web_pin() {
+    kubectl exec "$1" -c job --request-timeout=90s -- sh -c '
+        service=$1 home=$2 token=$3
+        inspect() {
+            IFS= read -r program && IFS= read -r entry || return
+            case "$service:$program" in
+                aranami-webservice:"$home"/deployment-envs/source-*/bin/python)
+                    IFS= read -r module || return
+                    test "$entry" = -m && test "$module" = webservice.server || return
+                    actual=$program
+                    expected=$home/deployment-envs/source-$token/bin/python ;;
+                aranami-web:node|aranami-web:*/node)
+                    case "$entry" in "$home"/app-staging-*/scripts/toolforge/frontend.mjs) ;; *) return ;; esac
+                    actual=$entry
+                    expected=$home/app-staging-$token/scripts/toolforge/frontend.mjs ;;
+                *) return ;;
+            esac
+            if [ "$actual" = "$expected" ]; then echo pinned; else echo stale; fi
+        }
+        remaining=32
+        while [ "$remaining" -gt 0 ]; do
+            if [ "$(readlink "$home/app")" = "app-staging-$token" ]; then
+                for command in /proc/[0-9]*/cmdline; do
+                    result=$(tr "\000" "\n" < "$command" | inspect)
+                    if [ -n "$result" ]; then echo "$result"; exit 0; fi
+                done
+            fi
+            remaining=$((remaining - 1))
+            sleep 2
+        done
+        exit 1
+    ' pin "$service" "$tool_dir" "$token" 2>/dev/null
+}
+
+restart_web() {
+    selector="app.kubernetes.io/name=$service"
+    for attempt in 1 2; do
+        current=$(kubectl get deployment "$service" --ignore-not-found -o 'jsonpath={.spec.replicas}')
+        test "$current" = "$replicas" || {
+            printf 'Replica count changed during deployment: %s.\n' "$service" >&2; exit 1;
+        }
+        old_pods=$(kubectl get pods -l "$selector" -o name)
+        toolforge jobs restart "$service"
+        if [ -n "$old_pods" ]; then
+            # Kubernetes supplies whitespace-separated resource names here.
+            kubectl wait --for=delete $old_pods --timeout=180s
+        fi
+        kubectl rollout status "deployment/$service" --timeout=180s
+        pods=$(kubectl get pods -l "$selector" --field-selector=status.phase=Running -o name)
+        set -- $pods
+        if [ "$#" -ne "$replicas" ]; then
+            printf 'Unconfirmed pod count for %s.\n' "$service" >&2
+            exit 1
+        fi
+        stale=false
+        for pod do
+            pin=$(web_pin "$pod") || pin=unknown
+            case "$pin" in
+                pinned) ;;
+                stale) stale=true ;;
+                *) printf 'Could not confirm the running source for %s.\n' "$pod" >&2; exit 1 ;;
+            esac
+        done
+        if [ "$stale" = false ]; then return; fi
+        printf 'Stale source in %s after rollout attempt %s.\n' "$service" "$attempt" >&2
+    done
+    exit 1
+}
+
 finish() {
     status=$?
     trap - 0 HUP INT TERM
@@ -125,17 +197,7 @@ for service in $web_jobs; do
     if [ ! -f "$backup/$service.replicas" ]; then continue; fi
     replicas=$(cat "$backup/$service.replicas")
     if [ "$replicas" = 0 ]; then continue; fi
-    current=$(kubectl get deployment "$service" --ignore-not-found -o 'jsonpath={.spec.replicas}')
-    test "$current" = "$replicas" || {
-        printf 'Replica count changed during deployment: %s\n' "$service" >&2; exit 1;
-    }
-    old_pods=$(kubectl get pods -l "app.kubernetes.io/name=$service" -o name)
-    toolforge jobs restart "$service"
-    if [ -n "$old_pods" ]; then
-        # Kubernetes supplies whitespace-separated resource names here.
-        kubectl wait --for=delete $old_pods --timeout=180s
-    fi
-    kubectl rollout status "deployment/$service" --timeout=180s
+    restart_web
 done
 printf '%s\n' 'Validated source activated.' \
     "Backup directory $backup" \

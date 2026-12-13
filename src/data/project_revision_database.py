@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import datetime as dt
 import re
 from functools import cache
 from pathlib import Path
@@ -13,7 +12,7 @@ from sqlalchemy import URL, create_engine
 
 from shared.config import PROJECT_DATA_SCOPES
 from shared.support.files import atomic_json, read_json_object
-lazy from data.project_data import latest_snapshot
+lazy from data.project_base import project_members
 lazy from data.project_revision_archive import ProjectRevisionArchive
 
 if TYPE_CHECKING:
@@ -157,14 +156,7 @@ def saved_scope(runtime: Path, wiki: str) -> frozenset[int]:
     Returns:
         Page IDs eligible for a full exact-revision acquisition.
     """
-    snapshot = latest_snapshot(
-        wiki,
-        _PROJECTS[wiki],
-        dt.datetime.now(dt.UTC).date(),
-        runtime=runtime,
-    )
-    return (
-        frozenset(project_article_heads(snapshot.tables["members"]))
-        if snapshot is not None
-        else frozenset()
-    )
+    current = project_members(wiki, _PROJECTS[wiki], runtime=runtime)
+    if current is None:
+        return frozenset()
+    return frozenset(project_article_heads(current[1]))

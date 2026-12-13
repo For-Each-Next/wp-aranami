@@ -7,8 +7,7 @@ dates stay unknown instead of borrowing an earlier promotion date.
 
 from __future__ import annotations
 
-import hashlib
-import json
+import logging
 import re
 from html import unescape
 from typing import TYPE_CHECKING
@@ -18,11 +17,12 @@ import polars as pl
 import pywikibot
 
 from data import enwiki
+from data.articles import enwiki_listing_dates as store
 from shared.sources.quarry.projects import page_creation_metadata
 from shared.sources.wiki import template_aliases
 from shared.support.dates import parse_complete_date
 from shared.support.templates import template_page
-from tasks.enwiki.talks import read_talk_pages, talk_revisions
+from tasks.enwiki.talks import parser_identity, read_talk_pages, talk_revisions
 
 if TYPE_CHECKING:
     import datetime as dt
@@ -30,6 +30,9 @@ if TYPE_CHECKING:
 
     from pywikibot.site import BaseSite
 
+_LOGGER = logging.getLogger(__name__)
+_PARSER = "enwiki-review-start:1"
+_KEY = ["page_id", "talk_page_id", "oldid", "en_reviews", "aliases"]
 _TEMPLATES = {
     "GAN": "Template:GA nominee",
     "FAC": "Template:Featured article candidates",
@@ -87,105 +90,137 @@ def extract_review_start(
     return None, None
 
 
-def review_dates(  # ruff: ignore[too-many-locals]
+def _nominations(
+    site: BaseSite,
     pages: pl.DataFrame,
-    *,
-    talk_observations: pl.DataFrame | None = None,
+    observations: pl.DataFrame,
+    saved: pl.DataFrame,
 ) -> pl.DataFrame:
-    """Reuse active-nomination facts until talk, kind or parser changes.
-
-    Args:
-        pages: Current SQL candidate identities, titles and review
-        kinds.
-        talk_observations: Captured page-list talk identities when
-        available.
+    """Reuse an active nomination only with its exact source and parser.
 
     Returns:
-        Article IDs and proven dates; unknown dates remain explicit
-        nulls.
+        Parsed public notices, including explicit unknown start dates.
     """
-    schema = {"page_id": pl.Int64, "review_date": pl.Date}
-    if pages.is_empty():
-        return pl.DataFrame(schema=schema)
-    site = pywikibot.Site("en", "wikipedia")
-    aliases = {
-        kind: template_aliases(site, template)
-        for kind, template in _TEMPLATES.items()
-    }
-    alias_key = hashlib.sha256(
-        json.dumps(aliases, sort_keys=True).encode(),
-    ).hexdigest()
+    kinds = pl.col("en_reviews").str.split(",")
     current = (
         pages
-        .select("page_id", "en_reviews")
+        .select(
+            "page_id",
+            "en_reviews",
+            pl.coalesce(
+                pl.when(kinds.list.contains(kind)).then(pl.lit(kind))
+                for kind in _TEMPLATES
+            ).alias("kind"),
+        )
+        .drop_nulls("kind")
         .join(
             talk_revisions(
-                talk_observations if talk_observations is not None else pages,
+                site, observations.join(pages, on="page_id", how="semi")
             ),
             on="page_id",
-            how="left",
             validate="1:1",
         )
-        .with_columns(pl.lit(alias_key).alias("aliases"))
+        .drop_nulls(["talk_page_id", "oldid"])
     )
-    keys = ["page_id", "talk_page_id", "oldid", "en_reviews", "aliases"]
-    saved = enwiki.read(enwiki.REVIEWS, enwiki.review_path())
-    unchanged = saved.join(current, on=keys, how="inner", nulls_equal=True)
-    refresh = current.join(
-        unchanged.select("page_id"),
-        on="page_id",
-        how="anti",
+    if current.is_empty():
+        return saved.clear()
+    aliases = {
+        kind: template_aliases(site, _TEMPLATES[kind])
+        for kind in current["kind"].unique()
+    }
+    identities = {
+        kind: parser_identity(site, _PARSER, {kind: _TEMPLATES[kind]}, aliases)
+        for kind in aliases
+    }
+    current = current.with_columns(
+        pl.col("kind").replace_strict(identities).alias("aliases")
     )
-    readable = refresh.filter(
-        pl.col("en_reviews").str.contains(r"(?:^|,)(?:GAN|FAC|FLC)(?:,|$)"),
-    )
-    revisions = dict(
-        readable.select("talk_page_id", "oldid").drop_nulls().iter_rows(),
-    )
-    talks = (
-        {
-            row.page_id: row
-            for row in read_talk_pages(site, revisions, revisions=revisions)
-        }
-        if revisions
-        else {}
-    )
-    rows = []
-    for row in refresh.iter_rows(named=True):
-        kind = next(
-            (
-                kind
-                for kind in _TEMPLATES
-                if kind in row["en_reviews"].split(",")
-            ),
-            "",
+    unchanged = saved.join(current, on=_KEY, how="semi")
+    pending = {
+        row["talk_page_id"]: row
+        for row in current.join(unchanged, on="page_id", how="anti").iter_rows(
+            named=True
         )
-        talk = talks.get(row["talk_page_id"])
-        if kind and row["talk_page_id"] is not None and talk is None:
-            continue  # An unavailable fetch is not a parsed unknown date.
-        day, source = (
-            extract_review_start(talk.text, kind, site=site, aliases=aliases)
-            if talk is not None
-            else (None, None)
+    }
+    if not pending:
+        return unchanged
+    revisions = {page: row["oldid"] for page, row in pending.items()}
+    rows = []
+    for talk in read_talk_pages(site, revisions):
+        row = pending[talk.page_id]
+        day, source = extract_review_start(
+            talk.text, row.pop("kind"), site=site, aliases=aliases
         )
         rows.append({**row, "review_date": day, "source": source})
-    sources = sorted({row["source"] for row in rows if row["source"]})
-    if sources:
-        dates = page_creation_metadata(site, sources).select(
+    return pl.concat([
+        unchanged,
+        pl.DataFrame(rows, schema=enwiki.REVIEW_SCHEMA),
+    ])
+
+
+def _resolve_starts(
+    site: BaseSite, current: pl.DataFrame, saved: pl.DataFrame
+) -> pl.DataFrame:
+    """Fill missing FAC/FLC dates from their exact nomination subpages.
+
+    Returns:
+        Observations with known dates and retryable missing subpages.
+    """
+    sources = current.filter(
+        pl.col("source").is_not_null(), pl.col("review_date").is_null()
+    )["source"].unique()
+    if sources.is_empty():
+        return current
+    known = dict(
+        saved.select("source", "review_date").drop_nulls().iter_rows()
+    )
+    missing = sorted(set(sources) - known.keys())
+    if missing:
+        dates = page_creation_metadata(site, missing).select(
             "full_title",
             pl.col("created_at").dt.date(),
         )
-        known = dict(dates.iter_rows())
-        for row in rows:
-            if row["source"] is not None:
-                row["review_date"] = known.get(row["source"])
-    result = pl.concat([
-        unchanged.select(*enwiki.REVIEW_SCHEMA),
-        pl.DataFrame(rows, schema=enwiki.REVIEW_SCHEMA),
-    ])
-    enwiki.REVIEWS.write(enwiki.review_path(), result.sort("page_id"))
+        known.update(dates.iter_rows())
+    return current.with_columns(
+        pl
+        .col("source")
+        .replace_strict(
+            known, default=pl.col("review_date"), return_dtype=pl.Date
+        )
+        .alias("review_date")
+    )
+
+
+def review_dates(
+    pages: pl.DataFrame,
+    *,
+    talk_observations: pl.DataFrame,
+) -> pl.DataFrame:
+    """Resolve active nomination dates against the English capture.
+
+    Returns:
+        Each requested article ID and its nullable review start date.
+    """
+    epoch = store.visibility_epoch()
+    try:
+        saved = enwiki.read_reviews()
+    except ValueError:
+        _LOGGER.warning(
+            "Rebuilding invalid English nominations.", exc_info=True
+        )
+        saved = pl.DataFrame(schema=enwiki.REVIEW_SCHEMA)
+    if pages.is_empty():
+        result = saved.clear()
+    else:
+        site = pywikibot.Site("en", "wikipedia")
+        current = _nominations(site, pages, talk_observations, saved)
+        result = _resolve_starts(site, current, saved).sort("page_id")
+    if not saved.equals(result):
+        with store.publish(epoch):
+            enwiki.save_reviews(result)
     return pages.select("page_id").join(
-        result.select(*schema),
+        result.select("page_id", "review_date"),
         on="page_id",
         how="left",
+        validate="1:1",
     )

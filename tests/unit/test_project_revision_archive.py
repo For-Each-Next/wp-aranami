@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 from compression import zstd
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -14,7 +15,9 @@ from unittest.mock import patch
 
 from sqlalchemy import create_engine, event
 
-from data import project_revision_archive as archive
+from data import project_revision_archive as archive, revision_invalidations
+from data.articles import revision_history
+from data.revisions import RevisionStore
 
 
 def _revision(
@@ -59,8 +62,23 @@ def _revision(
     }
 
 
-class ProjectRevisionArchiveTests(TestCase):
-    """Exercise exact reads, retry and visibility retirement."""
+def _file_record(source: dict) -> dict:
+    """Build the corresponding single-slot archive record.
+
+    Returns:
+        Exact identity and main-slot content for the old file layout.
+    """
+    return {
+        "revision_id": source["revision_id"],
+        "page_id": source["page_id"],
+        "title": source["title"],
+        "sha1": source["slots"]["main"]["sha1"],
+        "text": source["slots"]["main"]["text"],
+    }
+
+
+class _ArchiveFixture(TestCase):
+    """Provide an isolated private catalog and frame directory."""
 
     def setUp(self) -> None:
         """Use temporary frames and an isolated catalog."""
@@ -78,6 +96,10 @@ class ProjectRevisionArchiveTests(TestCase):
 
     def _files(self) -> set[Path]:
         return set(self.frames.rglob("*.zst"))
+
+
+class ProjectRevisionArchiveTests(_ArchiveFixture):
+    """Exercise exact reads, retry and visibility retirement."""
 
     def test_batch_frames_preserve_exact_text_and_wiki_identity(self) -> None:
         """Pack in page order and keep exact per-slot metadata."""
@@ -286,3 +308,283 @@ class ProjectRevisionArchiveTests(TestCase):
         with self.assertRaises(FileNotFoundError):
             self.store.read(3)
         assert self.store.metadata(3)["status"] == "available"
+
+    def test_rotating_audit_salvages_only_verified_siblings(self) -> None:
+        """Repair a damaged span without dropping other revisions."""
+        first, sibling = _revision(3, "first"), _revision(6, "other")
+        self.store.put_batch([first, sibling])
+        (frame,) = self._files()
+        frame.write_bytes(zstd.compress(b"wrongother"))
+        rows = self.store.recheck_bodies([3], include_text=False)
+        assert rows[3]["status"] == "damaged"
+        assert rows[3]["user"] == first["user"]
+        assert rows[3]["hidden_fields"] == []
+        assert "text" not in rows[3]["slots"]["main"]
+        assert not frame.exists()
+        (survivor,) = self._files()
+        assert self.store.read(6)["slots"]["main"]["text"] == "other"
+        self.store.put_batch([first])
+        assert survivor.exists()
+        assert self.store.read(3)["slots"]["main"]["text"] == "first"
+        before = self._files()
+        with patch.object(self.store, "_write", side_effect=AssertionError):
+            rows = self.store.recheck_bodies([6, 3], include_text=False)
+            assert rows == self.store.metadata_many([6, 3])
+        assert before == self._files()
+
+    def test_restriction_wins_when_shared_frame_is_missing(self) -> None:
+        """A missing sibling cannot block a confirmed restriction."""
+        first, sibling = _revision(3, "first"), _revision(6, "other")
+        self.store.put_batch([first, sibling])
+        (frame,) = self._files()
+        frame.unlink()
+        self.store.restrict(3, observed_ns=2)
+        assert self.store.known_revisions() == {3: "hidden", 6: "damaged"}
+        self.store.put_batch([first, sibling])
+        assert self.store.known_revisions() == {3: "hidden", 6: "available"}
+
+    def test_access_errors_preserve_the_existing_selection(self) -> None:
+        """A temporary read failure must leave all references intact."""
+        self.store.put_batch([_revision(3, "public")])
+        before = self._files()
+        with (
+            patch.object(
+                archive._FrameFiles, "load", side_effect=PermissionError
+            ),
+            self.assertRaises(PermissionError),
+        ):
+            self.store.recheck_bodies([3])
+        assert before == self._files()
+        assert self.store.read(3)["slots"]["main"]["text"] == "public"
+
+
+class RevisionMaintenanceTests(_ArchiveFixture):
+    """Verify deferred invalidation and file promotion."""
+
+    def test_duplicate_gc_preserves_unstored_facts_and_other_wikis(
+        self,
+    ) -> None:
+        """Prune duplicate bytes only after verifying packed content."""
+        runtime = self.frames.parent
+        current = RevisionStore.for_wiki(runtime, "zhwiki")
+        other = RevisionStore.for_wiki(runtime, "enwiki")
+        first, second = _revision(3, "first"), _revision(6, "other")
+        cache = current.article_cache
+        assert cache is not None
+        for store in (current, cache, other):
+            store.put_content(_file_record(first))
+        with patch.object(current, "_write", side_effect=AssertionError):
+            current.put_content(_file_record(first))
+        current.put_content(_file_record(second))
+        sidecar = current.path(6, "json")
+        facts = {"analyses": {"words": 1}}
+        sidecar.write_text(json.dumps(current.metadata(6) | facts))
+
+        current.project_archive = self.store
+        self.store.put_batch([first, second])
+        (frame,) = self._files()
+        frame.unlink()
+        assert current.reconcile_mirrored([3]) == self.store.metadata_many([3])
+        assert current.verified_text(3) == "first"
+        assert self.store.read(3)["slots"]["main"]["text"] == "first"
+        assert not current.path(3, "json").exists()
+        assert not current.path(3, "wikitext.gz").exists()
+        assert not cache.path(3, "wikitext.gz").exists()
+        assert other.verified_text(3) == "first"
+        current.reconcile_mirrored([6])
+        assert current.verified_text(6) == "other"
+        assert json.loads(sidecar.read_text())["analyses"] == facts["analyses"]
+
+    def test_staged_mirror_body_cannot_undo_a_restriction(self) -> None:
+        """Honor a newer file tombstone before exposing source."""
+        runtime = self.frames.parent
+        store = RevisionStore.for_wiki(runtime, "zhwiki")
+        source = _revision(3, "public")
+        store.put_content(_file_record(source))
+        store.unavailable(3)
+        hidden = store.metadata(3)["restricted_at_ns"]
+        store.project_archive = self.store
+        saved = store.retain_mirrored([source])
+        assert saved[3]["status"] == "hidden"
+        assert store.verified_text(3) is None
+        with self.assertRaises(PermissionError):
+            store.put_content(_file_record(source))
+        restored = source | {"observed_ns": hidden + 1}
+        store.retain_mirrored([restored])
+        assert store.verified_text(3) == "public"
+
+    def test_restriction_clears_orphan_bodies_and_invalidates_views(
+        self,
+    ) -> None:
+        """Honor restrictions even when a file pair is incomplete."""
+        runtime = self.frames.parent
+        store = RevisionStore.for_wiki(runtime, "zhwiki")
+        store.project_archive = self.store
+        store.retain_mirrored([_revision(3, "public")])
+        orphan = store.path(3, "wikitext.gz", legacy=True)
+        orphan.parent.mkdir(parents=True)
+        orphan.write_bytes(b"orphan")
+        assert not (runtime / "data/revisions/restricted-epoch").exists()
+        missing = {
+            "revision_id": 3,
+            "page_id": 7,
+            "observed_ns": 2,
+            "status": "missing",
+            "slots": {},
+        }
+        store.retain_mirrored([missing])
+        assert not orphan.exists()
+        assert store.mirrored_texts({3: 7}) == {3: None}
+        marker = runtime / "data/revisions/restricted-epoch"
+        before = marker.read_bytes()
+        store.retain_mirrored([missing])
+        assert before == marker.read_bytes()
+
+    def test_reconciliation_survives_restart_and_invalidation_failure(
+        self,
+    ) -> None:
+        """Process ownership and attribution outside source locks."""
+        runtime = self.frames.parent
+        store = RevisionStore.for_wiki(runtime, "zhwiki")
+        store.project_archive = self.store
+        first = _revision(3, "first")
+        talk = _revision(4, "talk", page_id=9) | {"namespace": 1}
+        second = _revision(6, "other", page_id=10)
+        store.retain_mirrored([first, talk, second])
+        assert store.drain_invalidations() == 0
+        store.retain_mirrored([first | {"observed_ns": 2}])
+        assert store.drain_invalidations() == 0
+        redacted = {
+            "status": "hidden",
+            "slots": {},
+            "observed_ns": 3,
+            "hidden_fields": ["text"],
+        }
+        store.retain_mirrored([
+            first | {"page_id": 8, "observed_ns": 3},
+            talk | redacted,
+            second | {"hidden_fields": ["user"], "observed_ns": 3},
+        ])
+        queue = runtime / "data/revisions/invalidations/zhwiki"
+        (pending,) = queue.glob("*.json")
+        assert "Test editor" not in pending.read_text()
+        assert "first" not in pending.read_text()
+        restarted = RevisionStore.for_wiki(runtime, "zhwiki")
+        other = RevisionStore.for_wiki(runtime, "enwiki")
+        with (
+            patch.object(revision_history, "discard") as discard,
+            patch.object(revision_invalidations, "invalidate") as reset,
+            patch.object(
+                revision_invalidations, "invalidate_talks", side_effect=OSError
+            ) as retire,
+        ):
+            assert other.drain_invalidations() == 0
+            with self.assertRaises(OSError):
+                restarted.drain_invalidations()
+            assert pending.is_file()
+            assert {call.args[2] for call in discard.call_args_list} == {
+                7,
+                8,
+                10,
+            }
+            reset.assert_called_once_with(
+                runtime, "zhwiki", {7, 8, 10}, restricted={3: 7}, reset=True
+            )
+            retire.assert_called_once_with(runtime, "zhwiki", {4: 9})
+            retire.side_effect = None
+            assert restarted.drain_invalidations() == 1
+            assert restarted.drain_invalidations() == 0
+        assert not list(queue.iterdir())
+
+    def test_rejected_journal_preserves_catalog_and_healthy_frame(
+        self,
+    ) -> None:
+        """An unrecorded owner transfer cannot become authoritative."""
+        runtime = self.frames.parent
+        store = RevisionStore.for_wiki(runtime, "zhwiki")
+        store.project_archive = self.store
+        store.retain_mirrored([_revision(3, "public")])
+        frames = self._files()
+        with (
+            patch("data.revision_queue.atomic_json", side_effect=OSError),
+            self.assertRaises(OSError),
+        ):
+            store.retain_mirrored([
+                _revision(3, "public", page_id=9, observed_ns=2)
+            ])
+        assert self.store.metadata(3)["page_id"] == 7
+        assert self._files() == frames
+        assert not list(
+            (runtime / "data/revisions/invalidations/zhwiki").iterdir()
+        )
+
+    def test_direct_restriction_keeps_valid_checkpoint_prefix(self) -> None:
+        """Withdraw only the affected suffix after hidden bodies."""
+        runtime = self.frames.parent
+        store = RevisionStore.for_wiki(runtime, "zhwiki")
+        store.project_archive = self.store
+        store.retain_mirrored([_revision(3, "first"), _revision(6, "other")])
+        store.unavailable(6)
+        store.unavailable(3, queue=False)
+        with (
+            patch.object(revision_history, "discard") as discard,
+            patch.object(revision_invalidations, "invalidate") as reset,
+            patch.object(revision_invalidations, "invalidate_talks") as talks,
+        ):
+            assert store.drain_invalidations() == 1
+            discard.assert_called_once_with(runtime, "zhwiki", 7)
+            reset.assert_called_once_with(
+                runtime, "zhwiki", {7}, restricted={6: 7}, reset=False
+            )
+            talks.assert_not_called()
+
+    def test_bad_sidecars_cannot_authorize_stale_cached_bodies(self) -> None:
+        """Block damaged or untrusted visibility evidence."""
+        runtime = self.frames.parent
+        store = RevisionStore.for_wiki(runtime, "enwiki")
+        assert store.article_cache is not None
+        source = _file_record(_revision(3, "first"))
+        store.article_cache.put_content(source)
+        assert store.verified_text(3) == "first"
+        path = store.path(3, "json")
+        path.parent.mkdir(parents=True)
+        path.write_text("invalid")
+        assert store.verified_text(3) is None
+        assert store.mirrored_texts({3: 7}, durable=True) == {3: None}
+
+    def test_file_only_indexes_skip_database_configuration(self) -> None:
+        """Resolve both wiki paths without initializing any clients."""
+        runtime = self.frames.parent
+        for wiki in ("zhwiki", "enwiki"):
+            full = RevisionStore.for_wiki(runtime, wiki)
+            with patch(
+                "data.revisions.project_archive_for_wiki",
+                side_effect=AssertionError,
+            ):
+                local = RevisionStore.local(runtime, wiki)
+            assert local.talk_visibility_path() == full.talk_visibility_path()
+            assert local.project_archive is local.article_cache is None
+
+    def test_file_promotion_reads_only_verified_public_inputs(self) -> None:
+        """Reuse precise public content without reloading other IDs."""
+        runtime = self.frames.parent
+        store = RevisionStore.for_wiki(runtime, "zhwiki")
+        assert store.article_cache is not None
+        store.article_cache.put_content(_file_record(_revision(3, "")))
+        store.put_content(_file_record(_revision(4, "corrupted")))
+        store.path(4, "wikitext.gz").write_bytes(b"not gzip")
+        store.put_content(_file_record(_revision(5, "public")))
+        store.put_content(_file_record(_revision(6, "transferred")))
+        owners = {3: 7, 4: 7, 5: 7, 6: 8, 7: 7}
+        with patch.object(store, "_write", side_effect=AssertionError):
+            assert store.public_file_texts(owners) == {3: "", 5: "public"}
+        assert not store.path(3, "json").exists()
+        assert store.mirrored_texts(owners, durable=True) == {
+            3: "",
+            4: None,
+            5: "public",
+            6: None,
+            7: None,
+        }
+        assert store.path(3, "json").exists()
+        assert not store.article_cache.path(3, "json").exists()

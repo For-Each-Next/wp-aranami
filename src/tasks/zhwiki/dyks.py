@@ -16,9 +16,9 @@ from typing import TYPE_CHECKING
 import mwparserfromhell
 import polars as pl
 
-from data.caching import dyk as dyk_cache
-from data.dyk import DykChanges, PreparedDyk
-from data.reports import ReportResult
+from data.dyk import TALK_SCHEMA, DykChanges, PreparedDyk, previous_report
+from data.observations import membership_observed_at
+from data.reports import ReportResult, manifest_section
 from data.runtime.report_membership import (
     load_membership,
     membership_changes,
@@ -26,7 +26,6 @@ from data.runtime.report_membership import (
 )
 from shared.sources.dyk import read_talk_pages
 from shared.sources.quarry.projects import (
-    latest_revisions,
     query_pages_by_wikiproject,
     query_tags,
 )
@@ -34,7 +33,6 @@ from shared.sources.wiki import template_aliases
 from shared.support.regions import region_content
 from shared.support.titles import title_sort_key
 from tasks.zhwiki import dyk_milestones
-from tasks.zhwiki.dyk_dates import extract_dates
 
 if TYPE_CHECKING:
     from collections.abc import Iterator, Mapping
@@ -42,6 +40,8 @@ if TYPE_CHECKING:
 
     from mwparserfromhell.nodes import Template
     from pywikibot.site import BaseSite
+
+    from data.reports import ReportBundle
 
 _LOGGER = logging.getLogger(__name__)
 _STATUS_SCHEMA = {
@@ -51,96 +51,101 @@ _STATUS_SCHEMA = {
 }
 
 
+_PARSER_VERSION = "zhwiki-dyk:1"
+
+
 def _dated_pages(
     site: BaseSite,
     pages: pl.DataFrame,
+    previous: pl.DataFrame | None = None,
     *,
     persist: bool = True,
-) -> pl.DataFrame:
-    """Reuse matching revisions and parse only changed DYK talk pages.
-
-    Args:
-        site: Wiki supplying current talk-page contents and aliases.
-        pages: DYK project members with talk-page identifiers.
-        persist: Whether to retain authoritative milestone facts.
+) -> tuple[pl.DataFrame, pl.DataFrame]:
+    """Share exact-revision DYK evidence with the milestone inventory.
 
     Returns:
-        Talk-page identifiers with nonempty parsed date lists.
+        Dated milestones and a checkpoint covering every checked talk,
+        including revisions with no DYK events.
+
+    Raises:
+        ValueError: A required talk source is incomplete or changed.
     """
-    ids = pages.select(pl.col("talk_page_id").unique()).to_series().to_list()
-    if not ids:
-        return pl.DataFrame(
-            schema={"talk_page_id": pl.Int64, "dyk_dates": pl.List(pl.Date)},
-        )
-    history_aliases = template_aliases(site, "Template:Article history")
-    talk_aliases = template_aliases(site, "Template:DYKtalk")
-    alias_key = hashlib.sha256(
-        json.dumps([sorted(history_aliases), sorted(talk_aliases)]).encode(),
-    ).hexdigest()
-    revisions = latest_revisions(site, ids, talk_pages=True).rename(
-        {"page_id": "talk_page_id", "page_latest": "oldid"},
-    )
-    cached = dyk_cache.load().filter(pl.col("aliases") == alias_key)
-    unchanged = cached.join(revisions, on=["talk_page_id", "oldid"])
-    shared = {"page_id", "title"} <= set(pages.columns)
-    if shared:
-        retained = dyk_milestones.load()
-        current = dyk_milestones.current_pages(retained, pages, revisions)
-        unchanged = (
-            dyk_milestones
-            .dated_pages(retained, pages)
-            .join(current, on="talk_page_id", how="semi")
-            .join(revisions, on="talk_page_id")
-            .with_columns(pl.lit(alias_key).alias("aliases"))
-            .select(list(dyk_cache.SCHEMA))
-        )
-    refresh_ids = (
-        pages
-        .select("talk_page_id")
-        .unique()
-        .join(unchanged.select("talk_page_id"), on="talk_page_id", how="anti")
-        .sort("talk_page_id")["talk_page_id"]
-        .to_list()
-    )
-    _LOGGER.info(
-        "DYK talk pages: %d cached, %d to refresh.",
-        unchanged.height,
-        len(refresh_ids),
-    )
-    snapshots = read_talk_pages(site, refresh_ids)
-    rows = [
-        {
-            "talk_page_id": page.page_id,
-            "oldid": page.revision_id,
-            "aliases": alias_key,
-            "dyk_dates": extract_dates(
-                page.text,
-                site,
-                history_aliases,
-                talk_aliases,
+    if pages.is_empty():
+        return (
+            pl.DataFrame(
+                schema={
+                    "talk_page_id": pl.Int64,
+                    "dyk_dates": pl.List(pl.Date),
+                },
             ),
-        }
-        for page in snapshots
-    ]
-    refreshed = pl.DataFrame(rows, schema=dyk_cache.SCHEMA)
-    next_cache = pl.concat([unchanged, refreshed]).unique(
-        subset="talk_page_id",
-        keep="last",
+            pl.DataFrame(schema=TALK_SCHEMA),
+        )
+    aliases = {
+        name: template_aliases(site, f"Template:{name}")
+        for name in ("Article history", "DYKtalk")
+    }
+    digest = hashlib.sha256(
+        json.dumps([_PARSER_VERSION, aliases], sort_keys=True).encode(),
+    ).hexdigest()
+    keys = ["page_id", "title", "talk_page_id", "talk_revision", "parser"]
+    selected = pages.with_columns(pl.lit(digest).alias("parser")).select(keys)
+    if (
+        selected.drop_nulls().height != pages.height
+        or selected["talk_page_id"].n_unique() != pages.height
+        or selected.filter(pl.col("talk_revision") <= 0).height
+    ):
+        message = "DYK requires a unique, public talk head per article."
+        raise ValueError(message)
+    retained = dyk_milestones.load()
+    current = dyk_milestones.current_pages(retained, pages)
+    if previous is None:
+        known = current
+    else:
+        # A negative observation is reusable without a milestone.
+        # Positive observations also require their durable source.
+        valid = previous.join(
+            current.with_columns(pl.lit(value=True).alias("present")),
+            on="talk_page_id",
+            how="left",
+        ).filter(~pl.col("has_events") | pl.col("present"))
+        known = selected.join(valid, on=keys, how="semi")
+    pending = selected.join(known, on="talk_page_id", how="anti")
+    _LOGGER.info(
+        "DYK talk pages: %d retained, %d to refresh.",
+        pages.height - pending.height,
+        pending.height,
     )
-    dyk_cache.save(next_cache)
-    if shared:
+    if not pending.is_empty():
+        required = dict(
+            pending.select("talk_page_id", "talk_revision").iter_rows(),
+        )
+        snapshots = read_talk_pages(site, sorted(required))
+        if (
+            len(snapshots) != len(required)
+            or {row.page_id: row.revision_id for row in snapshots} != required
+        ):
+            message = "DYK talk evidence differs from the Replica snapshot."
+            raise ValueError(message)
         retained = dyk_milestones.retain_snapshots(
             site,
             pages,
             snapshots,
-            {"Article history": history_aliases, "DYKtalk": talk_aliases},
+            aliases,
             persist=persist,
         )
-        return dyk_milestones.dated_pages(retained, pages)
-    return next_cache.filter(pl.col("dyk_dates").list.len() > 0).select(
-        "talk_page_id",
-        "dyk_dates",
+        current = dyk_milestones.current_pages(retained, pages)
+    checked = (
+        selected
+        .join(
+            current.with_columns(pl.lit(value=True).alias("has_events")),
+            on="talk_page_id",
+            how="left",
+        )
+        .with_columns(pl.col("has_events").fill_null(value=False))
+        .cast(pl.Schema(TALK_SCHEMA))
+        .sort("talk_page_id")
     )
+    return dyk_milestones.dated_pages(retained, pages), checked
 
 
 def _quarter_dates(first: date, today: date) -> Iterator[date]:
@@ -172,7 +177,7 @@ def _quarter_dates(first: date, today: date) -> Iterator[date]:
 def build_statistics(
     frame: pl.DataFrame,
     today: date,
-) -> list[list[str | int]]:
+) -> tuple[tuple[str, int], ...]:
     """Count each article once, at its earliest valid DYK date.
 
     Args:
@@ -195,7 +200,7 @@ def build_statistics(
         .with_columns(pl.col("count").cum_sum())
     )
     if events.is_empty():
-        return []
+        return ()
     sample_dates = pl.DataFrame(
         {"date": list(_quarter_dates(events.item(0, "first"), today))},
         schema={"date": pl.Date},
@@ -209,7 +214,7 @@ def build_statistics(
         pl.col("date").dt.to_string("%Y-%m-%d"),
         pl.col("count").fill_null(0),
     )
-    return [list(row) for row in statistics.iter_rows()]
+    return tuple((day, count) for day, count in statistics.iter_rows())
 
 
 def _article_items(
@@ -521,18 +526,12 @@ def compare_reports(
     )
 
 
-def _changes_from_facts(
-    original_text: str,
-    previous: Mapping[str, int | None],
+def _facts(
     completed: pl.DataFrame,
     nominations: pl.DataFrame,
-) -> DykChanges:
-    """Compare retained report state with complete current source facts.
-
-    Returns:
-        Outcomes calculated without parsing generated frontend text.
-    """
-    current = _DykState(
+) -> _DykState:
+    """Return normalized membership and dates from saved rows."""
+    return _DykState(
         dict(completed.select("title", "page_id").iter_rows()),
         dict(nominations.select("title", "page_id").iter_rows()),
         {
@@ -542,13 +541,29 @@ def _changes_from_facts(
             for row in completed.iter_rows(named=True)
         },
     )
-    return _compare_states(_read_state(original_text, previous), current)
+
+
+def _matches(
+    bundle: ReportBundle,
+    completed: pl.DataFrame,
+    nominations: pl.DataFrame,
+) -> bool:
+    """Return whether the retained visible status is still current."""
+    return bundle.tables["completed"].select(
+        "title", "class", "dyk_dates"
+    ).equals(
+        completed.select("title", "class", "dyk_dates")
+    ) and bundle.tables["nominations"].select("title", "class").equals(
+        nominations.select("title", "class")
+    )
 
 
 def prepare_tables(
     completed: pl.DataFrame,
     nominations: pl.DataFrame,
     today: date,
+    *,
+    previous: ReportBundle | None = None,
 ) -> tuple[pl.DataFrame, pl.DataFrame, tuple[tuple[str, int], ...]]:
     """Order DYK observations and calculate cumulative counts.
 
@@ -559,10 +574,78 @@ def prepare_tables(
         pl.col("dyk_dates").list.sort(nulls_last=True),
         pl.col("dyk_dates").list.max().alias("latest_date"),
     ).sort(["latest_date", "title"], descending=[True, True], nulls_last=True)
-    return (
+    if (
+        previous is not None
+        and manifest_section(previous.manifest, "metadata")["report_date"]
+        == today.isoformat()
+        and previous.tables["completed"]["dyk_dates"].equals(
+            completed["dyk_dates"],
+        )
+    ):
+        statistics = tuple(
+            (day, count)
+            for day, count in previous.tables["statistics"].iter_rows()
+        )
+    else:
+        statistics = build_statistics(completed, today)
+    return completed, nominations.sort("title"), statistics
+
+
+def _observations(
+    site: BaseSite,
+    project: str,
+    bundle: ReportBundle | None,
+    *,
+    persist: bool,
+) -> tuple[pl.DataFrame, pl.DataFrame, pl.DataFrame]:
+    """Collect nominations and dates from one pinned project view.
+
+    Returns:
+        Completed articles, current candidates and talk dependencies.
+
+    Raises:
+        ValueError: A selected source revision is no longer public.
+    """
+    source = query_pages_by_wikiproject(site, project)
+    members = source.filter(pl.col("pa_importance") != "不适用").select(
+        pl.col("full_title").alias("title"),
+        pl.col("pa_class").alias("class"),
+        pl.col("pa_importance").alias("importance"),
+        "page_id",
+        "talk_page_id",
+        "talk_revision",
+        *(["talk_deleted"] if "talk_deleted" in source.columns else []),
+    )
+    tagged = query_tags(
+        site,
+        members,
+        [
+            ("DYK", "talk", "cat", "推薦的新條目"),
+            ("DYKN", "talk", "cat", "新條目推薦候選"),
+        ],
+    )
+    completed = tagged.filter(pl.col("tags").list.contains("DYK")).drop("tags")
+    if (
+        "talk_deleted" in completed.columns
+        and completed.filter(
+            (pl.col("talk_deleted").fill_null(1) & 1) != 0,
+        ).height
+    ):
+        message = "DYK requires public talk source revisions."
+        raise ValueError(message)
+    dates, checked = _dated_pages(
+        site,
         completed,
-        nominations.sort("title"),
-        tuple(tuple(row) for row in build_statistics(completed, today)),
+        bundle.tables["talk-sources"] if bundle is not None else None,
+        persist=persist,
+    )
+    nominations = tagged.filter(pl.col("tags").list.contains("DYKN")).drop(
+        "tags"
+    )
+    return (
+        completed.join(dates, on="talk_page_id", how="inner"),
+        nominations,
+        checked,
     )
 
 
@@ -575,6 +658,7 @@ def prepare_report(  # ruff: ignore[too-many-arguments] - Preserve caller inputs
     report_title: str,
     original_revision: int | None = None,
     persist: bool = True,
+    observed_at: datetime | None = None,
 ) -> PreparedDyk:
     """Collect DYK observations and interpret retained report state.
 
@@ -586,91 +670,55 @@ def prepare_report(  # ruff: ignore[too-many-arguments] - Preserve caller inputs
         report_title: Destination identity for membership caches.
         original_revision: Exact preloaded destination revision.
         persist: Retain new authoritative facts; disable for previews.
+        observed_at: Actual completion of the selected Replica query.
 
     Returns:
         Complete data, identities, and change metadata for rendering.
 
     Raises:
-        ValueError: A required managed range is absent or malformed.
+        ValueError: Invalid managed ranges or inconsistent source cycle.
     """
-    for name in ("dyk", "dykn", "dyk-chart-x", "dyk-chart-y"):
-        if region_content(original_text, name) is None:
-            message = f"Missing managed-region markers for {name!r}."
-            raise ValueError(message)
-    _LOGGER.info("Preparing DYK source data for %s.", report_title)
-    cached = load_membership(site, report_title, original_revision)
-    previous = {
-        title: cached.get(title) for title in article_members(original_text)
-    }
-    members = (
-        query_pages_by_wikiproject(site, project)
-        .filter(pl.col("pa_importance") != "不适用")
-        .select(
-            pl.col("full_title").alias("title"),
-            pl.col("pa_class").alias("class"),
-            pl.col("pa_importance").alias("importance"),
-            "page_id",
-            "talk_page_id",
+    bundle = previous_report(site.dbName(), report_title, project)
+    matched = bundle is not None and bundle.wikitext == original_text
+    if matched:
+        baseline = _facts(
+            bundle.tables["completed"],
+            bundle.tables["nominations"],
         )
-    )
-    completed_ids = query_tags(
+    else:
+        for name in ("dyk", "dykn", "dyk-chart-x", "dyk-chart-y"):
+            if region_content(original_text, name) is None:
+                message = f"Missing managed-region markers for {name!r}."
+                raise ValueError(message)
+        baseline = _read_state(
+            original_text,
+            load_membership(site, report_title, original_revision),
+        )
+    completed, nominations, checked = _observations(
         site,
-        members,
-        [("DYK", "talk", "cat", "推薦的新條目")],
-    ).filter(pl.col("tags").list.len() > 0)
-    completed = members.join(
-        _dated_pages(
-            site,
-            members.join(
-                completed_ids.select("talk_page_id").unique(),
-                on="talk_page_id",
-                how="semi",
-            ),
-            persist=persist,
-        ),
-        on="talk_page_id",
-        how="inner",
+        project,
+        bundle,
+        persist=persist,
     )
-    nominated_ids = query_tags(
-        site,
-        members,
-        [("DYKN", "talk", "cat", "新條目推薦候選")],
-    ).filter(pl.col("tags").list.len() > 0)
-    nominations = members.join(
-        nominated_ids.select("talk_page_id").unique(),
-        on="talk_page_id",
-        how="semi",
-    )
+    selected = membership_observed_at(site.dbName(), project)
+    if selected is not None:
+        if observed_at is not None and selected != observed_at:
+            message = "The DYK source cycle changed during collection."
+            raise ValueError(message)
+        observed_at = selected
     completed, nominations, statistics = prepare_tables(
         completed,
         nominations,
         today,
+        previous=bundle,
     )
-    content_unchanged = _published_statuses_match(
-        original_text,
-        completed,
-        nominations,
+    content_unchanged = (
+        _matches(bundle, completed, nominations)
+        if matched
+        else _published_statuses_match(original_text, completed, nominations)
     )
-    if content_unchanged:
-        _LOGGER.info(
-            "DYK revision-backed statuses are unchanged; keeping published "
-            "text without refreshing its chart sampling date.",
-        )
-    identities = dict(
-        pl
-        .concat([
-            completed.select("title", "page_id"),
-            nominations.select("title", "page_id"),
-        ])
-        .unique(subset="title")
-        .iter_rows(),
-    )
-    changes = _changes_from_facts(
-        original_text,
-        previous,
-        completed,
-        nominations,
-    )
+    current = _facts(completed, nominations)
+    changes = _compare_states(baseline, current)
     _LOGGER.info(
         "Prepared DYK data: %d completed articles, %d active nominees; "
         "%d new, %d passed and %d failed nominees.",
@@ -685,6 +733,7 @@ def prepare_report(  # ruff: ignore[too-many-arguments] - Preserve caller inputs
         tables={
             "completed": completed,
             "nominations": nominations,
+            "talk-sources": checked,
             "statistics": pl.DataFrame(
                 statistics,
                 schema={"date": pl.String, "count": pl.Int64},
@@ -694,6 +743,11 @@ def prepare_report(  # ruff: ignore[too-many-arguments] - Preserve caller inputs
         metadata={"report_date": today.isoformat(), "project": project},
         provenance={
             "wiki": site.dbName(),
+            **(
+                {"observed_at": observed_at.isoformat()}
+                if observed_at is not None
+                else {}
+            ),
             "sources": [
                 "project-assessments",
                 "category-membership",
@@ -706,8 +760,8 @@ def prepare_report(  # ruff: ignore[too-many-arguments] - Preserve caller inputs
         completed,
         nominations,
         statistics,
-        identities,
-        previous,
+        {**current.completed, **current.nominated},
+        {**baseline.completed, **baseline.nominated},
         changes,
         result,
         content_unchanged,
@@ -741,5 +795,8 @@ def record_publication(  # ruff: ignore[too-many-arguments]
             for member, identifier in prepared.previous_members.items()
         }
         save_membership(site, title, original_revision, members)
-    elif confirmed:
+    elif confirmed and (
+        original_revision != published_revision
+        or prepared.members != prepared.previous_members
+    ):
         save_membership(site, title, published_revision, prepared.members)

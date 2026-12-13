@@ -1,143 +1,170 @@
-# Disposable caches
+# Caching and freshness
 
-Caches let collectors reuse downloads and parsed observations. A missing cache
-is rebuilt on demand. Stop active writers before clearing `cache/`. Preserve
-saved observations in `data/`, reports, checkpoints, credentials and recovery
-copies. The saved-data guide defines their retention contracts. [Saved data](storage.md)
+Start with the consumer. A successful source read can be shared for one pass, a
+parsed result can survive a restart, and a browser response can belong to an
+earlier published generation. Each layer has a separate validity check. Paths
+below are relative to the runtime home.
 
-## Define an owner contract
+## Source reads
 
-Declare a `shared.support.cache.ParquetCache` with an ordered schema, an
-extraction contract, a row limit and limits on compressed and decoded size.
-`aranami.cache` records the owner contract in the file, for example
-`{"schema":1,"contract":"article-extracts:2"}`. Use a new contract when source
-semantics change. Keep compatible files across application releases and rebuild
-incompatible ones on demand. The common storage envelope also records the
-actual write time and stored schema. [Storage envelope](storage.md#storage-envelope)
+[Project cycles](../../src/runtime/fetch/project_observations.py) pin a Replica
+observation per wiki. A daily consumer requires its exact saved midnight
+boundary. The [source context](../../src/shared/sources/cycle.py) shares
+membership by wiki and project, covered categories and successful top lists.
+Nested passes isolate their observations. Closing a pass clears them, including
+copies of its context. An observed empty category is usable. An uncovered
+category can require a query.
 
-Use typed Parquet columns for background tables and JSON for frontend-ready
-documents. Put schema revisions in metadata and use descriptive names for
-source identities. For arbitrary source titles, `cache_key` combines an ASCII
-family with the full SHA-256 digest of ordered identities. Report membership,
-for example, uses `cache/report-membership/<digest>/20261110T143025.parquet`.
-Keep exact source names in the rows or metadata. Pageviews uses a normalized
-hostname and template aliases use URL-encoded identities.
+| Input | Reuse and expiry |
+| --- | --- |
+| Site top lists | Separate production and preview process caches keep up to 24 complete results each for one hour, keyed by normalized hostname, all-access and exact period. Failed or absent results remain due. |
+| [Revision text](../../src/shared/sources/revisions.py) | Verify current ownership and visibility through supplied observations, pinned heads or replica metadata before reuse. Check the bytes against the stored digest. Hidden text is withdrawn. SQL misses require source verification. Chinese and English project passes use [RevisionStore](storage.md#revision-files-and-coverage) and the optional [mirror](project-revision-mirror.md). |
+| Other wikis | `cache/revision-contents/revision-text/<digest>/` stores `revision`, `sha1`, `text` and `used_at` per wiki for 30 days since use. Limits are 5,000 rows, 1,000,000 UTF-8 bytes per text and 16 MiB per table, with an 8 MiB staging budget for text plus row allowances. Successful reads can persist even when later work fails. Preview uses `dry-run/`. |
+| [Report membership](../../src/data/runtime/report_membership.py) | `cache/report-membership/<digest>/` binds destination wiki and full report title to one published revision. Rows carry `revision_id`, `title` and optional source `page_id`. One null member denotes an empty report. Mismatched revisions miss. Stable IDs recognize moves. A preview can seed the original revision's membership. |
+| [Report inputs](../../src/data/runtime/report_inputs.py) | `cache/.toolforge-inputs/` keeps one selected bundle per report. Schema 2 binds typed values and Parquet tables to a UTC cycle and revision restriction epoch. Missing or mismatched input requires another fetch. |
 
-## Read, replace and recover
+### Pageviews
 
-- Pass a generation directory, an exact `.parquet` path or `None` to `read`.
-  Directory reads select the newest UTC timestamped filename. Missing, unsafe,
-  incompatible or damaged files yield an empty frame with the declared schema.
-  `None` gives the same typed miss for a caller running without disk storage.
-- Use `read_required` with an exact file when the input is required. It returns
-  a validated table or raises a filesystem or validation error.
-- Both readers take metadata and rows from the same open file. Readers
-  validate stored types and return the declared logical schema. Owners check
-  semantic invariants such as unique observations, freshness and whether a
-  zero-row frame represents confirmed emptiness. Size limits bound acceptance
-  of a file and its decoded rows.
-- `write` validates the table and stages a complete replacement on the same
-  filesystem. Directory writes use `YYYYMMDDTHHMMSS.parquet` filenames and
-  retire older generations after a successful replacement. Writes within one
-  second replace the same file atomically. A failed replacement leaves the
-  previous generation selected.
-- When observation is enabled, the writer reports one start with the previous
-  generation when available and one completion after installation. Activity
-  links identify the file used at the time. A retired generation is
-  unavailable in the viewer. Use the saved-data stores for retained evidence.
+[Daily observations](../../src/data/caching/pageviews.py) live under
+`cache/pageviews/<escaped-lowercase-host>/observations/`. Each page has one row
+with null `date` and `pageview`, plus unique dated counts within
+`[coverage_start, coverage_stop)`. A marker describes the request interval.
+Only dated rows prove continuity. An explicit zero counts as a measurement. An
+omitted day stays unknown.
 
-## Reuse source observations
+The [report collector](../../src/tasks/zhwiki/pageviews.py) opens an empty
+staging selection and can share covering downloads within an active batch.
+Where retained histories are supplied, a continuous prefix can seed a
+supplement. A gapped supplement triggers a full refresh. Fresh replacements
+exclude old counts for omitted dates. The collector saves active titles after
+availability and ranking checks, normally retaining 800 days plus temporary
+catch-up allowance. Preview writes go under `dry-run/cache/`. The
+[durable snapshot](../../src/data/pageviews.py) separately feeds
+`cache/directory-pageviews.parquet`, whose averages require 60 distinct daily
+measurements and whose contract tracks the selected source files.
 
-| Owner | Reuse requirement |
-|---|---|
-| Hourly project/category observations | Exact completed UTC hour, complete page lists, replica revisions and category coverage |
-| DYK/quality dates | Exact talk revision and alias/parser contract |
-| Review sources | Fresh revision check and matching parsed-source contract |
-| Raw revision text | Verified content hash plus fresh SQL ownership and visibility or fresh API metadata |
-| Article introductions | Title/script identity, freshness and retry interval |
-| Taiwan game titles | Exact `NoteTA` game-group and transcluded dependency revisions, checked hourly |
-| Article authorship attempts | Unresolved listing identity and most recent attempt time |
-| Report membership | Destination identity and exact published revision |
-| Pageviews | Fresh full-window observations for detailed reports |
+## Dashboard and parser checkpoints
 
-Hourly membership and category inputs live under `data/raw/`. Their filenames
-identify the completed UTC hour, so the wpvg file written at 01:00 is
-`2026111400.parquet` on November 14. Each input retains two periods. Daily
-Chinese project observations remain under `data/archive/`. Validated hourly and
-daily tables can be shared in process memory across consumers. Category
-coverage distinguishes complete project-page links from additional site-wide
-assessment-list matches. An uncovered page has unknown category membership.
+The [website worker](../../src/runtime/fetch/website.py) stores private section
+results in `data/parsed/`. Look for `reviews.json`, `project_alerts.json`,
+`recognized.json`, `dyk.json`, `news_history.json`, `pageviews.json`,
+`newsletter.json` and
+[`consistency.parquet`](../../src/data/caching/consistency.py). The
+[schema 2 envelope](../../src/data/website.py) retains successful `data`,
+`config_id` and `observed_at` separately from `attempt_config_id`,
+`attempted_at` and `failed`. Compare both timestamps when diagnosing stale
+output.
 
-Source passes reuse validated site-wide top lists for one hour. Retry missing
-or failed observations. Detailed Pageviews report batches stage fresh
-full-window observations, so corrected counts for older dates reach rankings.
-The stored observations remain available to saved-data readers. Coverage
-markers describe where a request looked for data. Use actual dated rows for
-observations, with explicit zeroes preserved. Preview passes use isolated
-storage.
+The [planner](../../src/tasks/website/collect.py) checks each section's source
+contract, interval and relevant dates. A failed refresh preserves the last
+valid result and its original date. The normal retry wait is one quarter hour
+for the same configuration. Scheduled acquisition can retry immediately.
+[Dashboard publication](../../src/runtime/reporting/website.py) requires all
+six live sections to succeed against the same Chinese observation before
+replacing `dashboard.json`. Pageviews and newsletter have separate daily
+checks.
 
-Template alias observations are valid for up to 24 hours. The source adapter
-reads canonical and redirect metadata from Wiki Replicas. Alias expiry follows
-the observation time because redirects can change independently of the template
-revision. Expired aliases become unavailable if refresh fails. A failed cache
-write can still return a complete fresh alias set.
+| Location | When the result can be reused |
+| --- | --- |
+| `data/parsed/article-extracts/`, `pageview-extracts/` | [Introductions](../../src/data/caching/extracts.py) match visible title, script variant, page ID, revision and touched time. Keep up to 10,000 rows used within 30 days. Retry unsuccessful variants in a later quarter subject to throttling. Checkpoint every ten attempts within a 120-request, 60-second budget. |
+| `data/parsed/review-sources-anchors/`, `discussion-sources-30d-v4/`, `review-comment-links/` | [Review parses](../../src/tasks/zhwiki/review_cache.py) match source, kind and verified head. Reply anchors match the exact revision, including confirmed empty lookups. Partial passes checkpoint successes. Complete passes prune inactive keys. |
+| `data/parsed/project-alerts.parquet` | [Alert facts](../../src/data/alert_metadata.py) bind wiki, page, revision, parser and source. Mutable dependencies rotate in staggered six-hour windows and expire on a restriction change. |
+| `data/parsed/game-title-conversions.parquet` | [Taiwan game labels](../../src/tasks/zhwiki/game_titles.py) carry dependency revisions. A fully covered quarter skips another lookup. Recheck dependencies around conversion batches and retain previous labels on failure. |
+| `data/parsed/zhwiki-homepage-subjects.parquet`, `cache/today-in-history/` | [Homepage parses](../../src/data/homepage_metadata.py) check the selected source, revision and input digest. [Anniversary rows](../../src/tasks/articles/history_archive.py) retain completed dates, redirects, target revisions and separately timed subject observations. |
+| `cache/zhwiki-article-density.json`, `cache/article-assessment-backfill.parquet` | [Density samples](../../src/data/caching/quality_density.py) match algorithm and weighted histogram inputs. The [backfill index](../../src/data/articles/assessment_history.py) tracks article and talk IDs, head, parser checks and visibility version. |
 
-Shared passes keep bounded raw text per wiki under `cache/revision-contents/`,
-and previews use `dry-run/cache/`. Revision reuse requires ownership,
-visibility and a matching text hash. Fall back to a fresh API read when
-replica metadata is unavailable, and treat hidden revisions as unavailable.
-The raw text remains usable across parser versions after those checks.
-Full revision evidence lives in the sharded `data/revisions/` store.
+## Article List query index
 
-Discussion activity and review revisions use batched SQL metadata. Review
-comment anchors retain exact-revision results, including confirmed empty
-discussions, under `review-comment-links`. Retry failed source reads as
-unavailable. Direct canonical titles use SQL and titles needing conversion or
-redirect resolution use MediaWiki. Destination checks and saves use fresh
-Pywikibot reads to protect concurrent edits.
+The [query worker](../../src/runtime/fetch/article_query.py) selects both
+project bases for one quarter. Its
+[partition builder](../../src/tasks/articles/article_query.py)
+combines current membership and assessment fields with a rolling sample
+of relationships. This is why a title can appear immediately while a link
+condition on the same title stays unknown.
 
-## Website labels and collection retries
+- Each [Replica branch](../../src/shared/sources/quarry/article_query.py)
+  uses a per-kind limit plus a sentinel row for truncation. The next
+  sample can include up to 192 source IDs per wiki, reserving up to 48
+  for categories. Smaller retries take priority over the usual blend
+  of changed, unchecked and older rows.
+- The [index](../../src/data/articles/query_index.py) stores per-site
+  Parquet partitions under `data/parsed/article-query/<generation>/`.
+  The plan carries subject or talk revision, assessment revision, touched
+  time, checked time, key, change flag and retry size. Coverage rows
+  describe the observed relationship kind and depth. Complete keys
+  identify fully covered category and template inputs. Link, template,
+  backlink and title lookups use 32 buckets by normalized title key.
+- A schema 2 `current.json` switches both directories together after
+  complete validation. Each wiki's observation must advance. A prior
+  generation can remain selectable while its non-category plan IDs are
+  still represented. Expired IDs require a new selection. A failed build
+  leaves the existing selection available.
 
-The website collector refreshes Taiwan display labels after its ordinary
-reports. It applies Chinese Wikipedia's `Games` and `Games-zh` conversion
-groups through `NoteTA` with `variant=zh-tw`. The file
-`data/parsed/game-title-conversions.parquet` retains labels and exact
-transcluded dependency revisions. Reuse covered titles when those revisions
-match. Check origin revisions before and after each bounded parse to reject
-mixed-source results. A failed refresh retains verified labels. For uncovered
-titles, HTTP falls back to local script conversion. Page identity, canonical
-title, source URL and anchor continue to come from the original observation.
-[Games module](https://zh.wikipedia.org/wiki/Module:CGroup/Games) and
-[Games-zh module](https://zh.wikipedia.org/wiki/Module:CGroup/Games-zh)
+Check [refresh tests](../../tests/unit/test_query_refresh.py) and
+[search examples](../webservice/quality-analysis.md#add-an-advanced-condition)
+when investigating unknown results.
 
-Current attribution reuses verified bodies in the revision archive. Its
-retry records are part of the saved observations for exact article revisions.
-The old `cache/article-authorship-attempts/` directory held retry times for
-historical listing collection and can be discarded.
+## Shared HTTP responses
 
-## Rendered pages
+The [Chinese Article List presets](../../src/webservice/quality_pages.py)
+use a separate [schema 4 bundle](../../src/data/articles/quality_pages.py)
+at `data/webservice/quality-page-{locale}-{cohort}-current.json`. Each
+of the three interface languages has an `all` and a `0` preset. The
+source identity combines quality data, the assessment comparison and
+the build. A restriction invalidates the bundle. It can retain previous
+hashed resources for in-flight requests while visibility is unchanged
+and the document fits within 32 MiB. Account-based URLs resolve only
+against the current resources.
 
-The web service reuses complete documents by route, visible controls, locale
-and representation. The local cache retains up to 32 documents and 8 MiB
-for 60 seconds from installation. Saved input generations and UTC calendar
-boundaries can invalidate a document earlier. Native documents read the Web
-service observation at delivery. The reader reuses validated status generations,
-selects the newest eligible Web lifecycle record, and derives its current
-freshness. A heartbeat can update the footer without rebuilding page content
-or reading operational schedules and dataset progress.
+[Prepared views](../../src/data/caching/http_views.py) publish
+`cache/http-views/current.json` after writing SHA-256-named gzip files. A
+writer lease protects selection. The writer rechecks input identities, project
+observation times and the restriction epoch, rejects older cycles and reuses
+verified documents with unchanged build and input. Limits are 32 MiB decoded
+and 8 MiB compressed per document, 128 MiB compressed per generation and 128
+KiB per manifest.
 
-On a miss, one renderer can serve concurrent requests for the same
-representation and input generation. Each process tracks up to 16 renders,
-with a five-second deadline for joined requests. Requests that reach either
-limit can render directly. Joined requests receive the same result or error.
-An error, expired render, unsafe input generation, or detected change during
-rendering leaves the cache unmodified.
+[Request selection](../../src/webservice/prepared_pages.py) matches path,
+locale, representation and cohort. Readers verify the build, manifest and body
+digest. A corrupt selector or body can fall back to `previous.json`. A missing
+key is a miss. An epoch mismatch returns HTTP 503 with `Retry-After: 30`. The
+[repair owner list](../../src/data/caching/repair_metadata.py) in
+`cache/zhwiki-repair-owners.json` ties confirmed talk revision owners to the
+mirror configuration and epoch. A missing or invalid list with the mirror
+configured withholds excerpts.
 
-The prepared Article List can also reuse authenticated Redis entries. Each
-allowlisted representation uses a slot for its saved generation, so a slow
-writer for an older generation cannot replace the current document. Redis
-retains entries for at most 45 seconds and keeps its existing compressed and
-decoded size limits. The web service renders from local saved inputs when
-Redis is unavailable. Newsletter issue visibility uses current retained
-publication metadata and the UTC date. HTTP responses keep their
-`no-store` policy. [Shared page cache](../administration.md#enable-the-shared-page-cache)
+Within one process, [custom page renders](../../src/webservice/page_cache.py)
+cache successful responses for up to 60 seconds under the request controls and
+saved input identities (32 entries, 8 MiB).
+[Assets](../../src/webservice/asset_cache.py) follow file and dependency
+identities and share a weak validator across encodings (64 entries, 16 MiB).
+Neither cache writes runtime files.
+
+## Diagnose a miss before clearing anything
+
+[ParquetCache](../../src/shared/support/cache.py) validates the `aranami.cache`
+schema 1 contract, logical column order and types, row count and encoded and
+decoded sizes. Change the contract when parsing semantics change. `read`
+returns a typed empty frame on a miss or corruption. `read_required` propagates
+errors. Optional decoded reuse tracks the open file's identity and reader
+contract, with a shared limit of 16 tables and 64 MiB.
+
+An exact `.parquet` destination is atomically replaced. A directory selects the
+latest UTC `YYYYMMDDTHHMMSS.parquet` and retires older generations after
+success. Where `cache_key` is used, the name is a family followed by the
+SHA-256 of the ordered identities encoded as compact UTF-8 JSON.
+[Parquet children](storage.md#physical-parquet-tables) belong to their parent.
+
+The [monitor](../../src/runtime/scheduling/monitor.py) refuses clearing while
+it is running. Its clear operation removes the working directory's entire
+`cache/` tree, including staging, fetched inputs and prepared views. It leaves
+`data/`, `state/`, logs and `dry-run/` in place. Coordinate with writers and
+obtain explicit maintainer authorization before live changes. Use the
+[refresh workflow](../refresh.md) to rebuild the affected layer.
+
+Offline examples cover
+[cache validation](../../tests/unit/test_parquet_cache.py),
+[source visibility](../../tests/unit/test_source_revision_cache.py),
+[Pageviews gaps](../../tests/unit/test_pageviews_cache.py),
+[section failures](../../tests/toolforge/test_section_cache.py) and
+[prepared responses](../../tests/toolforge/test_prepared_pages.py).

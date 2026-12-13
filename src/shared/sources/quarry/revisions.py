@@ -23,18 +23,19 @@ from sqlalchemy import (
     union_all,
 )
 
+from shared.article_revision import ArticleRevision
 from shared.sources.quarry import Replica, tables
+from shared.sources.quarry.heads import current_heads, title_key
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping
 
     from pywikibot.site import BaseSite
-    from sqlalchemy.sql import Select
+    from sqlalchemy.sql import ColumnElement, Select
 
 _BATCH_SIZE = 50
 _CURRENT_BATCH_SIZE = 500
 _VISIBILITY_BATCH_SIZE = 2048
-_MAX_RECENT_TALKS = 10_000
 TALK_REVISION_BATCH_SIZE = 2000
 ARTICLE_TIMELINE_BATCH_SIZE = 32
 ARTICLE_CREATOR_BATCH_SIZE = 256
@@ -43,6 +44,7 @@ PROJECT_HISTORY_PAGE_BATCH_SIZE = 64
 _MAX_HISTORY = 5000
 _MAX_ARTICLE_HISTORY = 50_000
 _MAX_ARTICLE_EDITORS = 100_000
+_MAX_DATED_SOURCES = 100_000
 _TIMESTAMP_WIDTH = 14
 _REVISION_WIDTH = 20
 _SIZE_WIDTH = 10
@@ -92,20 +94,6 @@ class PageRevision:
 
 
 @dataclass(frozen=True, slots=True)
-class ArticleRevision:
-    """Carry public revision metadata for an authorship replay."""
-
-    revision_id: int
-    timestamp: dt.datetime
-    parent_id: int
-    text_visible: bool
-    user_id: int | None
-    user: str | None
-    comment: str | None
-    minor: bool
-
-
-@dataclass(frozen=True, slots=True)
 class ProjectRevisionObservation:
     """Identify a project revision and its public replica visibility.
 
@@ -120,6 +108,7 @@ class ProjectRevisionObservation:
     timestamp: str
     hidden_fields: frozenset[str]
     source_bytes: int | None
+    parent_id: int | None
 
 
 def _window_selection(window: RevisionWindow, limit: int) -> Select:
@@ -254,49 +243,13 @@ def bounded_page_revisions(
     return result
 
 
-def _annual_edits() -> Select:
-    """Prepare the shared yearly edit counts and timestamp bounds.
-
-    Returns:
-        An unexecuted selection for the annual source adapters.
-    """
-    revision = tables.Revision
-    year = cast(func.substr(revision.rev_timestamp, 1, 4), Integer)
-    return select(
-        revision.rev_page.label("page_id"),
-        year.label("year"),
-        func.count().label("edits"),
-        func.min(revision.rev_timestamp).label("first_edit"),
-        func.max(revision.rev_timestamp).label("last_edit"),
-    ).group_by(revision.rev_page, year)
-
-
-def article_edit_years(site: BaseSite, page_ids: list[int]) -> pl.DataFrame:
-    """Read annual revision counts and visible timestamp bounds by page.
-
-    Returns:
-        One row per page and year with its first and last timestamps.
-    """
-    statement = _annual_edits().where(tables.Revision.rev_page.in_(page_ids))
-    return (
-        _replica(site.dbName())
-        .query(statement, schema_overrides=_ANNUAL_COLUMNS)
-        .collect()
-        .with_columns(
-            pl.col("first_edit", "last_edit").str.to_datetime(
-                "%Y%m%d%H%M%S",
-                time_zone="UTC",
-            ),
-        )
-    )
-
-
-def _timeline_selection(heads: Mapping[int, tuple[int, int]]) -> Select:
+def _timeline_selection(heads: Mapping[int, tuple[int, int, int]]) -> Select:
     """Summarize edits and exact public size samples for bounded heads.
 
     The optional prior head must still belong to the page to reuse its
-    history. A backwards change is accepted only from the current page
-    head, so a stale membership observation cannot reverse a series.
+    history. The head time includes backdated imports even when their
+    IDs exceed the target's ID. The high-water mark excludes those rows
+    from later deltas. Reconciliation and rollback read complete pages.
 
     Returns:
         The unexecuted bounded selection with nullable size keys.
@@ -306,14 +259,16 @@ def _timeline_selection(heads: Mapping[int, tuple[int, int]]) -> Select:
             literal(page_id).label("page_id"),
             literal(head).label("head"),
             literal(previous).label("previous"),
+            literal(watermark).label("watermark"),
         )
-        for page_id, (head, previous) in heads.items()
+        for page_id, (head, previous, watermark) in heads.items()
     ]
     selected = (
         union_all(*selections) if len(selections) > 1 else selections[0]
     ).subquery()
     revision = tables.Revision
     prior = revision.__table__.alias("prior")
+    target = revision.__table__.alias("target")
     page = tables.Page
     # Fixed-width keys keep timestamp and same-second revision ID order
     # and carry the measured length without a second scan or join.
@@ -329,27 +284,43 @@ def _timeline_selection(heads: Mapping[int, tuple[int, int]]) -> Select:
         ),
     )
     max_year = dt.datetime.now(dt.UTC).year
+    year = cast(func.substr(revision.rev_timestamp, 1, 4), Integer)
     return (
-        _annual_edits()
-        .add_columns(
+        select(
+            revision.rev_page.label("page_id"),
+            year.label("year"),
+            func.count().label("edits"),
+            func.min(revision.rev_timestamp).label("first_edit"),
+            func.max(revision.rev_timestamp).label("last_edit"),
             selected.c.head,
             func.coalesce(prior.c.rev_id, 0).label("after"),
-            func.max(revision.rev_id).label("last_revision"),
+            func.max(revision.rev_id).label("maximum_id"),
             func.min(size_key).label("first_size"),
             func.max(size_key).label("size"),
         )
+        .select_from(revision)
         .join(selected, selected.c.page_id == revision.rev_page)
         .join(page, page.page_id == selected.c.page_id)
+        .join(
+            target,
+            (target.c.rev_id == selected.c.head)
+            & (target.c.rev_page == selected.c.page_id),
+        )
         .outerjoin(
             prior,
             (prior.c.rev_id == selected.c.previous)
             & (prior.c.rev_page == selected.c.page_id)
-            & (selected.c.previous < selected.c.head),
+            & (selected.c.watermark < selected.c.head)
+            & (prior.c.rev_timestamp <= target.c.rev_timestamp),
         )
         .where(
             revision.rev_page.in_(tuple(heads)),
-            revision.rev_id <= selected.c.head,
-            or_(prior.c.rev_id.is_(None), revision.rev_id > prior.c.rev_id),
+            tuple_(revision.rev_timestamp, revision.rev_id)
+            <= tuple_(target.c.rev_timestamp, target.c.rev_id),
+            or_(
+                prior.c.rev_id.is_(None),
+                revision.rev_id > selected.c.watermark,
+            ),
             or_(
                 selected.c.previous < selected.c.head,
                 page.page_latest == selected.c.head,
@@ -357,21 +328,21 @@ def _timeline_selection(heads: Mapping[int, tuple[int, int]]) -> Select:
             page.page_namespace == 0,
             page.page_is_redirect == 0,
         )
-        .group_by(selected.c.head, prior.c.rev_id)
+        .group_by(revision.rev_page, year, selected.c.head, prior.c.rev_id)
         .limit(len(heads) * (max_year - _EARLIEST_YEAR + 1) + 1)
     )
 
 
 def article_revision_years(
     site: BaseSite,
-    heads: Mapping[int, tuple[int, int]],
+    heads: Mapping[int, tuple[int, int, int]],
 ) -> pl.DataFrame:
     """Read annual article revisions through specified article heads.
 
     Args:
         site: Wiki owning the article revisions.
-        heads: Each article's target head and previous committed head,
-            with zero denoting a full scan on first collection.
+        heads: Target ID, previous head and largest included revision
+            ID per article. Two zeroes request a full history.
 
     Returns:
         Annual counts for all editors, UTC timestamps and nullable first
@@ -382,10 +353,13 @@ def article_revision_years(
         ValueError: Batch limits or selected revision IDs are invalid.
     """
     if not 1 <= len(heads) <= ARTICLE_TIMELINE_BATCH_SIZE or any(
-        page_id <= 0 or head <= 0 or previous < 0 or head == previous
-        for page_id, (head, previous) in heads.items()
+        page_id <= 0
+        or head <= 0
+        or not 0 <= previous <= watermark
+        or (previous == 0) != (watermark == 0)
+        for page_id, (head, previous, watermark) in heads.items()
     ):
-        message = "Article timeline reads require bounded, distinct heads."
+        message = "Article timeline reads require bounded, valid heads."
         raise ValueError(message)
     return (
         _replica(site.dbName())
@@ -395,16 +369,14 @@ def article_revision_years(
                 **_ANNUAL_COLUMNS,
                 "head": pl.Int64,
                 "after": pl.Int64,
-                "last_revision": pl.Int64,
+                "maximum_id": pl.Int64,
                 "first_size": pl.String,
                 "size": pl.String,
             },
         )
         .collect()
-        .filter(
-            pl.col("last_revision").max().over("page_id") == pl.col("head"),
-        )
         .with_columns(
+            pl.col("maximum_id").max().over("page_id"),
             pl.col("first_edit", "last_edit").str.to_datetime(
                 "%Y%m%d%H%M%S",
                 time_zone="UTC",
@@ -431,7 +403,7 @@ def article_revision_years(
                 )
             ),
         )
-        .drop("last_revision", "first_size", "size")
+        .drop("first_size", "size")
     )
 
 
@@ -446,7 +418,7 @@ def _replica(database: str) -> Replica:
 
 
 def _article_history_selection(
-    heads: Mapping[int, int], *columns: object
+    heads: Mapping[int, int], *columns: ColumnElement
 ) -> Select:
     """Bind each history to its exact page and revision.
 
@@ -527,7 +499,10 @@ def article_revision_editors(
 
 
 def article_revision_creators(
-    site: BaseSite, heads: Mapping[int, int]
+    site: BaseSite,
+    heads: Mapping[int, int],
+    *,
+    include_created_at: bool = False,
 ) -> pl.DataFrame:
     """Read the public creator of each exact article head.
 
@@ -561,6 +536,7 @@ def article_revision_creators(
             head.c.rev_page.label("page_id"),
             head.c.rev_id.label("revision_id"),
             actor.actor_name.label("creator"),
+            revision.rev_timestamp.label("created_at"),
         )
         .select_from(head)
         .join(revision, revision.rev_id == first)
@@ -573,7 +549,7 @@ def article_revision_creators(
         .where(tuple_(head.c.rev_page, head.c.rev_id).in_(list(heads.items())))
         .order_by(head.c.rev_page)
     )
-    return (
+    rows = (
         _replica(site.dbName())
         .query(
             statement,
@@ -581,16 +557,125 @@ def article_revision_creators(
                 "page_id": pl.Int64,
                 "revision_id": pl.Int64,
                 "creator": pl.String,
+                "created_at": pl.String,
             },
         )
         .collect()
     )
+    if include_created_at:
+        return rows.with_columns(
+            pl.col("created_at").str.to_datetime(
+                "%Y%m%d%H%M%S", time_zone="UTC"
+            ),
+        )
+    return rows.drop("created_at")
+
+
+class ArticleHistoryLimitError(ValueError):
+    """The selected exact histories exceeded the safe row count."""
+
+
+def article_histories(
+    site: BaseSite,
+    heads: Mapping[int, int],
+    *,
+    anchor: ArticleRevision | None = None,
+) -> dict[int, list[ArticleRevision]]:
+    """Read a bounded group of exact histories or a single suffix.
+
+    Include the anchor so callers can detect a changed prefix. Exclude
+    free-text comments from attribution inputs and retained history.
+
+    Returns:
+        Histories in timestamp and revid order, keyed by page ID.
+        Missing targets remain absent.
+
+    Raises:
+        ValueError: A requested batch is invalid.
+        ArticleHistoryLimitError: The resulting histories are too large.
+    """
+    if (
+        not 1 <= len(heads) <= ARTICLE_TIMELINE_BATCH_SIZE
+        or any(min(pair) <= 0 for pair in heads.items())
+        or (anchor is not None and len(heads) != 1)
+    ):
+        message = "Article history requires a bounded batch of exact heads."
+        raise ValueError(message)
+    revision, actor = tables.Revision, tables.Actor
+    statement = _article_history_selection(
+        heads,
+        revision.rev_page.label("page_id"),
+        revision.rev_id.label("revision_id"),
+        revision.rev_parent_id.label("parent_id"),
+        revision.rev_timestamp.label("timestamp"),
+        (revision.rev_deleted.bitwise_and(_HIDDEN_TEXT) == 0).label(
+            "text_visible"
+        ),
+        case((
+            revision.rev_deleted.bitwise_and(_HIDDEN_TEXT) == 0,
+            revision.rev_len,
+        )).label("source_bytes"),
+        actor.actor_user.label("user_id"),
+        actor.actor_name.label("user"),
+        (revision.rev_minor_edit != 0).label("minor"),
+    )
+    if anchor is not None:
+        stamp = anchor.timestamp.strftime("%Y%m%d%H%M%S")
+        statement = statement.where(
+            (revision.rev_timestamp > stamp)
+            | (
+                (revision.rev_timestamp == stamp)
+                & (revision.rev_id >= anchor.revision_id)
+            )
+        )
+    rows = (
+        _replica(site.dbName())
+        .query(
+            statement.order_by(
+                revision.rev_page, revision.rev_timestamp, revision.rev_id
+            ).limit(_MAX_ARTICLE_HISTORY + 1),
+            schema_overrides={
+                "page_id": pl.Int64,
+                "revision_id": pl.Int64,
+                "parent_id": pl.Int64,
+                "timestamp": pl.String,
+                "text_visible": pl.Boolean,
+                "user_id": pl.Int64,
+                "user": pl.String,
+                "minor": pl.Boolean,
+                "source_bytes": pl.Int64,
+                "head": pl.Int64,
+            },
+        )
+        .collect()
+    )
+    if rows.height > _MAX_ARTICLE_HISTORY:
+        message = "Article revision history exceeds the batch limit."
+        raise ArticleHistoryLimitError(message)
+    output: dict[int, list[ArticleRevision]] = {}
+    for row in (
+        rows
+        .drop("head")
+        .with_columns(
+            pl.col("timestamp").str.to_datetime(
+                "%Y%m%d%H%M%S", time_zone="UTC"
+            )
+        )
+        .iter_rows(named=True)
+    ):
+        page_id = row.pop("page_id")
+        output.setdefault(page_id, []).append(
+            ArticleRevision(**row, comment=None),
+        )
+    return output
 
 
 def article_replay_history(
     site: BaseSite,
     page_id: int,
     revision_id: int,
+    *,
+    anchor: ArticleRevision | None = None,
 ) -> list[ArticleRevision]:
     """Read ordered public history metadata through an exact revision.
 
@@ -598,66 +683,15 @@ def article_replay_history(
         Chronological revision metadata, with suppressed fields omitted.
 
     Raises:
-        ValueError: The target history is missing or exceeds its bound.
+        ValueError: The exact revision history is missing or too large.
     """
-    revision, actor, comment = tables.Revision, tables.Actor, tables.Comment
-    statement = (
-        _article_history_selection(
-            {page_id: revision_id},
-            revision.rev_id.label("revision_id"),
-            revision.rev_parent_id.label("parent_id"),
-            revision.rev_timestamp.label("timestamp"),
-            (revision.rev_deleted.bitwise_and(_HIDDEN_TEXT) == 0).label(
-                "text_visible"
-            ),
-            actor.actor_user.label("user_id"),
-            actor.actor_name.label("user"),
-            comment.comment_text.label("comment"),
-            (revision.rev_minor_edit != 0).label("minor"),
-        )
-        .outerjoin(
-            comment,
-            (revision.rev_comment_id == comment.comment_id)
-            & (revision.rev_deleted.bitwise_and(_HIDDEN_COMMENT) == 0),
-        )
-        .order_by(revision.rev_timestamp, revision.rev_id)
-        .limit(_MAX_ARTICLE_HISTORY + 1)
-    )
-    rows = (
-        _replica(site.dbName())
-        .query(
-            statement,
-            schema_overrides={
-                "revision_id": pl.Int64,
-                "parent_id": pl.Int64,
-                "timestamp": pl.String,
-                "text_visible": pl.Boolean,
-                "user_id": pl.Int64,
-                "user": pl.String,
-                "comment": pl.String,
-                "minor": pl.Boolean,
-                "head": pl.Int64,
-            },
-        )
-        .collect()
-    )
-    if (
-        not 1 <= rows.height <= _MAX_ARTICLE_HISTORY
-        or rows["revision_id"][-1] != revision_id
-    ):
-        message = "The exact article revision history is missing or too large."
+    history = article_histories(
+        site, {page_id: revision_id}, anchor=anchor
+    ).get(page_id)
+    if not history or history[-1].revision_id != revision_id:
+        message = "The exact article revision history is missing."
         raise ValueError(message)
-    return [
-        ArticleRevision(**row)
-        for row in rows
-        .drop("head")
-        .with_columns(
-            pl.col("timestamp").str.to_datetime(
-                "%Y%m%d%H%M%S", time_zone="UTC"
-            ),
-        )
-        .iter_rows(named=True)
-    ]
+    return history
 
 
 def _selection() -> Select:
@@ -730,6 +764,36 @@ def _current_selection() -> Select:
     )
 
 
+def _pinned(
+    site: BaseSite, column: str, keys: Iterable, *, current: bool = True
+) -> list[dict]:
+    """Normalize pinned metadata to the ordinary source row shape.
+
+    Returns:
+        Fresh records from the selected base, including restrictions.
+    """
+    heads = current_heads(site)
+    if heads is None:
+        return []
+    columns = [
+        "page_id",
+        "revision_id",
+        "timestamp",
+        "parent_id",
+        "text_visible",
+    ]
+    if current:
+        columns.extend(("namespace", "redirect"))
+    result = []
+    for row in heads.select(column, keys).iter_rows(named=True):
+        item = {name: row[name] for name in columns}
+        item["title"] = pywikibot.Page(
+            site, row["title"], ns=row["namespace"]
+        ).title()
+        result.append(item)
+    return result
+
+
 def current_page_revisions(
     site: BaseSite,
     page_ids: Iterable[int],
@@ -739,20 +803,55 @@ def current_page_revisions(
     Returns:
         Rows keyed by existing page ID, including hidden revisions.
     """
-    batches = batched(
-        dict.fromkeys(page_ids),
-        _CURRENT_BATCH_SIZE,
-        strict=False,
-    )
-    return {
-        row["page_id"]: row
-        for batch in batches
-        for row in _read(
+    requested = dict.fromkeys(page_ids)
+    result = {
+        row["page_id"]: row for row in _pinned(site, "page_id", requested)
+    }
+    missing = (key for key in requested if key not in result)
+    for batch in batched(missing, _CURRENT_BATCH_SIZE, strict=False):
+        rows = _read(
             site,
             _current_selection().where(tables.Page.page_id.in_(batch)),
             current=True,
         )
-    }
+        result.update({row["page_id"]: row for row in rows})
+    return result
+
+
+def dated_archive_revisions(
+    site: BaseSite, roots: Iterable[str]
+) -> dict[str, dict]:
+    """Select dated archive candidates for a missing inventory.
+
+    Match digit-prefixed subpages with indexed namespace/title ranges.
+    The caller verifies local date formats and completed UTC days.
+
+    Returns:
+        Exact revision metadata with visibility keyed by source title.
+
+    Raises:
+        ValueError: The selection exceeds its acquisition bound.
+    """
+    page = tables.Page
+    ranges = []
+    for root in dict.fromkeys(roots):
+        namespace, prefix = title_key(pywikibot.Page(site, root))
+        ranges.append(
+            (page.page_namespace == namespace)
+            & (page.page_title >= prefix + "0")
+            & (page.page_title < prefix + ":")
+        )
+    if not ranges:
+        return {}
+    rows = _read(
+        site,
+        _current_selection().where(or_(*ranges)).limit(_MAX_DATED_SOURCES + 1),
+        current=True,
+    )
+    if len(rows) > _MAX_DATED_SOURCES:
+        message = "Dated archive selection exceeds its inventory bound."
+        raise ValueError(message)
+    return {row["title"]: row for row in rows}
 
 
 def current_title_revisions(
@@ -767,26 +866,29 @@ def current_title_revisions(
     """
     page = tables.Page
     result = {}
+    heads = current_heads(site)
     batches = batched(dict.fromkeys(titles), _CURRENT_BATCH_SIZE, strict=False)
     for batch in batches:
         pages = {title: pywikibot.Page(site, title) for title in batch}
-        keys = {
-            (
-                int(item.namespace()),
-                item.title(with_ns=False, with_section=False, underscore=True),
-            )
-            for item in pages.values()
-        }
+        keys = {title: title_key(item) for title, item in pages.items()}
         current = {
-            row["title"]: row
-            for row in _read(
+            row["title"]: row for row in _pinned(site, "key", keys.values())
+        }
+        missing = {
+            key
+            for title, key in keys.items()
+            if pages[title].title(with_section=False) not in current
+            and (heads is None or key not in heads.monitored)
+        }
+        if missing:
+            rows = _read(
                 site,
                 _current_selection().where(
-                    tuple_(page.page_namespace, page.page_title).in_(keys),
+                    tuple_(page.page_namespace, page.page_title).in_(missing)
                 ),
                 current=True,
             )
-        }
+            current.update({row["title"]: row for row in rows})
         for title, item in pages.items():
             canonical = item.title(with_section=False)
             if canonical in current:
@@ -804,18 +906,19 @@ def revision_metadata(
         Available replica rows keyed by revision ID. Missing rows do not
         authorize reusing cached text.
     """
-    return {
+    requested = dict.fromkeys(identifiers)
+    result = {
         row["revision_id"]: row
-        for batch in batched(
-            dict.fromkeys(identifiers),
-            _BATCH_SIZE,
-            strict=False,
-        )
-        for row in _read(
+        for row in _pinned(site, "revision_id", requested, current=False)
+    }
+    missing = (key for key in requested if key not in result)
+    for batch in batched(missing, _BATCH_SIZE, strict=False):
+        rows = _read(
             site,
             _selection().where(tables.Revision.rev_id.in_(batch)),
         )
-    }
+        result.update({row["revision_id"]: row for row in rows})
+    return result
 
 
 def revision_text_visibility(
@@ -841,8 +944,17 @@ def revision_text_visibility(
             "text_visible",
         ),
     )
+    requested = dict.fromkeys(identifiers)
+    heads = current_heads(site)
+    known = (
+        heads.select("revision_id", requested).select(list(schema))
+        if heads is not None
+        else pl.DataFrame(schema=schema)
+    )
+    for key in known["revision_id"]:
+        del requested[key]
     return pl.concat([
-        pl.DataFrame(schema=schema),
+        known,
         *(
             _replica(site.dbName())
             .query(
@@ -851,7 +963,7 @@ def revision_text_visibility(
             )
             .collect()
             for batch in batched(
-                dict.fromkeys(identifiers),
+                requested,
                 _VISIBILITY_BATCH_SIZE,
                 strict=False,
             )
@@ -877,26 +989,36 @@ def _project_revision_rows(
         .collect()
         .iter_rows(named=True)
     )
-    return [
-        ProjectRevisionObservation(
-            row["page_id"],
-            row["namespace"],
-            row["title"],
-            row["revision_id"],
-            row["timestamp"],
-            frozenset(
-                field
-                for field, bit in (
-                    ("text", _HIDDEN_TEXT),
-                    ("comment", _HIDDEN_COMMENT),
-                    ("user", _HIDDEN_USER),
-                )
-                if row["hidden"] & bit
-            ),
-            row["size"],
-        )
-        for row in rows
-    ]
+    return [_project_observation(row) for row in rows]
+
+
+def _project_observation(row: dict) -> ProjectRevisionObservation:
+    """Decode the same masks from pinned and historical source rows.
+
+    Returns:
+        A scoped archive observation with the source timestamp.
+    """
+    stamp = row["timestamp"]
+    return ProjectRevisionObservation(
+        row["page_id"],
+        row["namespace"],
+        row["title"],
+        row["revision_id"],
+        stamp.strftime("%Y%m%d%H%M%S")
+        if isinstance(stamp, dt.datetime)
+        else stamp,
+        frozenset(
+            field
+            for field, bit in (
+                ("text", _HIDDEN_TEXT),
+                ("comment", _HIDDEN_COMMENT),
+                ("user", _HIDDEN_USER),
+            )
+            if row["hidden"] is None or row["hidden"] & bit
+        ),
+        row["size"],
+        row["parent_id"],
+    )
 
 
 def project_revision_history(
@@ -975,15 +1097,23 @@ def project_revision_observations(
     ):
         message = "The project revision observation batch is invalid."
         raise ValueError(message)
-    if not identifiers:
-        return {}
-    return {
-        row.revision_id: row
-        for row in _project_revision_rows(
+    result = {}
+    heads = current_heads(site)
+    if heads is not None:
+        result = {
+            row["revision_id"]: _project_observation(row)
+            for row in heads.select("revision_id", identifiers).iter_rows(
+                named=True
+            )
+        }
+    missing = [key for key in identifiers if key not in result]
+    if missing:
+        rows = _project_revision_rows(
             site,
-            _selection().where(tables.Revision.rev_id.in_(identifiers)),
+            _selection().where(tables.Revision.rev_id.in_(missing)),
         )
-    }
+        result.update({row.revision_id: row for row in rows})
+    return result
 
 
 def source_revision(
@@ -998,25 +1128,82 @@ def source_revision(
         Latest metadata, including hidden status, or none for no match.
         Historical cutoffs are inclusive; redirects are not followed.
     """
-    page = pywikibot.Page(site, title)
-    statement = _selection().where(
-        tables.Page.page_namespace == int(page.namespace()),
-        tables.Page.page_title == page.title(with_ns=False).replace(" ", "_"),
-    )
     if at is None:
-        statement = statement.where(
-            tables.Revision.rev_id == tables.Page.page_latest,
-        )
-    else:
-        statement = statement.where(
+        row = current_title_revisions(site, [title]).get(title)
+        if row is not None:
+            del row["namespace"], row["redirect"]
+        return row
+    page = pywikibot.Page(site, title)
+    statement = (
+        _selection()
+        .where(
+            tables.Page.page_namespace == int(page.namespace()),
+            tables.Page.page_title
+            == page.title(with_ns=False).replace(" ", "_"),
             tables.Revision.rev_timestamp
             <= at.astimezone(dt.UTC).strftime("%Y%m%d%H%M%S"),
-        ).order_by(
+        )
+        .order_by(
             tables.Revision.rev_timestamp.desc(),
             tables.Revision.rev_id.desc(),
         )
+    )
     rows = _read(site, statement.limit(1))
     return rows[0] if rows else None
+
+
+def source_revisions_at(
+    site: BaseSite,
+    windows: Iterable[tuple[str, dt.datetime]],
+) -> dict[tuple[str, dt.datetime], dict]:
+    """Find the last visible or restricted edit before each UTC cutoff.
+
+    Keep the latest revision when it was already current at the cutoff.
+    Resolve earlier snapshots with indexed per-title ranges in bounded
+    statements. A missing title or range has no result.
+
+    Returns:
+        Exact revision metadata keyed by title and exclusive cutoff.
+    """
+    heads = current_heads(site)
+    requests = dict.fromkeys(windows)
+    pages = {title: pywikibot.Page(site, title) for title, _ in requests}
+    keys = {title: title_key(page) for title, page in pages.items()}
+    latest = {
+        row["title"]: row
+        for row in _pinned(site, "key", keys.values(), current=False)
+    }
+    result = {}
+    missing = []
+    for title, cutoff in requests:
+        head = latest.get(pages[title].title(with_section=False))
+        if head is not None and head["timestamp"] < cutoff:
+            result[title, cutoff] = head
+        elif head or heads is None or keys[title] not in heads.monitored:
+            missing.append((title, cutoff))
+    for batch in batched(missing, _BATCH_SIZE, strict=False):
+        queries = []
+        for index, (title, cutoff) in enumerate(batch):
+            namespace, name = keys[title]
+            end = cutoff.astimezone(dt.UTC) - dt.timedelta(microseconds=1)
+            revision = tables.Revision
+            last = (
+                _selection()
+                .where(
+                    tables.Page.page_namespace == namespace,
+                    tables.Page.page_title == name,
+                    revision.rev_timestamp <= end.strftime("%Y%m%d%H%M%S"),
+                )
+                .order_by(
+                    revision.rev_timestamp.desc(), revision.rev_id.desc()
+                )
+                .limit(1)
+                .subquery()
+            )
+            queries.append(select(*last.c, literal(index).label("window_id")))
+        for row in _read(site, select(union_all(*queries).subquery())):
+            result[batch[row.pop("window_id")]] = row
+    return result
 
 
 def source_history(
@@ -1150,17 +1337,29 @@ def latest_talk_revision_ids(
     Returns:
         Page and latest revision pairs in ascending page-ID order.
     """
-    page = tables.Page
-    statement = (
-        select(page.page_id, page.page_latest.label("revision_id"))
-        .where(
-            page.page_id.in_(page_ids),
+    heads = current_heads(site)
+    requested = set(page_ids)
+    known = []
+    if heads is not None:
+        selected = heads.select("page_id", page_ids)
+        requested.difference_update(selected["page_id"])
+        known = (
+            selected
+            .filter(pl.col("namespace") % 2 == 1)
+            .select("page_id", "revision_id")
+            .rows()
+        )
+    if requested:
+        page = tables.Page
+        statement = select(
+            page.page_id, page.page_latest.label("revision_id")
+        ).where(
+            page.page_id.in_(requested),
             page.page_namespace % 2 == 1,
             page.page_latest > 0,
         )
-        .order_by(page.page_id)
-    )
-    return _talk_revision_pairs(site, statement)
+        known.extend(_talk_revision_pairs(site, statement))
+    return sorted(known)
 
 
 def _talk_revision_pairs(
@@ -1239,15 +1438,35 @@ def page_info(site: BaseSite, titles: Iterable[str]) -> list[dict]:
         "touched": pl.String,
         "redirect": pl.Int64,
     }
+    heads = current_heads(site)
     for batch in batched(requested, _CURRENT_BATCH_SIZE, strict=False):
         keys = {
-            title: (
-                int(p.namespace()),
-                p.title(with_ns=False).replace(" ", "_"),
-            )
-            for title in batch
-            for p in [pywikibot.Page(site, title)]
+            title: title_key(pywikibot.Page(site, title)) for title in batch
         }
+        if heads is not None:
+            found = {
+                (row["namespace"], row["title"]): {
+                    "pageid": row["page_id"],
+                    "lastrevid": row["revision_id"],
+                    "touched": row["touched"].isoformat(),
+                    "redirect": row["redirect"],
+                }
+                for row in heads.select("key", keys.values()).iter_rows(
+                    named=True
+                )
+            }
+            result.update({
+                title: {**found[key], "title": title}
+                for title, key in keys.items()
+                if key in found
+            })
+            keys = {
+                title: key
+                for title, key in keys.items()
+                if key not in found and key not in heads.monitored
+            }
+            if not keys:
+                continue
         frame = (
             _replica(site.dbName())
             .query(
@@ -1289,76 +1508,3 @@ def page_info(site: BaseSite, titles: Iterable[str]) -> list[dict]:
         result.get(title, {"title": title, "missing": True})
         for title in requested
     ]
-
-
-def recent_project_talk_heads(
-    site: BaseSite,
-    project_name: str,
-    since: dt.datetime,
-) -> dict[str, int]:
-    """Read touched project talk heads in one bounded replica query.
-
-    Returns:
-        Canonical talk titles and current revision IDs. An assessed talk
-        page selects itself. An assessed subject selects its talk page.
-
-    Raises:
-        ValueError: The replica result is oversized or incomplete.
-    """
-    project = tables.PageAssessmentsProjects
-    assessment = tables.PageAssessments
-    subject = tables.Page.__table__
-    talk = subject.alias("project_talk")
-    cutoff = since.astimezone(dt.UTC).strftime("%Y%m%d%H%M%S")
-    statement = (
-        select(talk.c.page_namespace, talk.c.page_title, talk.c.page_latest)
-        .select_from(project)
-        .join(assessment, assessment.pa_project_id == project.pap_project_id)
-        .join(subject, subject.c.page_id == assessment.pa_page_id)
-        .join(
-            talk,
-            (talk.c.page_title == subject.c.page_title)
-            & (
-                talk.c.page_namespace
-                == subject.c.page_namespace + 1 - subject.c.page_namespace % 2
-            ),
-        )
-        .where(
-            project.pap_project_title == project_name,
-            talk.c.page_namespace > 0,
-            talk.c.page_touched >= cutoff,
-        )
-        .distinct()
-        .limit(_MAX_RECENT_TALKS + 1)
-    )
-    frame = (
-        _replica(site.dbName())
-        .query(
-            statement,
-            schema_overrides={
-                "page_namespace": pl.Int64,
-                "page_title": pl.String,
-                "page_latest": pl.Int64,
-            },
-        )
-        .collect()
-    )
-    heads = {
-        pywikibot.page.BaseLink(
-            title.replace("_", " "),
-            namespace=namespace,
-            site=site,
-        ).canonical_title(): revision
-        for namespace, title, revision in frame.iter_rows()
-    }
-    if (
-        frame.height > _MAX_RECENT_TALKS
-        or len(heads) != frame.height
-        or any(
-            type(revision) is not int or revision <= 0
-            for revision in heads.values()
-        )
-    ):
-        message = "The project discussion revision check is incomplete."
-        raise ValueError(message)
-    return heads

@@ -14,8 +14,9 @@ from data.articles import (
     current_authorship,
     current_quality,
     quality_analysis as store,
-    quality_details,
+    revision_timeline,
 )
+from data.articles.prose_measurements import ZH_LIST_GRADES
 from shared.assessment_profiles import assessment_profile
 
 
@@ -111,44 +112,53 @@ def saved_analysis_fixture(
                 schema=current_authorship.EDITOR_SCHEMA,
             ),
         )
-        quality_details.save(
+        revision_timeline.commit(
             runtime,
-            pl.DataFrame([
-                *(
-                    {
-                        "page_id": 1,
-                        "year": year,
-                        "edits": count,
-                        "first_edit": dt.datetime(year, 1, 1, tzinfo=dt.UTC),
-                        "last_edit": dt.datetime(year, 6, 1, tzinfo=dt.UTC),
-                        "english_title": "Example_game",
-                        "english_grade": "GA",
-                    }
-                    for year, count in ((2007, 1), (2008, 500), (2010, 2))
-                ),
-                *(
-                    {
-                        "page_id": row["page_id"],
-                        "year": date.year,
-                        "edits": 1,
-                        "first_edit": dt.datetime.combine(
-                            date,
-                            dt.time.min,
-                            dt.UTC,
-                        ),
-                        "last_edit": dt.datetime.combine(
-                            date,
-                            dt.time.min,
-                            dt.UTC,
-                        ),
-                        "english_title": None,
-                        "english_grade": None,
-                    }
-                    for row in rows[1:]
-                    if (date := row["listed_date"]) is not None
-                ),
-            ]),
-            now,
+            pl.DataFrame(
+                [
+                    *(
+                        {
+                            "page_id": 1,
+                            "year": year,
+                            "edits": count,
+                            "first_edit": dt.datetime(
+                                year, 1, 1, tzinfo=dt.UTC
+                            ),
+                            "last_edit": dt.datetime(
+                                year, 6, 1, tzinfo=dt.UTC
+                            ),
+                            "head": rows[0]["article_revision_id"],
+                            "maximum_id": rows[0]["article_revision_id"],
+                            "after": 0,
+                        }
+                        for year, count in ((2007, 1), (2008, 500), (2010, 2))
+                    ),
+                    *(
+                        {
+                            "page_id": row["page_id"],
+                            "year": date.year,
+                            "edits": 1,
+                            "first_edit": dt.datetime.combine(
+                                date,
+                                dt.time.min,
+                                dt.UTC,
+                            ),
+                            "last_edit": dt.datetime.combine(
+                                date,
+                                dt.time.min,
+                                dt.UTC,
+                            ),
+                            "head": row["article_revision_id"],
+                            "maximum_id": row["article_revision_id"],
+                            "after": 0,
+                        }
+                        for row in rows[1:]
+                        if (date := row["listed_date"]) is not None
+                    ),
+                ],
+                schema=revision_timeline.UPDATE_SCHEMA,
+            ),
+            checked_at=now,
         )
         assert current_quality.refresh_saved_quality(runtime)
         return current_quality.read_current_quality(
@@ -287,7 +297,11 @@ def _authorship_rows(
         evidence.append({
             **common,
             "revision_id": row["article_revision_id"],
-            "contract": current_authorship.CONTRACT,
+            "contract": (
+                current_authorship.LIST_CONTRACT
+                if row["grade"] in ZH_LIST_GRADES
+                else current_authorship.CONTRACT
+            ),
             "revision_timestamp": cutoff,
             "creation_timestamp": creation,
         })

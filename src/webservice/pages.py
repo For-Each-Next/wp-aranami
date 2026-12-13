@@ -9,20 +9,18 @@ from __future__ import annotations
 
 import datetime as dt
 import json
-import re
 import secrets
 from functools import lru_cache
 from hashlib import sha256
 from itertools import product
 from math import ceil
 from operator import itemgetter
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 from unicodedata import east_asian_width
 from urllib.parse import unquote, urlencode, urlsplit
 
 import polars as pl
 from jinja2 import Environment, FileSystemLoader
-from jinja2.utils import htmlsafe_json_dumps
 from markupsafe import Markup, escape
 
 from data.parquet_preview import PAGE_SIZE, PAGE_SIZES
@@ -2343,8 +2341,8 @@ def render_enwiki_articles(
             ENGLISH_QUALITY_HISTORY_ROUTE, lang=interface.message_locale
         ),
     )
-    analysis = context["quality_analysis"]
-    if analysis["available"]:
+    analysis = cast("dict", context["quality_analysis"])
+    if analysis["available"] and "charts" not in analysis:
         analysis["charts"] = _quality_chart_markup(
             render_prepared_charts(analysis, interface)
         )
@@ -2525,21 +2523,9 @@ def render_prepared_quality(
     model = browser.read_quality_data(saved)
     context = model["context"]
     analysis = context["quality_analysis"]
-    analysis.pop("listing_authors", None)
     interface = Interface(analysis["locale"])
     context["heading"] = interface.text("quality_analysis.heading")
     context["t"] = _messages(interface.locale)
-    if matrix := analysis.get("matrix"):
-        labels = context["t"]["quality_analysis"]
-        matrix["labels"].update(
-            edit_history=labels["edit_history"],
-            edit_tooltip=labels["edit_tooltip"],
-            prose=labels["prose"],
-            prose_unit=labels["prose_unit"],
-            prose_tooltip=labels["prose_tooltip"],
-            xtools_description=labels["xtools_description"],
-            xtools_details=labels["xtools_details"],
-        )
     if navigation is not None:
         context["navigation"] = navigation
     if status is not None or "label" not in context.get("footer", {}):
@@ -2548,10 +2534,7 @@ def render_prepared_quality(
         context = browser.restore_markup(model)
         context["progressive_quality"] = progressive
         if analysis["available"]:
-            charts = model.get("native_charts")
-            if charts is None:
-                charts = render_prepared_charts(analysis, interface)
-            analysis["charts"] = _quality_chart_markup(charts)
+            analysis["charts"] = _quality_chart_markup(model["native_charts"])
         return _render("quality_analysis.html", context)
     fields = {
         "heading",
@@ -2587,110 +2570,6 @@ def render_prepared_quality(
         if browser.data_only()
         else browser.render_document(model, fallback, _asset_url)
     )
-
-
-def refresh_saved_quality_page(
-    content: str,
-    locale: str,
-    navigation: Record,
-) -> str:
-    """Refresh the interface around a saved article directory.
-
-    Returns:
-        Saved results with current navigation, filter labels and styles.
-    """
-    content = re.sub(
-        r'(?<=")/(quality_analysis\.(?:css|js)|codex\.css)'
-        r'(?:\?v=[0-9a-f]{64})?(?=")',
-        lambda match: _asset_url(match[1]),
-        content,
-    )
-    content = re.sub(
-        r'(<details class="cdx-accordion)'
-        r"(?: cdx-accordion--separation-divider)?"
-        r'(" open data-analysis-filters>)',
-        r"\1 cdx-accordion--separation-outline\2",
-        content,
-        count=1,
-    )
-    content = re.sub(
-        r'<dl class="article-list-guide"[^>]*>.*?</dl>\n?',
-        "",
-        content,
-        count=1,
-        flags=re.DOTALL,
-    )
-    template = _templates().get_template("includes/global_navigation.html")
-    content = re.sub(
-        r'<nav class="global-navigation"[^>]*>.*?</nav>',
-        lambda _: template.render(t=_messages(locale), navigation=navigation),
-        content,
-        count=1,
-        flags=re.DOTALL,
-    )
-    if "data-analysis-creator-only" not in content and (
-        "data-analysis-author-role" in content
-        or "data-analysis-author-all" in content
-    ):
-        content = _refresh_quality_contribution_scope(content, locale)
-    if "data-article-repair-link" not in content:
-        interface = Interface(locale)
-        heading = str(escape(interface.text("quality_analysis.articles")))
-        repairs = str(escape(interface.text("consistency.task.history")))
-        content = content.replace(
-            f'id="analysis-articles-heading">{heading}</h2>',
-            f'id="analysis-articles-heading">{heading}</h2>\n'
-            "<p data-article-repair-link>"
-            f'<a href="/checks/#consistency_history">{repairs}</a></p>',
-            1,
-        )
-    return refresh_article_query_labels(content, locale)
-
-
-def _refresh_quality_contribution_scope(content: str, locale: str) -> str:
-    """Refresh contribution controls in a retained HTML-only report.
-
-    Returns:
-        The saved articles and charts with the current search form.
-    """
-    template = _templates().get_template(
-        "includes/quality_authorship_tables.html",
-    )
-    scope = template.module.contribution_scope(
-        _messages(locale)["quality_analysis"],
-    )
-    content = re.sub(
-        r'(<datalist id="analysis-author-names"></datalist>\s*)'
-        r'(?:<div class="form-options">.*?</div>'
-        r'|<fieldset class="form-fieldset">.*?</fieldset>)',
-        lambda match: match[1] + scope,
-        content,
-        count=1,
-        flags=re.DOTALL,
-    )
-    return re.sub(
-        r'(<div class="analysis-directory" data-quality-analysis'
-        r' data-sort-caption="[^"]*")[^>]*>\s*<p[^>]*></p>',
-        r'\1>\n<p class="quality-page-status" role="status"'
-        r" data-analysis-page-status></p>",
-        content,
-        count=1,
-    )
-
-
-def refresh_article_query_labels(content: str, locale: str) -> str:
-    """Refresh the query editor labels in saved native HTML.
-
-    Returns:
-        The saved HTML with current labels when the editor is present.
-    """
-    before, opening, remainder = content.partition("<div data-article-query='")
-    if opening:
-        _, closing, after = remainder.partition("'")
-        if closing:
-            labels = htmlsafe_json_dumps(_messages(locale)["article_query"])
-            return f"{before}{opening}{labels}{closing}{after}"
-    return content
 
 
 def refresh_page_footer(content: str, status: Record, locale: str) -> str:
@@ -3828,7 +3707,8 @@ def render_dataset(
     )
     value = None
     if data is not None:
-        manifest, storage = data.get("manifest", {}), data["storage"] or {}
+        manifest = cast("dict", data.get("manifest") or {})
+        storage = data["storage"] or {}
         metadata = manifest.get("metadata", {})
         fields = [
             ("file", data["file"]),
@@ -3858,6 +3738,12 @@ def render_dataset(
                 (
                     "boundary_date",
                     page.interface.date(metadata["boundary_date"]),
+                ),
+                (
+                    "observed_at",
+                    utc_time(manifest["calculated_at"], seconds=True)
+                    if manifest.get("calculated_at")
+                    else None,
                 ),
                 ("started_at", utc_time(manifest["started_at"], seconds=True)),
                 (

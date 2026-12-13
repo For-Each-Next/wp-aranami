@@ -1,17 +1,13 @@
-"""Verify local alias metadata reuse without template-body requests."""
+"""Exercise template aliases and parser identities from one capture."""
 
-# Private fixtures exercise invalid data and numeric source bounds.
+# Isolated databases and source bounds are used in the SQL fixtures.
 # ruff: file-ignore[private-member-access, pytest-unittest-raises-assertion, magic-value-comparison]
 
 from __future__ import annotations
 
 import datetime as dt
-import json
-from contextlib import chdir
-from pathlib import Path
-from tempfile import TemporaryDirectory
 from unittest import TestCase
-from unittest.mock import Mock, patch
+from unittest.mock import patch
 
 import polars as pl
 import pywikibot
@@ -26,289 +22,13 @@ from sqlalchemy import (
 )
 from wiki_fixtures import OfflineSite
 
-from runtime.reporting import context as job_context
-from shared.sources import template_aliases as cache_source, wiki
-from shared.sources.quarry import Replica, templates as query_source
-from shared.sources.quarry.templates import TemplateAliasMetadata
-from shared.sources.template_aliases import template_alias_cache
-from shared.support.activity import activity_observer
-from shared.support.cache import latest_cache_path
+from shared.project_base import ALIASES_SCHEMA, ProjectBase
+from shared.sources import template_aliases as source, wiki
+from shared.sources.cycle import source_cycle
+from shared.sources.quarry import Replica, template_inventory
+from shared.template_sources import HISTORY_BANNER_TEMPLATES, template_roots
 
 _NOW = dt.datetime(2026, 11, 3, 12, tzinfo=dt.UTC)
-
-
-class TestTemplateAliasCache(TestCase):
-    """Keep independent source metadata fresh and isolated on disk."""
-
-    def setUp(self) -> None:
-        """Bind an isolated cache directory and an actual UTC clock."""
-        self.root = Path(self.enterContext(TemporaryDirectory()))
-        self.directory = self.root / "cache"
-        self.enterContext(template_alias_cache(self.directory))
-        self.enterContext(
-            patch.object(cache_source, "_utc_now", return_value=_NOW),
-        )
-        self.site = OfflineSite("zh", "wikipedia")
-        self.title = pywikibot.Page(self.site, "History", 10).title()
-        self.metadata = TemplateAliasMetadata(
-            self.title,
-            123,
-            (self.title, pywikibot.Page(self.site, "歷史", 10).title()),
-        )
-
-    @property
-    def path(self) -> Path:
-        """The normalized fixture's selected timestamped file."""
-        path = latest_cache_path(
-            self.directory / "zhwiki" / "History" / "aliases",
-        )
-        assert path is not None
-        return path
-
-    def populate(self) -> tuple[str, ...]:
-        """Write one successful bounded source observation.
-
-        Returns:
-            Fresh aliases including local script variants.
-        """
-        with patch.object(
-            cache_source,
-            "template_alias_metadata",
-            return_value=self.metadata,
-        ):
-            return wiki.template_aliases(self.site, "Template:History")
-
-    def test_fresh_cache_avoids_every_source_and_body_request(self) -> None:
-        """Reuse metadata for bare and explicitly prefixed names."""
-        with (
-            patch.object(
-                cache_source,
-                "template_alias_metadata",
-                return_value=self.metadata,
-            ) as source,
-            patch.object(wiki, "read_pages") as bodies,
-            patch.object(
-                wiki.pagegenerators,
-                "PreloadingGenerator",
-            ) as preload,
-            patch.object(pywikibot.Page, "get") as get,
-        ):
-            first = wiki.template_aliases(self.site, "History")
-            second = wiki.template_aliases(self.site, "Template:History")
-        assert first == second
-        assert first == (self.title, "模板:歷史", "模板:历史")
-        source.assert_called_once_with(self.site, self.title)
-        bodies.assert_not_called()
-        preload.assert_not_called()
-        get.assert_not_called()
-        metadata = pl.read_parquet_metadata(self.path)
-        storage = json.loads(metadata["aranami.storage"])
-        assert storage["contract"] == "template-alias-metadata"
-        assert storage["written_at"]
-        assert storage["columns"]["aliases__length"] == "UInt32"
-
-    def test_expiry_refreshes_aliases_without_template_revision_change(
-        self,
-    ) -> None:
-        """Find added redirects even when the shell is unchanged."""
-        self.populate()
-        revised = TemplateAliasMetadata(
-            self.title,
-            self.metadata.canonical_revision,
-            (self.title, "模板:New alias"),
-        )
-        with (
-            patch.object(
-                cache_source,
-                "_utc_now",
-                return_value=_NOW + dt.timedelta(hours=24),
-            ),
-            patch.object(
-                cache_source,
-                "template_alias_metadata",
-                return_value=revised,
-            ) as source,
-        ):
-            aliases = wiki.template_aliases(self.site, "History")
-        source.assert_called_once()
-        assert aliases == (self.title, "模板:New alias")
-
-    def test_source_failures_do_not_relabel_expired_data_as_fresh(
-        self,
-    ) -> None:
-        """Propagate refresh failure and preserve prior cache bytes."""
-        self.populate()
-        previous = self.path.read_bytes()
-        with (
-            patch.object(
-                cache_source,
-                "_utc_now",
-                return_value=_NOW + dt.timedelta(days=2),
-            ),
-            patch.object(
-                cache_source,
-                "template_alias_metadata",
-                side_effect=OSError("replica unavailable"),
-            ),
-            self.assertRaises(OSError),
-        ):
-            wiki.template_aliases(self.site, "History")
-        assert self.path.read_bytes() == previous
-
-    def test_corrupt_and_future_observations_are_cache_misses(self) -> None:
-        """Rebuild invalid storage without invented freshness."""
-        self.populate()
-        self.path.write_bytes(b"broken cache")
-        self.populate()
-        frame = cache_source._CACHE.read_required(self.path).with_columns(
-            pl.lit(_NOW + dt.timedelta(days=1)).alias("checked_at"),
-        )
-        cache_source._CACHE.write(self.path, frame)
-        with patch.object(
-            cache_source,
-            "template_alias_metadata",
-            return_value=self.metadata,
-        ) as source:
-            assert wiki.template_aliases(self.site, "History")
-        source.assert_called_once()
-
-    def test_cache_is_scoped_by_wiki_and_caller_directory(self) -> None:
-        """Keep language sites and preview writes independent."""
-        self.populate()
-        english = OfflineSite("en", "wikipedia")
-        with patch.object(
-            cache_source,
-            "template_alias_metadata",
-            return_value=self.metadata,
-        ) as source:
-            assert wiki.template_aliases(english, "History")
-            with template_alias_cache(self.root / "preview"):
-                assert wiki.template_aliases(self.site, "History")
-        assert source.call_count == 2
-        assert (
-            latest_cache_path(
-                self.directory / "enwiki" / "History" / "aliases",
-            )
-            is not None
-        )
-        assert (
-            latest_cache_path(self.root / "preview/zhwiki/History/aliases")
-            is not None
-        )
-        assert self.path.exists()
-
-    def test_disabled_cache_and_failed_write_keep_fresh_results_usable(
-        self,
-    ) -> None:
-        """Keep fresh results when persistence fails or is disabled."""
-        with (
-            patch.object(
-                cache_source,
-                "template_alias_metadata",
-                return_value=self.metadata,
-            ) as source,
-            patch.object(
-                type(cache_source._CACHE),
-                "write",
-                side_effect=OSError("full"),
-            ),
-        ):
-            assert wiki.template_aliases(self.site, "History")
-            with template_alias_cache(None):
-                assert wiki.template_aliases(self.site, "History")
-        assert source.call_count == 2
-        assert not self.directory.exists()
-
-    def test_cache_context_entry_and_invalid_names_are_inert(self) -> None:
-        """Reject foreign and non-template names before querying."""
-        with patch.object(cache_source, "template_alias_metadata") as source:
-            with template_alias_cache(self.directory):
-                assert not self.directory.exists()
-            for value in (
-                "Category:History",
-                "en:Template:History",
-                ":History",
-            ):
-                with self.subTest(value=value), self.assertRaises(ValueError):
-                    wiki.template_aliases(self.site, value)
-        source.assert_not_called()
-        assert not self.directory.exists()
-
-    def test_long_local_titles_have_bounded_stable_filenames(self) -> None:
-        """Retain full Unicode identity in bounded path components."""
-        title = "歷" * 70
-        full = pywikibot.Page(self.site, title, 10).title()
-        metadata = TemplateAliasMetadata(full, 123, (full,))
-        with patch.object(
-            cache_source,
-            "template_alias_metadata",
-            return_value=metadata,
-        ) as source:
-            expected = wiki.template_aliases(self.site, title)
-            assert wiki.template_aliases(self.site, title) == expected
-        source.assert_called_once()
-        files = list((self.directory / "zhwiki").rglob("aliases/*.parquet"))
-        assert len(files) == 1
-        assert len(files[0].name.encode()) <= 255
-
-    def test_saved_activity_exposes_real_file_and_observation_times(
-        self,
-    ) -> None:
-        """Report local metadata reuse rather than a text request."""
-        self.populate()
-        observer = Mock()
-        with activity_observer(observer):
-            wiki.template_aliases(self.site, "History")
-        kind, source = observer.call_args.args
-        assert kind == "source_loaded"
-        assert source["provider"] == "saved"
-        assert source["dataset"] == "template_aliases"
-        assert source["scope"] == {"template": self.title}
-        assert source["metadata"]["file"] == self.path.name
-        assert source["metadata"]["observed_at"] == _NOW.isoformat()
-        assert source["metadata"]["finished_at"] == _NOW.isoformat()
-        assert "written_at" not in source["metadata"]
-
-    def test_template_named_like_parquet_retains_timestamp_files(self) -> None:
-        """Keep template suffixes separate from storage filenames."""
-        title = pywikibot.Page(self.site, "History.parquet", 10).title()
-        metadata = TemplateAliasMetadata(title, 123, (title,))
-        with patch.object(
-            cache_source,
-            "template_alias_metadata",
-            return_value=metadata,
-        ) as source:
-            assert wiki.template_aliases(self.site, title) == (title,)
-            assert wiki.template_aliases(self.site, title) == (title,)
-        source.assert_called_once()
-        assert (
-            latest_cache_path(
-                self.directory / "zhwiki" / "History.parquet" / "aliases",
-            )
-            is not None
-        )
-
-    def test_dry_job_binds_only_the_preview_cache_directory(self) -> None:
-        """Keep ordinary preview jobs out of production alias caches."""
-        active = job_context.JobContext(self.site, _NOW.date(), dry=True)
-        with (
-            chdir(self.root),
-            patch.object(
-                cache_source,
-                "template_alias_metadata",
-                return_value=self.metadata,
-            ),
-            job_context.job_run("dyks", context=active),
-        ):
-            assert wiki.template_aliases(self.site, "History")
-        assert (
-            latest_cache_path(
-                self.root
-                / "dry-run/cache/template-aliases/zhwiki/History/aliases",
-            )
-            is not None
-        )
-        assert not (self.root / "cache/template-aliases").exists()
 
 
 class TestReplicaTemplateAliases(TestCase):
@@ -341,9 +61,6 @@ class TestReplicaTemplateAliases(TestCase):
         self.site = OfflineSite("zh", "wikipedia")
         self.replica = Replica("zhwiki")
         self.replica._engine = self.engine
-        self.enterContext(
-            patch.object(query_source, "_replica", return_value=self.replica),
-        )
         self.add_page(1, "History")
         self.add_page(2, "AH", target="History")
         self.add_page(3, "Section", target="History", fragment="Notes")
@@ -396,40 +113,82 @@ class TestReplicaTemplateAliases(TestCase):
                     },
                 )
 
+    def capture(self, *names: str) -> ProjectBase:
+        """Run one alias branch with the fixture's requested roots.
+
+        Returns:
+            A project observation with an independent alias table.
+        """
+        with patch.object(
+            template_inventory, "template_roots", return_value=names
+        ):
+            statement = template_inventory.inventory_statement("zhwiki")
+        rows = self.replica.query(
+            statement,
+            schema_overrides=ALIASES_SCHEMA,
+        ).collect()
+        return ProjectBase(_NOW, pl.DataFrame(), pl.DataFrame(), aliases=rows)
+
     def test_direct_aliases_and_chains_use_metadata_only(self) -> None:
-        """Keep canonical-first order and local section redirects."""
-        with patch.object(pywikibot.Page, "get") as bodies:
-            observed = query_source.template_alias_metadata(
-                self.site,
-                "Template:Chain",
+        """Resolve local redirects and chains from one capture."""
+        self.add_page(7, "歷史", target="History")
+        base = self.capture("History", "Chain")
+        with (
+            patch.object(pywikibot.Page, "get") as bodies,
+            patch.object(Replica, "query") as queries,
+            source_cycle(base_reader=lambda _wiki: base),
+        ):
+            aliases = wiki.template_aliases(self.site, "Template:Chain")
+            assert aliases == (
+                "模板:History",
+                "模板:AH",
+                "模板:Section",
+                "模板:Chain",
+                "模板:歷史",
+                "模板:历史",
             )
-        assert observed.canonical_title == "模板:History"
-        assert observed.canonical_revision == 101
-        assert observed.aliases == (
-            "模板:History",
-            "模板:AH",
-            "模板:Section",
-            "模板:Chain",
-        )
+            assert source.canonical_revision(self.site, "Chain") == 101
+            assert source.canonical_revision(self.site, "History") == 101
+            assert "模板:Chain" not in wiki.template_aliases(
+                self.site, "History"
+            )
         bodies.assert_not_called()
+        queries.assert_not_called()
+        assert source.canonical_revision(self.site, "History") is None
+        with self.assertRaises(ValueError):
+            wiki.template_aliases(self.site, "History")
+
+    def test_unchanged_root_and_new_alias_use_selected_observation(
+        self,
+    ) -> None:
+        """Keep concurrent passes independent when redirects change."""
+        first = self.capture("History")
+        self.add_page(7, "Extra", target="History")
+        second = self.capture("History")
+        with source_cycle(base_reader=lambda _wiki: first):
+            previous = wiki.template_aliases(self.site, "History")
+            with source_cycle(base_reader=lambda _wiki: second):
+                revised = wiki.template_aliases(self.site, "Template:History")
+                assert revised == (*previous, "模板:Extra")
+            assert wiki.template_aliases(self.site, "History") == previous
 
     def test_missing_external_and_non_template_targets_are_rejected(
         self,
     ) -> None:
-        """Reject other wikis and non-template redirect targets."""
+        """Reject missing, foreign and non-template targets."""
         self.add_page(7, "Article", target="Other", target_namespace=0)
         self.add_page(8, "Broken", target="Missing")
-        for name in ("Missing", "Foreign", "Article", "Broken"):
-            with self.subTest(name=name), self.assertRaises(ValueError):
-                query_source.template_alias_metadata(
-                    self.site,
-                    f"Template:{name}",
-                )
-        with self.assertRaises(ValueError):
-            query_source.template_alias_metadata(
-                self.site,
+        names = ("Missing", "Foreign", "Article", "Broken")
+        base = self.capture(*names)
+        with source_cycle(base_reader=lambda _wiki: base):
+            for name in (
+                *names,
+                "Category:History",
                 "en:Template:History",
-            )
+                ":History",
+            ):
+                with self.subTest(name=name), self.assertRaises(ValueError):
+                    wiki.template_aliases(self.site, name)
 
     def test_cycles_depth_and_alias_bounds_never_return_partial_results(
         self,
@@ -437,15 +196,71 @@ class TestReplicaTemplateAliases(TestCase):
         """Fail discovery when completeness cannot be established."""
         self.add_page(7, "CycleA", target="CycleB")
         self.add_page(8, "CycleB", target="CycleA")
-        with self.assertRaises(ValueError):
-            query_source.template_alias_metadata(self.site, "Template:CycleA")
+        with patch.object(template_inventory, "_MAX_REDIRECT_DEPTH", 1):
+            base = self.capture("CycleA", "Chain", "History")
+        with source_cycle(base_reader=lambda _wiki: base):
+            for name in ("CycleA", "Chain"):
+                with self.subTest(name=name), self.assertRaises(ValueError):
+                    wiki.template_aliases(self.site, name)
+            with (
+                patch.object(source, "_MAX_ALIASES", 1),
+                self.assertRaises(ValueError),
+            ):
+                wiki.template_aliases(self.site, "History")
+
+    def test_aliases_and_canonical_revision_are_wiki_scoped(self) -> None:
+        """Keep project banners scoped to their own wiki."""
+        self.add_page(7, "WikiProject_Video_games")
+        self.add_page(8, "VG", target="WikiProject_Video_games")
+        chinese = self.capture("WikiProject_Video_games")
+        english = ProjectBase(
+            _NOW,
+            pl.DataFrame(),
+            pl.DataFrame(),
+            aliases=chinese.aliases.with_columns(
+                (pl.col("revision_id") + 100).alias("revision_id"),
+            ),
+        )
+        en = OfflineSite("en", "wikipedia")
+        with source_cycle(
+            base_reader={"zhwiki": chinese, "enwiki": english}.get
+        ):
+            title = "Template:WikiProject Video games"
+            assert source.canonical_revision(self.site, title) == 107
+            assert source.canonical_revision(en, title) == 207
+            assert wiki.template_aliases(en, title) == (
+                pywikibot.Page(en, title).title(),
+                pywikibot.Page(en, "Template:VG").title(),
+            )
+            assert wiki.template_aliases(self.site, title)[-1] == "模板:VG"
+
+    def test_ambiguous_canonical_identity_is_invalid(self) -> None:
+        """Reject inconsistent revisions for one template."""
+        base = self.capture("History")
+        base.aliases[0, "revision_id"] = 2
         with (
-            patch.object(query_source, "_MAX_REDIRECT_DEPTH", 1),
+            source_cycle(base_reader=lambda _wiki: base),
             self.assertRaises(ValueError),
         ):
-            query_source.template_alias_metadata(self.site, "Template:Chain")
-        with (
-            patch.object(query_source, "MAX_ALIASES", 1),
-            self.assertRaises(ValueError),
-        ):
-            query_source.template_alias_metadata(self.site, "Template:History")
+            source.canonical_revision(self.site, "History")
+
+    @staticmethod
+    def test_all_configured_templates_are_selected() -> None:
+        """Include header, assessment and review templates."""
+        for key in ("zhwiki", "enwiki"):
+            assert {
+                "WikiProject_Video_games",
+                "WikiProject_banner_shell",
+                "Article_history",
+                "GA_nominee",
+                "Featured_article_candidates",
+                "Featured_list_candidates",
+            } <= set(template_roots(key))
+        names = {title.replace(" ", "_") for title in HISTORY_BANNER_TEMPLATES}
+        assert names | {
+            "DYKtalk",
+            "ITNtalk",
+            "DYKEntry",
+            "DYKEntry/archive",
+        } <= set(template_roots("zhwiki"))
+        assert {"GA", "DelistedGA"} <= set(template_roots("enwiki"))

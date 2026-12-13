@@ -16,19 +16,16 @@ from data.articles.storage import DEFAULT_ROOT
 from data.reports import ReportResult, ReportStore
 from shared.assessment_profiles import assessment_profile
 from shared.config import ARTICLE_GRADE_CATEGORIES
+from shared.project_base import ENGLISH_ARTICLE_GRADE_CATEGORIES
+from shared.support.files import file_identity
 from shared.support.timestamps import parse_utc_timestamp
 
 if TYPE_CHECKING:
     import datetime as dt
 
+    from data.reports import ReportBundle
+
 _MAX_ROWS = 1_000_000
-ENGLISH_ARTICLE_GRADE_CATEGORIES = {
-    **{
-        f"{grade}-Class_video_game_articles": grade
-        for grade in ("FA", "FL", "GA", "B", "C", "Start", "Stub", "List")
-    },
-    "Unassessed_video_game_articles": "Unassessed",
-}
 _PROJECTS = {"zhwiki": "电子游戏", "enwiki": "Video games"}
 _CATEGORIES = {
     "zhwiki": ARTICLE_GRADE_CATEGORIES,
@@ -164,7 +161,7 @@ def compare(
         )
         .filter(pl.col("kind").is_not_null())
         .select(*SCHEMA)
-        .cast(SCHEMA)
+        .cast(pl.Schema(SCHEMA))
         .sort("title", "page_id")
     )
 
@@ -184,34 +181,39 @@ def save(  # ruff: ignore[too-many-arguments] - Each clock and input retains its
         ValueError: The source data, identity, or clocks are invalid.
     """
     key = _key(wiki)
-    frame = compare(members, categories, wiki=wiki)
-    if frame.height > _MAX_ROWS:
-        message = "Assessment comparison exceeds its row limit."
-        raise ValueError(message)
-    result = ReportResult(
-        family="assessment-comparison",
-        tables={"differences": frame},
-        metadata={
-            "category_observed_at": category_observed_at.isoformat(),
-            "pageassessments_observed_at": (
-                pageassessments_observed_at.isoformat()
-                if pageassessments_observed_at is not None
-                else None
-            ),
-        },
-    )
+    metadata = {
+        "category_observed_at": category_observed_at.isoformat(),
+        "pageassessments_observed_at": (
+            pageassessments_observed_at.isoformat()
+            if pageassessments_observed_at is not None
+            else None
+        ),
+    }
     store = ReportStore(runtime / DEFAULT_ROOT)
-    started_at = category_observed_at
+    started_at = (
+        _english_snapshot_stamp(metadata)
+        if wiki == "enwiki"
+        else category_observed_at
+    )
     with store.locked(key):
-        if wiki == "enwiki":
-            started_at = _english_snapshot_stamp(result.metadata)
-            current = store.read(key, locked=True)
-            if (
-                current is not None
-                and _english_snapshot_stamp(current.manifest["metadata"])
-                >= started_at
+        current = store.read(key, locked=True)
+        if current is not None:
+            previous = _comparison_metadata(current)
+            if previous == metadata or (
+                wiki == "enwiki"
+                and _english_snapshot_stamp(previous) >= started_at
             ):
                 return
+        frame = compare(members, categories, wiki=wiki)
+        if frame.height > _MAX_ROWS:
+            message = "Assessment comparison exceeds its row limit."
+            raise ValueError(message)
+        result = ReportResult(
+            family="assessment-comparison",
+            tables={"differences": frame},
+            metadata=metadata,
+            calculated_at=started_at,
+        )
         store.write(
             key,
             result,
@@ -221,6 +223,14 @@ def save(  # ruff: ignore[too-many-arguments] - Each clock and input retains its
             target={"site": wiki, "title": "Assessment source comparison"},
             locked=True,
         )
+
+
+def _comparison_metadata(bundle: ReportBundle) -> dict:
+    metadata = bundle.manifest["metadata"]
+    if not isinstance(metadata, dict) or not metadata:
+        message = "Invalid saved comparison metadata."
+        raise ValueError(message)
+    return metadata
 
 
 def _english_snapshot_stamp(metadata: dict) -> dt.datetime:
@@ -238,6 +248,16 @@ def _english_snapshot_stamp(metadata: dict) -> dt.datetime:
         message = "Invalid English assessment comparison source times."
         raise ValueError(message)
     return snapshot
+
+
+def identity(runtime: Path, *, wiki: str) -> tuple | None:
+    """Identify the selected comparison without loading its data.
+
+    Returns:
+        The file identity replaced atomically with each comparison.
+    """
+    selector = ReportStore(runtime / DEFAULT_ROOT).selection_path(_key(wiki))
+    return file_identity(selector)
 
 
 def read(runtime: Path = Path(), *, wiki: str = "zhwiki") -> dict:
@@ -266,7 +286,7 @@ def read(runtime: Path = Path(), *, wiki: str = "zhwiki") -> dict:
     ):
         message = "Invalid saved assessment comparison."
         raise ValueError(message)
-    metadata = bundle.manifest["metadata"]
+    metadata = _comparison_metadata(bundle)
     if wiki == "enwiki":
         _english_snapshot_stamp(metadata)
     return {

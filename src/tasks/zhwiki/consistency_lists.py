@@ -17,11 +17,15 @@ import mwparserfromhell
 import polars as pl
 from pywikibot import Page
 
-from data.consistency import Evidence
 from shared.assessment_profiles import assessment_profile
-from shared.support.titles import page_url
-from tasks.consistency_evidence import issue, source_evidence
+from shared.review_sources import QUALITY_LISTS
+from tasks.consistency_evidence import (
+    assessment_evidence,
+    issue,
+    source_evidence,
+)
 from tasks.zhwiki.consistency_quarters import collect_quarter_check
+from tasks.zhwiki.homepage import parsed_titles
 
 if TYPE_CHECKING:
     from pywikibot.site import BaseSite
@@ -52,22 +56,22 @@ class ListContract:
 LIST_CONTRACTS = (
     ListContract(
         "project_list_fa",
-        "WikiProject:电子游戏/典范内容",
+        QUALITY_LISTS["fa"],
         (("当前典范条目", "FA"), ("当前特色列表", "FL")),
     ),
     ListContract(
         "project_list_acc",
-        "WikiProject:电子游戏/甲级内容",
+        QUALITY_LISTS["acc"],
         (("当前甲级条目", "A"), ("当前甲级列表", "AL")),
     ),
     ListContract(
         "project_list_ga",
-        "WikiProject:电子游戏/优良条目",
+        QUALITY_LISTS["ga"],
         (("当前优良条目", "GA"),),
     ),
     ListContract(
         "project_list_bpca",
-        "WikiProject:电子游戏/乙上级条目",
+        QUALITY_LISTS["bpca"],
         (("当前乙上级条目", "Bplus"),),
     ),
 )
@@ -195,6 +199,25 @@ def parse_current_list(
     return frame
 
 
+def _listed_subjects(
+    read: WikiReader, text: str, contract: ListContract
+) -> pl.DataFrame:
+    """Reuse the verified list before resolving mutable page identities.
+
+    Returns:
+        Subjects from all validated sections in source order.
+    """
+    titles = parsed_titles(
+        contract.title + ":current-list-1",
+        read.revision_id(contract.title),
+        text,
+        lambda source: parse_current_list(source, read.site, contract)[
+            "title"
+        ].to_list(),
+    )
+    return pl.DataFrame({"title": titles}, schema={"title": pl.String})
+
+
 def _compare(
     read: WikiReader,
     membership: pl.DataFrame,
@@ -210,24 +233,39 @@ def _compare(
     Raises:
         ValueError: A listed subject has no stable page identity.
     """
-    names = listed["title"].to_list()
-    read.resolve_many(names)
-    resolved = [
-        {
-            "page_id": read.resolve_page_id(name),
-            "listed_title": read.resolve(name),
-        }
-        for name in names
-    ]
-    actual = pl.DataFrame(
-        resolved,
-        schema={"page_id": pl.Int64, "listed_title": pl.String},
+    members = membership.filter(pl.col("page_namespace") == 0)
+    direct = (
+        members.filter(pl.col("page_is_redirect") == 0)
+        if "page_is_redirect" in members.columns
+        else members.head(0)
+    ).select("page_id", pl.col("full_title").alias("listed_title"))
+    matched = listed.select(pl.col("title").alias("listed_title")).join(
+        direct,
+        on="listed_title",
+        how="left",
+        validate="m:1",
     )
+    names = matched.filter(pl.col("page_id").is_null())[
+        "listed_title"
+    ].to_list()
+    actual = matched.drop_nulls("page_id").select("page_id", "listed_title")
+    if names:
+        read.resolve_many(names)
+        actual = pl.concat([
+            actual,
+            pl.DataFrame(
+                [
+                    (read.resolve_page_id(name), read.resolve(name))
+                    for name in names
+                ],
+                schema=actual.schema,
+                orient="row",
+            ),
+        ])
     if actual["page_id"].null_count():
         message = "A listed subject has no observed stable page identity."
         raise ValueError(message)
     actual = actual.unique("page_id")
-    members = membership.filter(pl.col("page_namespace") == 0)
     expected = members.filter(
         assessment_profile("zhwiki", "电子游戏")
         .expression("pa_class", "class", preserve_unknown=False)
@@ -251,16 +289,6 @@ def _compare(
         named=True,
     ):
         title = row["full_title"]
-        talk = Page(read.site, title).toggleTalkPage().title()
-        revision = row.get("talk_revision", row.get("talk_page_rev"))
-        source = Evidence(
-            talk,
-            f"https://zh.wikipedia.org/w/index.php?oldid={revision}"
-            if revision
-            else page_url(read.site, talk),
-            revision,
-            None,
-        )
         result.append(
             issue(
                 site=read.site,
@@ -268,7 +296,7 @@ def _compare(
                 check_id=contract.check_id,
                 title=title,
                 page_id=row["page_id"],
-                source=source,
+                source=assessment_evidence(row, read.site),
                 checked=checked,
                 observed_at=now.isoformat(),
                 assessment_class=row.get("pa_class"),
@@ -312,7 +340,7 @@ def collect_list_checks(
             )
         else:
             try:
-                listed = parse_current_list(text, read.site, contract)
+                listed = _listed_subjects(read, text, contract)
                 found = _compare(read, membership, listed, contract, now)
             except ValueError:
                 check["status"] = "unsupported"

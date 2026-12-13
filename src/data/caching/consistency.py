@@ -8,7 +8,6 @@ Deleting it never deletes history or starts collection on HTTP reads.
 from __future__ import annotations
 
 import json
-from dataclasses import replace
 from typing import TYPE_CHECKING
 
 import polars as pl
@@ -75,7 +74,6 @@ _CACHE = ParquetCache(
     max_rows=_MAX_ROWS,
     max_bytes=MAX_CACHE_BYTES,
 )
-_LEGACY_CACHE = replace(_CACHE, contract="consistency-projection:1")
 
 
 def _json(value: object) -> str:
@@ -220,8 +218,6 @@ def _read(path: Path) -> dict[str, object]:
         ValueError: The cache schema or retained facts are invalid.
     """
     frame = _CACHE.read(path)
-    if frame.is_empty():
-        frame = _LEGACY_CACHE.read(path)
     header = _header(frame)
     frame = frame.filter(pl.col("record_type") != "header")
     if frame.filter(

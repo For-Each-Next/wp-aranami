@@ -1,6 +1,7 @@
 """Verify concurrent rendered-page reuse, expiry, and memory bounds."""
 
-from concurrent.futures import ThreadPoolExecutor, wait
+from concurrent.futures import Future, ThreadPoolExecutor, wait
+from functools import partial
 from http import HTTPStatus
 from threading import Barrier, Event
 from unittest import TestCase
@@ -13,6 +14,21 @@ _INPUT = ("snapshot",)
 _WAIT_SECONDS = 5.0
 
 
+def _join(
+    waiting: Barrier,
+    readers: tuple[Future[PageDocument], ...],
+    *,
+    timeout: float,
+) -> tuple:
+    """Wait until every reader has joined one in-flight render.
+
+    Returns:
+        Completed and pending readers.
+    """
+    waiting.wait(timeout=4)
+    return wait(readers, timeout=timeout)
+
+
 def _current() -> bool:
     """Confirm that the test's saved input is unchanged.
 
@@ -20,6 +36,25 @@ def _current() -> bool:
         The current result for a fixed input fixture.
     """
     return True
+
+
+def _get(cache: PageCache, key: tuple, generation: tuple) -> str | None:
+    """Probe for a hit without installing a document on a miss.
+
+    Returns:
+        The saved text, or None when no cached document was found.
+    """
+    result = cache.render(
+        key, generation, lambda: PageDocument(""), is_current=lambda: False
+    )
+    return result.content or None
+
+
+def _put(cache: PageCache, key: tuple, generation: tuple, text: str) -> None:
+    """Render and store a document for one test input."""
+    cache.render(
+        key, generation, lambda: PageDocument(text), is_current=_current
+    )
 
 
 class TestPageCache(TestCase):
@@ -33,26 +68,26 @@ class TestPageCache(TestCase):
             "webservice.page_cache.time.monotonic",
             return_value=0,
         ):
-            cache.put(("/", "en"), ("snapshot",), "first")
+            _put(cache, ("/", "en"), ("snapshot",), "first")
         with patch(
             "webservice.page_cache.time.monotonic",
             return_value=59,
         ):
-            assert cache.get(("/", "en"), ("snapshot",)) == "first"
+            assert _get(cache, ("/", "en"), ("snapshot",)) == "first"
         with patch(
             "webservice.page_cache.time.monotonic",
             return_value=60,
         ):
-            assert cache.get(("/", "en"), ("snapshot",)) is None
+            assert _get(cache, ("/", "en"), ("snapshot",)) is None
 
     @staticmethod
     def test_inputs_and_locales_keep_independent_html() -> None:
         """Invalidate changed observations and keep locales distinct."""
         cache = PageCache()
-        cache.put(("/", "en"), ("before",), "old")
-        cache.put(("/", "zh-hant"), ("before",), "舊")
-        assert cache.get(("/", "en"), ("after",)) is None
-        assert cache.get(("/", "zh-hant"), ("before",)) == "舊"
+        _put(cache, ("/", "en"), ("before",), "old")
+        _put(cache, ("/", "zh-hant"), ("before",), "舊")
+        assert _get(cache, ("/", "en"), ("after",)) is None
+        assert _get(cache, ("/", "zh-hant"), ("before",)) == "舊"
 
     @staticmethod
     def test_memory_bounds_count_utf8_bytes_and_evict_oldest() -> None:
@@ -62,30 +97,30 @@ class TestPageCache(TestCase):
             patch("webservice.page_cache._MAX_BYTES", 6),
             patch("webservice.page_cache._MAX_ENTRIES", 2),
         ):
-            cache.put(("first",), (), "甲")
-            cache.put(("second",), (), "乙")
-            assert cache.get(("first",), ()) == "甲"
-            cache.put(("third",), (), "丙")
-            assert cache.get(("second",), ()) is None
-            assert cache.get(("first",), ()) == "甲"
-            cache.put(("first",), (), "too large")
-            assert cache.get(("first",), ()) is None
-            cache.put(("fourth",), (), "a")
-            cache.put(("fifth",), (), "b")
-            assert cache.get(("third",), ()) is None
+            _put(cache, ("first",), (), "甲")
+            _put(cache, ("second",), (), "乙")
+            assert _get(cache, ("first",), ()) == "甲"
+            _put(cache, ("third",), (), "丙")
+            assert _get(cache, ("second",), ()) is None
+            assert _get(cache, ("first",), ()) == "甲"
+            _put(cache, ("oversize",), (), "too large")
+            assert _get(cache, ("oversize",), ()) is None
+            _put(cache, ("fourth",), (), "a")
+            _put(cache, ("fifth",), (), "b")
+            assert _get(cache, ("third",), ()) is None
 
     @staticmethod
     def test_idle_expiry_releases_all_old_documents() -> None:
         """Release stale pages without another request."""
         cache = PageCache()
         with patch("webservice.page_cache.time.monotonic", return_value=0):
-            cache.put(("old",), (), "甲")
+            _put(cache, ("old",), (), "甲")
         with patch("webservice.page_cache.time.monotonic", return_value=30):
-            cache.put(("newer",), (), "乙")
+            _put(cache, ("newer",), (), "乙")
         with patch("webservice.page_cache.time.monotonic", return_value=60):
             cache.expire()
-            assert cache.get(("old",), ()) is None
-            assert cache.get(("newer",), ()) == "乙"
+            assert _get(cache, ("old",), ()) is None
+            assert _get(cache, ("newer",), ()) == "乙"
         with patch("webservice.page_cache.time.monotonic", return_value=90):
             cache.expire()
         # A dead cache must retain neither page strings nor byte counts.
@@ -94,10 +129,8 @@ class TestPageCache(TestCase):
 
     @staticmethod
     def test_concurrent_requests_render_once() -> None:
-        """Serve eight cold requests with one Redis read and render."""
-        shared = Mock()
-        shared.read.return_value = None
-        cache = PageCache(shared)
+        """Serve eight cold requests with one render."""
+        cache = PageCache()
         entered = Event()
         release = Event()
         count = 8
@@ -109,14 +142,13 @@ class TestPageCache(TestCase):
             assert release.wait(timeout=4)
             return document
 
-        def join(*args: object, **kwargs: object) -> tuple:
-            waiting.wait(timeout=4)
-            return wait(*args, **kwargs)
-
         render = Mock(side_effect=build)
         with (
             ThreadPoolExecutor(max_workers=count) as pool,
-            patch("webservice.page_cache.wait", side_effect=join),
+            patch(
+                "webservice.page_cache.wait",
+                side_effect=partial(_join, waiting),
+            ),
         ):
             owner = pool.submit(
                 cache.render,
@@ -124,7 +156,6 @@ class TestPageCache(TestCase):
                 _INPUT,
                 render,
                 is_current=_current,
-                shared=True,
             )
             try:
                 assert entered.wait(timeout=4)
@@ -135,7 +166,6 @@ class TestPageCache(TestCase):
                         _INPUT,
                         render,
                         is_current=_current,
-                        shared=True,
                     )
                     for _ in range(count - 1)
                 ]
@@ -156,8 +186,6 @@ class TestPageCache(TestCase):
             == document
         )
         render.assert_called_once_with()
-        shared.read.assert_called_once_with(_KEY, _INPUT)
-        shared.put.assert_called_once_with(_KEY, _INPUT, document.content)
 
     @staticmethod
     def test_generations_and_representations_render_independently() -> None:
@@ -201,8 +229,8 @@ class TestPageCache(TestCase):
             finally:
                 release.set()
             assert old.result(timeout=4).content == "old"
-        assert cache.get(_KEY, _INPUT) is None
-        assert cache.get(_KEY, latest) == "new"
+        assert _get(cache, _KEY, _INPUT) is None
+        assert _get(cache, _KEY, latest) == "new"
 
     def test_failed_build_wakes_waiters_and_retries(self) -> None:
         """Distinguish a renderer timeout from a wait timeout."""
@@ -217,14 +245,13 @@ class TestPageCache(TestCase):
             message = "render failed"
             raise TimeoutError(message)
 
-        def join(*args: object, **kwargs: object) -> tuple:
-            waiting.wait(timeout=4)
-            return wait(*args, **kwargs)
-
         render = Mock(side_effect=build)
         with (
             ThreadPoolExecutor(max_workers=2) as pool,
-            patch("webservice.page_cache.wait", side_effect=join),
+            patch(
+                "webservice.page_cache.wait",
+                side_effect=partial(_join, waiting),
+            ),
         ):
             first = pool.submit(
                 cache.render,
@@ -280,7 +307,7 @@ class TestPageCache(TestCase):
             )
             == missing
         )
-        assert cache.get(_KEY, _INPUT) is None
+        assert _get(cache, _KEY, _INPUT) is None
 
     @staticmethod
     def test_flight_count_and_wait_are_bounded() -> None:
@@ -380,4 +407,4 @@ class TestPageCache(TestCase):
             finally:
                 release.set()
             assert owner.result(timeout=4).content == "expired"
-            assert cache.get(_KEY, _INPUT) == "current"
+            assert _get(cache, _KEY, _INPUT) == "current"

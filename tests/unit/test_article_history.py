@@ -9,7 +9,8 @@ from unittest import TestCase
 
 from test_dyks import _OfflineSite  # ruff: ignore[import-private-name]
 
-from tasks.zhwiki.article_history import CATEGORY_CANDIDATES, extract_events
+from shared.assessment_profiles import HISTORY_CATEGORY_CANDIDATES
+from tasks.zhwiki.article_history import extract_events
 
 
 class ArticleHistoryTests(TestCase):
@@ -315,7 +316,7 @@ class ArticleHistoryTests(TestCase):
             "Category:通過甲級評審的條目",
             "Category:通過乙上級評審的條目",
             "Category:推薦的新條目",
-        }.issubset(CATEGORY_CANDIDATES)
+        }.issubset(HISTORY_CATEGORY_CANDIDATES)
 
     def test_itntalk_named_and_positional_slots_keep_repeated_dates(
         self,

@@ -1,4 +1,4 @@
-"""Run the combined Toolforge updates on one internal UTC clock."""
+"""Run project refreshes and daily Pageviews on one UTC clock."""
 
 from __future__ import annotations
 
@@ -7,15 +7,10 @@ from typing import TYPE_CHECKING
 
 from apscheduler.triggers.cron import CronTrigger
 
-from runtime.services.hourly import (
-    run_article_data,
-    run_hourly,
-    run_service,
-    run_website_reviews,
-)
 from runtime.services.lifecycle import run_clock
-from shared.config import ARTICLE_REFRESH_MINUTES
-from shared.toolforge.jobs import ARTICLE_DATA, HUB, PAGEVIEWS, WEBSITE_REVIEWS
+from runtime.services.refresh import run_pageviews, run_refresh
+from shared.config import REFRESH_MINUTE
+from shared.toolforge.jobs import HUB, PAGEVIEWS
 
 if TYPE_CHECKING:
     from threading import Event
@@ -28,51 +23,21 @@ def _schedule(
     started: dt.datetime,
     stopped: Event,
 ) -> None:
-    """Schedule each workflow on the hub's UTC clock."""
-    trigger = CronTrigger(minute=0, second=0, timezone=dt.UTC)
-    options = {
-        "coalesce": True,
-        "max_instances": 1,
-        "misfire_grace_time": 300,
-    }
-    scheduler.add_job(
-        run_hourly,
-        trigger,
-        id="hourly-update",
-        args=(stopped,),
-        next_run_time=started,
-        **options,
-    )
-    scheduler.add_job(
-        run_service,
-        trigger,
-        id=PAGEVIEWS,
-        args=(PAGEVIEWS, stopped),
-        next_run_time=started,
-        **options,
-    )
-    scheduler.add_job(
-        run_article_data,
-        CronTrigger(
-            minute=f"*/{ARTICLE_REFRESH_MINUTES}",
-            second=0,
-            timezone=dt.UTC,
-        ),
-        id=ARTICLE_DATA,
-        args=(stopped,),
-        coalesce=True,
-        max_instances=1,
-        misfire_grace_time=20,
-    )
-    scheduler.add_job(
-        run_website_reviews,
-        CronTrigger(hour="1-23", minute="2-52/10", second=0, timezone=dt.UTC),
-        id=WEBSITE_REVIEWS,
-        args=(stopped,),
-        coalesce=True,
-        max_instances=1,
-        misfire_grace_time=20,
-    )
+    """Admit the initial pass immediately and coalesce missed checks."""
+    for identifier, callback, minute in (
+        ("refresh", run_refresh, REFRESH_MINUTE),
+        (PAGEVIEWS, run_pageviews, 0),
+    ):
+        scheduler.add_job(
+            callback,
+            CronTrigger(minute=minute, second=0, timezone=dt.UTC),
+            id=identifier,
+            args=(stopped,),
+            next_run_time=started,
+            coalesce=True,
+            max_instances=1,
+            misfire_grace_time=300,
+        )
 
 
 def run() -> None:

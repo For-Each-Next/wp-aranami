@@ -15,6 +15,7 @@ from unittest.mock import Mock, patch
 import polars as pl
 
 from data.articles import (
+    authorship_store,
     current_authorship as store,
     rating_history as assessment_inference,
 )
@@ -144,106 +145,127 @@ class CurrentAuthorshipStoreTests(TestCase):
     """Preserve revision facts without inventing dated recognition."""
 
     @staticmethod
-    def test_compact_storage_can_restore_both_selections() -> None:
-        """Preserve observations and use short paths for new writes."""
-        with TemporaryDirectory() as path:
-            runtime = Path(path)
-            root = runtime / "data/parsed"
-            original = ReportStore(root)
-            key = "articles/current-authorship/b-class"
-            for index in range(2):
-                original.write(
-                    key,
-                    ReportResult(
-                        family="current-authorship",
-                        tables=store.empty_tables(),
-                    ),
-                    "",
-                    run_id=str(index + 1) * 32,
-                    started_at=_NOW + dt.timedelta(seconds=index),
-                    target={"site": "zhwiki", "title": "B-class authorship"},
-                )
-            old_selector = original.selection_path(key)
-            assert store.compact_storage(runtime)
-            compact_selector = root / "authorship--latest.json"
-            assert compact_selector.read_bytes() == old_selector.read_bytes()
-            assert not store.compact_storage(runtime)
-            before = set(root.glob("authorship--g-*--targets.parquet"))
-            assert len(before) == 2
+    def test_retry_significant_editor_with_unassigned_bytes() -> None:
+        """Match the directory's assigned-byte share threshold."""
+        row = _evidence(shares=(("1", "A", 90), ("2", "B", 10))).to_dicts()[0]
+        row["eligible_bytes"] = 200
+        for editor in row["contributors"]:
+            editor["share"] = editor["bytes"] / row["eligible_bytes"]
+        row["contributors"][1]["prose_characters"] = None
+        evidence = pl.DataFrame([row], schema=store.EVIDENCE_SCHEMA)
+        assert authorship_store.complete_contributor_evidence(
+            evidence
+        ).is_empty()
 
-            tables = store.checkpoint(
-                runtime,
-                members=_members(_membership(), _NOW),
-            )
-            assert tables["members"].height == 1
-            after = set(root.glob("authorship--g-*--targets.parquet"))
-            assert len(after) == 2
-            assert len(before & after) == 1
-            assert store.load(runtime)["members"].equals(tables["members"])
-            assert old_selector.read_bytes() != compact_selector.read_bytes()
-
-            assert store.compact_storage(runtime, restore=True)
-            restored = original.read(key)
-            previous = original.read(key, previous=True)
-            assert restored is not None
-            assert previous is not None
-            assert restored.tables["members"].equals(tables["members"])
-            assert previous.tables["members"].is_empty()
-            assert not compact_selector.exists()
-            assert store.compact_storage(runtime)
-            assert store.load(runtime)["members"].equals(tables["members"])
-
-    def test_transitional_editor_attempts_migrate_before_replacement(
-        self,
-    ) -> None:
-        """Keep embedded retries until their ledger is committed."""
+    @staticmethod
+    def test_score_versions_invalidate_only_dependent_results() -> None:
+        """Preserve scores with matching dependency versions."""
         with TemporaryDirectory() as temporary:
             runtime = Path(temporary)
-            reports = ReportStore(
+            tables = store.empty_tables()
+            tables["evidence"] = pl.concat([
+                _evidence(1, 31),
+                _evidence(2, 32).with_columns(
+                    pl.lit("retired-score").alias("contract"),
+                ),
+            ])
+            tables["members"] = _members(_membership(), _NOW)
+            selection = ReportStore(
                 runtime / "data/parsed", flat_name="authorship"
             )
-            key = "articles/current-authorship/b-class"
-            tables = store.empty_tables()
-            tables["targets"] = pl.DataFrame(
+            selection.write(
+                "articles/current-authorship/b-class",
+                ReportResult(family="current-authorship", tables=tables),
+                "",
+                run_id="b" * 32,
+                started_at=_NOW,
+                target={"site": "zhwiki"},
+            )
+            current = store.load(runtime)
+            assert current["evidence"].equals(_evidence(1, 31))
+            assert current["members"].equals(tables["members"])
+
+    @staticmethod
+    def test_same_revision_changes_template_policy() -> None:
+        """An article reclassified as a list must remeasure prose."""
+        with TemporaryDirectory() as temporary:
+            runtime = Path(temporary)
+            targets = pl.DataFrame(
                 [(1, 31, "Game", "B", _NOW)],
                 schema=store.TARGET_SCHEMA,
                 orient="row",
             )
-            attempts = pl.DataFrame(
-                [(1, 31, _NOW, True)],
-                schema=store.EDITOR_ATTEMPT_SCHEMA,
+            store.checkpoint(
+                runtime, targets=targets, evidence=_evidence(1, 31)
+            )
+            updated = store.checkpoint(
+                runtime,
+                targets=targets.with_columns(pl.lit("BL").alias("grade")),
+            )
+            assert updated["evidence"].is_empty()
+            revised = _evidence(1, 31).with_columns(
+                pl.lit(store.LIST_CONTRACT).alias("contract")
+            )
+            store.checkpoint(runtime, evidence=revised)
+            assert store.load(runtime)["evidence"].equals(revised)
+
+    @staticmethod
+    def test_history_change_purges_dependent_facts_and_allows_repair() -> None:
+        """Revoke editor facts across affected article heads."""
+        with TemporaryDirectory() as temporary:
+            runtime = Path(temporary)
+            membership = _membership(((1, 31, "乙"), (2, 32, "乙")))
+            targets = pl.DataFrame(
+                [(1, 31, "One", "B", _NOW), (2, 32, "Two", "B", _NOW)],
+                schema=store.TARGET_SCHEMA,
                 orient="row",
             )
-            reports.write(
-                key,
-                ReportResult(
-                    family="current-authorship",
-                    tables={**tables, "editor_attempts": attempts},
-                ),
-                "",
-                run_id="1" * 32,
-                started_at=_NOW,
-                target={"site": "zhwiki"},
+            editors = pl.DataFrame(
+                [(1, 31, ["Original"]), (2, 32, ["Stable"])],
+                schema=store.EDITOR_SCHEMA,
+                orient="row",
             )
-            assert store.load_editor_attempts(runtime).is_empty()
-            assert store.load(runtime, include_editor_attempts=True)[
-                "editor_attempts"
-            ].equals(attempts)
-            with (
-                patch.object(
-                    store, "save_editor_attempts", side_effect=OSError
+            store.checkpoint(
+                runtime,
+                members=_members(membership, _NOW),
+                targets=targets,
+                evidence=pl.concat([
+                    _evidence(1, 30),
+                    _evidence(1, 31),
+                    _evidence(2, 32),
+                ]),
+                editors=editors,
+            )
+            store.save_creators(
+                runtime,
+                pl.DataFrame(
+                    [(1, 31, "Original", _NOW), (2, 32, "Stable", _NOW)],
+                    schema=store.CREATOR_SCHEMA,
+                    orient="row",
                 ),
-                self.assertRaises(OSError),
+            )
+            store.invalidate_history(runtime, {1})
+            current = store.load(runtime)
+            assert current["evidence"].equals(_evidence(2, 32))
+            assert current["editors"].equals(editors.tail(1))
+            assert current["targets"].equals(targets)
+            assert current["members"]["revision_id"].to_list() == [None, 32]
+            assert store.load_creators(runtime)["creator"].to_list() == [
+                "Stable"
+            ]
+            for slug, key in (
+                ("authorship", "b-class"),
+                ("article-creators", "creators"),
             ):
-                store.checkpoint(runtime)
-            assert store.load(runtime, include_editor_attempts=True)[
-                "editor_attempts"
-            ].equals(attempts)
-            store.checkpoint(runtime)
-            assert store.load_editor_attempts(runtime).equals(attempts)
-            report = reports.read(key)
-            assert report is not None
-            assert set(report.tables) == set(tables)
+                report = ReportStore(runtime / "data/parsed", flat_name=slug)
+                assert (
+                    report.read(
+                        f"articles/current-authorship/{key}", previous=True
+                    )
+                    is None
+                )
+            repaired = store.checkpoint(runtime, evidence=_evidence(1, 31))
+            assert repaired["evidence"].height == 2
 
     @staticmethod
     def test_only_current_b_articles_and_lists_enter_the_cohort() -> None:
@@ -416,7 +438,11 @@ class CurrentAuthorshipStoreTests(TestCase):
             ]
             store.checkpoint(
                 runtime,
-                attempted={"page_id": 2, "revision_id": None},
+                attempts=pl.DataFrame(
+                    [(2, None, _NOW)],
+                    schema=store.ATTEMPT_SCHEMA,
+                    orient="row",
+                ),
             )
             assert store.pending_cutoffs(store.load(runtime))[
                 "page_id"
@@ -469,22 +495,19 @@ class CurrentAuthorshipCollectionTests(TestCase):
         self.addCleanup(self.inference.stop)
         self.lookup = patch.object(
             collector,
-            "listing_revisions",
-            side_effect=lambda _site, cutoffs: {
+            "listing_observations",
+            side_effect=lambda _site, cutoffs, **_options: {
                 page_id: (page_id * 10, _NOW - dt.timedelta(days=1), False)
                 for page_id in cutoffs
             },
         )
         self.lookup.start()
         self.addCleanup(self.lookup.stop)
-        self.enterContext(
-            patch.object(collector, "first_revisions", return_value={}),
-        )
         self.creator_lookup = self.enterContext(
             patch.object(
                 collector,
-                "article_revision_creators",
-                side_effect=lambda _site, heads: pl.DataFrame(
+                "creator_observations",
+                side_effect=lambda _site, heads, **_options: pl.DataFrame(
                     [
                         (page, revision, "Creator")
                         for page, revision in heads.items()
@@ -501,8 +524,8 @@ class CurrentAuthorshipCollectionTests(TestCase):
         self.editor_lookup = self.enterContext(
             patch.object(
                 collector,
-                "article_revision_editors",
-                side_effect=lambda _site, heads: pl.DataFrame(
+                "editor_observations",
+                side_effect=lambda _site, heads, **_options: pl.DataFrame(
                     [
                         (page, revision, ["Editor"])
                         for page, revision in heads.items()
@@ -569,7 +592,9 @@ class CurrentAuthorshipCollectionTests(TestCase):
         ).with_columns(pl.col("page_title").alias("full_title"))
         unavailable = pl.DataFrame({"page_id": [5], "revision_id": [35]})
 
-        def read(_site: object, heads: dict[int, int]) -> pl.DataFrame:
+        def read(
+            _site: object, heads: dict[int, int], **_options: object
+        ) -> pl.DataFrame:
             """Simulate a missing head, an empty list and known editors.
 
             Returns:
@@ -770,7 +795,7 @@ class CurrentAuthorshipCollectionTests(TestCase):
             patch("urllib.request.urlopen") as api,
             patch.object(
                 local_authorship,
-                "article_replay_history",
+                "article_history",
                 return_value=history,
             ),
             patch.object(local_authorship, "_BATCH_SIZE", 1),
@@ -784,6 +809,7 @@ class CurrentAuthorshipCollectionTests(TestCase):
         ):
             runtime = Path(temporary)
             archive = RevisionStore.for_wiki(runtime, "zhwiki")
+            site = Mock(**{"dbName.return_value": "zhwiki"})
             member = {
                 "page_id": 10,
                 "revision_id": 3,
@@ -794,9 +820,9 @@ class CurrentAuthorshipCollectionTests(TestCase):
                 local_authorship.ReplayDeferredError,
                 "waiting for the revision archive",
             ):
-                collector.collect_revision(member, Mock(), archive=archive)
+                collector.collect_revision(member, site, archive=archive)
             evidence = collector.collect_revision(
-                member, Mock(), archive=archive
+                member, site, archive=archive
             )
             assert [call.args[1] for call in read.call_args_list] == [
                 [1],
@@ -804,7 +830,7 @@ class CurrentAuthorshipCollectionTests(TestCase):
                 [3],
             ]
             assert archive.verified_text(2, page_id=10) == texts[1]
-            assert evidence["contract"].item() == store.LOCAL_CONTRACT
+            assert evidence["contract"].item() == store.CONTRACT
             assert evidence["creation_revision"].item() == 1
             contributions = evidence.explode("contributors").unnest(
                 "contributors"
@@ -821,9 +847,9 @@ class CurrentAuthorshipCollectionTests(TestCase):
                 "ready for the next pass",
             ):
                 collector.collect_revision(
-                    member, Mock(), archive=archive, budget=budget
+                    member, site, archive=archive, budget=budget
                 )
-            collector.collect_revision(member, Mock(), archive=archive)
+            collector.collect_revision(member, site, archive=archive)
             assert read.call_count == 3
             api.assert_not_called()
 
@@ -1001,7 +1027,7 @@ class CurrentAuthorshipCollectionTests(TestCase):
             ) as collect,
             patch.object(
                 collector,
-                "listing_revisions",
+                "listing_observations",
                 return_value={1: (10, _NOW - dt.timedelta(days=1), False)},
             ) as lookup,
         ):
@@ -1037,7 +1063,7 @@ class CurrentAuthorshipCollectionTests(TestCase):
                     ),
                 },
             ),
-            patch.object(collector, "listing_revisions") as lookup,
+            patch.object(collector, "listing_observations") as lookup,
         ):
             runtime = Path(temporary)
             collector.refresh_rating_cutoffs(
@@ -1058,7 +1084,7 @@ class CurrentAuthorshipCollectionTests(TestCase):
             TemporaryDirectory() as temporary,
             patch.object(
                 collector,
-                "listing_revisions",
+                "listing_observations",
             ) as lookup,
         ):
             runtime = Path(temporary)
@@ -1079,7 +1105,7 @@ class CurrentAuthorshipCollectionTests(TestCase):
         """Retain the pending cohort before the cutoff lookup."""
         with (
             TemporaryDirectory() as temporary,
-            patch.object(collector, "listing_revisions") as lookup,
+            patch.object(collector, "listing_observations") as lookup,
         ):
             runtime = Path(temporary)
             collector.refresh_rating_cutoffs(
@@ -1102,8 +1128,10 @@ class CurrentAuthorshipCollectionTests(TestCase):
             membership = _membership(((1, 10, "乙"), (2, 20, "乙")))
             with patch.object(
                 collector,
-                "listing_revisions",
-                side_effect=lambda _site, cutoffs: dict.fromkeys(cutoffs),
+                "listing_observations",
+                side_effect=lambda _site, cutoffs, **_options: dict.fromkeys(
+                    cutoffs
+                ),
             ) as lookup:
                 for expected in (1, 2):
                     collector.refresh_rating_cutoffs(
@@ -1121,7 +1149,7 @@ class CurrentAuthorshipCollectionTests(TestCase):
             ]
             with patch.object(
                 collector,
-                "listing_revisions",
+                "listing_observations",
                 side_effect=[
                     {1: (10, _NOW, False), 2: None},
                     {2: (20, _NOW, False)},
@@ -1180,12 +1208,12 @@ class CurrentAuthorshipCollectionTests(TestCase):
                 ),
                 patch.object(
                     collector,
-                    "listing_revisions",
+                    "listing_observations",
                     return_value={1: (30, _NOW - dt.timedelta(days=1), False)},
                 ) as lookup,
                 patch.object(
                     local_authorship,
-                    "article_replay_history",
+                    "article_history",
                 ) as contents,
                 patch.object(collector, "collect_revision") as tokens,
             ):
@@ -1199,46 +1227,6 @@ class CurrentAuthorshipCollectionTests(TestCase):
             contents.assert_not_called()
             tokens.assert_not_called()
             assert store.load(runtime)["evidence"].height == 1
-
-    @staticmethod
-    def test_cached_authorship_fills_missing_creation_via_sql() -> None:
-        """Fill an optional range without rereading saved tokens."""
-        with TemporaryDirectory() as directory:
-            runtime = Path(directory)
-            store.checkpoint(
-                runtime,
-                members=_members(_membership(), _NOW),
-                evidence=_evidence(),
-            )
-            with (
-                patch.object(
-                    collector,
-                    "first_revisions",
-                    return_value={1: (5, _NOW - dt.timedelta(days=10))},
-                ) as lookup,
-                patch.object(
-                    local_authorship,
-                    "article_replay_history",
-                ) as contents,
-                patch.object(collector, "collect_revision") as tokens,
-            ):
-                membership = _membership().with_columns(
-                    pl.col("page_title").alias("full_title"),
-                )
-                for _ in range(2):
-                    collector.refresh_current_versions(
-                        Mock(),
-                        membership,
-                        runtime=runtime,
-                        observed_at=_NOW,
-                    )
-            lookup.assert_called_once()
-            assert lookup.call_args.args[1] == [1]
-            contents.assert_not_called()
-            tokens.assert_not_called()
-            evidence = store.load(runtime)["evidence"]
-            assert evidence["creation_revision"].item() == 5
-            assert evidence["fetched_at"].item() == _NOW
 
     def test_hidden_target_never_falls_back_to_an_older_revision(
         self,
@@ -1278,7 +1266,7 @@ class CurrentAuthorshipCollectionTests(TestCase):
             TemporaryDirectory() as temporary,
             patch.object(
                 local_authorship,
-                "article_replay_history",
+                "article_history",
                 return_value=[earlier, target],
             ),
             patch.object(local_authorship, "read_revision_contents") as read,
@@ -1288,7 +1276,7 @@ class CurrentAuthorshipCollectionTests(TestCase):
             with self.assertRaisesRegex(ValueError, "exact saved target"):
                 collector.collect_revision(
                     {"page_id": 1, "revision_id": 30, "title": "Game"},
-                    Mock(),
+                    Mock(**{"dbName.return_value": "zhwiki"}),
                     archive=archive,
                 )
             read.assert_not_called()

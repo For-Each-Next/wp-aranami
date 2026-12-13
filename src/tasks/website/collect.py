@@ -13,7 +13,7 @@ import logging
 import math
 from functools import cache, partial
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, TypedDict, TypeGuard
 
 import polars as pl
 import pywikibot
@@ -27,7 +27,7 @@ from data.newsletter.archive import (
     NewsletterDraftArchive,
 )
 from data.newsletter.observations import OBSERVATIONS_PATH
-from data.observations import page_input_keys, record_page_inputs
+from data.observations import membership_observed_at
 from data.project_data import ACTIVATION_DATE
 from data.runtime.progress import progress_work, report_progress
 from data.website import (
@@ -43,19 +43,18 @@ from data.website import (
     read_report_cache,
     read_timestamp,
     save_report_cache,
-    saved_homepage_forecasts,
     valid_homepage_forecast,
     valid_report_data,
 )
 from shared.config import (
     HOMEPAGE_FORECAST_DAYS,
     PAGEVIEWS_START_HOUR,
+    REFRESH_SECONDS,
     WEBSITE_REFRESH_INTERVALS,
 )
 from shared.identity import configure_pywikibot
 from shared.newsletter import Issue
 from shared.sources.quarry.projects import query_pages_by_wikiproject
-from shared.sources.revisions import RevisionTextCache
 from shared.sources.wiki import WikiReader
 from shared.support.titles import page_url
 from tasks.website import pageviews
@@ -72,7 +71,7 @@ from tasks.zhwiki.newsletter.refresh import collect_newsletter
 from tasks.zhwiki.review_milestones import retain_review_milestones
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Callable, Mapping
 
 _LOGGER = logging.getLogger(__name__)
 _REPORT_LABELS = {
@@ -85,7 +84,7 @@ _REPORT_LABELS = {
     "news_history": "news and history",
     "newsletter": "quarterly newsletter drafts",
 }
-_RETRY_INTERVAL = 3600
+LIVE_REPORTS = frozenset(REPORT_KEYS) - {"newsletter", "pageviews"}
 _BOLD_SUBJECT_CONTRACT = "displayed-bold-subjects:1"
 _SUBJECT_CONTRACTS = {
     "dyk": _BOLD_SUBJECT_CONTRACT,
@@ -104,7 +103,7 @@ def _display_titles(value: object) -> list[str]:
         if value.get("date_kind") in {"scheduled", "estimated"}:
             return result
         for key, item in value.items():
-            if key in {"homepage_forecasts", "newsletter_forecasts"}:
+            if key == "homepage_forecasts":
                 continue
             if key in {"title", "subject_title"} and isinstance(item, str):
                 result.append(item)
@@ -190,34 +189,27 @@ def enrich_project_assessments(
     ]
 
 
-def _assessed_section(
-    section: str,
-    observation: object,
-    membership: pl.DataFrame | None,
-) -> object:
-    """Attach current project assessments to homepage article lists.
+def _article_list(value: object) -> TypeGuard[list[dict[str, object]]]:
+    """Return whether an observation holds article records."""
+    return isinstance(value, list) and all(
+        isinstance(row, dict) for row in value
+    )
 
-    Args:
-        section: Dashboard source being collected.
-        observation: Original result, retaining none when unavailable.
-        membership: Shared current project assessment metadata.
+
+def _items(data: dict[str, object]) -> list[dict[str, object]]:
+    """Select the rows in a review or Pageviews observation.
 
     Returns:
-        Enriched article records with original display metadata.
+        The list of source rows before enrichment.
+
+    Raises:
+        ValueError: The source returned an invalid list of records.
     """
-    if observation is None:
-        return None
-    if section == "pageviews":
-        return {
-            **observation,
-            "items": enrich_project_assessments(
-                observation["items"],
-                membership,
-            ),
-        }
-    if section in SHOWCASE_SECTIONS:
-        return enrich_project_assessments(observation, membership)
-    return observation
+    rows = data["items"]
+    if not _article_list(rows):
+        message = "A dashboard article section requires a list of records."
+        raise ValueError(message)
+    return rows
 
 
 def report_intervals(
@@ -229,7 +221,7 @@ def report_intervals(
         values: Optional report-key to interval-in-seconds overrides.
 
     Returns:
-        Hourly reviews, consistency checks, and main-page reports,
+        Quarter-hour reviews, consistency checks, and main-page reports,
         with daily Pageviews and newsletters.
 
     Raises:
@@ -251,30 +243,45 @@ def report_intervals(
 
 
 def _pageviews_due(
-    data: dict[str, object] | None,
+    data: object,
     attempted: dt.datetime | None,
     clock: dt.datetime,
 ) -> bool:
-    """Check whether an older top list can retry this hour.
+    """Check whether an older top list can retry in this cycle.
 
     Returns:
-        Whether the latest eligible day can be tried this hour.
+        Whether the latest eligible day can be tried in this cycle.
     """
     day = pageviews.eligible_day(clock).isoformat()
-    current_hour = clock.replace(minute=0, second=0, microsecond=0)
-    return (data is None or data["date"] < day) and (
-        attempted is None or attempted < current_hour
+    current_slot = clock.timestamp() // REFRESH_SECONDS
+    match data:
+        case {"date": str(observed)} if observed >= day:
+            return False
+    return (
+        attempted is None
+        or attempted.timestamp() // REFRESH_SECONDS < current_slot
     )
 
 
-def _report_plan(
+class _ReportPlan(TypedDict):
+    """Group the validated reports and their refresh selections."""
+
+    caches: dict[str, dict | None]
+    paths: dict[str, Path | None]
+    identities: dict[str, str]
+    due: list[str]
+    attempted: list[str]
+
+
+def _report_plan(  # ruff: ignore[too-many-arguments]
     cache_directory: Path | None,
     intervals: dict[str, float],
     days: int,
     clock: dt.datetime,
     *,
     retry_failed: bool = False,
-) -> dict[str, object]:
+    source_observed_at: dt.datetime | None = None,
+) -> _ReportPlan:
     """Select independent due reports from validated persisted state.
 
     Returns:
@@ -301,7 +308,7 @@ def _report_plan(
             else (
                 "quarterly-newsletter:current-new-article-observation:"
                 "shared-homepage:2:exact-project-spellings:2:"
-                "annual-revision-article-classes"
+                "annual-revision-timeline:game-releases:1"
             )
             if name == "newsletter"
             else (
@@ -333,22 +340,31 @@ def _report_plan(
         paths[name], identities[name], caches[name] = path, identity, record
         successful = read_timestamp(record["observed_at"]) if record else None
         attempted = read_timestamp(record["attempted_at"]) if record else None
-        expired = (
-            successful is None
-            or record["config_id"] != identity
-            or (
-                intervals[name] == _RETRY_INTERVAL
-                and clock.replace(minute=0, second=0, microsecond=0)
-                > successful.replace(minute=0, second=0, microsecond=0)
+        if name in LIVE_REPORTS and source_observed_at is not None:
+            expired = (
+                record is None
+                or successful != source_observed_at
+                or record["config_id"] != identity
             )
-            or (clock - successful).total_seconds() >= intervals[name]
-        )
+        else:
+            expired = (
+                record is None
+                or successful is None
+                or record["config_id"] != identity
+                or (clock - successful).total_seconds() >= intervals[name]
+                or (
+                    intervals[name] == REFRESH_SECONDS
+                    and clock.timestamp() // REFRESH_SECONDS
+                    > successful.timestamp() // REFRESH_SECONDS
+                )
+            )
         retry_ready = (
             retry_failed
             or record is None
             or not record["failed"]
             or record["attempt_config_id"] != identity
-            or (clock - attempted).total_seconds() >= _RETRY_INTERVAL
+            or attempted is None
+            or (clock - attempted).total_seconds() >= REFRESH_SECONDS
         )
         if name == "pageviews":
             expired = _pageviews_due(
@@ -357,7 +373,8 @@ def _report_plan(
                 expired
                 and clock.hour >= PAGEVIEWS_START_HOUR
                 and (
-                    successful is None
+                    record is None
+                    or successful is None
                     or successful.date() < clock.date()
                     or record["failed"]
                     or record["config_id"] != identity
@@ -376,7 +393,7 @@ def _report_plan(
 
 
 def _dashboard_snapshot(
-    plan: dict[str, object],
+    plan: _ReportPlan,
     intervals: dict[str, float],
     period: dict[str, str],
     stamp: str,
@@ -388,6 +405,7 @@ def _dashboard_snapshot(
     """
     caches, identities = plan["caches"], plan["identities"]
     displays = dict.fromkeys(SHOWCASE_SECTIONS)
+    forecasts = {}
     reports, sources, errors = {}, [], []
     popular = current_reviews = current_alerts = current_consistency = None
     for name in REPORT_KEYS:
@@ -396,7 +414,7 @@ def _dashboard_snapshot(
         reports[name] = {
             "config_id": identities[name],
             "source_config_id": record["config_id"]
-            if data is not None
+            if record and data is not None
             else None,
             "refresh_interval_seconds": intervals[name],
             "last_success_at": record["observed_at"] if record else None,
@@ -418,6 +436,7 @@ def _dashboard_snapshot(
                 })
             else:
                 displays.update(homepage_observations(data["homepage"]))
+                forecasts.update(data.get("homepage_forecasts", {}))
                 reports[name]["period"] = data["period"]
                 sources.extend(data["sources"])
         if record and record["failed"]:
@@ -433,13 +452,14 @@ def _dashboard_snapshot(
         "collection": {
             "attempted": len(plan["attempted"]),
             "failed": sum(
-                caches[name]["failed"] for name in plan["attempted"]
+                reports[name]["failed"] for name in plan["attempted"]
             ),
         },
         "period": period.copy(),
         "updated_at": stamp,
         "reports": reports,
         "homepage": displays,
+        "homepage_forecasts": forecasts,
         "reviews": current_reviews,
         "project_alerts": current_alerts,
         "consistency": current_consistency,
@@ -450,7 +470,7 @@ def _dashboard_snapshot(
     }
 
 
-def _shared_homepage(plan: dict) -> dict:
+def _shared_homepage(plan: _ReportPlan) -> dict:
     """Reuse this pass's saved homepage reports without requests.
 
     Returns:
@@ -653,7 +673,7 @@ def _collect_homepage_forecast(  # ruff: ignore[too-many-arguments]
     finally:
         read.sources.clear()
         read.sources.update(sources)
-    previous = saved_homepage_forecasts(previous_data or {})
+    previous = (previous_data or {}).get("homepage_forecasts", {})
     return {
         section: [
             row
@@ -693,7 +713,7 @@ def _collect_featured_schedule(
         if valid_homepage_forecast(section, rows, end):
             return {section: rows}
         _LOGGER.warning("Invalid featured article schedule.")
-    previous = saved_homepage_forecasts(previous_data or {})
+    previous = (previous_data or {}).get("homepage_forecasts", {})
     if section not in previous:
         return {}
     rows = [
@@ -701,7 +721,9 @@ def _collect_featured_schedule(
         for row in previous[section]
         if valid_homepage_forecast(section, [row], end)
     ]
-    if rows or previous_data["period"]["end"] == end.isoformat():
+    if rows or (
+        previous_data and previous_data["period"]["end"] == end.isoformat()
+    ):
         return {section: rows}
     return {}
 
@@ -747,7 +769,7 @@ def _collect_report(  # ruff: ignore[complex-structure,too-many-arguments]
     shared_homepage: dict | None = None,
     previous_data: dict | None = None,
     review_sources: ReviewSources | None = None,
-) -> object:
+) -> dict[str, object]:
     """Collect and validate one complete independent source result.
 
     Returns:
@@ -791,7 +813,10 @@ def _collect_report(  # ruff: ignore[complex-structure,too-many-arguments]
             resolve_many=read.resolve_many,
             cache_directory=cache_directory,
             now=now,
-            observed=review_sources.community | review_sources.discussions
+            should_yield=read.should_yield
+            if review_sources is not None
+            else None,
+            observed=review_sources.reviews
             if review_sources is not None
             else None,
             retain=(
@@ -804,20 +829,29 @@ def _collect_report(  # ruff: ignore[complex-structure,too-many-arguments]
                 else None
             ),
         )
-        data["items"] = enrich_project_assessments(data["items"], membership)
+        data["items"] = enrich_project_assessments(_items(data), membership)
         reviews.retain_review_results(data, previous_data, now)
         data["discussions"] = discussions.collect_discussions(
             read.site,
             membership,
             now=now,
             cache_directory=cache_directory,
+            should_yield=read.should_yield
+            if review_sources is not None
+            else None,
             observed=review_sources.discussions
             if review_sources is not None
             else None,
         )
     elif name == "project_alerts":
         data = project_alerts.collect_alerts(
-            read.site, membership, now=now, previous=previous_data
+            read.site,
+            membership,
+            now=now,
+            previous=previous_data,
+            metadata_path=cache_directory / "project-alerts.parquet"
+            if cache_directory
+            else None,
         )
     elif name == "consistency":
         data = consistency.collect_consistency(
@@ -833,19 +867,19 @@ def _collect_report(  # ruff: ignore[complex-structure,too-many-arguments]
         if history_path is not None:
             data["history_digest"] = content_digest(history_path)
     elif name == "pageviews":
-        data = _assessed_section(
-            name,
-            pageviews.collect_pageviews(
-                today,
-                members,
-                site=read.site,
-                latest=pageviews.eligible_day(now or dt.datetime.now(dt.UTC)),
-                earliest=dt.date.fromisoformat(previous_data["date"])
-                if previous_data is not None
-                else None,
-            ),
-            membership,
+        data = pageviews.collect_pageviews(
+            today,
+            members,
+            site=read.site,
+            latest=pageviews.eligible_day(now or dt.datetime.now(dt.UTC)),
+            earliest=dt.date.fromisoformat(previous_data["date"])
+            if previous_data is not None
+            else None,
         )
+        data = {
+            **data,
+            "items": enrich_project_assessments(_items(data), membership),
+        }
     else:
         previous_data = _previous_report(name, previous_data)
         continuing = bool(
@@ -886,10 +920,10 @@ def _collect_report(  # ruff: ignore[complex-structure,too-many-arguments]
                 start,
                 continuing=continuing and previous_rows is not None,
             )
-            displays[section] = _assessed_section(
-                section,
-                rows,
-                membership,
+            displays[section] = (
+                enrich_project_assessments(rows, membership)
+                if section in SHOWCASE_SECTIONS
+                else rows
             )
         data = {
             "period": period.copy(),
@@ -917,7 +951,15 @@ def _collect_report(  # ruff: ignore[complex-structure,too-many-arguments]
     if not valid_report_data(name, data, days):
         message = f"Dashboard report validation failed: {name}."
         raise ValueError(message)
-    return data
+    return {**data}
+
+
+def _section_map(value: object) -> TypeGuard[dict[str, list[dict]]]:
+    """Return whether the article lists are grouped by section."""
+    return isinstance(value, dict) and all(
+        isinstance(key, str) and isinstance(rows, list)
+        for key, rows in value.items()
+    )
 
 
 def _report_record_count(name: str, data: dict[str, object]) -> int:
@@ -929,12 +971,19 @@ def _report_record_count(name: str, data: dict[str, object]) -> int:
 
     Returns:
         Record count without parsing output or querying sources.
+
+    Raises:
+        ValueError: The report has no record collection.
     """
-    if name == "newsletter":
-        return len(data["issues"])
-    if name in {"pageviews", "reviews", "project_alerts", "consistency"}:
-        return len(data["items"])
-    return sum(len(records) for records in data["homepage"].values())
+    for field in ("issues", "items"):
+        records = data.get(field)
+        if isinstance(records, list | dict):
+            return len(records)
+    homepage = data.get("homepage")
+    if _section_map(homepage):
+        return sum(len(records) for records in homepage.values())
+    message = f"Missing records for dashboard report {name}."
+    raise ValueError(message)
 
 
 def _with_extracts(
@@ -950,17 +999,52 @@ def _with_extracts(
     if name in {"newsletter", "consistency", "project_alerts"}:
         return data
     if name in {"pageviews", "reviews"}:
-        return {**data, "items": extracts.enrich(data["items"])}
+        return {**data, "items": extracts.enrich(_items(data))}
     enriched = data.copy()
     for field in ("homepage", "homepage_forecasts"):
-        if field in data:
+        sections = data.get(field)
+        if _section_map(sections):
             enriched[field] = {
                 section: rows
                 if section == "featured_schedule"
                 else extracts.enrich(rows)
-                for section, rows in data[field].items()
+                for section, rows in sections.items()
             }
     return enriched
+
+
+def _load_membership(
+    observed: dt.datetime,
+    should_yield: Callable[[], bool] | None,
+    *,
+    pinned: bool,
+) -> tuple[WikiReader, pl.DataFrame, set[str]]:
+    """Open the site client only when a selected report is due.
+
+    Returns:
+        Reader, selected membership and mainspace members.
+
+    Raises:
+        ValueError: Membership is from a different capture.
+    """
+    configure_pywikibot()
+    read = WikiReader(pywikibot.Site("zh", "wikipedia"))
+    read.now = observed
+    if should_yield is not None:
+        read.should_yield = should_yield
+    membership = query_pages_by_wikiproject(read.site, "电子游戏")
+    if (
+        pinned
+        and membership_observed_at(read.site.dbName(), "电子游戏") != observed
+    ):
+        message = "Dashboard membership differs from its source cycle."
+        raise ValueError(message)
+    members = set(
+        membership.filter(pl.col("page_namespace") == 0)[
+            "full_title"
+        ].to_list(),
+    )
+    return read, membership, members
 
 
 def collect_dashboard(  # ruff: ignore[too-many-arguments,too-many-statements,too-many-branches,too-many-locals,complex-structure]
@@ -979,8 +1063,8 @@ def collect_dashboard(  # ruff: ignore[too-many-arguments,too-many-statements,to
     draft_archive_path: Path | None = DRAFT_ARCHIVE_PATH,
     only_reports: frozenset[str] | None = None,
     retry_failed: bool = False,
-    review_sources: ReviewSources | None = None,
-    check_review_sources: bool = False,
+    source_observed_at: dt.datetime | None = None,
+    should_yield: Callable[[], bool] | None = None,
 ) -> dict[str, object]:
     """Refresh due Chinese reports and preserve independent successes.
 
@@ -998,8 +1082,9 @@ def collect_dashboard(  # ruff: ignore[too-many-arguments,too-many-statements,to
         only_reports: The reports whose source acquisition may run.
             An empty set assembles the snapshot from saved reports.
         retry_failed: Let the caller schedule retries of due reports.
-        review_sources: A verified live observation that is already due.
-        check_review_sources: Reuse recent heads in the review report.
+        source_observed_at: Replica completion for the selected cycle.
+            An explicit timestamp pins all inputs in a scheduled pass.
+        should_yield: Stop acquisition before the worker deadline.
 
     Returns:
         Schema-two snapshot with actual successful refresh timestamps,
@@ -1014,8 +1099,12 @@ def collect_dashboard(  # ruff: ignore[too-many-arguments,too-many-statements,to
             "Dashboard collection requires an aware clock and valid window."
         )
         raise ValueError(message)
-    clock = clock.astimezone(dt.UTC).replace(microsecond=0)
-    stamp = clock.isoformat(timespec="seconds")
+    clock = clock.astimezone(dt.UTC)
+    observed = source_observed_at or clock
+    if observed.utcoffset() != dt.timedelta(0) or observed > clock:
+        message = "Dashboard inputs require a completed UTC observation."
+        raise ValueError(message)
+    stamp = observed.isoformat()
     intervals = report_intervals(refresh_intervals)
     period = {
         "label": f"{today - dt.timedelta(days=days - 1)} - {today}",
@@ -1028,32 +1117,18 @@ def collect_dashboard(  # ruff: ignore[too-many-arguments,too-many-statements,to
         days,
         clock,
         retry_failed=retry_failed,
+        source_observed_at=source_observed_at,
     )
     if only_reports is not None:
         plan["due"] = [name for name in plan["due"] if name in only_reports]
-    if (
-        review_sources is not None
-        and (only_reports is None or "reviews" in only_reports)
-        and "reviews" not in plan["due"]
-    ):
-        plan["due"].append("reviews")
     if not plan["due"]:
         return _dashboard_snapshot(plan, intervals, period, stamp)
     # All source construction stays below persisted due selection.
     read = membership = members = None
     try:
         with progress_work("website-membership"):
-            configure_pywikibot()
-            read = WikiReader(
-                review_sources.site
-                if review_sources is not None
-                else pywikibot.Site("zh", "wikipedia"),
-            )
-            membership = query_pages_by_wikiproject(read.site, "电子游戏")
-            members = set(
-                membership.filter(pl.col("page_namespace") == 0)[
-                    "full_title"
-                ].to_list(),
+            read, membership, members = _load_membership(
+                observed, should_yield, pinned=source_observed_at is not None
             )
     except Exception as error:
         _LOGGER.exception(
@@ -1069,8 +1144,10 @@ def collect_dashboard(  # ruff: ignore[too-many-arguments,too-many-statements,to
     extracts = (
         ExtractCache(
             cache_directory / extract_directory if cache_directory else None,
-            clock,
+            observed,
             read.summary,
+            membership=membership,
+            should_yield=should_yield,
         )
         if read is not None and plan["due"] != ["newsletter"]
         else None
@@ -1087,12 +1164,16 @@ def collect_dashboard(  # ruff: ignore[too-many-arguments,too-many-statements,to
             else plan["identities"][name],
             "attempt_config_id": plan["identities"][name],
             "observed_at": previous["observed_at"] if previous else None,
-            "attempted_at": stamp,
+            "attempted_at": clock.isoformat(),
             "failed": True,
             "data": previous["data"] if previous else None,
-            "page_inputs": previous.get("page_inputs") if previous else None,
         }
-        if membership is None:
+        if (
+            read is None
+            or membership is None
+            or members is None
+            or (should_yield is not None and should_yield())
+        ):
             # A failed shared acquisition has one diagnosis; each output
             # retains its own good data and failed-attempt checkpoint.
             try:
@@ -1107,27 +1188,6 @@ def collect_dashboard(  # ruff: ignore[too-many-arguments,too-many-statements,to
             continue
         try:  # ruff: ignore[too-many-statements-in-try-clause]
             with progress_work("website-" + name.replace("_", "-")):
-                sampled = review_sources
-                if (
-                    name == "reviews"
-                    and check_review_sources
-                    and sampled is None
-                ):
-                    try:
-                        sampled = observe_review_sources(read.site, clock)
-                    except Exception:
-                        _LOGGER.warning(
-                            "Review source probe failed. "
-                            "Checking saved cohort titles.",
-                            exc_info=True,
-                        )
-                if name == "newsletter" and read is not None:
-                    read.revision_cache = RevisionTextCache(
-                        cache_directory / "newsletter-revisions"
-                        if cache_directory
-                        else None,
-                        clock,
-                    )
                 data = _collect_report(
                     name,
                     read,
@@ -1135,7 +1195,7 @@ def collect_dashboard(  # ruff: ignore[too-many-arguments,too-many-statements,to
                     members,
                     period,
                     cache_directory=cache_directory,
-                    now=clock,
+                    now=observed,
                     observations_path=observations_path,
                     milestones_path=milestones_path,
                     history_path=history_path,
@@ -1145,7 +1205,11 @@ def collect_dashboard(  # ruff: ignore[too-many-arguments,too-many-statements,to
                     if name == "newsletter"
                     else None,
                     previous_data=record["data"],
-                    review_sources=sampled,
+                    review_sources=observe_review_sources(
+                        read.site, membership, observed
+                    )
+                    if name == "reviews" and source_observed_at is not None
+                    else None,
                 )
                 report_progress("preparing")
                 if extracts is not None:
@@ -1154,30 +1218,14 @@ def collect_dashboard(  # ruff: ignore[too-many-arguments,too-many-statements,to
                 if name == "newsletter":
                     NewsletterDraftArchive(draft_archive_path).save(
                         data,
-                        generated_at=now or dt.datetime.now(dt.UTC),
+                        generated_at=observed,
                     )
-                    if read is not None and read.revision_cache:
-                        read.revision_cache.save()
-                completed = (
-                    (now or dt.datetime.now(dt.UTC))
-                    .astimezone(dt.UTC)
-                    .isoformat(timespec="seconds")
-                )
-                record_page_inputs(read.site.dbName(), "电子游戏", membership)
-                inputs = page_input_keys()
                 record.update(
-                    page_inputs={
-                        "columns": inputs.columns,
-                        "rows": inputs.rows(),
-                    },
                     data=data,
                     config_id=plan["identities"][name],
-                    observed_at=completed,
-                    attempted_at=completed,
+                    observed_at=stamp,
                     failed=False,
                 )
-                if name == "reviews" and sampled is not None:
-                    record["review_source_signature"] = sampled.signature
                 save_report_cache(plan["paths"][name], record)
                 _LOGGER.info(
                     "Updated website %s: %d records.",
@@ -1188,7 +1236,7 @@ def collect_dashboard(  # ruff: ignore[too-many-arguments,too-many-statements,to
             _LOGGER.log(
                 logging.ERROR,
                 "Could not refresh website %s (%s). Previous results "
-                "were retained; retrying at the next hourly check.",
+                "were retained. Retrying at the next check.",
                 _REPORT_LABELS[name],
                 type(error).__name__,
                 exc_info=True,
@@ -1201,7 +1249,6 @@ def collect_dashboard(  # ruff: ignore[too-many-arguments,too-many-statements,to
                 observed_at=previous["observed_at"] if previous else None,
                 failed=True,
             )
-            record.pop("review_source_signature", None)
             try:
                 save_report_cache(plan["paths"][name], record)
             except OSError, ValueError:
@@ -1209,15 +1256,14 @@ def collect_dashboard(  # ruff: ignore[too-many-arguments,too-many-statements,to
                     "Dashboard retry state could not be saved: %s",
                     name,
                 )
-        if read is not None:
-            read.revision_cache = None
         plan["caches"][name] = record
+    time_left = should_yield is None or not should_yield()
     if (
         read is not None
         and members is not None
         and cache_directory is not None
-        and review_sources is None
-        and any(name != "pageviews" for name in plan["due"])
+        and any(name in LIVE_REPORTS for name in plan["due"])
+        and time_left
     ):
         try:
             with progress_work("website-game-titles"):
@@ -1225,6 +1271,8 @@ def collect_dashboard(  # ruff: ignore[too-many-arguments,too-many-statements,to
                     read.site,
                     [*members, *_display_titles(plan["caches"])],
                     path=cache_directory / "game-title-conversions.parquet",
+                    now=observed,
+                    should_yield=should_yield,
                 )
         except Exception:
             _LOGGER.exception(

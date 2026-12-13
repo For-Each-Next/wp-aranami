@@ -145,8 +145,6 @@ def staging_directory(path: Path) -> Path:
             and path.relative_to(parent).parts[0]
             in {
                 "archive",
-                "daily",
-                "hourly",
                 "raw",
                 "parsed",
                 "revisions",

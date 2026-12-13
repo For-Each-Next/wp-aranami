@@ -10,25 +10,23 @@ lets the caller verify each result against the expected page owner.
 
 from __future__ import annotations
 
-import gzip
 import hashlib
-import json
 import re
-import urllib.error
 import urllib.request
-from http import HTTPStatus
 from itertools import batched
 from time import time_ns
 from typing import TYPE_CHECKING
 from urllib.parse import urlencode
 
 from shared.identity import USER_AGENT
+from shared.sources.revision_transport import revision_json
 from shared.sources.revisions import RevisionContent, verify_revision_content
 from shared.support.activity import report_activity
 from shared.support.timestamps import parse_utc_timestamp
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
+    from typing import TypeGuard
 
     from pywikibot.site import BaseSite
 
@@ -36,9 +34,9 @@ _ENDPOINTS = {
     "enwiki": "https://en.wikipedia.org/w/api.php",
     "zhwiki": "https://zh.wikipedia.org/w/api.php",
 }
-_PROPERTIES = (
+_METADATA_PROPERTIES = (
     "ids|timestamp|flags|user|userid|comment|size|slotsize|sha1|slotsha1"
-    "|contentmodel|roles|content|tags"
+    "|contentmodel|roles|tags"
 )
 _BATCH_SIZE = 50
 _MAX_RESPONSE = 32 * 1024 * 1024
@@ -55,36 +53,28 @@ _SLOT_DESCRIPTOR = re.compile(r"[a-zA-Z0-9_.+-]+")
 class ProjectRevisionUnavailableError(ValueError):
     """Identify a revision whose slots MediaWiki could not load."""
 
-    def __init__(self, revision_id: int) -> None:
+    def __init__(self, revision_id: int, detail: str = "") -> None:
         """Retain the affected identity for a later retry."""
         self.revision_id = revision_id
-        super().__init__(
-            f"MediaWiki could not load source for revision {revision_id}.",
+        message = (
+            f"MediaWiki could not load source for revision {revision_id}."
         )
+        super().__init__(f"{message} {detail}".rstrip())
 
 
-class _RejectRedirects(urllib.request.HTTPRedirectHandler):
-    """Keep public reads on the configured wiki endpoint."""
-
-    def redirect_request(self, *_args: object, **_kwargs: object) -> None:
-        """Return the redirect as an HTTP error."""
-
-
-def _request(endpoint: str, identifiers: tuple[int, ...]) -> object:
+def _request(
+    endpoint: str, identifiers: tuple[int, ...], *, content: bool = True
+) -> object:
     """Read one bounded, unauthenticated Action API response.
 
     Returns:
         The decoded MediaWiki response.
-
-    Raises:
-        ValueError: The HTTP response is incomplete or oversized.
-        HTTPError: MediaWiki returned an HTTP error or redirect.
     """
     parameters = urlencode({
         "action": "query",
         "prop": "revisions",
         "revids": "|".join(map(str, identifiers)),
-        "rvprop": _PROPERTIES,
+        "rvprop": _METADATA_PROPERTIES + ("|content" if content else ""),
         "rvslots": "*",
         "format": "json",
         "formatversion": "2",
@@ -99,28 +89,10 @@ def _request(endpoint: str, identifiers: tuple[int, ...]) -> object:
             "User-Agent": USER_AGENT,
         },
     )
-    opener = urllib.request.build_opener(_RejectRedirects)
-    try:
-        response = opener.open(request, timeout=30)
-    except urllib.error.HTTPError as error:
-        error.close()
-        raise
-    with response:
-        if response.status != HTTPStatus.OK:
-            message = "The public revision request returned an HTTP error."
-            raise ValueError(message)
-        if response.headers.get("Content-Encoding") == "gzip":
-            with gzip.GzipFile(fileobj=response) as decoded:
-                payload = decoded.read(_MAX_RESPONSE + 1)
-        else:
-            payload = response.read(_MAX_RESPONSE + 1)
-    if len(payload) > _MAX_RESPONSE:
-        message = "The public revision response exceeds its byte limit."
-        raise ValueError(message)
-    return json.loads(payload)
+    return revision_json(request, timeout=30, limit=_MAX_RESPONSE)
 
 
-def _is_number(value: object, *, minimum: int = 0) -> bool:
+def _is_number(value: object, *, minimum: int = 0) -> TypeGuard[int]:
     """Check integral MediaWiki IDs and lengths.
 
     Returns:
@@ -204,34 +176,48 @@ def _slot_record(
     if hidden:
         return retained
 
-    return retained | _slot_source(site, record, role, slot)
+    try:
+        return retained | _slot_source(site, record, role, slot)
+    except ValueError as error:
+        raise ProjectRevisionUnavailableError(
+            record["revision_id"], str(error)
+        ) from error
 
 
 def _slot_source(site: BaseSite, record: dict, role: str, slot: dict) -> dict:
-    """Verify the source byte length and digest before retention.
+    """Confirm serialized source against its digest or exact REST body.
+
+    MediaWiki reports the stored slot length and serializes the content
+    separately. A historical serialization can differ in length and
+    digest. Keep the reported size and index verified bytes.
 
     Returns:
         Exact source text with its local hash and any reported hash.
 
     Raises:
-        ValueError: The source is incomplete or its bytes disagree.
+        ValueError: The source is incomplete or cannot be verified.
     """
     text = slot.get("content")
     if not isinstance(text, str):
         message = "The API omitted public revision slot content."
         raise ValueError(message)
     payload = text.encode()
-    if len(payload) != slot["size"] or len(payload) > _MAX_SLOT_BYTES:
-        message = "Public revision source disagrees with its byte length."
+    if len(payload) > _MAX_SLOT_BYTES:
+        message = "Public revision source is too large."
         raise ValueError(message)
     sha1 = _digest(slot.get("sha1"))
     computed = hashlib.sha1(payload, usedforsecurity=False).hexdigest()
-    verified_source = {"text": text, "sha1": computed}
-    if sha1 == computed:
+    verified_source = {"text": text, "sha1": computed, "size": len(payload)}
+    if sha1 == computed and slot["size"] == len(payload):
         return verified_source
     if role != "main" or slot["contentmodel"] != "wikitext" or sha1 is None:
-        message = "Public revision source disagrees with its SHA-1."
+        message = "Public revision source disagrees with its SHA-1 or size."
         raise ValueError(message)
+    if sha1 == computed:
+        if slot["size"] != record["size"]:
+            message = "The public slot and revision sizes disagree."
+            raise ValueError(message)
+        return verified_source
     verified = verify_revision_content(
         site,
         RevisionContent(
@@ -247,7 +233,47 @@ def _slot_source(site: BaseSite, record: dict, role: str, slot: dict) -> dict:
     return {**verified_source, "reported_sha1": verified.reported_sha1}
 
 
-def _valid_text(value: object) -> bool:
+def _with_retained_text(revision: dict, text: str) -> dict:
+    """Supply local bytes only for an exact public wikitext slot.
+
+    Returns:
+        A complete source record or the original restricted metadata.
+
+    Raises:
+        ValueError: Content retrieval is needed for this revision.
+    """
+    slots = _source_slots(revision)
+    main = slots["main"]
+    if len(slots) != 1 or not isinstance(main, dict):
+        message = "The slot inventory requires a full source request."
+        raise ValueError(message)
+    if any(
+        flag in revision or flag in main
+        for flag in ("texthidden", "sha1hidden")
+    ):
+        return revision
+    if (
+        main.get("contentmodel") != "wikitext"
+        or main.get("contentformat", "text/x-wiki") != "text/x-wiki"
+    ):
+        message = "Only wikitext can reuse stored text."
+        raise ValueError(message)
+    payload = text.encode()
+    sha1 = _digest(main.get("sha1"))
+    if (
+        len(payload) > _MAX_SLOT_BYTES
+        or len(payload) != main.get("size")
+        or len(payload) != revision.get("size")
+        or sha1 != _digest(revision.get("sha1"))
+        or sha1 != hashlib.sha1(payload, usedforsecurity=False).hexdigest()
+    ):
+        message = "Retained bytes do not match the public revision."
+        raise ValueError(message)
+    slot = {**main, "content": text, "contentformat": "text/x-wiki"}
+    return {**revision, "slots": {"main": slot}}
+
+
+def _valid_text(value: object) -> TypeGuard[str]:
     """Return whether a value is a nonempty source string."""
     return isinstance(value, str) and bool(value)
 
@@ -432,9 +458,9 @@ def _missing_records(
         raise ValueError(message)
     result = {}
     for key, row in value.items():
-        identifier = row.get("revid") if isinstance(row, dict) else None
         if (
-            not _is_number(identifier, minimum=1)
+            not isinstance(row, dict)
+            or not _is_number(identifier := row.get("revid"), minimum=1)
             or key != str(identifier)
             or identifier not in requested
             or row.get("missing") is not True
@@ -448,7 +474,7 @@ def _missing_records(
 
 
 def _page_revisions(
-    page: object,
+    page: dict,
     expected_pages: set[int],
     *,
     partial: bool,
@@ -461,7 +487,7 @@ def _page_revisions(
     Raises:
         ValueError: The page or its revision inventory is invalid.
     """
-    if not isinstance(page, dict) or "missing" in page or "invalid" in page:
+    if "missing" in page or "invalid" in page:
         message = "The public revision query returned an invalid page."
         raise ValueError(message)
     title, page_id = page.get("title"), page.get("pageid")
@@ -486,11 +512,10 @@ def _page_revisions(
 
 
 def _response_records(
-    site: BaseSite,
     response: object,
     requested: dict[int, int],
     observed_ns: int,
-) -> dict[int, dict]:
+) -> tuple[dict[int, dict], dict[int, tuple[dict, dict]]]:
     """Validate one exact Action API response.
 
     Returns:
@@ -512,40 +537,113 @@ def _response_records(
     if not isinstance(pages, list):
         message = "The public revision query envelope is malformed."
         raise ValueError(message)
-    result = _missing_records(
+    missing = _missing_records(
         query.get("badrevids", {}), requested, observed_ns
     )
+    result = {}
     expected_pages = set(requested.values())
     for page in pages:
+        if not isinstance(page, dict):
+            message = "The public revision page must be a record."
+            raise ValueError(message)
         for revision in _page_revisions(page, expected_pages, partial=partial):
             identifier = (
                 revision.get("revid") if isinstance(revision, dict) else None
             )
             if (
                 not _is_number(identifier, minimum=1)
+                or identifier in missing
                 or identifier in result
-                or requested.get(identifier) != page["pageid"]
+                or requested.get(identifier) != page.get("pageid")
             ):
                 message = "The API returned an unexpected revision or owner."
                 raise ValueError(message)
-            result[identifier] = _revision_record(
-                site, page, revision, observed_ns
-            )
-    if result.keys() != requested.keys() and (not partial or not result):
+            result[identifier] = (page, revision)
+    if len(missing) + len(result) != len(requested) and (
+        not partial or not (missing or result)
+    ):
         message = "The API omitted requested public revision IDs."
         raise ValueError(message)
+    return missing, result
+
+
+def _collect(
+    site: BaseSite,
+    requested: dict[int, int],
+    retained: Mapping[int, str] | None,
+    deferred: set[int] | None,
+) -> dict[int, dict]:
+    """Resolve exact observations while retaining partial successes.
+
+    Returns:
+        Verified records and explicit hidden or missing outcomes.
+
+    Raises:
+        ValueError: The API returned invalid or unverifiable data.
+    """
+    wiki = site.dbName()
+    result = {}
+    for chunk in batched(requested, _BATCH_SIZE, strict=False):
+        pending = {identifier: requested[identifier] for identifier in chunk}
+        while pending:
+            identifiers = tuple(pending)
+            report_activity(
+                "mediawiki",
+                "revision_text",
+                wiki=wiki,
+                references=[
+                    ("revision", identifier) for identifier in identifiers
+                ],
+            )
+            observed_ns = time_ns()
+            endpoint = _ENDPOINTS[wiki]
+            response = (
+                _request(endpoint, identifiers)
+                if retained is None
+                else _request(endpoint, identifiers, content=False)
+            )
+            missing, records = _response_records(
+                response, pending, observed_ns
+            )
+            result.update(missing)
+            for identifier in missing:
+                del pending[identifier]
+            for identifier, (page, revision) in records.items():
+                del pending[identifier]
+                try:
+                    raw = (
+                        _with_retained_text(revision, retained[identifier])
+                        if retained is not None
+                        else revision
+                    )
+                    result[identifier] = _revision_record(
+                        site, page, raw, observed_ns
+                    )
+                except ValueError as error:
+                    if retained is not None:
+                        continue
+                    if deferred is None or not isinstance(
+                        error, ProjectRevisionUnavailableError
+                    ):
+                        raise
+                    deferred.add(identifier)
     return result
 
 
 def read_project_revision_records(
     site: BaseSite,
     requested: Mapping[int, int],
+    *,
+    retained: Mapping[int, str] | None = None,
+    deferred: set[int] | None = None,
 ) -> dict[int, dict]:
     """Read exact public revisions by ID and expected page owner.
 
     Args:
         site: Wiki identity for the anonymous read.
         requested: Exact revision IDs mapped to their expected page IDs.
+        retained: Candidate local text to check against slot metadata.
+        deferred: Optional destination for unverified IDs to retry.
 
     Returns:
         Records in request order, with explicit unavailable states.
@@ -567,26 +665,23 @@ def read_project_revision_records(
     if wiki not in _ENDPOINTS:
         message = "This wiki has no public project revision endpoint."
         raise ValueError(message)
-    result = {}
-    for chunk in batched(requested, _BATCH_SIZE, strict=False):
-        pending = {identifier: requested[identifier] for identifier in chunk}
-        while pending:
-            identifiers = tuple(pending)
-            report_activity(
-                "mediawiki",
-                "revision_text",
-                wiki=wiki,
-                references=[
-                    ("revision", identifier) for identifier in identifiers
-                ],
-            )
-            observed_ns = time_ns()
-            response = _request(_ENDPOINTS[wiki], identifiers)
-            records = _response_records(site, response, pending, observed_ns)
-            result.update(records)
-            pending = {
-                identifier: page_id
-                for identifier, page_id in pending.items()
-                if identifier not in records
-            }
-    return {identifier: result[identifier] for identifier in requested}
+    candidates = {
+        identifier: page_id
+        for identifier, page_id in requested.items()
+        if retained is not None and isinstance(retained.get(identifier), str)
+    }
+    result = (
+        _collect(site, candidates, retained, deferred) if candidates else {}
+    )
+    remaining = {
+        identifier: page_id
+        for identifier, page_id in requested.items()
+        if identifier not in result
+    }
+    if remaining:
+        result.update(_collect(site, remaining, None, deferred))
+    return {
+        identifier: result[identifier]
+        for identifier in requested
+        if identifier in result
+    }

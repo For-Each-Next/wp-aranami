@@ -31,6 +31,7 @@ from data.articles import (
 from data.articles.storage import ENGLISH_HISTORY_PATH, HISTORY_PATH
 from data.prepared import write_values
 from shared.assessment_profiles import assessment_profile
+from webservice import quality_history_directory
 from webservice.presentation import Interface
 from webservice.server import create_app
 
@@ -95,25 +96,28 @@ def save_quality_history_members(runtime: Path) -> None:
         "zhwiki",
         "电子游戏",
         _DIRECTORY_OBSERVED.date(),
-        load_members=lambda _: pl.DataFrame(
-            [
-                {
-                    "page_id": page_id,
-                    "page_title": title,
-                    "page_namespace": 0,
-                    "page_is_redirect": 0,
-                    "rev_id": 1000 + page_id,
-                    "talk_page_id": 2000 + page_id,
-                    "talk_page_rev": 3000 + page_id,
-                    "pa_class": raw_grades[grade],
-                    "pa_importance": "Top"
-                    if page_id == _POKEMON_PAGE
-                    else "Low",
-                    "taskforces": groups,
-                }
-                for page_id, title, grade, _, groups in members
-            ],
-            schema=project_data.SCHEMA,
+        load_members=lambda _: (
+            pl.DataFrame(
+                [
+                    {
+                        "page_id": page_id,
+                        "page_title": title,
+                        "page_namespace": 0,
+                        "page_is_redirect": 0,
+                        "rev_id": 1000 + page_id,
+                        "talk_page_id": 2000 + page_id,
+                        "talk_page_rev": 3000 + page_id,
+                        "pa_class": raw_grades[grade],
+                        "pa_importance": "Top"
+                        if page_id == _POKEMON_PAGE
+                        else "Low",
+                        "taskforces": groups,
+                    }
+                    for page_id, title, grade, _, groups in members
+                ],
+                schema=project_data.SCHEMA,
+            ),
+            _DIRECTORY_OBSERVED,
         ),
         runtime=runtime,
         observed_at=_DIRECTORY_OBSERVED,
@@ -267,28 +271,31 @@ def _save_english_members(runtime: Path) -> None:
         "enwiki",
         "Video games",
         _DIRECTORY_OBSERVED.date(),
-        load_members=lambda _: pl.DataFrame(
-            [
-                {
-                    "page_id": page,
-                    "page_title": title,
-                    "page_namespace": 0,
-                    "page_is_redirect": 0,
-                    "rev_id": 1000 + page,
-                    "talk_page_id": 2000 + page,
-                    "talk_page_rev": 3000 + page,
-                    "pa_class": grade,
-                    "pa_importance": "High",
-                    "taskforces": [],
-                }
-                for page, title, grade in (
-                    (201, "Arcade_Quest", "FA"),
-                    (202, "arcade_Quest_collection", "FL"),
-                    (203, "Quest_spinoff", "GA"),
-                    (204, "Arcade_other_game", "B"),
-                )
-            ],
-            schema=project_data.SCHEMA,
+        load_members=lambda _: (
+            pl.DataFrame(
+                [
+                    {
+                        "page_id": page,
+                        "page_title": title,
+                        "page_namespace": 0,
+                        "page_is_redirect": 0,
+                        "rev_id": 1000 + page,
+                        "talk_page_id": 2000 + page,
+                        "talk_page_rev": 3000 + page,
+                        "pa_class": grade,
+                        "pa_importance": "High",
+                        "taskforces": [],
+                    }
+                    for page, title, grade in (
+                        (201, "Arcade_Quest", "FA"),
+                        (202, "arcade_Quest_collection", "FL"),
+                        (203, "Quest_spinoff", "GA"),
+                        (204, "Arcade_other_game", "B"),
+                    )
+                ],
+                schema=project_data.SCHEMA,
+            ),
+            _DIRECTORY_OBSERVED,
         ),
         runtime=runtime,
         observed_at=_DIRECTORY_OBSERVED,
@@ -796,6 +803,48 @@ class QualityHistoryTests(TestCase):
 
 class QualityHistoryDirectoryTests(TestCase):
     """Check current membership and filters through the native route."""
+
+    @staticmethod
+    def test_chinese_annotations_use_the_cohort_sql_clock() -> None:
+        """Retain matching task forces and ignore newer alert tags."""
+        later = _DIRECTORY_OBSERVED + dt.timedelta(minutes=15)
+        groups = pl.DataFrame({
+            "page_id": [_POKEMON_PAGE],
+            "taskforces": [["电子游戏/宝可梦工作组"]],
+        })
+        alert = {
+            "observed_at": later.isoformat(),
+            "data": {
+                "items": [{"page_id": _POKEMON_PAGE, "kind": "notability"}]
+            },
+        }
+        with (
+            TemporaryDirectory() as directory,
+            patch.object(
+                quality_history_directory,
+                "read_report_cache",
+                return_value=alert,
+            ),
+            patch(
+                "data.project_base.project_members",
+                side_effect=[
+                    (later, groups.clear()),
+                    (_DIRECTORY_OBSERVED, groups),
+                ],
+            ),
+        ):
+            runtime = Path(directory)
+            save_quality_history_members(runtime)
+            articles = quality_history_directory.read_articles(
+                runtime, wiki="zhwiki", today=later.date()
+            )
+            assert articles is not None
+            pokemon = next(
+                row for row in articles if row["page_id"] == _POKEMON_PAGE
+            )
+            assert pokemon["workgroups"] == ["pokemon"]
+            assert "notability" not in pokemon["notes"]
+            assert "needs-screenshot" in pokemon["notes"]
 
     @staticmethod
     def test_chinese_title_modes_and_combined_filters() -> None:

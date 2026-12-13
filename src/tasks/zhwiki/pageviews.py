@@ -29,7 +29,7 @@ from data.caching.pageviews import (
     read_pageviews_snapshot,
 )
 from data.newsletter import traffic as newsletter_traffic
-from data.observations import project_snapshot_references
+from data.observations import page_input_keys, project_snapshot_references
 from data.pageview_types import (
     DestinationState,
     PageviewData,
@@ -37,7 +37,7 @@ from data.pageview_types import (
     ReportPeriod,
     ReportSettings,
 )
-from data.reports import ReportResult
+from data.reports import ReportResult, manifest_section
 from data.runtime.failure_status import ReportFailureError
 from data.runtime.progress import report_progress
 from shared.sources import pageviews
@@ -99,6 +99,7 @@ class _DownloadBatch:
         tuple[dt.date, dt.date, pl.DataFrame | None],
     ] = field(default_factory=dict)
     projects: dict[tuple[str, str], pl.DataFrame] = field(default_factory=dict)
+    boundary: dt.date | None = None
     top_lists: dict[tuple[str, dt.date, dt.date], pl.DataFrame] = field(
         default_factory=dict,
     )
@@ -728,7 +729,11 @@ def prepare_downloads(  # ruff: ignore[too-many-arguments]
         message = "The download target precedes the first unpublished date."
         raise ValueError(message)
     report_progress("pageviews_readiness", report_date=first_date)
-    articles = _project_articles(site, settings.project).filter(
+    articles = _project_articles(
+        site,
+        settings.project,
+        boundary=first_date + dt.timedelta(days=1),
+    ).filter(
         pl.col("importance") != "不适用",
     )
     titles = (
@@ -1221,20 +1226,30 @@ def _site_top_ranks(
     return pl.concat(frames) if frames else pl.DataFrame(schema=schema)
 
 
-def _project_articles(site: BaseSite, project: str) -> pl.DataFrame:
-    """Read project metadata, keeping catch-up membership stable.
+def _project_articles(
+    site: BaseSite,
+    project: str,
+    *,
+    boundary: dt.date | None = None,
+) -> pl.DataFrame:
+    """Reuse membership for the same completed-day boundary only.
 
     Args:
         site: Site whose replica contains the assessment records.
         project: WikiProject or task-force assessment name.
+        boundary: Midnight selecting this report's saved cohort.
 
     Returns:
         Unique titles, identities, classes, and importance values.
     """
     batch = _DOWNLOAD_BATCH.get()
     key = site.hostname(), project
-    if batch is not None and batch.active and key in batch.projects:
-        return batch.projects[key]
+    if batch is not None and batch.active:
+        if batch.boundary != boundary:
+            batch.projects.clear()
+            batch.boundary = boundary
+        if key in batch.projects:
+            return batch.projects[key]
     source = query_pages_by_wikiproject(site, project)
     articles = (
         source
@@ -1453,7 +1468,7 @@ def _report_observations(  # ruff: ignore[too-many-arguments]
         PageviewsUnavailableError: Target-day coverage fails its guard.
     """  # ruff: ignore[docstring-extraneous-exception]
     report_progress("preparing", report_date=stop - dt.timedelta(days=1))
-    articles = _project_articles(site, settings.project).filter(
+    articles = _project_articles(site, settings.project, boundary=stop).filter(
         pl.col("importance") != "不适用",
     )
     titles = articles.get_column("title").to_list()
@@ -1521,6 +1536,7 @@ def _report_observations(  # ruff: ignore[too-many-arguments]
         batch is not None
         and batch.active
         and identity not in batch.retained_projects
+        and stop >= (prefetch_stop or stop)
         and all((site.hostname(), title) in batch.articles for title in titles)
     ):
         pageview_data.save_snapshot(
@@ -1753,14 +1769,16 @@ def read_monthly_popularity(
         .unique("month", keep="first", maintain_order=True)
         .select("month", "days", "title", "views")
     )
-    metadata = saved.manifest["metadata"]
-    provenance = saved.manifest["provenance"]
+    metadata = manifest_section(saved.manifest, "metadata")
+    provenance = manifest_section(saved.manifest, "provenance")
     return [
         {
             **row,
             "source_kind": "daily-pageviews",
             "source_generation": saved.manifest["generation"],
-            "observed_at": metadata["observed_at"],
+            "observed_at": provenance.get(
+                "observed_at", metadata["observed_at"]
+            ),
             "project_snapshots": provenance.get("project_snapshots", []),
         }
         for row in observed.iter_rows(named=True)
@@ -1923,12 +1941,30 @@ def prepare_report(  # ruff: ignore[too-many-arguments]
             ),
         )
     complete = pl.concat(rankings, how="diagonal_relaxed")
+    provenance = {
+        "source": "Wikimedia Pageviews API",
+        "site": str(site.hostname()),
+        "access": "all-access",
+        "agent": "user",
+    }
+    source_tables = {}
+    if project_snapshot_references():
+        provenance.update(
+            pageview_data.snapshot_provenance(
+                site.dbName(),
+                settings.project,
+                project_snapshot_references(),
+            ),
+            membership_policy="current-daily-cohort",
+        )
+        source_tables["source-pages"] = page_input_keys()
     return PageviewData(
         data_date=data_date,
         rankings=tuple(populations),
         result=ReportResult(
             family="pageviews",
             tables={
+                **source_tables,
                 "rankings": complete,
                 "totals": _ranking_totals(complete, groups),
                 "annual_popularity": _annual_popularity_rows(
@@ -1955,12 +1991,7 @@ def prepare_report(  # ruff: ignore[too-many-arguments]
                     for ranking in populations
                 ],
             },
-            provenance={
-                "source": "Wikimedia Pageviews API",
-                "site": str(site.hostname()),
-                "access": "all-access",
-                "agent": "user",
-            },
+            provenance=provenance,
             calculated_at=dt.datetime.now(dt.UTC),
         ),
     )

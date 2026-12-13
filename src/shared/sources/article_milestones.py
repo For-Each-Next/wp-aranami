@@ -18,6 +18,7 @@ from shared.sources.quarry.revisions import (
 )
 from shared.sources.revisions import read_revision_contents
 from shared.sources.template_aliases import read_aliases
+from shared.template_sources import MILESTONE_TEMPLATES
 
 if TYPE_CHECKING:
     import datetime as dt
@@ -39,7 +40,7 @@ class SourceRevision:
 
 
 def template_names(site: BaseSite) -> dict[str, tuple[str, ...]]:
-    """Reuse the shared SQL-backed template alias cache.
+    """Select recognition templates from the pinned Replica capture.
 
     Returns:
         Canonical names, verified redirects and Chinese variants.
@@ -48,7 +49,7 @@ def template_names(site: BaseSite) -> dict[str, tuple[str, ...]]:
         ValueError: An alias set exceeds the recognition contract.
     """
     result = {}
-    for name in ("Article history", "DYKtalk", "DYKEntry", "DYKEntry/archive"):
+    for name in MILESTONE_TEMPLATES:
         aliases = read_aliases(site, "Template:" + name)
         if len(aliases) > _MAX_ALIASES:
             message = "Recognition template redirects exceed their bound."
@@ -107,13 +108,18 @@ def read_revision(
         if revision_id is not None
         else source_revision(site, title, at=at)
     )
-    if metadata is None or not metadata["text_visible"]:
+    if metadata is None:
         return None
     if metadata["title"] != page.title():
         message = "Recognition revision belongs to another page."
         raise ValueError(message)
     identifier = metadata["revision_id"]
-    content = read_revision_contents(site, [identifier])[identifier]
+    content = read_revision_contents(
+        site,
+        [identifier],
+        metadata={identifier: metadata},
+        require_availability=True,
+    )[identifier]
     if content is None or content.page_id != metadata["page_id"]:
         return None
     return _snapshot(page, identifier, content.text)
@@ -151,9 +157,9 @@ def read_archives(
         raise ValueError(message)
     metadata = archive_revisions(site, talk_title, after=after, limit=limit)
     selected = metadata[:limit]
+    known = {row["revision_id"]: row for row in selected}
     contents = read_revision_contents(
-        site,
-        [row["revision_id"] for row in selected if row["text_visible"]],
+        site, known, metadata=known, require_availability=True
     )
     result = []
     for row in selected:

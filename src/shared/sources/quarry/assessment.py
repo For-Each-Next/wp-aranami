@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 
 import polars as pl
 from sqlalchemy import select, union_all
+lazy import pywikibot
 
 from shared.sources.quarry import Replica, tables
 
@@ -134,7 +135,7 @@ def first_revisions(
     if any(type(value) is not int or value <= 0 for value in identifiers):
         message = "First revision reads require positive article IDs."
         raise ValueError(message)
-    result = {}
+    result: dict[int, tuple[int, dt.datetime]] = {}
     revision = tables.Revision
     for batch in batched(identifiers, _BATCH_SIZE, strict=False):
         selections = []
@@ -175,7 +176,7 @@ def talk_revision_rows(
         stops: Optional exclusive retained anchors, never queried again.
 
     Returns:
-        Exact owners, parents, instants and text-visibility flags,
+        Exact owners, titles, parents, times and visibility flags,
         ordered by owner and descending revision ID.
 
     Raises:
@@ -196,6 +197,8 @@ def talk_revision_rows(
         "parent_id": pl.Int64,
         "timestamp": pl.String,
         "text_visible": pl.Boolean,
+        "namespace": pl.Int64,
+        "page_title": pl.String,
     }
     frames = []
     revision = tables.Revision
@@ -211,7 +214,10 @@ def talk_revision_rows(
                     (
                         revision.rev_deleted.bitwise_and(_HIDDEN_TEXT) == 0
                     ).label("text_visible"),
+                    tables.Page.page_namespace.label("namespace"),
+                    tables.Page.page_title,
                 )
+                .join(tables.Page, tables.Page.page_id == revision.rev_page)
                 .where(
                     revision.rev_page == page_id,
                     revision.rev_id <= start,
@@ -228,9 +234,27 @@ def talk_revision_rows(
             .query(union_all(*selections), schema_overrides=schema)
             .collect(),
         )
+    records = pl.concat(frames) if frames else pl.DataFrame(schema=schema)
+    titles = {
+        page: pywikibot.Page(site, title, ns=namespace).title()
+        for page, namespace, title in records
+        .select(
+            "page_id",
+            "namespace",
+            "page_title",
+        )
+        .unique()
+        .iter_rows()
+    }
     return (
-        (pl.concat(frames) if frames else pl.DataFrame(schema=schema))
+        records
+        .drop("namespace", "page_title")
         .with_columns(
+            pl
+            .col("page_id")
+            .replace_strict(titles)
+            .cast(pl.String)
+            .alias("title"),
             pl.col("timestamp").str.to_datetime(
                 "%Y%m%d%H%M%S",
                 time_zone="UTC",

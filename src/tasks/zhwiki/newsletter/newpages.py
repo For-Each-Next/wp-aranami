@@ -22,18 +22,20 @@ import mwparserfromhell
 import polars as pl
 from pywikibot.exceptions import NoPageError
 
+from data.homepage_metadata import REGISTER_SCHEMA
 from data.newsletter.grades import NEW_PAGE_GRADES
 from shared.assessment_profiles import assessment_profile
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable
 
+    from data.homepage_metadata import NewsletterMetadata
     from shared.newsletter import Issue
+    from shared.sources.wiki import WikiReader
 
 _REGISTER = "WikiProject:电子游戏/新进条目"
 _DAY = re.compile(r"^\*\s*(\d{1,2})月(\d{1,2})日\s*[-－]\s*(.*)$")
 _YEAR = re.compile(r"^==\s*(\d{4})年\s*==$")
-_SCHEMA = {"date": pl.Date, "titles": pl.List(pl.String)}
 _MAX_SOURCE_BYTES = 2 * 1024 * 1024
 _ASSESSMENTS = assessment_profile("zhwiki", "电子游戏")
 _NON_ARTICLE_PREFIXES = frozenset({
@@ -116,11 +118,11 @@ def _titles(body: str) -> list[str] | None:
     return sorted(set(titles)) if titles and not remainder else None
 
 
-def _daily(text: str, issue: Issue) -> pl.DataFrame:
-    """Parse dated register rows within one reporting quarter.
+def _daily(text: str) -> list[dict]:
+    """Read the full dated register before selecting a quarter.
 
     Returns:
-        Typed daily records, including unknown blank or malformed rows.
+        Daily records, including unknown blank or malformed rows.
 
     Raises:
         ValueError: The source exceeds the bounded parsing limit.
@@ -138,9 +140,8 @@ def _daily(text: str, issue: Issue) -> pl.DataFrame:
         if match is None or year is None:
             continue
         day = dt.date(year, int(match[1]), int(match[2]))
-        if issue.start <= day < issue.end:
-            rows.append({"date": day, "titles": _titles(match[3])})
-    return pl.DataFrame(rows, schema=_SCHEMA)
+        rows.append({"date": day, "titles": _titles(match[3])})
+    return rows
 
 
 def _assessment_grades(assessments: pl.DataFrame) -> pl.DataFrame:
@@ -312,11 +313,42 @@ def _source_boundary(
     return observed_at.astimezone(dt.UTC)
 
 
+def _register(
+    title: str,
+    text: str,
+    metadata: tuple[WikiReader, NewsletterMetadata] | None,
+) -> pl.DataFrame:
+    """Select a visible register and reuse verified entries.
+
+    Returns:
+        Complete observations before filtering to a reporting quarter.
+    """
+    if metadata is None or not text:
+        return pl.DataFrame(_daily(text), schema=REGISTER_SCHEMA)
+    source, store = metadata
+    return store.registers.measure(
+        source.source_page_ids.get(title),
+        source.revision_id(title),
+        text,
+        _daily,
+    )
+
+
+def register_titles(issue: Issue) -> tuple[str, str]:
+    """Select the current register and the quarter's annual archive.
+
+    Returns:
+        Both titles needed to reconcile the daily article list.
+    """
+    return _REGISTER, f"{_REGISTER}/{issue.start.year}年存档"
+
+
 def collect_new_pages(  # ruff: ignore[too-many-arguments]
     read: Callable[[str, dt.datetime], str],
     issue: Issue,
     *,
     through: dt.date | None = None,
+    metadata: tuple[WikiReader, NewsletterMetadata] | None = None,
     observed_at: dt.datetime | None = None,
     assessments: pl.DataFrame | None = None,
     assessment_observed_at: str | None = None,
@@ -330,6 +362,7 @@ def collect_new_pages(  # ruff: ignore[too-many-arguments]
         read: Historical source callable accepting title and boundary.
         issue: Validated quarterly publication month.
         through: Exclusive selected date, or the quarter boundary.
+        metadata: Exact source identities and retained register rows.
         observed_at: Actual source acquisition time. Later observations
             include register corrections for the same selected quarter.
             Omit only for an exact historical boundary read.
@@ -355,14 +388,20 @@ def collect_new_pages(  # ruff: ignore[too-many-arguments]
     boundary = _source_boundary(through, observed_at)
     frames = []
     if through > issue.start:
-        for title in (_REGISTER, f"{_REGISTER}/{issue.start.year}年存档"):
+        for title in register_titles(issue):
             try:
                 text = read(title, boundary)
             except NoPageError:
                 text = ""
-            frames.append(_daily(text, issue))
+            frames.append(
+                _register(title, text, metadata).filter(
+                    pl.col("date").is_between(
+                        issue.start, issue.end, closed="left"
+                    )
+                )
+            )
     if not frames:
-        frames.append(pl.DataFrame(schema=_SCHEMA))
+        frames.append(pl.DataFrame(schema=REGISTER_SCHEMA))
     daily = (
         pl
         .concat(frames)
@@ -440,7 +479,7 @@ def collect_new_pages(  # ruff: ignore[too-many-arguments]
         "grades": None,
     }
     if observed_at is not None:
-        result["source_observed_at"] = boundary.isoformat(timespec="seconds")
+        result["source_observed_at"] = boundary.isoformat()
     if assessments is not None:
         grades = _grade_counts(
             daily,

@@ -106,6 +106,24 @@ class TestDatasetStatus(TestCase):
         assert not record_dataset(older, runtime=self.root)
         assert self.dataset("2026-11-03T01:00:00Z")["generation"] == "first"
 
+    def test_report_age_starts_at_replica_completion(self) -> None:
+        """Keep generation, computation and source times independent."""
+        manifest = _manifest()
+        manifest.update(
+            family="dyk",
+            provenance={"observed_at": "2026-11-02T23:45:07.431Z"},
+        )
+        assert record_dataset(
+            manifest,
+            runtime=self.root,
+            policy="interval",
+            max_age_seconds=900,
+        )
+        saved = self.dataset("2026-11-03T00:00:30Z")
+        assert saved["observed_at"] == "2026-11-02T23:45:07.431000+00:00"
+        assert saved["committed_at"] == "2026-11-03T00:00:20.000000+00:00"
+        assert saved["freshness"] == "behind"
+
     def test_interval_age_requires_an_observed_time(self) -> None:
         """Use the source observation, not a late status write."""
         assert record_dataset(

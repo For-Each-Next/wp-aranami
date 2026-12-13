@@ -14,15 +14,12 @@ from __future__ import annotations
 
 import datetime as dt
 import hashlib
-import json
 import logging
 import re
-import urllib.error
 import urllib.request
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
-from http import HTTPStatus
 from http.client import HTTPException
 from itertools import batched
 from time import time_ns
@@ -34,7 +31,9 @@ from pywikibot.exceptions import APIError
 from sqlalchemy.exc import SQLAlchemyError
 
 from shared.identity import USER_AGENT
+from shared.sources.quarry.heads import current_heads
 from shared.sources.quarry.revisions import revision_metadata
+from shared.sources.revision_transport import revision_json
 from shared.support.activity import report_activity
 from shared.support.cache import ParquetCache, cache_key
 from shared.support.timestamps import parse_aware_timestamp
@@ -45,7 +44,7 @@ lazy from shared.sources.project_revision_records import (
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Iterator, Mapping
     from pathlib import Path
-    from typing import ClassVar
+    from typing import ClassVar, TypeGuard
 
     from pywikibot.site import BaseSite
 
@@ -70,9 +69,11 @@ _CACHE = ParquetCache(
     max_rows=_MAX_ROWS,
     max_bytes=_MAX_BYTES,
 )
-_CACHES: ContextVar[tuple[Path | None, dict, object] | None] = ContextVar(
-    "source_revision_caches",
-    default=None,
+_CACHES: ContextVar[tuple[Path | None, dict, Callable | None] | None] = (
+    ContextVar(
+        "source_revision_caches",
+        default=None,
+    )
 )
 
 
@@ -107,7 +108,7 @@ def has_revision_cache() -> bool:
     return _CACHES.get() is not None
 
 
-def _text_cache(site: BaseSite) -> RevisionTextCache | None:
+def revision_cache(site: BaseSite) -> RevisionTextCache | None:
     """Load this pass's isolated wiki cache on first use.
 
     Returns:
@@ -144,11 +145,6 @@ class _ProjectMirror(Protocol):
     ) -> dict[int, str | None]:
         """Read saved main slots by their verified owners."""
 
-    def verified_legacy_text(
-        self, revision: int, *, page_id: int
-    ) -> str | None:
-        """Read a legacy body when the mirror has no exact record."""
-
     def retain_mirrored(self, records: Iterable[dict]) -> dict[int, dict]:
         """Commit and reopen exact revision records."""
 
@@ -181,12 +177,7 @@ def _retained_contents(
         if identifier in packed:
             text = packed[identifier]
         else:
-            read = (
-                mirror.verified_legacy_text
-                if mirror is not None
-                else cache.verified_text
-            )
-            text = read(identifier, page_id=row["page_id"])
+            text = cache.verified_text(identifier, page_id=row["page_id"])
         if text is not None:
             result[identifier] = RevisionContent(
                 row["page_id"],
@@ -269,7 +260,9 @@ def read_retained_revision_contents(
         Verified cached bodies and explicit hidden results. Missing or
         damaged cache records are omitted so the caller can fetch them.
     """
-    cache = _text_cache(site) if metadata else None
+    cache = revision_cache(site) if metadata else None
+    if cache is not None:
+        metadata = _enforce_heads(site, metadata, dict(metadata))
     result = _retained_contents(metadata, cache) if cache is not None else {}
     if refresh_mirror and isinstance(cache, _ProjectMirror):
         result.update(
@@ -303,6 +296,14 @@ def _refresh_mirrored_contents(
     for keys in batched(requested, _REVISION_BATCH_SIZE, strict=False):
         owners = {revision: requested[revision] for revision in keys}
         incoming = read_project_revision_records(site, owners)
+        for revision, record in incoming.items():
+            if record["status"] == "available":
+                _verify_identity(
+                    metadata[revision],
+                    record["page_id"],
+                    _timestamp(record["timestamp"]),
+                    record["parent_id"],
+                )
         saved = mirror.retain_mirrored(incoming.values())
         for revision, page in owners.items():
             row = saved.get(revision)
@@ -314,7 +315,7 @@ def _refresh_mirrored_contents(
             result[revision] = (
                 RevisionContent(
                     page,
-                    row["title"],
+                    metadata[revision].get("title", row["title"]),
                     revision,
                     _timestamp(row["timestamp"]),
                     hashlib.sha1(
@@ -358,7 +359,7 @@ def retain_revision_content(
         The retained body during a cache pass, or the live body when it
         exceeds that cache's size limit.
     """
-    cache = _text_cache(site)
+    cache = revision_cache(site)
     if cache is None or len(content.text.encode()) > cache.text_byte_limit:
         return content
     return _retain_content(cache, content)
@@ -371,7 +372,7 @@ def mark_revision_hidden(site: BaseSite, revision_id: int) -> None:
         site: Wiki that owns the restricted revision.
         revision_id: Exact ID whose text the live source marked hidden.
     """
-    cache = _text_cache(site)
+    cache = revision_cache(site)
     if cache is not None:
         cache.unavailable(revision_id)
 
@@ -380,15 +381,21 @@ def _replica_metadata(site: BaseSite, identifiers: list[int]) -> dict:
     """Check current ownership and visibility for retained exact IDs.
 
     Returns:
-        Fresh replica rows, or an empty mapping after a query failure.
+        Fresh rows or no authorization to reuse an unpinned cache.
+
+    Raises:
+        OSError: A pinned observation is unreadable.
+        SQLAlchemyError: Supplemental metadata failed during a pass.
     """
     try:
         return revision_metadata(site, identifiers)
     except OSError, SQLAlchemyError:
+        if current_heads(site) is not None:
+            raise
         return {}
 
 
-def _positive_identifier(value: object) -> bool:
+def _positive_identifier(value: object) -> TypeGuard[int]:
     """Check the integer identity required by revision responses.
 
     Returns:
@@ -441,6 +448,12 @@ def _revision_content(
     stamp = _timestamp(revision.get("timestamp"))
     if any(flag in revision for flag in ("texthidden", "sha1hidden")):
         return None, True
+    parent = revision.get("parentid")
+    if parent is not None and (
+        type(parent) is not int or parent < 0 or parent == revision["revid"]
+    ):
+        message = "The revision parent identifier is malformed."
+        raise ValueError(message)
     slots = revision.get("slots")
     if slots is None:
         return None, False
@@ -475,7 +488,7 @@ def _revision_content(
             stamp,
             sha1.lower(),
             text,
-            revision.get("parentid"),
+            parent,
         ),
         False,
     )
@@ -497,13 +510,13 @@ def _missing_revisions(value: object) -> set[int]:
     for key, row in value.items():
         if (
             not isinstance(row, dict)
-            or not _positive_identifier(row.get("revid"))
-            or key != str(row["revid"])
+            or not _positive_identifier(identifier := row.get("revid"))
+            or key != str(identifier)
             or row.get("missing") is not True
         ):
             message = "A missing revision identity is malformed."
             raise ValueError(message)
-        result.add(row["revid"])
+        result.add(identifier)
     return result
 
 
@@ -522,12 +535,12 @@ def _revision_response(
     if (
         not isinstance(value, dict)
         or "error" in value
-        or "continue" in value
-        or not isinstance(value.get("query"), dict)
+        or not isinstance(query := value.get("query"), dict)
     ):
         message = "The revision content query returned no complete result."
         raise ValueError(message)
-    query = value["query"]
+    continued = value.get("continue")
+    partial = isinstance(continued, dict) and "rvcontinue" in continued
     unavailable = _missing_revisions(query.get("badrevids", {}))
     pages = query.get("pages", [])
     if not isinstance(pages, list) or not (pages or unavailable):
@@ -539,37 +552,41 @@ def _revision_response(
             not isinstance(page, dict)
             or not _positive_identifier(page.get("pageid"))
             or not _valid_title(page.get("title"))
-            or not isinstance(page.get("revisions"), list)
-            or not page["revisions"]
         ):
             message = "The revision content page identity is malformed."
             raise ValueError(message)
-        for revision in page["revisions"]:
+        revisions = page.get("revisions", [])
+        if not isinstance(revisions, list) or (not partial and not revisions):
+            message = "The revision content page has no revisions."
+            raise ValueError(message)
+        for revision in revisions:
             if (
                 not isinstance(revision, dict)
-                or not _positive_identifier(revision.get("revid"))
-                or revision["revid"] in result
-                or revision["revid"] not in requested
+                or not _positive_identifier(
+                    identifier := revision.get("revid")
+                )
+                or identifier in result
+                or identifier not in requested
             ):
                 message = "Revision results have inconsistent identities."
                 raise ValueError(message)
-            identifier = revision["revid"]
             content, hidden = _revision_content(page, revision)
             result[identifier] = content
             if hidden:
                 unavailable.add(identifier)
-    if result.keys() != set(requested):
+    complete = result.keys() == set(requested)
+    if not (
+        (complete and "continue" not in value)
+        or (partial and result and result.keys() < set(requested))
+    ):
         message = "The revision content query omitted or added identities."
         raise ValueError(message)
-    ordered = {identifier: result[identifier] for identifier in requested}
+    ordered = {
+        identifier: result[identifier]
+        for identifier in requested
+        if identifier in result
+    }
     return ordered, unavailable
-
-
-class _RejectRedirects(urllib.request.HTTPRedirectHandler):
-    """Keep revision verification on the configured wiki host."""
-
-    def redirect_request(self, *_args: object, **_kwargs: object) -> None:
-        """Leave redirects as HTTP errors."""
 
 
 def _rest_revision_response(site: BaseSite, revision_id: int) -> object:
@@ -584,7 +601,6 @@ def _rest_revision_response(site: BaseSite, revision_id: int) -> object:
 
     Raises:
         ValueError: The origin, status, size, or JSON is invalid.
-        HTTPError: The REST endpoint returned a redirect or other error.
     """
     path = f"{site.scriptpath()}/rest.php/v1/revision/{revision_id}"
     url = site.base_url(path, protocol="https")
@@ -594,22 +610,13 @@ def _rest_revision_response(site: BaseSite, revision_id: int) -> object:
         raise ValueError(message)
     request = urllib.request.Request(  # ruff: ignore[suspicious-url-open-usage] - Checked wiki HTTPS origin.
         url,
-        headers={"Accept": "application/json", "User-Agent": USER_AGENT},
+        headers={
+            "Accept": "application/json",
+            "Accept-Encoding": "gzip",
+            "User-Agent": USER_AGENT,
+        },
     )
-    opener = urllib.request.build_opener(_RejectRedirects)
-    try:
-        with opener.open(request, timeout=15) as response:
-            if response.status != HTTPStatus.OK:
-                message = "The revision source returned an incomplete result."
-                raise ValueError(message)
-            payload = response.read(_REST_RESPONSE_LIMIT + 1)
-    except urllib.error.HTTPError as error:
-        error.close()
-        raise
-    if len(payload) > _REST_RESPONSE_LIMIT:
-        message = "The revision source exceeds its size bound."
-        raise ValueError(message)
-    return json.loads(payload)
+    return revision_json(request, timeout=15, limit=_REST_RESPONSE_LIMIT)
 
 
 def _rest_matches_revision(value: object, content: RevisionContent) -> bool:
@@ -626,14 +633,14 @@ def _rest_matches_revision(value: object, content: RevisionContent) -> bool:
         )
         or value.get("content_model") != "wikitext"
         or not _positive_identifier(value.get("id"))
-        or value["id"] != content.revision_id
+        or value.get("id") != content.revision_id
     ):
         return False
     page = value.get("page")
     return (
         isinstance(page, dict)
         and _positive_identifier(page.get("id"))
-        and page["id"] == content.page_id
+        and page.get("id") == content.page_id
         and parse_aware_timestamp(value.get("timestamp")) == content.timestamp
         and value.get("source") == content.text
     )
@@ -676,12 +683,205 @@ def verify_revision_content(
     return replace(content, sha1=digest, reported_sha1=content.sha1)
 
 
+def _selected_metadata(
+    identifiers: list[int],
+    metadata: Mapping[int, dict],
+) -> dict[int, dict]:
+    """Validate supplied owner, visibility and source coordinates.
+
+    Returns:
+        Only the requested selection, in caller order.
+
+    Raises:
+        ValueError: A supplied selection is incomplete or malformed.
+    """
+    selected = {}
+    for identifier in identifiers:
+        row = metadata.get(identifier)
+        if (
+            not isinstance(row, dict)
+            or not _positive_identifier(row.get("page_id"))
+            or not _positive_identifier(row.get("revision_id", identifier))
+            or row.get("revision_id", identifier) != identifier
+            or type(row.get("text_visible")) is not bool
+        ):
+            message = "Incomplete source ownership or visibility."
+            raise ValueError(message)
+        if not row["text_visible"]:
+            selected[identifier] = row
+            continue
+        stamp = row.get("timestamp")
+        parent = row.get("parent_id")
+        invalid_stamp = "timestamp" in row and (
+            not isinstance(stamp, dt.datetime) or stamp.utcoffset() is None
+        )
+        invalid_parent = parent is not None and (
+            type(parent) is not int or parent < 0
+        )
+        if (
+            ("title" in row and not _valid_title(row["title"]))
+            or invalid_stamp
+            or invalid_parent
+        ):
+            message = "Invalid source revision metadata."
+            raise ValueError(message)
+        selected[identifier] = row
+    return selected
+
+
+def _verify_identity(
+    row: dict,
+    page_id: int,
+    stamp: dt.datetime,
+    parent_id: int | None,
+) -> None:
+    """Check a public result against its selected Replica identity.
+
+    Raises:
+        ValueError: Ownership, timestamp or revision ancestry changed.
+    """
+    if (
+        page_id != row["page_id"]
+        or stamp != row.get("timestamp", stamp)
+        or (
+            parent_id is not None
+            and row.get("parent_id") is not None
+            and parent_id != row["parent_id"]
+        )
+    ):
+        message = "The API revision identity differs from the Replica."
+        raise ValueError(message)
+
+
+def _enforce_heads(
+    site: BaseSite,
+    identifiers: Iterable[int],
+    selected: dict[int, dict],
+) -> dict[int, dict]:
+    """Honor current visibility for frozen or historical selections.
+
+    Returns:
+        Supplied metadata restricted by the active Replica heads.
+    """
+    heads = current_heads(site)
+    if heads is None:
+        return selected
+    for row in heads.select("revision_id", identifiers).iter_rows(named=True):
+        identifier = row["revision_id"]
+        original = selected.get(identifier)
+        if original is None or not row["text_visible"]:
+            # Let the API supply the canonical title for this key.
+            del row["title"]
+            selected[identifier] = row
+        elif original["text_visible"]:
+            _verify_identity(
+                original, row["page_id"], row["timestamp"], row["parent_id"]
+            )
+    return selected
+
+
+def _download(
+    site: BaseSite,
+    batch: list[int],
+    metadata: Mapping[int, dict],
+    *,
+    require_availability: bool,
+) -> tuple[dict[int, RevisionContent | None], set[int]]:
+    """Validate a batch before retaining any newly public content.
+
+    Returns:
+        Exact results and confirmed unavailable identities.
+
+    Raises:
+        ValueError: The API response failed or could not be verified.
+    """
+    report_activity(
+        "mediawiki",
+        "revision_text",
+        wiki=site.dbName(),
+        target=", ".join(map(str, batch)),
+        references=[("revision", identifier) for identifier in batch],
+    )
+    started = time_ns()
+    try:
+        response = site.simple_request(
+            action="query",
+            prop="revisions",
+            revids=batch,
+            rvprop="ids|timestamp|sha1|slotsha1|content",
+            rvslots="main",
+            formatversion=2,
+            maxlag=5,
+        ).submit()
+    except APIError as error:
+        message = "The revision content query failed."
+        raise ValueError(message) from error
+    contents, unavailable = _revision_response(response, batch)
+    for identifier, content in contents.items():
+        if content is None:
+            if require_availability and identifier not in unavailable:
+                message = (
+                    "The API omitted wikitext without confirming absence."
+                )
+                raise ValueError(message)
+            continue
+        row = metadata.get(identifier)
+        candidate = content
+        if row is not None:
+            _verify_identity(
+                row, content.page_id, content.timestamp, content.parent_id
+            )
+            candidate = replace(
+                content,
+                title=row.get("title", content.title),
+                parent_id=row.get("parent_id")
+                if content.parent_id is None
+                else content.parent_id,
+            )
+        contents[identifier] = replace(
+            verify_revision_content(site, candidate), read_started_ns=started
+        )
+    return contents, unavailable
+
+
+def _reuse(
+    site: BaseSite,
+    cache: RevisionTextCache | None,
+    selected: Mapping[int, dict],
+) -> dict[int, RevisionContent | None]:
+    """Honor restrictions even when local text reuse is disabled.
+
+    Returns:
+        Confirmed unavailable identities and verified retained text.
+    """
+    if cache is None:
+        return {
+            identifier: None
+            for identifier, row in selected.items()
+            if not row["text_visible"]
+        }
+    # An inventory can supply ownership alone for known misses.
+    reusable = {
+        identifier: row
+        for identifier, row in selected.items()
+        if not row["text_visible"]
+        or ("title" in row and "timestamp" in row and "parent_id" in row)
+    }
+    result = _retained_contents(reusable, cache) if reusable else {}
+    if isinstance(cache, _ProjectMirror):
+        result.update(
+            _refresh_mirrored_contents(site, cache, selected, result)
+        )
+    return result
+
+
 def read_revision_contents(
     site: BaseSite,
     revision_ids: Iterable[int],
     *,
     require_availability: bool = False,
     use_cache: bool = True,
+    metadata: Mapping[int, dict] | None = None,
 ) -> dict[int, RevisionContent | None]:
     """Read known revision contents in batches of at most fifty.
 
@@ -697,6 +897,9 @@ def read_revision_contents(
         require_availability: Fail on omitted content without an
             explicit absence or suppression result.
         use_cache: Enable the enclosing source pass's cache if present.
+        metadata: Fresh owner and visibility observations keyed by exact
+            ID for this wiki. Supply title, timestamp and parent ID for
+            local reuse. An explicit selection bypasses SQL.
 
     Returns:
         First-requested identity order with duplicate inputs removed.
@@ -710,57 +913,41 @@ def read_revision_contents(
         message = "Revision content reads require positive integer IDs."
         raise ValueError(message)
     identifiers = list(dict.fromkeys(identifiers))
-    cache = _text_cache(site) if identifiers and use_cache else None
-    metadata = (
-        _replica_metadata(site, identifiers) if cache is not None else {}
-    )
-    result = _retained_contents(metadata, cache) if cache is not None else {}
-    if isinstance(cache, _ProjectMirror):
-        result.update(
-            _refresh_mirrored_contents(site, cache, metadata, result)
+    cache = revision_cache(site) if identifiers and use_cache else None
+    if metadata is None and cache is not None:
+        selected = _replica_metadata(site, identifiers)
+    else:
+        selected = _enforce_heads(
+            site,
+            identifiers,
+            _selected_metadata(identifiers, metadata)
+            if metadata is not None
+            else {},
         )
-    pending = [
+    result = _reuse(site, cache, selected)
+    pending = (
         identifier for identifier in identifiers if identifier not in result
-    ]
-    for offset in range(0, len(pending), _REVISION_BATCH_SIZE):
-        batch = pending[offset : offset + _REVISION_BATCH_SIZE]
-        report_activity(
-            "mediawiki",
-            "revision_text",
-            wiki=site.dbName(),
-            target=", ".join(map(str, batch)),
-            references=[("revision", identifier) for identifier in batch],
-        )
-        started = time_ns()
-        try:
-            response = site.simple_request(
-                action="query",
-                prop="revisions",
-                revids=batch,
-                rvprop="ids|timestamp|sha1|slotsha1|content",
-                rvslots="main",
-                formatversion=2,
-            ).submit()
-        except APIError as error:
-            message = "The revision content query failed."
-            raise ValueError(message) from error
-        contents, unavailable = _revision_response(response, batch)
-        if require_availability and any(
-            content is None and identifier not in unavailable
-            for identifier, content in contents.items()
-        ):
-            message = "The API omitted wikitext without confirming absence."
-            raise ValueError(message)
-        for identifier, content in contents.items():
-            selected = content
-            if selected is not None:
-                selected = verify_revision_content(site, selected)
-                selected = replace(selected, read_started_ns=started)
-                if cache is not None:
-                    selected = _retain_content(cache, selected)
-            elif cache is not None and identifier in unavailable:
-                cache.unavailable(identifier)
-            result[identifier] = selected
+    )
+    for group in batched(pending, _REVISION_BATCH_SIZE, strict=False):
+        batch = list(group)
+        while batch:
+            contents, unavailable = _download(
+                site,
+                batch,
+                selected,
+                require_availability=require_availability,
+            )
+            if cache is not None:
+                for identifier in unavailable:
+                    cache.unavailable(identifier)
+                for identifier, content in contents.items():
+                    if (
+                        content is not None
+                        and len(content.text.encode()) <= cache.text_byte_limit
+                    ):
+                        contents[identifier] = _retain_content(cache, content)
+            result.update(contents)
+            batch = [value for value in batch if value not in result]
     return {identifier: result[identifier] for identifier in identifiers}
 
 

@@ -18,8 +18,8 @@ import stat
 from pathlib import Path
 
 from data.newsletter.schema import _valid_year_review, valid_newsletter
-from data.paths import artifact_path, owner_directory
-from data.prepared import read_values, values_path, write_values
+from data.paths import artifact_path, flat_path, owner_directory
+from data.prepared import read_values, write_values
 from shared.newsletter import Issue
 from shared.support.files import (
     encode_json,
@@ -386,7 +386,7 @@ class NewsletterDraftArchive:
                 if annual
                 else self._directory(issue)
             )
-            calendar = values_path(directory / "catalog.json")
+            calendar = flat_path(directory / "catalog.json")
             metadata = calendar.lstat()
         except FileNotFoundError:
             return None

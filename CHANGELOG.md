@@ -1,0 +1,34 @@
+# Aranami changelog
+
+## 2026.1213.11 · 13 December 2026
+
+### Collection and reporting
+
+- Capture the Chinese and English Wikipedia project inventories on startup and
+  every 15 minutes. Each inventory records its own Replica query completion
+  time. Articles, dashboards, comparisons and reports share these observations.
+- Check the Chinese new article recommendation report after a successful web
+  publication. Preserve daily reporting periods and confirm unchanged reports
+  without a timestamp-only edit.
+- Serve default pages and article queries from published local data. Expose
+  incomplete relationship coverage while the background scan advances.
+
+### Revision evidence
+
+- Reuse verified revision bodies, historical assessments, prose measurements
+  and contributor evidence across restarts. Reconcile changed histories and
+  withdraw restricted observations.
+- Attribute surviving text through local revision replay and durable token
+  checkpoints. The contributor dialog links to the exact analyzed revision.
+  Coverage grows as histories are processed under the current scoring rules.
+- Separate durable evidence from replaceable presentation files. Historical
+  newsletter observations use bounded JSON objects.
+
+### Operations
+
+- Guard refreshes with leases, prepare checksummed HTTP views and retain a
+  previous generation. Record timings, source use and coverage for operators.
+- Verify each running web process during promotion and protect active
+  generations and rollback sources during reviewed cleanup.
+- See the [refresh guide](docs/refresh.md), [storage contract](docs/data/storage.md)
+  and [Toolforge runbook](docs/administration.md).

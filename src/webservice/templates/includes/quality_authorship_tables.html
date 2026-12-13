@@ -129,7 +129,7 @@
 
 {% macro article_authorship(article) %}
 {% if not article.authorship.available %}<p class="notice">{{ t.quality_analysis.authorship_unavailable }}</p>{% else %}
-{% if article.authorship.visualization_url %}{% set xtools = t.quality_analysis.xtools_description.split('{link}') %}<p class="analysis-authorship-evidence">{{ xtools[0] }}<a href="{{ article.authorship.visualization_url }}">{{ t.quality_analysis.xtools_details }}</a>{{ xtools[1] }}</p>{% endif %}
+{% if article.authorship.range_end %}<p class="analysis-authorship-evidence"><a href="{{ article.authorship.range_end.url }}">{{ t.quality_analysis.attributed_revision }}</a></p>{% endif %}
 <div class="table-scroll" tabindex="0" role="region" aria-label="{{ article.authorship_popup_title }}"><table class="analysis-editor-table" data-no-pagination><thead><tr><th scope="col">#</th><th scope="col">{{ t.quality_analysis.author_filter }}</th><th scope="col" title="{{ t.quality_analysis.editor_characters_hint }}">{{ t.quality_analysis.editor_characters }}</th><th scope="col" title="{{ t.quality_analysis.editor_bytes_hint }}">{{ t.quality_analysis.editor_bytes }}</th><th scope="col">{{ t.quality_analysis.editor_share }}</th></tr></thead><tbody>{% for author in article.authorship.editors %}{{ editor_row(author, loop.index) }}{% else %}<tr><td colspan="5">{{ t.quality_analysis.no_top_editors }}</td></tr>{% endfor %}{% for summary in article.authorship.summary_rows %}{{ editor_row(summary, summary.index) }}{% endfor %}</tbody></table></div>
 {% endif %}
 {% endmacro %}

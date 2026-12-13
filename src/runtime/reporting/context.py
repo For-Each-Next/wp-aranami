@@ -11,23 +11,52 @@ import datetime as dt
 import logging
 from contextlib import ExitStack, contextmanager
 from dataclasses import replace
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NamedTuple
 
 import pywikibot
 
+from data.observations import membership_observed_at
 from data.publication import ProposedEdit
 from data.runtime.logs import open_run_log
 from runtime.observability.execution import RuntimeContext, routine_run
 from shared.identity import configure_pywikibot
+from shared.sources.wiki import read_current_pages
 from updater.edit_summary import EditSummary
 from updater.publisher import confirm_unchanged, save_edit
 
 if TYPE_CHECKING:
     from collections.abc import Iterator, Sequence
 
+    from pywikibot.site import BaseSite
+
     from data.publication import PublicationOutcome
 
 _LOGGER = logging.getLogger(__name__)
+
+
+class Destination(NamedTuple):
+    """Hold the baseline text, guard revision, and source edit time."""
+
+    text: str
+    revision_id: int
+    timestamp: dt.datetime
+
+
+def read_destination(site: BaseSite, title: str) -> Destination:
+    """Require a readable baseline for a scheduled managed report.
+
+    Returns:
+        The exact public revision selected by the source cycle.
+
+    Raises:
+        ValueError: The report is missing, hidden or a redirect.
+    """
+    page = read_current_pages(site, [title])[0]
+    if page.revision is None or page.redirect:
+        message = f"Unreadable report destination: {title}."
+        raise ValueError(message)
+    revision = page.revision
+    return Destination(revision.text, revision.revision_id, revision.timestamp)
 
 
 def _attributed(edit: ProposedEdit) -> ProposedEdit:
@@ -36,7 +65,22 @@ def _attributed(edit: ProposedEdit) -> ProposedEdit:
     Returns:
         Proposal carrying the full summary for the wiki edit.
     """
-    return replace(edit, summary=EditSummary.with_attribution(edit.summary))
+    result = edit.result
+    if result is not None and "observed_at" not in result.provenance:
+        observed = membership_observed_at(edit.site.dbName(), "电子游戏")
+        if observed is not None:
+            result = replace(
+                result,
+                provenance={
+                    **result.provenance,
+                    "observed_at": observed.isoformat(),
+                },
+            )
+    return replace(
+        edit,
+        result=result,
+        summary=EditSummary.with_attribution(edit.summary),
+    )
 
 
 class JobContext(RuntimeContext[ProposedEdit]):
@@ -125,7 +169,7 @@ def job_run(
         context: Parent execution context, whose mode overrides dry.
 
     Yields:
-        Destination publisher backed by the runtime runtime.
+        Destination publisher backed by the runtime.
     """
     if context is None:
         configure_pywikibot()

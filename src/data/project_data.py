@@ -352,7 +352,7 @@ def _taskforce_names(value: object, project: str) -> list[str]:
     ):
         message = "Invalid daily taskforce project declaration."
         raise ValueError(message)
-    return value
+    return [str(name) for name in value]
 
 
 def _configured_taskforces(site_name: str, project: str) -> list[str]:
@@ -408,20 +408,20 @@ def _profile_metadata(frame: pl.DataFrame, identifier: object) -> dict:
     Raises:
         ValueError: The profile identity or stored types are invalid.
     """
+    classes = frame.schema.get("pa_class")
+    importance = frame.schema.get("pa_importance")
     if (
         not isinstance(identifier, str)
         or not identifier.strip()
-        or not isinstance(frame.schema.get("pa_class"), pl.Enum)
-        or not isinstance(frame.schema.get("pa_importance"), pl.Enum)
+        or not isinstance(classes, pl.Enum)
+        or not isinstance(importance, pl.Enum)
     ):
         message = "Invalid daily assessment profile or Enum declaration."
         raise ValueError(message)
     return {
         "id": identifier,
-        "class_values": frame.schema["pa_class"].categories.to_list(),
-        "importance_values": frame.schema[
-            "pa_importance"
-        ].categories.to_list(),
+        "class_values": classes.categories.to_list(),
+        "importance_values": importance.categories.to_list(),
     }
 
 
@@ -448,10 +448,10 @@ def _decode_snapshot(
             max_bytes=_MAX_BYTES,
         )
         manifest = _manifest(embedded)
-        started = dt.datetime.fromisoformat(manifest.get("started_at"))
-        finished = dt.datetime.fromisoformat(manifest.get("finished_at"))
-        encoded = restore_assessment_schema(encoded, manifest.get("columns"))
-    except TypeError, ValueError, pl.exceptions.PolarsError:
+        started = dt.datetime.fromisoformat(manifest["started_at"])
+        finished = dt.datetime.fromisoformat(manifest["finished_at"])
+        encoded = restore_assessment_schema(encoded, manifest["columns"])
+    except KeyError, TypeError, ValueError, pl.exceptions.PolarsError:
         message = "Invalid daily project data or observation timestamps."
         raise ValueError(message) from None
     storage = validate_parquet_metadata(
@@ -551,7 +551,7 @@ def _decode_snapshot(
 type _Snapshot = tuple[ReportBundle, dict[str, object] | None]
 _SNAPSHOT_FILES = FileReadCache[_Snapshot](
     max_bytes=64 * 1024 * 1024,
-    size=lambda snapshot: snapshot[0].tables["members"].estimated_size(),
+    size=lambda snapshot: int(snapshot[0].tables["members"].estimated_size()),
 )
 
 
@@ -594,9 +594,9 @@ def _read(
                 _root(site_name, project)
                 / storage_key(_file_key(site_name, project, boundary_date)),
             ),
-            "observed_at": manifest["calculated_at"],
-            "finished_at": manifest["finished_at"],
-            "written_at": storage["written_at"] if storage else "",
+            "observed_at": str(manifest["calculated_at"]),
+            "finished_at": str(manifest["finished_at"]),
+            "written_at": str(storage["written_at"]) if storage else "",
         },
     )
     return replace(
@@ -823,12 +823,45 @@ def _read_for_capture(
         return None
 
 
+def _captured_members(
+    source: pl.DataFrame | tuple[pl.DataFrame, dt.datetime],
+    started: dt.datetime,
+    taskforces: list[str],
+) -> tuple[pl.DataFrame, dt.datetime]:
+    """Unpack the authoritative clock and canonicalize the membership.
+
+    Returns:
+        The validated source rows and their UTC observation time.
+
+    Raises:
+        ValueError: The query completed outside the capture boundary.
+    """
+    if isinstance(source, pl.DataFrame):
+        frame = source
+    else:
+        frame, completed = source
+        if (
+            completed.utcoffset() != dt.timedelta()
+            or completed.date() != started.date()
+        ):
+            message = "Invalid Replica completion boundary."
+            raise ValueError(message)
+        started = completed
+    if "taskforces" not in frame.columns and not taskforces:
+        frame = frame.with_columns(
+            pl.lit([], dtype=pl.List(pl.String)).alias("taskforces"),
+        )
+    return _validated(normalize_members(frame, taskforces)), started
+
+
 def ensure_snapshot(  # ruff: ignore[too-many-arguments]
     site_name: str,
     project: str,
     boundary_date: dt.date,
     *,
-    load_members: Callable[[str], pl.DataFrame],
+    load_members: Callable[
+        [str], pl.DataFrame | tuple[pl.DataFrame, dt.datetime]
+    ],
     runtime: Path | None = None,
     dry: bool = False,
     observed_at: dt.datetime | None = None,
@@ -847,6 +880,7 @@ def ensure_snapshot(  # ruff: ignore[too-many-arguments]
         load_members: Caller-supplied builder of complete source rows
             for the requested project. Called under the capture lock
             only when the selected boundary has no complete file.
+            Supply the SQL completion clock with current rows.
         runtime: Runtime home, defaulting to the working directory.
         dry: Reuse production data or write isolated preview data.
         observed_at: Actual aware clock supplied by orchestration.
@@ -925,18 +959,12 @@ def ensure_snapshot(  # ruff: ignore[too-many-arguments]
                 dry=dry,
             ),
         )
-        frame = load_members(project)
-        if "taskforces" not in frame.columns and not taskforce_projects:
-            frame = frame.with_columns(
-                pl.lit([], dtype=pl.List(pl.String)).alias("taskforces"),
-            )
-        frame = _validated(
-            normalize_members(
-                frame,
-                taskforce_projects,
-            ),
+        frame, started = _captured_members(
+            load_members(project), started, taskforce_projects
         )
-        finished = clock_anchor + dt.timedelta(seconds=monotonic() - began)
+        finished = max(
+            started, clock_anchor + dt.timedelta(seconds=monotonic() - began)
+        )
         if finished.date() != boundary_date:
             message = "Daily project acquisition crossed its UTC boundary."
             raise ValueError(message)
@@ -969,13 +997,6 @@ def ensure_snapshot(  # ruff: ignore[too-many-arguments]
             "rows": frame.height,
             "sha256": frame_digest(frame),
         }
-        path = snapshot_path(
-            site_name,
-            project,
-            boundary_date,
-            runtime=root,
-            dry=dry,
-        )
         saved = _save(
             path,
             frame,

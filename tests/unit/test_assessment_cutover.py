@@ -42,11 +42,6 @@ class AssessmentCutoverTests(fixtures._AssessmentLogFixture):
                 "read_previous_snapshot",
                 return_value=previous,
             ),
-            patch.object(
-                source,
-                "page_metadata",
-                return_value=fixtures._replica_rows(members),
-            ),
         ):
             return source.prepare_data(
                 self.site,

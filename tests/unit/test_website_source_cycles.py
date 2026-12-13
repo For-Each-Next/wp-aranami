@@ -4,9 +4,9 @@
 
 from __future__ import annotations
 
-import contextlib
 import datetime as dt
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import TestCase
 from unittest.mock import Mock, call, patch
 
@@ -14,25 +14,27 @@ import polars as pl
 
 from data.website import REPORT_KEYS
 from runtime.fetch import newsletter_history, website as website_job
-from shared.config import WEBSITE_REFRESH_INTERVALS
-from shared.sources.cycle import read_membership, read_top_pageviews
+from runtime.reporting import website as website_output
+from shared.config import PROJECT_TALK_PAGES, WEBSITE_REFRESH_INTERVALS
+from shared.review_sources import COMMUNITY_SOURCES
+from shared.sources.cycle import read_top_pageviews
 from shared.sources.pageviews import TopPageviews
-from tasks.website.collect import report_intervals
-from tasks.website.review_sources import ReviewSources
+from tasks.website import review_sources
+from tasks.website.collect import LIVE_REPORTS, report_intervals
 
 
 class WebsiteSourceCycleTests(TestCase):
     """Verify source reuse during independent collection passes."""
 
     @staticmethod
-    def test_highlights_are_hourly_and_newsletter_remains_daily() -> None:
+    def test_highlights_every_quarter_and_newsletter_remains_daily() -> None:
         """Keep independently timed website products separate."""
         assert report_intervals() == WEBSITE_REFRESH_INTERVALS
         assert WEBSITE_REFRESH_INTERVALS.keys() == set(REPORT_KEYS)
         assert all(
             WEBSITE_REFRESH_INTERVALS[report]
             == dt.timedelta(
-                hours=1,
+                minutes=15,
             ).total_seconds()
             for report in ("recognized", "dyk", "news_history")
         )
@@ -43,22 +45,85 @@ class WebsiteSourceCycleTests(TestCase):
             ).total_seconds()
         )
 
+    def test_selected_review_visibility_and_activity(self) -> None:
+        """One Replica snapshot supplies all review sources."""
+        now = dt.datetime(2026, 11, 28, 1, 15, tzinfo=dt.UTC)
+        site = Mock()
+        site.dbName.return_value = "zhwiki"
+        central = PROJECT_TALK_PAGES["zhwiki"]
+        source_ids = {
+            source: index
+            for index, source in enumerate(
+                [*COMMUNITY_SOURCES.values(), central], start=1
+            )
+        }
+        keys = {
+            title: (103 if title == central else 4, title.split(":", 1)[1])
+            for title in source_ids
+        }
+        pages = pl.DataFrame(
+            [
+                (*keys[title], revision, now, 0)
+                for title, revision in source_ids.items()
+            ],
+            schema=[
+                "page_namespace",
+                "page_title",
+                "page_latest",
+                "touched",
+                "deleted",
+            ],
+            orient="row",
+        )
+        base = SimpleNamespace(observed_at=now, pages=pages)
+        members = pl.DataFrame({
+            "full_title": ["A", "B", "C", "Talk:D"],
+            "talk_title": ["Talk:A", "Talk:B", "Talk:C", None],
+            "page_namespace": [0, 0, 0, 1],
+            "talk_revision": [51, 52, 53, 54],
+            "talk_deleted": [0, 1, 0, 0],
+            "talk_touched": [now, now, now - dt.timedelta(days=31), now],
+        })
+        with (
+            patch.object(review_sources, "selected_base", return_value=base),
+            patch.object(
+                review_sources,
+                "Page",
+                side_effect=lambda _site, title: Mock(
+                    title=Mock(return_value=title)
+                ),
+            ),
+            patch.object(
+                review_sources,
+                "title_key",
+                side_effect=lambda page: keys[page.title()],
+            ),
+        ):
+            selected = review_sources.observe_review_sources(
+                site, members, now
+            )
+            assert selected.discussions == {
+                central: source_ids[central],
+                "Talk:A": 51,
+                "Talk:D": 54,
+            }
+            assert selected.reviews["Talk:C"] == members["talk_revision"][2]
+            assert selected.reviews["Talk:B"] is None
+            assert all(
+                selected.reviews[title] == source_ids[title]
+                for title in COMMUNITY_SOURCES.values()
+            )
+            base.pages = pages.with_columns(pl.lit(1).alias("deleted"))
+            with self.assertRaisesRegex(ValueError, "community review"):
+                review_sources.observe_review_sources(site, members, now)
+        site.simple_request.assert_not_called()
+
     @staticmethod
-    def test_hourly_recognition_uses_a_fresh_source_cycle() -> None:
+    def test_recognition_uses_the_current_replica_clock() -> None:
         """Retain project evidence without regenerating drafts."""
         stamp = dt.datetime(2026, 10, 31, 13, tzinfo=dt.UTC)
-        clock = Mock(UTC=dt.UTC)
-        clock.datetime.now.return_value = stamp
+        cycle = stamp - dt.timedelta(seconds=2)
         members = pl.DataFrame({"page_id": [1]})
-        fetch = Mock(return_value=members)
-
-        def membership(_site: object, project: str) -> pl.DataFrame:
-            """Reuse replica data within this independent pass.
-
-            Returns:
-                The current project membership fixture.
-            """
-            return read_membership("zhwiki", project, fetch)
 
         def collect(
             _site: object,
@@ -77,21 +142,25 @@ class WebsiteSourceCycleTests(TestCase):
                 "data/parsed/article-history.parquet",
             )
             assert observed.equals(members)
-            assert read_membership("zhwiki", "电子游戏", fetch).equals(members)
             return pl.DataFrame({"kind": ["dyk", "news"]})
 
         with (
-            patch.object(newsletter_history, "dt", clock),
+            patch.object(
+                newsletter_history.project_base,
+                "observed_at",
+                return_value=stamp,
+            ) as source_time,
+            patch.object(newsletter_history, "collection_run"),
             patch.object(newsletter_history.pywikibot, "Site") as site,
             patch.object(
                 newsletter_history,
                 "query_pages_by_wikiproject",
-                side_effect=membership,
+                return_value=members,
             ) as query,
             patch.object(
                 newsletter_history,
                 "history_membership",
-                side_effect=lambda _site, observed: observed,
+                return_value=members,
             ) as history_scope,
             patch.object(
                 newsletter_history,
@@ -110,9 +179,9 @@ class WebsiteSourceCycleTests(TestCase):
             patch.object(newsletter_history._LOGGER, "info") as logged,
         ):
             site.return_value.dbName.return_value = "zhwiki"
-            newsletter_history.run()
-            newsletter_history.run()
-        assert fetch.call_count == 2  # ruff: ignore[magic-value-comparison]
+            newsletter_history.run(now=cycle)
+            newsletter_history.run(now=cycle)
+        assert history_scope.call_args.kwargs["cycle"] == cycle
         assert site.call_args_list == [call("zh", "wikipedia")] * 2
         assert (
             query.call_args_list == [call(site.return_value, "电子游戏")] * 2
@@ -139,9 +208,9 @@ class WebsiteSourceCycleTests(TestCase):
             == newsletter_history.MILESTONES_PATH.parent
         )
         assert scope.call_args.kwargs == {"observed_at": stamp}
-        clock.datetime.now.assert_called_with(dt.UTC)
+        source_time.assert_called_with("zhwiki", cycle=cycle)
         logged.assert_called_with(
-            "Hourly recognition scan retained %d project events.",
+            "Recognition scan retained %d project events.",
             2,
         )
 
@@ -149,6 +218,7 @@ class WebsiteSourceCycleTests(TestCase):
     def test_daily_newsletter_reuses_reads_in_its_source_cycle() -> None:
         """Collect just newsletter facts in the daily source cycle."""
         now = dt.datetime(2026, 10, 31, 0, 2, tzinfo=dt.UTC)
+        measured = now + dt.timedelta(microseconds=123456)
         fetch = Mock(
             return_value=TopPageviews(
                 "zh.wikipedia.org",
@@ -165,7 +235,7 @@ class WebsiteSourceCycleTests(TestCase):
             """
             assert kwargs["only_reports"] == frozenset({"newsletter"})
             assert kwargs["draft_archive_path"] is None
-            assert not kwargs["check_review_sources"]
+            assert kwargs["source_observed_at"] == measured
             for _ in range(2):
                 read_top_pageviews(
                     "zh.wikipedia.org",
@@ -176,6 +246,9 @@ class WebsiteSourceCycleTests(TestCase):
 
         with (
             patch.object(website_job, "collection_run"),
+            patch.object(
+                website_job.project_base, "observed_at", return_value=measured
+            ) as source_time,
             patch.object(
                 website_job,
                 "collect_dashboard",
@@ -189,88 +262,84 @@ class WebsiteSourceCycleTests(TestCase):
         ):
             website_job.fetch(now, newsletter=True)
         cycle.assert_called_once_with(daily=True, now=now)
+        source_time.assert_called_once_with("zhwiki", cycle=now, daily=True)
         fetch.assert_called_once()
 
 
-class LiveReviewTests(TestCase):
-    """Use a metadata check to admit just the due review report."""
+class WebsitePublicationTests(TestCase):
+    """Only publish complete, source-aligned dashboard generations."""
 
     def setUp(self) -> None:
-        """Use offline fixtures at the scheduled source boundaries."""
-        self.cycle = dt.datetime(2026, 11, 28, 12, tzinfo=dt.UTC)
-        self.now = self.cycle.replace(minute=12)
-        clock = Mock(wraps=dt)
-        clock.datetime.now.return_value = self.now
-        self.enterContext(patch.object(website_job, "dt", clock))
-        self.enterContext(patch.object(website_job, "configure_pywikibot"))
-        site = self.enterContext(patch.object(website_job.pywikibot, "Site"))
-        self.sources = ReviewSources(site.return_value, {"Review": 1}, {})
-        self.probe = self.enterContext(
-            patch.object(
-                website_job,
-                "observe_review_sources",
-                return_value=self.sources,
-            ),
-        )
-        self.saved = {
-            "failed": False,
-            "observed_at": self.cycle.isoformat(),
-            "review_source_signature": self.sources.signature,
+        """Supply a complete set of sections from one quarter hour."""
+        self.cycle = dt.datetime(2026, 11, 28, 12, 15, tzinfo=dt.UTC)
+        self.observed = self.cycle + dt.timedelta(seconds=13, microseconds=47)
+        self.snapshot = {
+            "reports": {
+                name: {
+                    "failed": False,
+                    "last_success_at": self.observed.isoformat(),
+                }
+                for name in LIVE_REPORTS
+            }
         }
+        self.enterContext(patch.object(website_output, "collection_run"))
+        self.enterContext(patch.object(website_job, "collection_run"))
+        self.clock = self.enterContext(
+            patch.object(
+                website_output.project_base,
+                "observed_at",
+                return_value=self.observed,
+            )
+        )
+        self.load = self.enterContext(
+            patch.object(
+                website_output, "collect_dashboard", return_value=self.snapshot
+            )
+        )
         self.enterContext(
             patch.object(
-                website_job, "read_report_cache", return_value=self.saved
-            ),
-        )
-        self.published = self.enterContext(
-            patch.object(website_job, "completed", return_value=True),
-        )
-        self.collect = self.enterContext(
-            patch.object(
-                website_job,
-                "collect_dashboard",
-                return_value={"reports": {"reviews": {"failed": False}}},
-            ),
-        )
-        for wrapper in ("collection_run", "project_cycle"):
-            self.enterContext(
-                patch.object(
-                    website_job, wrapper, return_value=contextlib.nullcontext()
-                ),
+                website_output,
+                "validate_dashboard_snapshot",
+                return_value=True,
             )
+        )
+        self.save = self.enterContext(
+            patch.object(website_output, "save_dashboard_snapshot")
+        )
 
-    def test_unchanged_head_skips_collection_and_output(self) -> None:
-        """Keep fresh saved data after an unchanged check."""
-        assert not website_job.refresh_reviews(self.cycle)
-        self.probe.assert_called_once_with(self.sources.site, self.now)
-        self.collect.assert_not_called()
+    def test_no_collector_fallback_without_base(self) -> None:
+        """A missed source handoff keeps the previous data selected."""
+        self.clock.return_value = None
+        with (
+            patch.object(website_job, "collect_dashboard") as collect,
+            patch.object(website_job, "project_cycle"),
+            self.assertRaisesRegex(RuntimeError, "project observation"),
+        ):
+            website_job.fetch(self.cycle)
+        collect.assert_not_called()
 
-    def test_changed_head_enters_only_review_collection(self) -> None:
-        """Carry the sampled head into the review-only collector."""
-        self.saved["review_source_signature"] = "previous"
-        assert website_job.refresh_reviews(self.cycle)
-        assert self.collect.call_args.kwargs["only_reports"] == {"reviews"}
-        assert self.collect.call_args.kwargs["review_sources"] is self.sources
+    def test_publication_uses_replica_instant_without_collection(self) -> None:
+        """Reuse every section and preserve microseconds."""
+        website_output.publish(self.cycle)
+        self.clock.assert_called_once_with("zhwiki", cycle=self.cycle)
+        assert self.load.call_args.kwargs["only_reports"] == frozenset()
+        self.save.assert_called_once_with(
+            website_job.DEFAULT_OUTPUT, self.snapshot
+        )
+        assert self.snapshot["updated_at"] == self.observed.isoformat()
 
-    def test_retry_projection_reuses_committed_input(self) -> None:
-        """Publish a committed result without checking the source."""
-        self.published.return_value = False
-        assert website_job.refresh_reviews(self.cycle)
-        self.probe.assert_not_called()
-        self.collect.assert_not_called()
-
-    def test_expired_report_rechecks_unchanged_heads(self) -> None:
-        """Recheck unchanged heads after the saved result expires."""
-        self.saved["observed_at"] = (
-            self.now - dt.timedelta(hours=1)
-        ).isoformat()
-        assert website_job.refresh_reviews(self.cycle)
-        self.collect.assert_called_once()
-
-    def test_failed_collection_stays_due(self) -> None:
-        """Keep the earlier public snapshot when collection fails."""
-        self.saved["failed"] = True
-        self.collect.return_value["reports"]["reviews"]["failed"] = True
-        with self.assertRaisesRegex(RuntimeError, "need a retry"):
-            website_job.refresh_reviews(self.cycle)
-        self.collect.assert_called_once()
+    def test_partial_or_mixed_generation_is_rejected(self) -> None:
+        """A delayed section keeps the previous dashboard."""
+        review = self.snapshot["reports"]["reviews"]
+        for name, value in (
+            ("last_success_at", self.cycle.isoformat()),
+            ("last_success_at", None),
+            ("failed", True),
+        ):
+            with (
+                self.subTest(name=name, value=value),
+                patch.dict(review, {name: value}),
+                self.assertRaisesRegex(ValueError, "complete project cycle"),
+            ):
+                website_output.publish(self.cycle)
+        self.save.assert_not_called()

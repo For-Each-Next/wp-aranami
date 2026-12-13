@@ -13,9 +13,13 @@ from dataclasses import replace
 from http import HTTPStatus
 from unittest import TestCase
 from unittest.mock import Mock, call, patch
+from urllib.error import HTTPError
 from urllib.parse import parse_qs, urlsplit
 
-from shared.sources import project_revision_records as source
+from shared.sources import (
+    project_revision_records as source,
+    revision_transport,
+)
 
 _STAMP = "2026-11-03T08:00:00Z"
 _EMPTY_BASE36 = "phoiac9h4m842xq45sp7s6u21eteeq1"
@@ -61,6 +65,19 @@ def _revision(identifier: int, text: str = "遊戲") -> dict:
         "roles": ["main"],
         "slots": {"main": slot},
     }
+
+
+def _metadata(identifier: int, text: str = "遊戲") -> dict:
+    """Build the API's response when content is omitted.
+
+    Returns:
+        Revision metadata and slot digest only.
+    """
+    revision = _revision(identifier, text)
+    slot = revision["slots"]["main"]
+    del slot["content"]
+    del slot["contentformat"]
+    return revision
 
 
 def _page(page_id: int, *revisions: dict, namespace: int = 1) -> dict:
@@ -265,6 +282,124 @@ class TestProjectRevisionRecords(TestCase):
 
         assert error.exception.revision_id == 1
 
+    def test_retained_bodies_use_metadata_only(self) -> None:
+        """Use local bytes after public visibility and digest checks."""
+        hidden = _metadata(2)
+        hidden["slots"]["main"]["sha1hidden"] = True
+        hidden["userhidden"] = True
+        self.request.return_value = {
+            "query": {
+                "pages": [_page(42, _metadata(1), hidden, _metadata(3, ""))],
+                "badrevids": {"4": {"revid": 4, "missing": True}},
+            }
+        }
+
+        result = source.read_project_revision_records(
+            self.site,
+            dict.fromkeys(range(1, 5), 42),
+            retained={1: "遊戲", 2: "遊戲", 3: "", 4: "removed"},
+        )
+        self.request.assert_called_once_with(_API, (1, 2, 3, 4), content=False)
+        assert result[1]["slots"]["main"]["text"] == "遊戲"
+        assert result[2]["status"] == "hidden"
+        assert "text" not in result[2]["slots"]["main"]
+        assert result[2]["user"] is None
+        assert result[3]["slots"]["main"]["text"] == _slot("")["content"]
+        assert result[4]["status"] == "missing"
+
+    def test_retained_fallback_batches_only_unverified_sources(self) -> None:
+        """Read mismatches, unknown roles and new IDs in one batch."""
+        multi = _metadata(3)
+        multi["roles"].append("other")
+        multi["slots"]["other"] = _slot("another")
+        unsupported = _metadata(4)
+        unsupported["slots"]["main"]["contentmodel"] = "json"
+        incomplete = _metadata(5)
+        del incomplete["slots"]["main"]["size"]
+        self.request.side_effect = [
+            _response(
+                _page(
+                    42,
+                    _metadata(1),
+                    _metadata(2),
+                    multi,
+                    unsupported,
+                    incomplete,
+                )
+            ),
+            _response(_page(42, *map(_revision, range(2, 7)))),
+        ]
+        with patch.object(source, "verify_revision_content") as confirm:
+            records = source.read_project_revision_records(
+                self.site,
+                dict.fromkeys(range(1, 7), 42),
+                retained={
+                    1: "遊戲",
+                    2: "別的",
+                    3: "遊戲",
+                    4: "遊戲",
+                    5: "遊戲",
+                },
+            )
+
+        assert self.request.call_args_list == [
+            call(_API, (1, 2, 3, 4, 5), content=False),
+            call(_API, (2, 3, 4, 5, 6)),
+        ]
+        confirm.assert_not_called()
+        assert list(records) == list(range(1, 7))
+        assert all(
+            row["slots"]["main"]["text"] == "遊戲" for row in records.values()
+        )
+
+    def test_deferred_preserves_successes_on_unverified_bytes(self) -> None:
+        """Keep complete adjacent revisions and queue only failures."""
+        mismatch = _revision(2)
+        mismatch["slots"]["main"]["size"] = 400
+        unavailable = _revision(3)
+        unavailable["slots"]["main"] = {"missing": True}
+        self.request.return_value = _response(
+            _page(42, _revision(1), mismatch, unavailable, _revision(4))
+        )
+        deferred = set()
+        records = source.read_project_revision_records(
+            self.site,
+            dict.fromkeys(range(1, 5), 42),
+            deferred=deferred,
+        )
+        self.request.assert_called_once_with(_API, (1, 2, 3, 4))
+        assert list(records) == [1, 4]
+        assert deferred == {2, 3}
+
+    def test_length_and_digest_drift_needs_matching_rest_source(self) -> None:
+        """Keep stored size and independently verified bytes."""
+        revision = _revision(1)
+        slot = revision["slots"]["main"]
+        revision["size"] = slot["size"] = 9
+        revision["sha1"] = slot["sha1"] = "e" * 40
+        self.request.return_value = _response(_page(42, revision))
+        with patch("shared.sources.revisions._rest_revision_response") as rest:
+            rest.return_value = {
+                "id": 1,
+                "page": {"id": 42},
+                "timestamp": _STAMP,
+                "source": "遊戲",
+                "content_model": "wikitext",
+            }
+            record = source.read_project_revision_records(self.site, {1: 42})[
+                1
+            ]
+            assert record["size"] == 9
+            assert record["slots"]["main"]["size"] == len("遊戲".encode())
+            assert record["slots"]["main"]["sha1"] == _slot("遊戲")["sha1"]
+            assert record["slots"]["main"]["reported_sha1"] == slot["sha1"]
+            rest.return_value["source"] = "different"
+            with self.assertRaises(
+                source.ProjectRevisionUnavailableError
+            ) as error:
+                source.read_project_revision_records(self.site, {1: 42})
+            assert error.exception.revision_id == 1
+
     def test_partial_responses_retry_only_remaining_ids(self) -> None:
         """Continue a response limited by the API size bound."""
         partial = _response(_page(42, _revision(2)), _page(23))
@@ -441,3 +576,68 @@ class TestProjectRevisionTransport(TestCase):
         assert "cookie" not in headers
         assert "authorization" not in headers
         site.simple_request.assert_not_called()
+
+    @staticmethod
+    def test_verified_retained_api_request_omits_content() -> None:
+        """Check all slot properties without downloading a body."""
+        site = Mock()
+        site.dbName.return_value = "zhwiki"
+        with patch.object(source, "revision_json") as read:
+            read.return_value = _response(_page(42, _metadata(1)))
+            source.read_project_revision_records(
+                site, {1: 42}, retained={1: "遊戲"}
+            )
+        assert read.call_count == 1
+        request = read.call_args.args[0]
+        options = parse_qs(urlsplit(request.full_url).query)
+        properties = set(options["rvprop"][0].split("|"))
+        assert "content" not in properties
+        assert {"slotsize", "slotsha1", "contentmodel", "roles"} <= properties
+
+    @staticmethod
+    def test_retry_after_and_maxlag_obey_server_cooldown() -> None:
+        """Pace both HTTP errors and Action API lag responses."""
+        site = Mock()
+        site.dbName.return_value = "zhwiki"
+        rate_limited = HTTPError(
+            _API, 429, "Rate limited", {"Retry-After": "42"}, io.BytesIO()
+        )
+        busy = io.BytesIO(json.dumps({"error": {"code": "maxlag"}}).encode())
+        busy.status = HTTPStatus.OK
+        busy.headers = {"Retry-After": "12"}
+        success = io.BytesIO(
+            json.dumps(_response(_page(42, _revision(1)))).encode()
+        )
+        success.status = HTTPStatus.OK
+        success.headers = {}
+        with (
+            patch.object(source.urllib.request, "build_opener") as opener,
+            patch.object(revision_transport, "sleep") as sleep,
+        ):
+            opener.return_value.open.side_effect = [
+                rate_limited,
+                busy,
+                success,
+            ]
+            result = source.read_project_revision_records(site, {1: 42})
+        assert result[1]["status"] == "available"
+        assert sleep.call_args_list == [call(42), call(12)]
+        assert opener.return_value.open.call_count == 3
+
+    def test_repeated_service_failure_is_bounded(self) -> None:
+        """Limit the number of attempts on a persistent error."""
+        site = Mock()
+        site.dbName.return_value = "enwiki"
+        unavailable = [
+            HTTPError(_API, 503, "Unavailable", {}, io.BytesIO())
+            for _ in range(3)
+        ]
+        with (
+            patch.object(source.urllib.request, "build_opener") as opener,
+            patch.object(revision_transport, "sleep") as sleep,
+            self.assertRaises(HTTPError),
+        ):
+            opener.return_value.open.side_effect = unavailable
+            source.read_project_revision_records(site, {1: 42})
+        assert sleep.call_args_list == [call(5), call(10), call(20)]
+        assert opener.return_value.open.call_count == 3

@@ -751,14 +751,13 @@ function EditorRow(context, editor, index) {
 
 function ArticleAuthorship(context, authorship, title) {
     const { t } = context;
-    const [before, after] = t.quality_analysis.xtools_description.split("{link}");
     return (
         <>
             {authorship.available ? (
                 <>
-                    {authorship.visualization_url ? (
+                    {authorship.range_end?.url ? (
                         <p class="analysis-authorship-evidence">
-                            {before}<a href={attribute(authorship.visualization_url)}>{t.quality_analysis.xtools_details}</a>{after}
+                            <a href={attribute(authorship.range_end.url)}>{t.quality_analysis.attributed_revision}</a>
                         </p>
                     ) : null}
                     <div class="table-scroll" tabindex="0" role="region" aria-label={attribute(title)}>

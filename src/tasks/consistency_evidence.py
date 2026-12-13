@@ -22,6 +22,19 @@ if TYPE_CHECKING:
     from shared.sources.wiki import WikiReader
 
 
+def talk_page(page: Page) -> Page:
+    """Return the subject's paired page in a discussion namespace.
+
+    Raises:
+        ValueError: The source namespace has no discussion counterpart.
+    """
+    talk = page.toggleTalkPage()
+    if talk is None:
+        message = "The source page has no talk counterpart."
+        raise ValueError(message)
+    return talk
+
+
 def source_evidence(read: WikiReader, title: str) -> Evidence:
     """Describe a revision already obtained by a source client.
 
@@ -40,6 +53,39 @@ def source_evidence(read: WikiReader, title: str) -> Evidence:
         url,
     )
     return Evidence(title, url, int(match[1]) if match else None, None)
+
+
+def assessment_evidence(row: dict, site: BaseSite) -> Evidence:
+    """Identify the assessed revision independently of the checked head.
+
+    Returns:
+        The PageAssessments revision when supplied. A permalink labels
+        sources whose page identity is not known from this observation.
+    """
+    title = row.get("title") or row["full_title"]
+    talk = talk_page(Page(site, title)).title()
+    head = row.get("talk_revision", row.get("talk_page_rev"))
+    revision = row.get("pa_page_revision", head)
+    if type(revision) is not int or revision <= 0:
+        return Evidence(talk, page_url(site, talk), None, None)
+    if revision == head:
+        label, prefix = talk, "talk"
+    elif revision == row.get("page_revision"):
+        label, prefix = title, "page"
+    else:
+        label, prefix = f"Special:PermanentLink/{revision}", None
+    stamp = None
+    if prefix is not None:
+        flags = row.get(prefix + "_deleted", 0)
+        if flags is None or flags & 1:
+            return Evidence(label, page_url(site, label), None, None)
+        stamp = row.get(prefix + "_rev_timestamp")
+    return Evidence(
+        label,
+        f"https://zh.wikipedia.org/w/index.php?oldid={revision}",
+        revision,
+        stamp.isoformat() if stamp else None,
+    )
 
 
 def issue(  # ruff: ignore[too-many-arguments]
@@ -99,7 +145,7 @@ def issue(  # ruff: ignore[too-many-arguments]
         "title": title,
         "page_id": page_id,
         "url": page_url(site, title),
-        "talk_url": page.toggleTalkPage().full_url(),
+        "talk_url": talk_page(page).full_url(),
         "source_title": source.title,
         "source_url": source.url,
         "source_revision": source.revision,

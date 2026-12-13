@@ -1,6 +1,6 @@
 """Collect saved analysis in an expendable background worker.
 
-The hourly parent owns execution status and waits for one bounded child.
+The parent tracks execution status and waits for one bounded child.
 The child checkpoints shared membership and Parquet summaries. On exit,
 its parser, tokenizer and native allocation pools are released.
 Imports and ``--help`` never initialize wiki clients or collect sources.
@@ -30,19 +30,22 @@ lazy from sqlalchemy.exc import SQLAlchemyError
 from data.runtime.status import get_boot_id, read_status
 from runtime.observability.collection_status import collection_run
 from runtime.observability.dataset_updates import resumed_dataset_updates
-from shared.config import TASK_DEFINITIONS, idle_priority
+from shared.config import (
+    ARTICLE_REFRESH_MINUTES,
+    TASK_DEFINITIONS,
+    idle_priority,
+)
 from shared.toolforge.jobs import ARTICLE_ASSESSMENT_HISTORY
 from shared.toolforge.state import article_backfill_deadline
+lazy from data import project_base
 lazy from data.articles import quality_history
 lazy from data.articles.current_quality import (
     refresh_saved_quality as _refresh_saved_quality,
 )
 lazy from data.collection_leases import collection_lease
-lazy from data.observations import membership_observed_at
 lazy from runtime.fetch.project_observations import project_cycle
 lazy from shared.identity import configure_pywikibot
 lazy from shared.sources.quarry.projects import query_pages_by_wikiproject
-lazy from shared.sources.template_aliases import template_alias_cache
 lazy from tasks.articles import assessment_history, revision_timeline
 lazy from tasks.articles.current_authorship import (
     refresh_article_creators,
@@ -55,7 +58,6 @@ lazy from tasks.articles.quality_analysis import (
     refresh_quality_analysis as collect,
     unavailable_heads,
 )
-lazy from tasks.articles.quality_authors import refresh_quality_author_activity
 lazy from tasks.articles.quality_history_annotations import (
     refresh as refresh_quality_annotations,
 )
@@ -170,7 +172,10 @@ def _should_yield(
     if owner is None:
         return False
     now = dt.datetime.now(dt.UTC)
-    if now.minute in {59, 0}:
+    if now.minute % ARTICLE_REFRESH_MINUTES in {
+        ARTICLE_REFRESH_MINUTES - 1,
+        0,
+    }:
         return True
     status = read_status(runtime)
     if toolforge_job:
@@ -371,6 +376,13 @@ def _collect(
     ) as acquired:
         if not acquired:
             return
+        cycle = dt.datetime.now(dt.UTC)
+        observed_at = project_base.observed_at(
+            "zhwiki", cycle=cycle, runtime=runtime
+        )
+        if observed_at is None:
+            _LOG.info("Waiting for this quarter's project membership.")
+            return
         configure_pywikibot()
         with (
             resumed_dataset_updates(
@@ -379,49 +391,60 @@ def _collect(
                 task_id,
                 owner,
             ),
-            project_cycle(now=dt.datetime.now(dt.UTC)),
+            project_cycle(now=cycle),
         ):
             site = pywikibot.Site("zh", "wikipedia")
             membership = query_pages_by_wikiproject(site, "电子游戏")
-            observed_at = membership_observed_at(
-                "zhwiki",
-                "电子游戏",
-            ) or dt.datetime.now(dt.UTC)
-            if task_id == _AUTHOR_TASK_ID:
-                _collect_authorship(
-                    site,
-                    membership,
-                    runtime,
-                    max_pages=max_pages,
-                    time_budget=time_budget,
-                    should_yield=should_yield,
-                    observed_at=observed_at,
-                )
-            elif task_id == ARTICLE_ASSESSMENT_HISTORY:
-                _collect_metadata(
-                    site,
-                    membership,
-                    runtime,
-                    observed_at=observed_at,
-                    should_yield=should_yield,
-                    charts=False,
-                )
-            else:
-                collect(
-                    site,
-                    membership,
-                    runtime=runtime,
-                    max_pages=max_pages,
-                    time_budget=time_budget,
-                    should_yield=should_yield,
-                    observed_at=observed_at,
-                )
+            _collect_group(
+                task_id,
+                site,
+                membership,
+                runtime,
+                max_pages=max_pages,
+                time_budget=time_budget,
+                should_yield=should_yield,
+                observed_at=observed_at,
+            )
             if (
                 task_id != ARTICLE_ASSESSMENT_HISTORY
                 and not should_yield()
                 and os.environ.get("ARANAMI_FETCH_ONLY") != "1"
             ):
                 refresh_saved_quality(runtime)
+
+
+def _collect_group(  # ruff: ignore[too-many-arguments] - Bind a cohort and its work budget.
+    task_id: str,
+    site: BaseSite,
+    membership: pl.DataFrame,
+    runtime: Path,
+    *,
+    max_pages: int,
+    time_budget: float,
+    should_yield: Callable[[], bool],
+    observed_at: dt.datetime,
+) -> None:
+    """Advance the selected measurement from the pinned source clock."""
+    if task_id == ARTICLE_ASSESSMENT_HISTORY:
+        _collect_metadata(
+            site,
+            membership,
+            runtime,
+            observed_at=observed_at,
+            should_yield=should_yield,
+            charts=False,
+        )
+        return
+    measure = _collect_authorship if task_id == _AUTHOR_TASK_ID else collect
+    measure(
+        site,
+        membership,
+        runtime=runtime,
+        max_pages=max_pages,
+        time_budget=time_budget,
+        should_yield=should_yield,
+        observed_at=observed_at,
+    )
 
 
 def _collect_metadata(  # ruff: ignore[too-many-arguments] - Preserve exact source and scan scope.
@@ -443,15 +466,14 @@ def _collect_metadata(  # ruff: ignore[too-many-arguments] - Preserve exact sour
                 should_yield=should_yield,
             )
     finally:
-        with template_alias_cache(runtime / "cache/template-aliases"):
-            assessment_history.refresh(
-                site,
-                membership,
-                runtime=runtime,
-                observed_at=observed_at,
-                should_yield=should_yield,
-                backfill=True,
-            )
+        assessment_history.refresh(
+            site,
+            membership,
+            runtime=runtime,
+            observed_at=observed_at,
+            should_yield=should_yield,
+            backfill=True,
+        )
 
 
 def collect_live_metadata(
@@ -488,11 +510,11 @@ def collect_live_metadata(
     except (OSError, SQLAlchemyError, ValueError, PolarsError) as error:
         failures.append(error)
     steps = [
-        partial(refresh_quality_author_activity, site, runtime=runtime),
         partial(
             refresh_quality_annotations,
             site,
             membership,
+            observed_at=observed_at,
             runtime=runtime,
             should_yield=should_yield,
         ),
@@ -608,7 +630,6 @@ def _collect_authorship(  # ruff: ignore[too-many-arguments] - Explicit request 
         _LOG.warning(
             "Could not refresh public editor histories.", exc_info=True
         )
-    refresh_quality_author_activity(site, runtime=runtime)
     refresh_rating_history(
         site,
         membership,

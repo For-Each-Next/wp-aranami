@@ -32,15 +32,15 @@ class TestApplicationIdentity(TestCase):
             "type": "standard",
             "title": "Game",
             "pageid": 1,
+            "revision": "2",
             "namespace": {"id": 0},
             "extract": "Game summary.",
         }
-        with patch.object(
-            summaries.urllib.request,
-            "urlopen",
-            return_value=BytesIO(json.dumps(summary).encode()),
-        ) as fetch:
-            summaries.fetch_summary("Game")
+        with patch.object(summaries.urllib.request, "urlopen") as fetch:
+            response = fetch.return_value.__enter__.return_value
+            response.headers = {}
+            response.read.return_value = json.dumps(summary).encode()
+            summaries.fetch_summary("Game", page_id=1, revision_id=2)
         assert fetch.call_args.args[0].get_header("User-agent") == USER_AGENT
         site = Mock()
         site.dbName.return_value = "zhwiki"

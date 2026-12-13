@@ -336,7 +336,7 @@ class TestDailyCompletion(TestCase):
             )
             is None
         )
-        assert not (self.root / "cache" / "completion").exists()
+        assert not (self.root / "state" / "completion").exists()
         assert new_pages.data.completion(
             replace(prepared, dates=days),
             key,
@@ -380,7 +380,7 @@ class TestDailyCompletion(TestCase):
             )
             is None
         )
-        assert not (self.root / "cache" / "completion").exists()
+        assert not (self.root / "state" / "completion").exists()
 
     def test_expired_damaged_and_config_mismatched_evidence_revalidates(
         self,
@@ -388,7 +388,7 @@ class TestDailyCompletion(TestCase):
         """Require complete evidence for the exact configuration."""
         self._check_renamed_identity_revalidation()
         key = self._checkpoint("new_pages")
-        path = self.root / "cache" / "completion" / f"{key}.json"
+        path = self.root / "state" / "completion" / f"{key}.json"
         assert (
             completion.completed_until(
                 key,
@@ -462,7 +462,7 @@ class TestDailyCompletion(TestCase):
         assert advice == completion.next_daily_run("new_pages", _NOW)
         assert context.edits == []
         record = json.loads(
-            (self.root / "cache" / "completion" / f"{key}.json").read_text(),
+            (self.root / "state" / "completion" / f"{key}.json").read_text(),
         )
         assert record["evidence"] == "verified-wiki"
         output_key = report_key("new-pages", "zhwiki", new_pages._TARGET)
@@ -524,7 +524,7 @@ class TestDailyCompletion(TestCase):
             "new-pages:calendar-month-events-v2:电子游戏",
         )
         record = json.loads(
-            (self.root / "cache" / "completion" / f"{key}.json").read_text(),
+            (self.root / "state" / "completion" / f"{key}.json").read_text(),
         )
         assert record["evidence"] == "verified-wiki"
 
@@ -588,7 +588,7 @@ class TestDailyCompletion(TestCase):
             self.assertRaises(RuntimeError),
         ):
             pageviews.run(context=context)
-        assert not (self.root / "cache" / "completion").exists()
+        assert not (self.root / "state" / "completion").exists()
         bundle = ReportStore().read(
             report_key("pageviews", "zhwiki", pageviews.REPORT_TITLE),
         )
@@ -623,7 +623,7 @@ class TestDailyCompletion(TestCase):
         ):
             assert pageviews.run(context=context) is None
         assert len(context.edits) == 1
-        assert not (self.root / "cache" / "completion").exists()
+        assert not (self.root / "state" / "completion").exists()
         assert not (self.root / "reports").exists()
         assert (self.root / "dry-run" / "data").exists()
         page.assert_not_called()
@@ -667,7 +667,7 @@ class TestDailyCompletion(TestCase):
         ]
         assert context.edits[1].original_text == context.edits[0].text
         assert str(_DAY) in page.text
-        assert (self.root / "cache" / "completion").exists()
+        assert (self.root / "state" / "completion").exists()
 
     def test_fallback_keeps_hourly_retry_without_completion(self) -> None:
         """Retain earlier saves without checkpointing the target."""
@@ -703,7 +703,7 @@ class TestDailyCompletion(TestCase):
         ]
         assert page.save.call_count == len(context.edits)
         assert str(accepted) in page.text
-        assert not (self.root / "cache" / "completion").exists()
+        assert not (self.root / "state" / "completion").exists()
 
     def test_superseded_calculation_cannot_confirm_daily_completion(
         self,
@@ -742,7 +742,7 @@ class TestDailyCompletion(TestCase):
             ) as page,
         ):
             assert pageviews.run(context=context) is None
-        assert not (self.root / "cache" / "completion").exists()
+        assert not (self.root / "state" / "completion").exists()
         page.assert_not_called()
 
     def test_checkpoint_cannot_regress_after_an_older_run_finishes(
@@ -750,7 +750,7 @@ class TestDailyCompletion(TestCase):
     ) -> None:
         """Order durable evidence by its actual invocation start."""
         key = self._checkpoint("pageviews")
-        path = self.root / "cache" / "completion" / f"{key}.json"
+        path = self.root / "state" / "completion" / f"{key}.json"
         saved = path.read_bytes()
         assert (
             completion.record_completion(
@@ -788,7 +788,7 @@ class TestDailyCompletion(TestCase):
         ):
             assert pageviews.run(context=context) is None
         build.assert_not_called()
-        assert not (self.root / "cache" / "completion").exists()
+        assert not (self.root / "state" / "completion").exists()
 
     def test_failed_daily_data_does_not_checkpoint_or_replace_saved_data(
         self,
@@ -828,7 +828,7 @@ class TestDailyCompletion(TestCase):
             self.assertRaises(pageviews.data.PageviewsUnavailableError),
         ):
             pageviews.run(context=context)
-        assert not (self.root / "cache" / "completion").exists()
+        assert not (self.root / "state" / "completion").exists()
         assert ReportStore().read(key).path == saved.path
 
     def test_failed_new_page_save_does_not_establish_completion(self) -> None:
@@ -877,7 +877,7 @@ class TestDailyCompletion(TestCase):
             self.assertRaises(RuntimeError),
         ):
             new_pages.run(context=context)
-        assert not (self.root / "cache" / "completion").exists()
+        assert not (self.root / "state" / "completion").exists()
 
 
 class TestDailyReadiness(TestCase):

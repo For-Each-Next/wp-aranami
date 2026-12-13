@@ -1,116 +1,85 @@
-# Newsletter drafts
+# Reviewing newsletter drafts
 
-Use [Newsletter drafts](https://aranami.toolforge.org/newsletter/) to review
-saved project facts and copy Chinese wikitext for manual publication.
-Background collection supplies the page's read-only data. Editors review the
-draft, complete the editorial prose and publish it on Wikipedia.
+Open `/newsletter/` to inspect drafts for `WikiProject:電子遊戲/簡訊/YYYY-MM`
+and its subpages. The interface supports English, Simplified Chinese and
+Traditional Chinese. The draft stays in Chinese. The preview generates
+wikitext from saved observations and leaves the wiki and archive unchanged.
 
-## Choose an issue and date
+## Select the evidence
 
-Tools → Newsletter drafts opens the oldest started unpublished quarterly
-issue in the cycle beginning with 2027-01. The next draft becomes available
-when its reporting period begins. Published issues appear in the archive for
-one year from their publication date. The Query fieldset groups the labeled
-issue and data-date controls. Changing the issue shows progress beside the
-issue controls and keeps the displayed draft visible. When the latest request
-succeeds, it replaces the draft and date controls and opens the issue at its
-default data date. A failed request keeps the displayed issue and shows a message.
-Without JavaScript, submit the issue's form to load the selected draft.
-Changing the data date opens that date for the displayed issue through its own
-form.
+1. Choose the publication month under **Issue**. Switching issues clears
+   the previous date. From January 2027 the default favors the oldest
+   pending managed issue whose quarter has started. A new quarter can
+   appear while the preceding issue is still current.
+2. Leave the issue undated for the latest draft or choose **Data date**
+   for a saved day. **Data as of** includes that UTC day. **Generated**
+   shows the observation or capture time. Choose the date explicitly
+   when comparing a past draft with a later correction.
+3. Use the archive links for recent publications. Check the
+   [publication window](../tasks/newsletter.md) if a link expires.
 
-Issue `2027-01` covers October–December 2026 in its ordinary pages and all of
-2026 in its separate annual feature. Reporting intervals stay fixed even when
-publication is delayed. The new-page grade breakdown continues to update
-from current assessments until publication, when the latest draft is frozen.
-Dated captures retain the facts observed on their original capture dates.
+For example, these requests select different views when captures exist.
 
-A data date means the inclusive completed day, normally available after the
-following midnight capture. Its actual capture time appears separately. Annual
-and quarterly drafts each offer the dates available in their saved data.
+| Request | Evidence |
+| --- | --- |
+| `/newsletter/?issue=2027-04` | Latest draft covering January to March |
+| `/newsletter/?issue=2027-04&date=2027-02-28` | Quarter through February |
+| `/newsletter/?issue=2027-01&date=2026-06-30` | Annual feature only |
+| `/newsletter/?issue=2027-01&date=2026-12-31` | Fourth quarter and year |
 
-## Review and copy
+January has one date picker for both calendars. A date before October
+can supply only the annual feature. Use at most one date parameter.
+Without `issue`, `date` selects the issue following that quarter and
+`feature_date` selects the following January. The latter works only
+for January issues.
 
-Each accordion is labelled by its destination wiki page. Read the source in
-its readonly expanding text area, use Copy, then follow View page or Edit page.
-If Clipboard is unavailable, Copy selects the source for manual copying. The
-edit link opens Wikipedia's editor with a Chinese source link for the selected
-data date followed by ` [[toolforge:aranami|🌊]]` in the summary. Review the
-literal wikitext and save it on Wikipedia.
+For an open, incomplete issue, the undated preview may add scheduled or
+estimated main-page items for the next two UTC dates. Check entries
+marked `預計` before publication.
+Dated views keep the saved evidence without today's forecasts.
 
-Main, quality and announcement pages contain supported facts. Ordinary feature
-and interview sections are blank editorial scaffolds; January instead has a
-combined annual feature. Replace example images/captions and add editorial
-prose before publishing. Only the two editor-comment invitations use the
-verified reflection preload buttons.
+## Review each destination
 
-Cutoff notices distinguish partial periods. Placeholder sentences and
-unavailable charts represent unknown figures. Current register corrections
-can improve a delayed draft. Earlier data dates retain their original facts.
-Archived drafts render those observations with the current formatting rules.
+Expand the title above **Copy** to see the literal source. The highlighted
+view shows markup. Use MediaWiki preview to check template expansion.
 
-## Interpreting the annual feature
+- Check the main page's issue number, navigation, dates and totals.
+  Compare `/宣告` with the current announcements, homepage appearances,
+  new articles and awards. Check `/特優內容` for dated additions and
+  removals. The generator reuses parsed layouts and can preserve the
+  current `公告` section. Compare all three pages with the latest wiki
+  text to protect newer edits.
+- Write the feature and interview in `/專題` and `/訪談`. January combines
+  both on `/專題`. Replace example credits, blank introductions and
+  placeholders. Check unclassified DYK entries and missing sources.
+- For January issues from 2027, **Download figures** opens **Figure files**
+  when saved PNGs exist. Check the data date and variant (`zh-cn`,
+  `zh-hk` or `zh-tw`) for each promotion, cumulative DYK or grade
+  distribution chart. A date suffix identifies a preview. Check the
+  intended wiki filename against the draft and review the linked plotting
+  source and file description, including attribution and licensing.
 
-From issue 2027-01, the annual figures have PNG downloads in Mainland, Hong
-Kong and Taiwan Chinese. Select **Download figures** in the feature's controls
-to reveal the files. **Chart 1 (zh-CN)**, for example, downloads the first
-figure in Mainland Chinese. **Plotting source code** opens its standalone
-Matplotlib script with the original attribution and font license. **File
-description page** opens the complete `File:` page wikitext as plain text,
-including the drawing code, license, and other editions. Copy that text to
-the Wikipedia file description page.
+**Get explicit maintainer authorization before any live change.** Use
+**View page** to compare the target and **Copy** to copy its whole draft.
+If clipboard access fails, the browser selects the source for Ctrl+C or
+Command+C. **Edit page** opens the wiki editor with an attributed summary.
+Paste and merge the reviewed changes manually. Preview and inspect the
+diff before saving. Uploading figures and updating `Module:VGNL/data`
+are separate editorial actions.
 
-Each caption shows the data cutoff when the figure has one. Its PNG, Python
-script, and `.wikitext` use the same basename, with a `_YYYYMMDD` suffix for
-previews. A digest in each URL identifies the saved inputs, renderer and
-font. The draft's File2 calls use the undated publication names. The
-comparison pairs the current distribution with the previous January issue's
-published picture.
+## If the preview fails
 
-The four data sections remain `內容評審`, `新章推薦`, `条目报告` and
-`榮譽表彰`, in that order. Quality lists follow actual recorded promotions and
-removals, with source-linked dates and hidden MMDD editorial markers. Each
-article counts once at its surviving grade for the year. Demotions apply in
-the year they occurred. Nomination credits and listing-time text authorship
-use independent evidence. Explicit non-main-author claims remain visible, and
-unsupported roles remain unknown.
+- A failed issue switch can leave the previous draft visible. Check
+  the selected issue and page title before copying. Reload the intended
+  URL or use the ordinary form with JavaScript disabled.
+- **Draft unavailable** means no usable facts for that selection. Try a
+  listed day. HTTP 400 indicates an invalid issue, repeated parameter or
+  date outside the period. HTTP 404 can mean a retired or expired issue.
+- HTTP 503 indicates a saved-data read failure. An explicit saved date
+  may still work if the current observation is damaged. Report the URL,
+  issue and date to the maintainer. For missing files, check the
+  `newsletter-daily` logs. Browser requests cannot regenerate them.
 
-The first chart groups FA with FL and A with AL, then shows GA and B+.
-Groups whose counts are zero in every year are omitted from the legend.
-
-DYK statistics count each subject's first appearance. Category and subgroup
-placements in the January issue's wiki `專題` take priority in the next draft
-refresh.
-Subjects without a unique placement use supported game-year categories and
-observed fictional-character, biography, company and music memberships.
-When `角色與元素` has manual subgroups, its articles without a subgroup go
-under a nested `待分類`. Subjects that still lack any category appear under
-the top-level `待分類`. Annual charts
-extend only evidenced historical series. Article stock uses observed
-membership and new-article counts use the curated register. Edit counts use
-retained replica aggregates.
-
-Pageviews uses observations within the calendar year. Measured daily rows
-support annual totals and rankings. With incomplete coverage, totals remain
-unknown and measured entries can still appear in rankings. Titles, assessments
-and task-force membership come from the midnight project dataset even when
-traffic arrives later. Monthly winners retain exact source periods and revision
-links when available. Earlier saved date selections retain the original
-traffic and register observations.
-
-The new-article summary updates each month's count from the curated register
-through the selected completed day. For example, November registrations update
-`11月計…篇` in the October–December issue throughout November.
-
-Annual ACG awards include all positive gains and mark first-year scorers with
-`N`. Quarterly awards retain their own top-five/tie and newcomer rules.
-Community honors and prose remain editorial work. Historical endpoints require
-saved evidence for their own dates.
-
-[Collection contracts](../tasks/newsletter.md) explain cutoffs, storage, and
-historical source coverage. [Saved data](../data/storage.md) defines the independent
-project, traffic and event datasets behind the interface.
-
-Current draft previews reuse the homepage's saved next-two-day estimates and
-mark them as expected appearances. Appearance counts require confirmed events.
-Frozen and dated issue views retain their own saved observations.
+See the [request handler](../../src/webservice/server.py),
+[copy controls](../../src/webservice/public_html/newsletter.js) and
+[figure downloads](../../src/webservice/newsletter_charts.py).

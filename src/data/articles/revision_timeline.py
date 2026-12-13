@@ -6,18 +6,30 @@
 from __future__ import annotations
 
 import datetime as dt
+import logging
 import sys
-from contextlib import suppress
+from contextlib import AbstractContextManager, suppress
 from pathlib import Path
 
 import polars as pl
 
+from data.articles.prose_measurements import VERSION as PROSE_VERSION
 from data.articles.storage import DEFAULT_ROOT
 from data.paths import storage_path
 from shared.support.cache import ParquetCache
-from shared.support.files import atomic_writer, open_regular
-from shared.support.parquet import parquet_metadata, validate_parquet_metadata
+from shared.support.files import (
+    atomic_writer,
+    exclusive_file_lock,
+    open_regular,
+    sync_directory,
+)
+from shared.support.parquet import (
+    frame_digest,
+    parquet_metadata,
+    validate_parquet_metadata,
+)
 
+_LOGGER = logging.getLogger(__name__)
 _SHARDS = 32
 _MAX_ROWS = 50_000
 _MAX_BYTES = 8 * 1024 * 1024
@@ -43,7 +55,15 @@ _SIZES = {
         ("_bytes", pl.Int64),
     )
 }
-_SCHEMA = {**_YEARS, "head": pl.Int64, **_SIZES}
+_FIELDS = {**_YEARS, "head": pl.Int64, **_SIZES}
+_SCHEMA = {
+    **_FIELDS,
+    "maximum_id": pl.Int64,
+    "reconciled_at": _STAMP,
+}
+UPDATE_SCHEMA = {**_FIELDS, "maximum_id": pl.Int64, "after": pl.Int64}
+_UNVERIFIED = dt.datetime(1970, 1, 1, tzinfo=dt.UTC)
+_PROSE_KIND = f"prose-{PROSE_VERSION}"
 _KEYS = ["page_id", "year"]
 _SAMPLE = {"page_id": pl.Int64, "revision_id": pl.Int64, "at": _STAMP}
 _PROSE_KEYS = [*_SAMPLE, "list_prose"]
@@ -56,7 +76,7 @@ PROSE_SCHEMA = {
 _PROSE = {
     wiki: ParquetCache(
         schema=PROSE_SCHEMA,
-        contract=f"{wiki}-video-games-article-revision-prose:1",
+        contract=f"{wiki}-video-games-article-revision-{_PROSE_KIND}:1",
         max_rows=2 * _MAX_ROWS,
         max_bytes=_MAX_BYTES,
         reuse=True,
@@ -105,7 +125,7 @@ def prose_path_for(
     Returns:
         The shard path used for data reads and generation identity.
     """
-    return _shard_path(runtime, _shard_for(page_id), wiki, "prose")
+    return _shard_path(runtime, _shard_for(page_id), wiki, _PROSE_KIND)
 
 
 def _shard_for(page_id: int) -> int:
@@ -134,7 +154,7 @@ def _invalid_sample(name: str) -> pl.Expr:
         (stamp.is_null() != pl.col(name + "_revision").is_null())
         | (stamp.is_null() != pl.col(name + "_bytes").is_null())
         | ~stamp.is_between(pl.col("first_edit"), pl.col("last_edit"))
-        | ~pl.col(name + "_revision").is_between(1, pl.col("head"))
+        | ~pl.col(name + "_revision").is_between(1, pl.col("maximum_id"))
         | (pl.col(name + "_bytes") < 0)
     ).fill_null(value=False)
 
@@ -152,10 +172,12 @@ def _validate(rows: pl.DataFrame, shard: int) -> None:
     if (
         rows.n_unique(_KEYS) != rows.height
         or rows.filter(
-            pl.any_horizontal(pl.exclude(*_SIZES).is_null())
+            pl.any_horizontal(pl.exclude(*_SIZES, "reconciled_at").is_null())
             | (pl.col("page_id") <= 0)
             | ((pl.col("page_id") % _SHARDS) != shard)
             | (pl.col("head") <= 0)
+            | (pl.col("maximum_id") < pl.col("head"))
+            | (pl.col("reconciled_at") < _UNVERIFIED)
             | (pl.col("edits") <= 0)
             | ~year.is_between(_EARLIEST_YEAR, dt.datetime.now(dt.UTC).year)
             | (pl.col("first_edit").dt.year() != year)
@@ -165,7 +187,13 @@ def _validate(rows: pl.DataFrame, shard: int) -> None:
             | _invalid_sample("size")
             | (first_size.is_null() != size.is_null())
             | (first_size > size).fill_null(value=False)
-            | (pl.col("head").n_unique().over("page_id") != 1),
+            | pl.any_horizontal(
+                pl
+                .col("head", "maximum_id", "reconciled_at")
+                .n_unique()
+                .over("page_id")
+                != 1,
+            ),
         ).height
     ):
         raise ValueError(_INVALID)
@@ -193,13 +221,27 @@ def _scan_shard(
     if page_id is not None:
         scan = scan.filter(pl.col("page_id") == page_id)
     rows = scan.collect()
+    # Recheck existing annual observations once before extending them.
+    first_generation = rows.schema == pl.Schema(_FIELDS)
+    version = 1 if first_generation else 2
     validate_parquet_metadata(
         metadata,
         rows,
-        contract=f"{wiki}-video-games-article-revision-timeline:1",
+        contract=f"{wiki}-video-games-article-revision-timeline:{version}",
         allow_legacy=False,
         row_count=row_count,
     )
+    if (
+        not first_generation
+        and row_count == rows.height
+        and (metadata.get("sha256") != frame_digest(rows))
+    ):
+        raise ValueError(_INVALID)
+    if first_generation:
+        rows = rows.with_columns(
+            pl.col("head").alias("maximum_id"),
+            pl.lit(_UNVERIFIED).alias("reconciled_at"),
+        )
     if rows.schema != pl.Schema(_SCHEMA):
         raise ValueError(_INVALID)
     if not rows.is_empty() or page_id is None:
@@ -229,14 +271,56 @@ def _read(
         return pl.DataFrame(schema=_SCHEMA)
 
 
-def heads(runtime: Path, *, wiki: str = "zhwiki") -> pl.DataFrame:
-    """Read only the committed identities into the collector's schedule.
+def writer(runtime: Path, wiki: str) -> AbstractContextManager[None]:
+    """Serialize edits and invalidation across both background services.
 
     Returns:
-        One page ID and head per saved series, including former members.
+        Exclusive history lock scoped to this project and wiki.
+    """
+    path = storage_path(
+        runtime,
+        str(DEFAULT_ROOT / f"{_PREFIX[wiki]}article-revision-timeline.lock"),
+    )
+    path.parent.mkdir(parents=True, exist_ok=True)
+    return exclusive_file_lock(path)
+
+
+def _baseline(runtime: Path, shard: int, wiki: str) -> pl.DataFrame:
+    """Recover damaged history shards only through full source scans.
+
+    Returns:
+        Valid committed rows or a typed frame requiring reconciliation.
+    """
+    try:
+        return _read(runtime, shard, wiki=wiki)
+    except ValueError, pl.exceptions.PolarsError:
+        _LOGGER.warning(
+            "Rebuilding damaged %s article timeline shard %s.",
+            wiki,
+            shard,
+            exc_info=True,
+        )
+        return pl.DataFrame(schema=_SCHEMA)
+
+
+def heads(runtime: Path, *, wiki: str = "zhwiki") -> pl.DataFrame:
+    """Identify incremental anchors and the oldest full scans.
+
+    Returns:
+        One page ID, head, high-water mark and check per saved history.
     """
     return pl.concat([
-        _read(runtime, shard, wiki=wiki).select("page_id", "head").unique()
+        _baseline(runtime, shard, wiki)
+        .select(
+            "page_id",
+            "head",
+            "maximum_id",
+            "reconciled_at",
+            (pl.col("reconciled_at") > _UNVERIFIED)
+            .fill_null(value=False)
+            .alias("aggregate"),
+        )
+        .unique()
         for shard in range(_SHARDS)
     ])
 
@@ -295,12 +379,44 @@ def _read_prose(runtime: Path, shard: int, wiki: str) -> pl.DataFrame:
     """
     try:
         rows = _PROSE[wiki].read_required(
-            _shard_path(runtime, shard, wiki, "prose"),
+            _shard_path(runtime, shard, wiki, _PROSE_KIND),
         )
+        _validate_prose(rows, shard)
     except FileNotFoundError:
         return pl.DataFrame(schema=PROSE_SCHEMA)
-    _validate_prose(rows, shard)
+    except ValueError:
+        _LOGGER.warning(
+            "Rebuilding damaged %s article prose shard %s.",
+            wiki,
+            shard,
+            exc_info=True,
+        )
+        return pl.DataFrame(schema=PROSE_SCHEMA)
     return rows
+
+
+def _prioritize(
+    rows: pl.DataFrame, limit: int
+) -> tuple[pl.DataFrame, pl.DataFrame]:
+    """Reserve separate bounded slots for missing and existing counts.
+
+    Returns:
+        Matching ordered batches, with known restrictions first.
+    """
+    due = rows.sort(
+        "restricted",
+        "checked_at",
+        "rank",
+        "grade_order",
+        "page_id",
+        "at",
+        descending=[True, False, True, False, False, True],
+        nulls_last=[True, False, True, True, True, True],
+    )
+    return (
+        due.filter(pl.col("count").is_null()).head(limit),
+        due.filter(pl.col("count").is_not_null()).head(limit),
+    )
 
 
 def pending_prose(
@@ -331,7 +447,15 @@ def pending_prose(
             continue
         due = (
             _samples(rows)
-            .join(cohort.drop("head"), on="page_id", validate="m:1")
+            .join(cohort, on="page_id", validate="m:1")
+            .with_columns(
+                (
+                    (pl.col("head") == pl.col("revision_id"))
+                    & ~pl.col("head_visible")
+                )
+                .fill_null(value=False)
+                .alias("restricted")
+            )
             .join(
                 _read_prose(runtime, shard, wiki),
                 on=_PROSE_KEYS,
@@ -339,7 +463,8 @@ def pending_prose(
                 validate="1:1",
             )
             .filter(
-                pl.col("checked_at").is_null()
+                pl.col("restricted")
+                | pl.col("checked_at").is_null()
                 | (
                     pl.col("checked_at")
                     <= pl
@@ -349,29 +474,15 @@ def pending_prose(
                 ),
             )
         )
-        candidates.append(due)
+        # Keep the initial full-cohort backfill inside the worker's
+        # memory bound by reducing to per-shard contenders first.
+        if not due.is_empty():
+            candidates.extend(_prioritize(due, limit))
     if not candidates:
         empty = pl.DataFrame(schema=PROSE_SCHEMA)
         return empty, empty
-    due = pl.concat(candidates).sort(
-        "checked_at",
-        "rank",
-        "grade_order",
-        "page_id",
-        "at",
-        descending=[False, True, False, False, True],
-        nulls_last=[False, True, True, True, True],
-    )
-    return (
-        due
-        .filter(pl.col("count").is_null())
-        .head(limit)
-        .select(*PROSE_SCHEMA),
-        due
-        .filter(pl.col("count").is_not_null())
-        .head(limit)
-        .select(*PROSE_SCHEMA),
-    )
+    pending, previous = _prioritize(pl.concat(candidates), limit)
+    return pending.select(*PROSE_SCHEMA), previous.select(*PROSE_SCHEMA)
 
 
 def commit_prose(runtime: Path, updates: pl.DataFrame, *, wiki: str) -> None:
@@ -415,7 +526,7 @@ def commit_prose(runtime: Path, updates: pl.DataFrame, *, wiki: str) -> None:
         _validate_prose(merged, shard)
         if not previous.equals(merged):
             _PROSE[wiki].write(
-                _shard_path(runtime, shard, wiki, "prose"),
+                _shard_path(runtime, shard, wiki, _PROSE_KIND),
                 merged,
             )
 
@@ -490,6 +601,8 @@ def _merged(previous: pl.DataFrame, updates: pl.DataFrame) -> pl.DataFrame:
         .group_by(*_KEYS, "head")
         .agg(
             pl.col("edits").sum(),
+            pl.col("maximum_id").max(),
+            pl.col("reconciled_at").min(),
             pl.col("first_edit").min(),
             pl.col("last_edit").max(),
             pl
@@ -506,19 +619,91 @@ def _merged(previous: pl.DataFrame, updates: pl.DataFrame) -> pl.DataFrame:
             )
             .first(),
         )
+        .with_columns(
+            pl.col("maximum_id").max().over("page_id"),
+            pl.col("reconciled_at").min().over("page_id"),
+        )
         .select(*_SCHEMA)
     )
     return pl.concat([retained, revised]).sort(_KEYS)
 
 
+def _write(runtime: Path, rows: pl.DataFrame, shard: int, wiki: str) -> None:
+    """Replace one validated history shard under its writer lock.
+
+    Raises:
+        ValueError: The serialized shard exceeds its size limit.
+    """
+    path = _shard_path(runtime, shard, wiki)
+    if rows.is_empty():
+        path.unlink(missing_ok=True)
+        sync_directory(path.parent)
+        return
+    _validate(rows, shard)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with atomic_writer(path) as stream:
+        rows.write_parquet(
+            stream,
+            metadata=parquet_metadata(
+                rows,
+                contract=f"{wiki}-video-games-article-revision-timeline:2",
+                metadata={"sha256": frame_digest(rows)},
+            ),
+            row_group_size=_ROWS_PER_GROUP,
+        )
+        if stream.tell() > _MAX_BYTES:
+            raise ValueError(_INVALID)
+
+
+def invalidate_history(
+    runtime: Path,
+    page_ids: set[int],
+    *,
+    wiki: str = "zhwiki",
+) -> None:
+    """Revoke confirmed changed pages and force complete recollection.
+
+    The private revision archive invokes this when ownership, history
+    or visibility changes without a corresponding change to the head.
+    """
+    affected = pl.DataFrame(
+        {"page_id": sorted(page_ids)},
+        schema={"page_id": pl.Int64},
+    )
+    with writer(runtime, wiki):
+        for (shard,), withdrawn in (
+            affected
+            .with_columns((pl.col("page_id") % _SHARDS).alias("_shard"))
+            .partition_by("_shard", as_dict=True, include_key=False)
+            .items()
+        ):
+            series = _read(runtime, shard, wiki=wiki)
+            kept = series.join(withdrawn, on="page_id", how="anti")
+            if kept.height != series.height:
+                _write(runtime, kept, shard, wiki)
+            samples = _read_prose(runtime, shard, wiki)
+            kept = samples.join(withdrawn, on="page_id", how="anti")
+            if kept.height != samples.height:
+                _PROSE[wiki].write(
+                    _shard_path(runtime, shard, wiki, _PROSE_KIND),
+                    kept,
+                )
+
+
 def commit(
-    runtime: Path, updates: pl.DataFrame, *, wiki: str = "zhwiki"
+    runtime: Path,
+    updates: pl.DataFrame,
+    *,
+    wiki: str = "zhwiki",
+    checked_at: dt.datetime | None = None,
 ) -> None:
     """Select complete per-article facts under the caller's lease.
 
     Each atomic shard replacement preserves the other pages. A zero
     lower anchor replaces a history, including when its head recedes.
     For a nonzero anchor the update contains only the newly read edits.
+    Histories tracked by the shared revision archive use a null local
+    recheck date. Aggregate-only pages keep their own check time.
 
     Raises:
         ValueError: The source facts or saved baseline are invalid.
@@ -527,27 +712,30 @@ def commit(
     for (shard,), rows in (
         updates
         .with_columns(
+            pl.lit(checked_at, dtype=_STAMP).alias("reconciled_at"),
             (pl.col("page_id") % _SHARDS).alias("_shard"),
         )
         .partition_by("_shard", as_dict=True, include_key=False)
         .items()
     ):
         _validate(rows.select(*_SCHEMA), shard)
-        merged = _merged(_read(runtime, shard, wiki=wiki), rows)
-        _validate(merged, shard)
-        path = _shard_path(runtime, shard, wiki)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        with atomic_writer(path) as stream:
-            merged.write_parquet(
-                stream,
-                metadata=parquet_metadata(
-                    merged,
-                    contract=f"{wiki}-video-games-article-revision-timeline:1",
-                ),
-                row_group_size=_ROWS_PER_GROUP,
+        previous = _baseline(runtime, shard, wiki)
+        merged = _merged(previous, rows)
+        _write(runtime, merged, shard, wiki)
+        # A merge, rollback or visibility change can displace samples
+        # without producing a pending replacement in this same pass.
+        samples = _read_prose(runtime, shard, wiki)
+        if not samples.is_empty():
+            kept = samples.join(
+                _samples(merged),
+                on=list(_SAMPLE),
+                how="semi",
             )
-            if stream.tell() > _MAX_BYTES:
-                raise ValueError(_INVALID)
+            if kept.height != samples.height:
+                _PROSE[wiki].write(
+                    _shard_path(runtime, shard, wiki, _PROSE_KIND),
+                    kept,
+                )
 
 
 def load(

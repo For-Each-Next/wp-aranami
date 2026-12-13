@@ -7,30 +7,32 @@ complete prepared rows without fetching or interpreting source pages.
 
 from __future__ import annotations
 
-import datetime as dt
 import html
 import logging
 from dataclasses import replace
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 import mwparserfromhell
 import polars as pl
 
+from data import enwiki
 from data.article_changes import (
     NOMINATION_GRADES,
     OldArticle,
     compare_articles,
     compare_nominations,
 )
+from data.articles import project_links
 from data.key_articles import PreparedPublication, ReportData, ReportDefinition
 from data.reports import ReportStore, report_key
 from data.runtime.report_membership import load_membership, save_membership
-from shared.sources.quarry import enwp
 from shared.support.regions import region_content
 from shared.support.templates import template_page
 from tasks.enwiki import quality_listing_dates, reviews as review_sources
 
 if TYPE_CHECKING:
+    import datetime as dt
     from collections.abc import Mapping, Sequence
 
     from pywikibot.site import BaseSite
@@ -614,7 +616,8 @@ def prepare_reports(
     specs: Sequence[ReportDefinition],
     site: BaseSite,
     *,
-    english_members: pl.DataFrame | None = None,
+    english_members: pl.DataFrame,
+    observed_at: dt.datetime,
 ) -> ReportData:
     """Prepare shared article data from supplied report wikitext.
 
@@ -623,17 +626,16 @@ def prepare_reports(
         specs: Report membership and marker configurations.
         site: Site providing template title and namespace rules.
         english_members: Completed daily English project page table.
+        observed_at: Completion of the corresponding Replica query.
 
     Returns:
         Shared rows and memberships for rendering and summaries.
-        Quality reports include cached English listing dates; source
-        reads refresh disposable date snapshots when needed.
+        Quality reports include exact revision-keyed listing dates.
 
     Raises:
         ValueError: A required managed body region is absent.
     """
     old_articles = {}
-    old_ids = []
     for spec in specs:
         text = existing[spec.name]
         if spec.membership_region is not None:
@@ -643,11 +645,6 @@ def prepare_reports(
                 raise ValueError(message)
             text = body
         parsed = parse_old_articles(text, site)
-        old_ids.extend(
-            article.item_id
-            for article in parsed.values()
-            if article.item_id is not None
-        )
         old_articles[spec.name] = (
             {
                 name: article
@@ -658,16 +655,11 @@ def prepare_reports(
             else parsed
         )
     _LOGGER.info("Collecting English comparison articles and assessments.")
-    articles = normalize_en_pages(
-        enwp.fetch_en_key_pages()
-        if english_members is None
-        else enwp.fetch_en_key_pages(english_members),
-    )
-    new_ids = articles.get_column("item_id").to_list()
-    sitelinks = enwp.fetch_wikidata_sitelinks(sorted(set(new_ids + old_ids)))
-    labels = enwp.fetch_wikidata_labels(new_ids)
-    states = enwp.fetch_zh_page_states(
-        sitelinks.get_column("zh_title").to_list(),
+    pages, talks = enwiki.comparison_inputs(observed_at, english_members)
+    articles = normalize_en_pages(pages)
+    sitelinks, labels, states = project_links.comparison(
+        Path.cwd(),
+        observed_at=observed_at,
     )
     rows = build_enriched_rows(articles, sitelinks, labels, states)
     review_rows = None
@@ -675,7 +667,7 @@ def prepare_reports(
         rows = rows.join(
             quality_listing_dates.listing_dates(
                 articles,
-                talk_observations=english_members,
+                talk_observations=talks,
             ),
             on="page_id",
             how="left",
@@ -689,7 +681,7 @@ def prepare_reports(
         )
         review_dates = review_sources.review_dates(
             rows.filter(pl.col("en_reviews").is_not_null()),
-            talk_observations=english_members,
+            talk_observations=talks,
         )
         if not review_rows.is_empty():
             review_rows = review_rows.join(
@@ -706,6 +698,6 @@ def prepare_reports(
         rows=rows,
         old_articles=old_articles,
         linked_titles=build_item_to_zh_title(sitelinks),
-        calculated_at=dt.datetime.now(dt.UTC),
+        calculated_at=observed_at,
         reviews=review_rows,
     )

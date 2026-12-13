@@ -18,9 +18,9 @@ from __future__ import annotations
 import datetime as dt
 import re
 from collections import Counter
-from dataclasses import dataclass, replace
+from dataclasses import replace
 from functools import cache
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING
 from urllib.parse import unquote
 
 import mwparserfromhell
@@ -39,6 +39,8 @@ from pywikibot.exceptions import InvalidTitleError, SiteDefinitionError
 from pywikibot.page import BaseLink
 from pywikibot.site import Namespace
 
+from data.alert_metadata import AlertEvidence
+from shared.review_sources import COPYVIO_BOARD, deletion_log_title
 from shared.support.dates import parse_complete_date
 from shared.support.templates import active_templates, template_page
 from shared.support.wikitext import clean_value
@@ -55,8 +57,7 @@ from tasks.zhwiki.reviews import (
 if TYPE_CHECKING:
     from collections.abc import Collection, Iterator, Mapping
 
-Direction = Literal["to", "from", "with"]
-DiscussionKind = Literal["discussion", "talk"]
+    from data.alert_metadata import Direction, DiscussionKind
 
 _MERGE_DIRECTIONS: dict[str, Direction] = {
     "merge": "with",
@@ -281,39 +282,6 @@ _TOPIC_WORDS = {
 _MAX_TARGETS = 20
 _MAX_REASON = 500
 _RFC_ID = re.compile(r"[A-Za-z0-9_-]{1,128}")
-_COPYVIO_BOARD = "Wikipedia:頁面存廢討論/疑似侵權"
-
-
-@dataclass(frozen=True, slots=True)
-class AlertEvidence:
-    """An active tag or independently matched discussion observation."""
-
-    kind: str
-    direction: Direction | None = None
-    targets: tuple[str, ...] = ()
-    discussion_title: str | None = None
-    section: str | None = None
-    started_at: dt.datetime | None = None
-    started_on: str | None = None
-    nominator: str | None = None
-    reason: str | None = None
-    discussion_kind: DiscussionKind | None = None
-    topic_id: str | None = None
-    participant_count: int | None = None
-    closed_at: dt.datetime | None = None
-    result: str | None = None
-
-    @property
-    def identity(
-        self,
-    ) -> tuple[str, Direction | None, tuple[str, ...], str | None]:
-        """Tag identity independent of mutable details."""
-        return (
-            self.kind,
-            self.direction,
-            tuple(sorted(self.targets)),
-            self.topic_id or self.section,
-        )
 
 
 def _local_page(value: str, context: Page) -> Page | None:
@@ -528,7 +496,7 @@ def _merge_discussion(
                 if alert.direction == "from" and (alert.targets)
                 else page.title(with_section=False)
             )
-            return f"Wikipedia:頁面存廢討論/記錄/{day:%Y/%m/%d}#{section}"
+            return f"{deletion_log_title(day)}#{section}"
         return None
     if "discuss" in params:
         discussion = _linked_page(params["discuss"], page)
@@ -700,7 +668,7 @@ def _simple_tag(
                     nominator=user,
                     reason=_text(params, "url"),
                 ),
-                f"{_COPYVIO_BOARD}#{anchor}" if anchor else _COPYVIO_BOARD,
+                f"{COPYVIO_BOARD}#{anchor}" if anchor else COPYVIO_BOARD,
             )
     return alert
 

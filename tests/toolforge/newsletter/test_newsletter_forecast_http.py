@@ -17,9 +17,10 @@ from starlette.testclient import TestClient
 from data.newsletter.archive import DEFAULT_PATH, NewsletterDraftArchive
 from data.newsletter.observations import OBSERVATIONS_PATH, save_observation
 from data.newsletter.schema import valid_newsletter
-from data.website import SNAPSHOT_SCHEMA, save_report_cache
+from data.website import save_snapshot, validate_dashboard_snapshot
 from newsletter.test_newsletter_forecasts import _NOW, _dashboard, _facts
 from newsletter.test_newsletter_historical_http import _files
+from tasks.website.collect import collect_dashboard
 from webservice import server
 
 
@@ -44,10 +45,9 @@ class TestNewsletterForecastRequests(TestCase):
     """Reuse current forecasts without changing saved facts."""
 
     @staticmethod
-    def test_preview_reads_private_forecast_without_dashboard() -> None:
+    def test_preview_and_dashboard_use_one_published_forecast() -> None:
         """Render the same saved slot in the preview and dashboard."""
         day = _NOW.date()
-        following = day + dt.timedelta(days=1)
         stamp = _NOW.isoformat(timespec="seconds")
         upcoming = _dashboard()["homepage"]["upcoming"][0]
         with TemporaryDirectory() as directory:
@@ -57,39 +57,27 @@ class TestNewsletterForecastRequests(TestCase):
                 {"issues": {"2027-01": _facts()}},
                 valid_newsletter,
             )
-            save_report_cache(
-                runtime / "data/parsed/recognized.json",
-                {
-                    "schema": SNAPSHOT_SCHEMA,
-                    "config_id": "a" * 64,
-                    "attempt_config_id": "a" * 64,
-                    "observed_at": stamp,
-                    "attempted_at": stamp,
-                    "failed": False,
-                    "data": {
-                        "period": {
-                            "start": day.isoformat(),
-                            "end": following.isoformat(),
-                            "label": "One observed UTC day",
-                        },
-                        "homepage": {"featured": [], "good": []},
-                        "newsletter_forecasts": {"upcoming": [upcoming]},
-                        "sources": [],
-                    },
-                },
+            dashboard = collect_dashboard(
+                day, days=1, now=_NOW, only_reports=frozenset()
             )
+            report = dashboard["reports"]["recognized"]
+            report.update(
+                last_success_at=stamp,
+                last_attempt_at=stamp,
+                source_config_id=report["config_id"],
+                period=dashboard["period"],
+            )
+            dashboard["homepage"].update(featured=[], good=[])
+            dashboard["homepage_forecasts"] = {"upcoming": [upcoming]}
+            assert validate_dashboard_snapshot(dashboard)
+            save_snapshot(runtime / "data/parsed/dashboard.json", dashboard)
             with (
                 TestClient(server.create_app(runtime)) as client,
                 patch.object(server.dt, "datetime", _Clock),
                 patch("pywikibot.Site", side_effect=AssertionError("source")),
             ):
                 before = _files(runtime)
-                with patch.object(
-                    server._PublicViews,
-                    "_dashboard",
-                    side_effect=AssertionError("dashboard"),
-                ):
-                    preview = client.get("/newsletter/?issue=2027-01&lang=en")
+                preview = client.get("/newsletter/?issue=2027-01&lang=en")
                 assert preview.status_code == 200
                 assert "FutureFA" in preview.text
                 dashboard = client.get("/?lang=en")
@@ -116,7 +104,9 @@ class TestNewsletterForecastRequests(TestCase):
                 patch.object(
                     server._PublicViews,
                     "_dashboard",
-                    return_value=_dashboard(),
+                    return_value={
+                        "homepage_forecasts": _dashboard()["homepage"]
+                    },
                 ) as saved,
                 patch("pywikibot.Site", side_effect=AssertionError("source")),
                 patch(
@@ -156,7 +146,9 @@ class TestNewsletterForecastRequests(TestCase):
                 patch.object(
                     server._PublicViews,
                     "_dashboard",
-                    return_value=_dashboard(),
+                    return_value={
+                        "homepage_forecasts": _dashboard()["homepage"]
+                    },
                 ) as saved,
                 patch("pywikibot.Site", side_effect=AssertionError("source")),
                 patch(

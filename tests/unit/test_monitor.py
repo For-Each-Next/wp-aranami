@@ -226,7 +226,7 @@ class TestMonitor(TestCase):
             tzinfo=dt.timezone(dt.timedelta(hours=8)),
         )
         expected = {
-            "dyks": dt.datetime(2026, 10, 3, 1, 0, tzinfo=dt.UTC),
+            "dyks": dt.datetime(2026, 10, 3, 0, 15, tzinfo=dt.UTC),
             "new_pages": dt.datetime(2026, 10, 3, 1, 0, tzinfo=dt.UTC),
             "assessment_lists": dt.datetime(
                 2026,

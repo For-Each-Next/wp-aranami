@@ -12,6 +12,7 @@ import datetime as dt
 import fcntl
 import hashlib
 import json
+import logging
 import os
 import re
 import shutil
@@ -21,6 +22,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from threading import RLock
 from typing import TYPE_CHECKING
+
+import polars as pl
 
 from data.paths import (
     artifact_files,
@@ -60,9 +63,16 @@ from shared.support.parquet_tables import (
 
 if TYPE_CHECKING:
     from collections.abc import Iterator, Mapping
+    from typing import TypeGuard
 
-    import polars as pl
-
+_LOGGER = logging.getLogger(__name__)
+_INVALID_GENERATION = (
+    FileNotFoundError,
+    ValueError,
+    KeyError,
+    TypeError,
+    pl.exceptions.PolarsError,
+)
 _KEY = re.compile(r"[a-z0-9][a-z0-9._-]{0,127}")
 _RUN_ID = re.compile(r"[0-9a-f]{32}")
 _GENERATION = re.compile(
@@ -122,6 +132,31 @@ class ReportBundle:
     tables: Mapping[str, pl.DataFrame]
     wikitext: str
     selected: bool = True
+
+
+def is_field_map(value: object) -> TypeGuard[dict[str, object]]:
+    """Return whether a stored object has string field names."""
+    return isinstance(value, dict) and all(
+        isinstance(key, str) for key in value
+    )
+
+
+def manifest_section(
+    manifest: Mapping[str, object], name: str
+) -> Mapping[str, object]:
+    """Read an object-valued section of a stored report.
+
+    Returns:
+        The fields of the requested manifest section.
+
+    Raises:
+        ValueError: The section is absent or malformed.
+    """
+    value = manifest.get(name)
+    if not is_field_map(value):
+        message = f"Invalid report manifest section: {name}."
+        raise ValueError(message)
+    return value
 
 
 def report_key(
@@ -207,6 +242,19 @@ def _timestamp(value: dt.datetime) -> str:
     return value.astimezone(dt.UTC).isoformat(timespec="microseconds")
 
 
+def _generation_ids(directory: Path) -> set[str]:
+    """Identify the generation names in either directory layout.
+
+    Returns:
+        Logical names without the flat file prefix and artifact suffix.
+    """
+    files = artifact_files(directory)
+    if flat_root(directory) is None:
+        return {path.name for path in files}
+    prefix = flat_path(directory).name + "--"
+    return {path.name.removeprefix(prefix).split("--", 1)[0] for path in files}
+
+
 def _generation_name(directory: Path, family: str, now: dt.datetime) -> str:
     """Allocate a readable UTC identity while holding the report lock.
 
@@ -222,18 +270,8 @@ def _generation_name(directory: Path, family: str, now: dt.datetime) -> str:
     collision = re.compile(re.escape(prefix) + r"(?:-([1-9][0-9]*))?")
     sequences = [
         int(match[1] or 0)
-        for path in artifact_files(directory)
-        if (
-            match := collision.fullmatch(
-                path.name.removeprefix(flat_path(directory).name + "--").split(
-                    "--",
-                    1,
-                )[0]
-                if flat_root(directory) is not None
-                else path.name,
-            )
-        )
-        is not None
+        for name in _generation_ids(directory)
+        if (match := collision.fullmatch(name)) is not None
     ]
     return f"{prefix}-{max(sequences) + 1}" if sequences else prefix
 
@@ -262,6 +300,23 @@ def _write_table(path: Path, frame: pl.DataFrame) -> dict[str, object]:
         },
         "sha256": digest,
     }
+
+
+def _stage_report_table(
+    destination: Path,
+    frame: pl.DataFrame,
+    previous: tuple[Path, object] | None,
+) -> object:
+    """Reuse a verified immutable table or write changed rows.
+
+    Returns:
+        The storage metadata validated before the selector changes.
+    """
+    if previous is None:
+        return _write_table(destination, frame)
+    source, metadata = previous
+    link_table(source, destination)
+    return metadata
 
 
 def _install_flat_generation(staged: Path, final: Path) -> None:
@@ -473,15 +528,10 @@ class ReportStore:
                 "data",
                 "records",
             }
-            or self.root.parent.name == "cache"
+            or self.root.parent.name in {"cache", "state"}
             else self.root.parent
         )
-        if self.root.name == "reports" and self.root.parent.name in {
-            "daily",
-            "hourly",
-        }:
-            runtime = self.root.parents[2]
-        elif (
+        if (
             self.root.name in {"archive", "raw", "parsed"}
             and self.root.parent.name == "data"
         ):
@@ -731,6 +781,82 @@ class ReportStore:
                 sync_directory(self.root)
         return True
 
+    def _confirmed_baseline(self, key: str) -> ReportBundle | None:
+        """Recover confirmed evidence after selector loss.
+
+        Returns:
+            The latest verified save or no-op, if one survives.
+        """
+        if not self.keep_previous or self._flat_name is not None:
+            return None
+        current, order = None, ("", "")
+        for identity in _generation_ids(self.data_path(key)):
+            if not _GENERATION.fullmatch(identity):
+                continue
+            try:
+                candidate = self._read_bundle(key, identity)
+            except _INVALID_GENERATION:
+                continue
+            manifest = candidate.manifest
+            stamp = str(manifest["started_at"]), str(manifest["run_id"])
+            if (
+                manifest_section(manifest, "publication")["state"]
+                in {"saved", "unchanged"}
+                and stamp > order
+            ):
+                current, order = candidate, stamp
+        return current
+
+    def _baseline(
+        self,
+        key: str,
+        *,
+        repair_invalid: bool,
+    ) -> tuple[ReportBundle | None, object]:
+        """Choose a valid predecessor while holding the writer lock.
+
+        Returns:
+            Current valid generation and its previous selection.
+        """
+        selection = None
+        try:
+            selection = self._selection(key)
+            latest = selection["latest"]
+            if latest is None:
+                return self._confirmed_baseline(
+                    key
+                ) if repair_invalid else None, None
+            return self._read_bundle(key, str(latest)), selection["previous"]
+        except _INVALID_GENERATION:
+            if not repair_invalid:
+                raise
+            _LOGGER.warning(
+                "Rebuilding invalid report generation for %s.",
+                key,
+                exc_info=True,
+            )
+        if selection and selection["previous"]:
+            try:
+                return self._read_bundle(key, str(selection["previous"])), None
+            except _INVALID_GENERATION:
+                _LOGGER.warning(
+                    "No verified predecessor for %s.",
+                    key,
+                    exc_info=True,
+                )
+        return self._confirmed_baseline(key), None
+
+    def read_checkpoint(self, key: str) -> ReportBundle | None:
+        """Read reusable evidence for a current observation.
+
+        Returns:
+            Verified inputs or a confirmed predecessor. A caller can
+            rebuild from authoritative sources when neither survives.
+        """
+        with self.locked(key):
+            baseline, _ = self._baseline(key, repair_invalid=True)
+            return baseline
+
     def write(  # ruff: ignore[too-many-arguments]
         self,
         key: str,
@@ -742,6 +868,7 @@ class ReportStore:
         target: Mapping[str, str],
         locked: bool = False,
         previous_generation: str | None = None,
+        repair_invalid: bool = False,
     ) -> ReportBundle:
         """Persist calculated data before selecting it for publication.
 
@@ -756,6 +883,8 @@ class ReportStore:
             previous_generation: Last generation selected by this run.
                 Allows its next result only while that predecessor is
                 still current; omit for the first result in a run.
+            repair_invalid: For regenerable current data, allow a new
+                complete result to replace a corrupt selection.
 
         Returns:
             Complete bundle; ``selected`` is false for superseded runs.
@@ -774,6 +903,7 @@ class ReportStore:
                     target=target,
                     locked=True,
                     previous_generation=previous_generation,
+                    repair_invalid=repair_invalid,
                 )
         _validate_report_key(key)
         _validate_key(result.family)
@@ -781,15 +911,18 @@ class ReportStore:
             message = "Report run identity must be a UUID hex string."
             raise ValueError(message)
         order = (_timestamp(started_at), run_id)
+        reusable: dict[str, tuple[Path, object]] = {}
         if self.daily:
             current = self.read(key, locked=True)
             if current is not None:
                 return current
-            latest = None
         else:
-            latest = self._selection(key)["latest"]
-        if latest is not None:
-            current = self._read_bundle(key, str(latest))
+            current, previous = self._baseline(
+                key, repair_invalid=repair_invalid
+            )
+        latest = None
+        if current is not None:
+            latest = current.manifest["generation"]
             current_order = (
                 str(current.manifest["started_at"]),
                 str(current.manifest["run_id"]),
@@ -805,8 +938,30 @@ class ReportStore:
                     current.wikitext,
                     selected=False,
                 )
-            # Ordering needs only the manifest. Do not retain a second
-            # daily dataset during generation validation and writes.
+            # Each selection can reference identical immutable bytes.
+            # Release frames before staging a second large dataset.
+            metadata = manifest_section(current.manifest, "tables")
+            reusable = {
+                name: (
+                    artifact_path(current.path, f"{name}.parquet"),
+                    metadata[name],
+                )
+                for name, table in result.tables.items()
+                if name in current.tables
+                and current.tables[name].schema == table.schema
+                and current.tables[name].equals(table)
+            }
+            if (
+                self.keep_previous
+                and previous
+                and manifest_section(current.manifest, "publication")["state"]
+                in {
+                    "failed",
+                    "unconfirmed",
+                }
+            ):
+                # Keep the last confirmed baseline through retries.
+                latest = previous
             del current
         if self._flat_name is not None:
             self.copy_selection(key, locked=True)
@@ -818,6 +973,7 @@ class ReportStore:
             started_at=order[0],
             target=target,
             latest=latest,
+            reusable=reusable,
         )
 
     def _persist(  # ruff: ignore[too-many-arguments]
@@ -830,6 +986,7 @@ class ReportStore:
         started_at: str,
         target: Mapping[str, str],
         latest: object,
+        reusable: Mapping[str, tuple[Path, object]],
     ) -> ReportBundle:
         """Install a verified complete bundle before atomic selection.
 
@@ -840,7 +997,8 @@ class ReportStore:
             run_id: Original execution identity.
             started_at: Canonical UTC execution start.
             target: Original destination identity.
-            latest: Previously selected generation, when present.
+            latest: Retained predecessor, when present.
+            reusable: Validated identical tables in the selected bundle.
 
         Returns:
             The newly installed validated bundle.
@@ -881,9 +1039,10 @@ class ReportStore:
                     if latest
                     else None,
                 )
-                tables[name] = _write_table(
+                tables[name] = _stage_report_table(
                     temporary / f"{name}.parquet",
                     frame,
+                    reusable.get(name),
                 )
             text_path = temporary / "report.wikitext"
             text_path.write_text(wikitext, encoding="utf-8", newline="")

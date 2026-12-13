@@ -1,128 +1,109 @@
-"""Reuse English talk keys and fetch missing exact revisions."""
+"""Select public English talk revisions from the project capture."""
 
 from __future__ import annotations
 
-import datetime as dt
-from itertools import starmap
+import hashlib
+import json
+from itertools import batched
 from typing import TYPE_CHECKING
 
 import polars as pl
 
-from data import enwiki, project_data
 from shared.sources.dyk import TalkPage
-from shared.sources.quarry.enwp import fetch_en_talk_revisions
+from shared.sources.quarry.heads import current_heads
 from shared.sources.revisions import read_revision_contents
+from shared.sources.template_aliases import canonical_revision
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Mapping
+    from collections.abc import Iterator, Mapping, Sequence
 
     from pywikibot.site import BaseSite
 
+_BATCH_SIZE = 50
 
-def talk_revisions(pages: pl.DataFrame) -> pl.DataFrame:
-    """Reuse page-list talk keys before considering an extra SQL query.
+
+def parser_identity(
+    site: BaseSite,
+    version: str,
+    templates: Mapping[str, str],
+    aliases: Mapping[str, Sequence[str]],
+) -> str:
+    """Identify the parser, selected templates and recognized aliases.
 
     Returns:
-        Article ID, talk page ID and exact observed talk revision.
+        A digest that changes with each applicable source dependency.
     """
-    revision = next(
-        (
-            name
-            for name in (
-                "talk_page_latest",
-                "talk_page_rev",
-                "talk_revision",
-                "oldid",
-            )
-            if name in pages.columns
-        ),
-        None,
+    inputs = [
+        (name, title, canonical_revision(site, title), sorted(aliases[name]))
+        for name, title in sorted(templates.items())
+    ]
+    return hashlib.sha256(json.dumps([version, inputs]).encode()).hexdigest()
+
+
+def talk_revisions(site: BaseSite, pages: pl.DataFrame) -> pl.DataFrame:
+    """Keep exact, public talk heads in the selected Replica capture.
+
+    A missing talk is an explicit observation. A talk with restricted
+    text or uncertain visibility keeps its page ID and has no usable
+    revision, so it cannot match a saved measurement.
+
+    Returns:
+        Article ID, talk page ID and nullable exact public revision.
+    """
+    revision = pl.col("talk_page_rev")
+    if "talk_deleted" in pages.columns:
+        revision = pl.when((pl.col("talk_deleted") & 1) == 0).then(revision)
+    captured = pages.select("page_id", "talk_page_id", revision.alias("oldid"))
+    heads = current_heads(site)
+    if heads is None:
+        return captured
+    current = heads.select(
+        "revision_id", captured["oldid"].drop_nulls()
+    ).select(
+        pl.col("revision_id").alias("oldid"),
+        pl.col("page_id").alias("owner"),
+        "text_visible",
     )
-    if "talk_page_id" in pages.columns and revision is not None:
-        return pages.select(
-            "page_id",
-            "talk_page_id",
-            pl.col(revision).alias("oldid"),
+    return captured.join(
+        current, on="oldid", how="left", validate="m:1"
+    ).select(
+        "page_id",
+        "talk_page_id",
+        pl
+        .when(
+            pl.col("owner").is_null()
+            | (
+                (pl.col("owner") == pl.col("talk_page_id"))
+                & pl.col("text_visible")
+            )
         )
-    return fetch_en_talk_revisions(pages["page_id"].to_list())
+        .then(pl.col("oldid"))
+        .alias("oldid"),
+    )
 
 
 def read_talk_pages(
-    site: BaseSite,
-    page_ids: Iterable[int],
-    *,
-    revisions: Mapping[int, int],
-) -> list[TalkPage]:
-    """Return exact retained bodies and batch-fetch only missing IDs.
+    site: BaseSite, revisions: Mapping[int, int]
+) -> Iterator[TalkPage]:
+    """Share verified revision bodies across the English collectors.
 
-    Raw bodies survive parser changes. Failed or hidden reads stay
-    absent
-    so they cannot be mistaken for a successfully parsed empty history.
+    Yields:
+        Exact matching talk bodies, holding one API batch at a time.
 
-    Returns:
-        Verified source texts matching the requested talk/revision keys.
+    Raises:
+        ValueError: A body differs from its captured source identity.
     """
-    wanted = pl.DataFrame(
-        [
-            {"talk_page_id": page, "oldid": revisions[page]}
-            for page in page_ids
-            if revisions.get(page) is not None
-        ],
-        schema={"talk_page_id": pl.Int64, "oldid": pl.Int64},
-    ).unique()
-    saved = enwiki.read(enwiki.TALKS, enwiki.talk_path())
-    keys = ["talk_page_id", "oldid"]
-    missing = wanted.join(saved.select(keys), on=keys, how="anti")
-    if not missing.is_empty():
-        fetched = read_revision_contents(site, missing["oldid"].to_list())
-        fresh = pl.DataFrame(
-            [
-                {
-                    "talk_page_id": row.page_id,
-                    "oldid": row.revision_id,
-                    "text": row.text,
-                }
-                for row in fetched.values()
-                if row is not None
-            ],
-            schema=enwiki.TALK_SCHEMA,
-        ).join(missing, on=keys, how="semi")
-        saved = pl.concat([saved, fresh]).unique(subset=keys, keep="last")
-        if not fresh.is_empty():
-            enwiki.TALKS.write(enwiki.talk_path(), saved.sort(keys))
-    return list(
-        starmap(
-            TalkPage,
-            wanted
-            .join(saved, on=keys, how="inner")
-            .select(*enwiki.TALK_SCHEMA)
-            .iter_rows(),
-        ),
-    )
-
-
-def prune_daily(boundary: dt.date) -> None:
-    """Retain English texts referenced by two complete daily lists."""
-    snapshots = [
-        project_data.read_snapshot("enwiki", "Video games", day)
-        for day in (boundary, boundary - dt.timedelta(days=1))
-    ]
-    if any(snapshot is None for snapshot in snapshots):
-        return
-    keys = (
-        pl
-        .concat([
-            snapshot.tables["members"].select(
-                "talk_page_id",
-                pl.col("talk_page_rev").alias("oldid"),
-            )
-            for snapshot in snapshots
-            if snapshot is not None
-        ])
-        .drop_nulls()
-        .unique()
-    )
-    saved = enwiki.TALKS.read(enwiki.talk_path())
-    retained = saved.join(keys, on=["talk_page_id", "oldid"], how="semi")
-    if retained.height != saved.height:
-        enwiki.TALKS.write(enwiki.talk_path(), retained)
+    for batch in batched(revisions.items(), _BATCH_SIZE, strict=False):
+        contents = read_revision_contents(
+            site,
+            [revision for _, revision in batch],
+            require_availability=True,
+        )
+        for page, revision in batch:
+            body = contents[revision]
+            if body is None:
+                continue
+            if body.page_id != page or body.revision_id != revision:
+                message = "English talk content differs from its Replica head."
+                raise ValueError(message)
+            yield TalkPage(page, revision, body.text)

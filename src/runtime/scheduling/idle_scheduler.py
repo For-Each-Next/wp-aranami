@@ -18,10 +18,13 @@ from apscheduler.schedulers.background import BackgroundScheduler
 from apscheduler.schedulers.base import STATE_RUNNING
 
 from shared.config import (
+    ARTICLE_REFRESH_MINUTES,
     COLLECTION_DEFINITIONS,
     TASK_DEFINITIONS,
     idle_priority,
 )
+from shared.toolforge.jobs import PROJECT_REFRESH
+from shared.toolforge.state import article_data_cycle
 
 if TYPE_CHECKING:
     from threading import Event
@@ -123,14 +126,14 @@ class IdleExecutor(ThreadPoolExecutor):
             or self._primary_active
             or self._scheduler.state != STATE_RUNNING
             or (
-                "project-data" in self._failed_collections
-                and "project-data" not in self._collections
+                PROJECT_REFRESH in self._failed_collections
+                and PROJECT_REFRESH not in self._collections
             )
         ):
             return
-        if "project-data" in self._collections:
+        if PROJECT_REFRESH in self._collections:
             self._primary_active = True
-            self._start_collection("project-data")
+            self._start_collection(PROJECT_REFRESH)
             return
         if "newsletter-history" in self._collections:
             self._start_collection("newsletter-history")
@@ -192,18 +195,22 @@ class IdleExecutor(ThreadPoolExecutor):
             else:
                 self._ordinary -= 1
                 self._active_collections.discard(job_id)
-                if job_id == "project-data":
+                if job_id == PROJECT_REFRESH:
                     self._primary_active = False
 
     def _retry_collection(self, job_id: str, *, failed: bool) -> None:
         """Queue retries without acquiring scheduler shutdown locks."""
         with self._lock:
-            if job_id not in {"project-data", "newsletter-history"}:
+            if job_id not in {PROJECT_REFRESH, "newsletter-history"}:
                 return
             if failed:
                 self._failed_collections.add(job_id)
-                self._retries[job_id] = dt.datetime.now(dt.UTC) + dt.timedelta(
-                    seconds=30,
+                now = dt.datetime.now(dt.UTC)
+                self._retries[job_id] = (
+                    article_data_cycle(now)
+                    + dt.timedelta(minutes=ARTICLE_REFRESH_MINUTES)
+                    if job_id == PROJECT_REFRESH
+                    else now + dt.timedelta(seconds=30)
                 )
             else:
                 self._failed_collections.discard(job_id)

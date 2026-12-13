@@ -16,10 +16,8 @@ from data.articles import homepage_data
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
-    from pathlib import Path
 
     from shared.newsletter import Issue
-    from shared.sources.wiki import WikiReader
 
 _SECTIONS = ("featured", "good", "news", "history")
 _FIELDS = {
@@ -77,13 +75,11 @@ def _prior_section(
 
 
 def collect_newsletter_homepage(  # ruff: ignore[too-many-arguments,too-many-statements,too-many-branches,complex-structure]
-    read: WikiReader,
     issue: Issue,
     *,
     through: dt.date,
     members: set[str],
     now: dt.datetime,
-    history_path: Path | None = None,
     member_ids: set[int] | None = None,
     appearances: pl.DataFrame | None = None,
     archive_through: dt.date | None = None,
@@ -95,12 +91,10 @@ def collect_newsletter_homepage(  # ruff: ignore[too-many-arguments,too-many-sta
     """Project the issue quarter from shared saved homepage evidence.
 
     Args:
-        read: Existing reader retained for the caller contract; unused.
         issue: Selected publication month and reporting boundaries.
         through: Exclusive completed UTC date within the issue quarter.
         members: Current canonical project article titles.
         now: Aware preparation timestamp, separate from source dates.
-        history_path: Legacy argument; no cache or source is read here.
         member_ids: Stable current project article identities.
         appearances: Shared durable actual homepage appearance ledger.
         archive_through: Completed shared FA/GA archive date.
@@ -118,7 +112,6 @@ def collect_newsletter_homepage(  # ruff: ignore[too-many-arguments,too-many-sta
     Raises:
         ValueError: The supplied UTC bounds or row count is invalid.
     """
-    del read, history_path
     if (
         now.tzinfo is None
         or now.utcoffset() is None
@@ -278,7 +271,7 @@ def collect_newsletter_homepage(  # ruff: ignore[too-many-arguments,too-many-sta
         displays[section] = rows if rows or complete else None
         observations[section] = {
             "period": {"start": str(issue.start), "end": str(through)},
-            "updated_at": now.astimezone(dt.UTC).isoformat(timespec="seconds"),
+            "updated_at": now.astimezone(dt.UTC).isoformat(),
             "sources": (
                 pl
                 .from_dicts(

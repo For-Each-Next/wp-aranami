@@ -23,19 +23,22 @@ from data.articles import (
     quality_analysis,
     rating_history as assessment_inference,
 )
+from data.articles.prose_measurements import ZH_LIST_GRADES
 from data.revisions import RevisionStore
 from shared.assessment_profiles import assessment_profile
 from shared.sources.assessment_history import HistoryBudget
-from shared.sources.quarry.assessment import first_revisions, listing_revisions
 from shared.sources.quarry.revisions import (
     ARTICLE_CREATOR_BATCH_SIZE,
     ARTICLE_TIMELINE_BATCH_SIZE,
-    article_revision_creators,
-    article_revision_editors,
 )
 from tasks.articles.authorship import revision_contributors
-from tasks.articles.authorship_text import eligible_bytes, score_tokens
+from tasks.articles.authorship_text import score_tokens
 from tasks.articles.local_authorship import ReplayDeferredError, replay
+from tasks.articles.source_history import (
+    creator_observations,
+    editor_observations,
+    listing_observations,
+)
 from tasks.zhwiki.assessment_banner import CONTRACT as BANNER_CONTRACT
 
 if TYPE_CHECKING:
@@ -78,19 +81,21 @@ def collect_revision(
         OSError: A source or the revision archive is unavailable.
     """  # ruff: ignore[docstring-extraneous-exception] - Replay and scoring errors propagate.
     local = replay(site, archive, member, budget or HistoryBudget())
-    scored = score_tokens(
+    include_templates = member.get("grade") in ZH_LIST_GRADES
+    scored, total = score_tokens(
         local.tokens,
         local.text,
         site=site,
-        include_template_values=member.get("grade") in {"FL", "AL", "BL"},
+        include_template_values=include_templates,
     )
-    total = eligible_bytes(local.text)
     contributors = revision_contributors(scored, total, names=local.editors)
     return pl.DataFrame(
         [
             {
                 **{key: member[key] for key in store.KEY},
-                "contract": store.LOCAL_CONTRACT,
+                "contract": store.LIST_CONTRACT
+                if include_templates
+                else store.CONTRACT,
                 "eligible_bytes": total,
                 "revision_timestamp": local.target.timestamp,
                 "creation_revision": local.creation.revision_id,
@@ -175,7 +180,7 @@ def _refresh_cutoffs(  # ruff: ignore[too-many-arguments]
     pending = store.pending_cutoffs(tables).head(max_requests)
     if pending.is_empty() or not budget.admit():
         return
-    resolved = _resolve_cutoffs(site, pending)
+    resolved = _resolve_cutoffs(site, pending, runtime, membership)
     new_members = pl.concat([
         tables["members"].join(
             resolved.select("page_id"),
@@ -193,7 +198,7 @@ def _refresh_cutoffs(  # ruff: ignore[too-many-arguments]
             *store.KEY,
             pl.lit(dt.datetime.now(dt.UTC)).alias("attempted_at"),
         )
-        .cast(store.ATTEMPT_SCHEMA),
+        .cast(pl.Schema(store.ATTEMPT_SCHEMA)),
     )
 
 
@@ -252,15 +257,22 @@ def _collect_pending(
 def _resolve_cutoffs(
     site: BaseSite,
     pending: pl.DataFrame,
+    runtime: Path,
+    membership: pl.DataFrame,
 ) -> pl.DataFrame:
     """Resolve missing cutoffs while retaining successful facts.
 
     Returns:
         Selected pending rows with any cutoffs proved by the replica.
     """
-    selected = listing_revisions(
+    heads = membership.select("page_id", "page_revision").join(
+        pending.select("page_id"), on="page_id", how="semi"
+    )
+    selected = listing_observations(
         site,
         dict(pending.select("page_id", "listing_timestamp").iter_rows()),
+        runtime=runtime,
+        heads=dict(heads.iter_rows()),
     )
     resolved = [
         (page_id, cutoff[0], cutoff[1])
@@ -289,37 +301,6 @@ def _resolve_cutoffs(
         )
         .drop("_revision", "_timestamp")
     )
-
-
-def _complete_creation_metadata(
-    site: BaseSite,
-    tables: dict[str, pl.DataFrame],
-    limit: int,
-) -> pl.DataFrame:
-    """Fill missing saved range starts without token rereads.
-
-    Returns:
-        Existing evidence rows with newly proved creation metadata.
-    """
-    missing = (
-        tables["evidence"]
-        .join(tables["targets"].select(store.KEY), on=store.KEY, how="semi")
-        .filter(pl.col("creation_revision").is_null())
-        .head(limit)
-    )
-    if missing.is_empty():
-        return missing
-    first = first_revisions(site, missing["page_id"].to_list())
-    updates = []
-    for row in missing.iter_rows(named=True):
-        birth = first.get(row["page_id"])
-        if birth is not None and birth[1] <= row["revision_timestamp"]:
-            updates.append({
-                **row,
-                "creation_revision": birth[0],
-                "creation_timestamp": birth[1],
-            })
-    return pl.DataFrame(updates, schema=store.EVIDENCE_SCHEMA)
 
 
 def _current_articles(
@@ -368,7 +349,7 @@ def _current_members(
                 for name in ("talk_page_id", "talk_revision")
             ),
         )
-        .cast(store.TARGET_SCHEMA)
+        .cast(pl.Schema(store.TARGET_SCHEMA))
     )
 
 
@@ -467,7 +448,7 @@ def refresh_article_editor_histories(  # ruff: ignore[too-many-arguments] - Bind
         .select(store.KEY)
     )
     editors, attempts = _collect_public_editors(
-        site, eligible, checked, budget
+        site, runtime, eligible, checked, budget
     )
     if editors is not None:
         tables = store.checkpoint(runtime, editors=editors)
@@ -492,7 +473,7 @@ def refresh_current_versions(  # ruff: ignore[too-many-arguments]
     unavailable_revisions: pl.DataFrame | None = None,
     collect_creators: bool = True,
 ) -> None:
-    """Collect only missing exact current revisions for the hourly view.
+    """Collect missing revisions for the current view.
 
     First attempts start with the most recent saved assessments.
     Recorded failures become eligible after a delay and retain their
@@ -528,15 +509,6 @@ def refresh_current_versions(  # ruff: ignore[too-many-arguments]
     ):
         return
     deadline = monotonic() + time_budget
-    try:
-        creation = _complete_creation_metadata(site, tables, max_requests)
-        if not creation.is_empty():
-            store.checkpoint(runtime, evidence=creation)
-    except OSError, SQLAlchemyError, ValueError, pl.exceptions.PolarsError:
-        _LOG.warning(
-            "Could not verify current article creation metadata.",
-            exc_info=True,
-        )
     if unavailable_revisions is not None:
         members = members.join(unavailable_revisions, on=store.KEY, how="anti")
     members = members.join(
@@ -637,7 +609,9 @@ def _refresh_creators(
         for batch in pending.iter_slices(ARTICLE_CREATOR_BATCH_SIZE):
             if not budget.admit():
                 break
-            names = article_revision_creators(site, dict(batch.iter_rows()))
+            names = creator_observations(
+                site, dict(batch.iter_rows()), runtime=runtime
+            )
             updates.append(
                 batch.join(
                     names, on=store.KEY, how="left", validate="1:1"
@@ -650,6 +624,7 @@ def _refresh_creators(
 
 def _collect_public_editors(
     site: BaseSite,
+    runtime: Path,
     heads: pl.DataFrame,
     unavailable: pl.DataFrame,
     budget: HistoryBudget,
@@ -667,7 +642,9 @@ def _collect_public_editors(
         if not budget.admit():
             break
         try:
-            editors = article_revision_editors(site, dict(batch.iter_rows()))
+            editors = editor_observations(
+                site, dict(batch.iter_rows()), runtime=runtime
+            )
         except OSError, SQLAlchemyError, ValueError, pl.exceptions.PolarsError:
             _LOG.warning(
                 "Could not read public article editors.", exc_info=True

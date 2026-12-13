@@ -1,4 +1,4 @@
-"""Verify isolated analysis workers and hourly idle collection."""
+"""Verify isolated analysis workers and quarter-hour collection."""
 
 # Observe owned process internals and explicit runtime limits.
 # ruff: file-ignore[magic-value-comparison,private-member-access,pytest-unittest-raises-assertion,suspicious-subprocess-import]
@@ -31,7 +31,7 @@ class AnalysisWorkerTests(TestCase):
     """Keep native allocation pools in the bounded worker process."""
 
     @staticmethod
-    def test_live_cohort_and_activity_precede_slow_metadata() -> None:
+    def test_live_cohort_precedes_slow_metadata() -> None:
         """Verify early checkpoints before slow metadata."""
         stop = Event()
         site, members = Mock(), Mock()
@@ -47,9 +47,6 @@ class AnalysisWorkerTests(TestCase):
             patch.object(
                 worker, "refresh_article_editor_histories"
             ) as editors,
-            patch.object(
-                worker, "refresh_quality_author_activity"
-            ) as activity,
             patch.object(worker, "refresh_quality_annotations") as annotations,
             patch.object(
                 worker,
@@ -62,7 +59,6 @@ class AnalysisWorkerTests(TestCase):
             steps.attach_mock(heads, "heads")
             steps.attach_mock(collect, "collect")
             steps.attach_mock(editors, "editors")
-            steps.attach_mock(activity, "activity")
             steps.attach_mock(annotations, "annotations")
             steps.attach_mock(metadata, "metadata")
             worker.collect_live_metadata(
@@ -77,14 +73,12 @@ class AnalysisWorkerTests(TestCase):
             "heads",
             "collect",
             "editors",
-            "activity",
             "annotations",
             "metadata",
         ]
         assert collect.call_args.args == (site, members)
         assert collect.call_args.kwargs["visibility"] is visibility
         assert collect.call_args.kwargs["observed_at"] == observed
-        activity.assert_called_once_with(site, runtime=Path())
         ratings.assert_not_called()
 
     def test_later_metadata_timeout_keeps_publishable_creators(self) -> None:
@@ -122,7 +116,7 @@ class AnalysisWorkerTests(TestCase):
             TemporaryDirectory() as directory,
             patch.object(
                 authorship_sources,
-                "article_revision_creators",
+                "creator_observations",
                 return_value=pl.DataFrame({
                     "page_id": [1],
                     "revision_id": [21],
@@ -131,7 +125,7 @@ class AnalysisWorkerTests(TestCase):
             ) as source,
             patch.object(
                 authorship_sources,
-                "article_revision_editors",
+                "editor_observations",
                 return_value=pl.DataFrame(
                     [(1, 21, ["Minor editor"])],
                     schema=current_authorship.EDITOR_SCHEMA,
@@ -140,7 +134,6 @@ class AnalysisWorkerTests(TestCase):
             ) as editors,
             patch.object(worker, "observe_heads", return_value=visibility),
             patch.object(worker, "collect", side_effect=TimeoutError("prose")),
-            patch.object(worker, "refresh_quality_author_activity"),
             patch.object(worker, "refresh_quality_annotations"),
             patch.object(worker, "_collect_metadata"),
             patch.object(worker, "refresh_rating_history"),
@@ -162,8 +155,8 @@ class AnalysisWorkerTests(TestCase):
             assert [type(error) for error in failure.exception.exceptions] == [
                 TimeoutError,
             ]
-            source.assert_called_once_with(site, {1: 21})
-            editors.assert_called_once_with(site, {1: 21})
+            source.assert_called_once_with(site, {1: 21}, runtime=runtime)
+            editors.assert_called_once_with(site, {1: 21}, runtime=runtime)
             assert versions.call_args.kwargs["collect_creators"] is False
             assert current_authorship.load_creators(runtime)[
                 "creator"
@@ -188,9 +181,6 @@ class AnalysisWorkerTests(TestCase):
                 side_effect=lambda *_args, **_options: stop.set(),
             ) as creators,
             patch.object(worker, "observe_heads") as heads,
-            patch.object(
-                worker, "refresh_quality_author_activity"
-            ) as activity,
         ):
             for _ in range(2):
                 worker.collect_live_metadata(
@@ -203,7 +193,6 @@ class AnalysisWorkerTests(TestCase):
                 stop.clear()
         creators.assert_called_once()
         heads.assert_not_called()
-        activity.assert_not_called()
 
     def test_saved_report_errors_do_not_prevent_startup_or_worker_progress(
         self,
@@ -350,11 +339,15 @@ class AnalysisWorkerTests(TestCase):
     def test_worker_reuses_a_shared_cycle_with_bounded_collection() -> None:
         """Acquire only inside the child and expose cooperative stop."""
         root = Path.cwd()
+        observed_at = dt.datetime(2026, 12, 12, 11, 15, 21, tzinfo=dt.UTC)
         members = object()
         site = object()
         with (
             patch.object(worker.signal, "signal") as signals,
             patch.object(worker.os, "chdir") as directory,
+            patch.object(
+                worker.project_base, "observed_at", return_value=observed_at
+            ),
             patch.object(worker, "configure_pywikibot") as configure,
             patch.object(worker.pywikibot, "Site", return_value=site),
             patch.object(
@@ -375,6 +368,7 @@ class AnalysisWorkerTests(TestCase):
         assert cycle.call_args.kwargs["now"].tzinfo is dt.UTC
         membership.assert_called_once_with(site, "电子游戏")
         assert collect.call_args.args == (site, members)
+        assert collect.call_args.kwargs["observed_at"] == observed_at
         options = collect.call_args.kwargs
         assert {
             key: options[key]
@@ -492,10 +486,6 @@ class AuthorWorkerTests(TestCase):
                 "unavailable_heads",
                 return_value=unavailable,
             ),
-            patch.object(
-                worker,
-                "refresh_quality_author_activity",
-            ) as activity,
         ):
             worker._collect_authorship(
                 site,
@@ -538,8 +528,6 @@ class AuthorWorkerTests(TestCase):
                 should_yield=should_yield,
                 unavailable_revisions=unavailable,
             )
-            activity.assert_called_once_with(site, runtime=Path())
-            activity.reset_mock()
             editors.reset_mock()
             versions.reset_mock()
             should_yield.return_value = True
@@ -551,7 +539,6 @@ class AuthorWorkerTests(TestCase):
                 time_budget=240,
                 should_yield=should_yield,
             )
-            activity.assert_not_called()
             editors.assert_not_called()
             versions.assert_not_called()
 
@@ -573,10 +560,6 @@ class AuthorWorkerTests(TestCase):
                 patch.object(worker, "refresh_current_versions") as versions,
                 patch.object(worker, "refresh_article_editor_histories"),
                 patch.object(worker, "unavailable_heads"),
-                patch.object(
-                    worker,
-                    "refresh_quality_author_activity",
-                ) as activity,
             ):
                 worker._collect_authorship(
                     object(),
@@ -591,7 +574,6 @@ class AuthorWorkerTests(TestCase):
             else:
                 assert versions.call_args.kwargs["time_budget"] == expected
                 assert versions.call_args.kwargs["max_requests"] == 80
-            activity.assert_called_once()
 
     @staticmethod
     def test_authorship_lease_precedes_any_source_client() -> None:
@@ -622,7 +604,7 @@ class AnalysisAdmissionTests(TestCase):
     def test_pending_regular_idle_reports_interrupt_statistics() -> None:
         """Yield before regular reports have an execution record."""
         clock = Mock(UTC=dt.UTC)
-        clock.datetime.now.return_value.minute = 30
+        clock.datetime.now.return_value.minute = 32
         schedule = {"queued_since": "2026-11-15T03:00:00+00:00"}
         scheduler = {
             "boot_id": _BOOT,
@@ -652,7 +634,7 @@ class AnalysisAdmissionTests(TestCase):
             11,
             13,
             12,
-            30,
+            32,
             tzinfo=dt.UTC,
         )
         saved = {
@@ -714,8 +696,8 @@ class AnalysisAdmissionTests(TestCase):
             assert worker._should_yield(Path(), None, stop)
 
     @staticmethod
-    def test_hourly_phase_is_outside_the_protected_admission_minute() -> None:
-        """Admit fast idle hours at their scheduled trigger."""
+    def test_quarter_hour_slots_avoid_the_protected_admission_minute() -> None:
+        """Admit backfill two minutes after each refresh boundary."""
         boundary = dt.datetime(2026, 11, 13, 12, tzinfo=dt.UTC)
         clock = Mock(UTC=dt.UTC)
         for name in ("quality-analysis", "quality-authorship"):
@@ -731,7 +713,7 @@ class AnalysisAdmissionTests(TestCase):
             assert trigger.get_next_fire_time(
                 due,
                 due + dt.timedelta(seconds=1),
-            ) == due + dt.timedelta(hours=1)
+            ) == due + dt.timedelta(minutes=15)
             clock.datetime.now.return_value = due
             saved = {
                 "services": {

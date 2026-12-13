@@ -3751,13 +3751,11 @@ async function checkInterface(assetRoot) {
                             const boldTotal = count && Number(getComputedStyle(count).fontWeight) === 700 &&
                                 totals.every(cell => Number(getComputedStyle(cell).fontWeight) >= 700);
                             const evidence = proofDialog.querySelector('.analysis-authorship-evidence');
-                            const detailsLabel = ${JSON.stringify(interfaceMessages['quality_analysis.xtools_details'][locale])};
-                            const detailsCopy = ${JSON.stringify(interfaceMessages['quality_analysis.xtools_description'][locale])}.replace('{link}', detailsLabel);
-                            const xtoolsLink = evidence?.querySelector('a');
-                            const exactXTools = evidence?.textContent === detailsCopy && evidence.querySelectorAll('a').length === 1 &&
-                                xtoolsLink.textContent === detailsLabel && xtoolsLink.href.startsWith('https://xtools.wmcloud.org/authorship/zh.wikipedia.org/') &&
-                                xtoolsLink.href.endsWith('/' + (1000 + Number(articleRow.dataset.pageId)));
-                            const attribution = hasDetailsIcon && boldTotal && proofDialog.open && exactXTools && anonymous?.querySelector('a')?.href.includes('Contributions') && proofDialog.textContent.includes('Boundary_Editor') && proofDialog.querySelector('thead th:nth-child(2)').textContent === form.qualityMetadata.labels.author_filter;
+                            const detailsLabel = ${JSON.stringify(interfaceMessages['quality_analysis.attributed_revision'][locale])};
+                            const revisionLink = evidence?.querySelector('a');
+                            const exactRevision = evidence?.textContent === detailsLabel && evidence.querySelectorAll('a').length === 1 &&
+                                revisionLink.href === 'https://zh.wikipedia.org/w/index.php?oldid=' + (1000 + Number(articleRow.dataset.pageId));
+                            const attribution = hasDetailsIcon && boldTotal && proofDialog.open && exactRevision && anonymous?.querySelector('a')?.href.includes('Contributions') && proofDialog.textContent.includes('Boundary_Editor') && proofDialog.querySelector('thead th:nth-child(2)').textContent === form.qualityMetadata.labels.author_filter;
                             proofDialog.close();
                             const total = () => Number(document.querySelector('[data-matrix-total]').textContent.replaceAll(',', ''));
                             const initial = total();

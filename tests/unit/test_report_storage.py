@@ -89,6 +89,111 @@ class TestReportStore(TestCase):
     """Exercise atomic selection, retention, and validated readers."""
 
     @staticmethod
+    def test_retries_retain_confirmed_generation() -> None:
+        """Keep a confirmed baseline through repeated failed edits."""
+        with TemporaryDirectory() as directory:
+            store = ReportStore(Path(directory))
+            confirmed = _write(store, 1)
+            store.set_publication(confirmed, "saved", confirmed_edits=1)
+            for day in (2, 3, 4):
+                pending = _write(store, day)
+                store.set_publication(
+                    pending, "unconfirmed", confirmed_edits=None
+                )
+                previous = store.read("test-zhwiki-main", previous=True)
+                assert previous.path == confirmed.path
+
+    @staticmethod
+    def test_unchanged_tables_share_immutable_bytes() -> None:
+        """Share nested tables across generations in a flat root."""
+        with TemporaryDirectory() as directory:
+            store = ReportStore(Path(directory) / "data" / "parsed")
+            stable = pl.DataFrame({"values": [[1, 2], None]})
+            inodes = []
+            for day in (1, 2, 3):
+                changed = pl.DataFrame({"day": [day]})
+                bundle = store.write(
+                    "test-zhwiki-main",
+                    ReportResult(
+                        "test-report",
+                        {"stable": stable.clone(), "changed": changed},
+                    ),
+                    f"report {day}",
+                    run_id=f"{day:032x}",
+                    started_at=_START + dt.timedelta(days=day),
+                    target={"site": "zhwiki", "title": "Report"},
+                )
+                inodes.append(
+                    tuple(
+                        artifact_path(bundle.path, f"{name}.parquet")
+                        .stat()
+                        .st_ino
+                        for name in ("stable", "changed")
+                    )
+                )
+            assert inodes[0][0] == inodes[1][0] == inodes[2][0]
+            assert inodes[1][1] != inodes[2][1]
+            assert (
+                store.read("test-zhwiki-main").tables["stable"].equals(stable)
+            )
+
+    def test_repair_retains_last_verified_predecessor(self) -> None:
+        """Require an explicit rebuild to replace incomplete data."""
+        with TemporaryDirectory() as directory:
+            store = ReportStore(Path(directory))
+            first = _write(store, 1)
+            damaged = _write(store, 2)
+            artifact_path(damaged.path, "report.wikitext").write_text(
+                "corrupt"
+            )
+            with self.assertRaisesRegex(ValueError, "integrity"):
+                _write(store, 3)
+            with self.assertLogs("data.reports", level="WARNING"):
+                restored = store.write(
+                    "test-zhwiki-main",
+                    _result(3),
+                    "recovered",
+                    run_id="3" * 32,
+                    started_at=_START + dt.timedelta(days=3),
+                    target={"site": "zhwiki", "title": "Report"},
+                    repair_invalid=True,
+                )
+            assert store.read("test-zhwiki-main").path == restored.path
+            assert (
+                store.read("test-zhwiki-main", previous=True).path
+                == first.path
+            )
+            assert not damaged.path.exists()
+
+    def test_broken_selector_recovers_confirmed_publication(self) -> None:
+        """Ignore unsent proposals when recovering a saved report."""
+        with TemporaryDirectory() as directory:
+            store = ReportStore(Path(directory) / "data" / "parsed")
+            key = "test-zhwiki-main"
+            confirmed = _write(store, 1)
+            store.set_publication(confirmed, "saved", confirmed_edits=1)
+            proposal = _write(store, 2)
+            selector = store.selection_path(key)
+            selector.write_bytes(b"{")
+            with self.assertRaises(ValueError):
+                store.read(key)
+            with self.assertLogs("data.reports", level="WARNING"):
+                assert store.read_checkpoint(key).path == confirmed.path
+            selector.unlink()
+            assert store.read_checkpoint(key).path == confirmed.path
+            store.write(
+                key,
+                _result(3),
+                "restored",
+                run_id="3" * 32,
+                started_at=_START + dt.timedelta(days=3),
+                target={"site": "zhwiki", "title": "Report"},
+                repair_invalid=True,
+            )
+            assert store.read(key, previous=True).path == confirmed.path
+            assert not artifact_path(proposal.path, "manifest.json").exists()
+
+    @staticmethod
     def test_timestamped_comparisons_keep_two_with_a_frozen_clock() -> None:
         """Keep distinct results when writes share a second."""
         clock = Mock(UTC=dt.UTC)

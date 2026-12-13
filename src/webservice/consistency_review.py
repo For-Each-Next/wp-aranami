@@ -13,7 +13,7 @@ from shared.support.files import encode_json
 lazy from updater.edit_summary import EditSummary
 
 if TYPE_CHECKING:
-    from data.revisions import RevisionStore
+    from data.caching.repair_metadata import RepairMetadata
     from webservice.presentation import Interface
 
 
@@ -21,7 +21,7 @@ def repair_is_retired(
     repair: dict,
     heads: dict[int, tuple[int, bool | None]],
 ) -> bool:
-    """Distinguish a newer head or restriction from missing coverage.
+    """Retire plans whose observed talk-page base changed or was hidden.
 
     Returns:
         Whether the saved plan's exact base is known to be unusable.
@@ -30,15 +30,11 @@ def repair_is_retired(
     if current is None:
         return False
     revision, visible = current
-    return (
-        revision == 0
-        or revision > repair["revision_id"]
-        or (revision == repair["revision_id"] and visible is False)
-    )
+    return revision != repair["revision_id"] or visible is False
 
 
 def observed_repair_heads(
-    revisions: RevisionStore,
+    revisions: RepairMetadata,
     page_ids: frozenset[int] | None = None,
 ) -> dict[int, tuple[int, bool | None]]:
     """Read the validated compact current-talk observations.
@@ -50,7 +46,7 @@ def observed_repair_heads(
     Returns:
         Saved heads and visibility keyed by talk-page ID.
     """
-    frame = revisions.observed_talk_heads()
+    frame = revisions.talks.observed_talk_heads()
     if page_ids is not None:
         frame = frame.filter(pl.col("page_id").is_in(list(page_ids)))
     rows = frame.unique("page_id", keep="none").iter_rows()
@@ -64,20 +60,16 @@ def observed_repair_heads(
     }
 
 
-def repair_source_unavailable(repair: dict, revisions: RevisionStore) -> bool:
+def repair_source_unavailable(repair: dict, revisions: RepairMetadata) -> bool:
     """Recognize an exact owner mismatch or saved restriction.
 
     Returns:
-        Whether the archive has affirmative evidence against this base.
+        Whether a proposal must withhold its source text.
     """
-    source = revisions.metadata(repair["revision_id"])
-    return source is not None and (
-        source["status"] == "unavailable"
-        or source.get("page_id") not in {None, repair["talk_page_id"]}
-    )
+    return revisions.unavailable(repair["revision_id"], repair["talk_page_id"])
 
 
-def repair_is_current(repair: dict, revisions: RevisionStore) -> bool:
+def repair_is_current(repair: dict, revisions: RepairMetadata) -> bool:
     """Check a saved repair against later talk observations.
 
     Args:
@@ -90,21 +82,19 @@ def repair_is_current(repair: dict, revisions: RevisionStore) -> bool:
     return not (
         repair_is_retired(repair, observed_repair_heads(revisions))
         or repair_source_unavailable(repair, revisions)
+        or not revisions.current()
     )
 
 
 def current_repair_actions(
     snapshot: dict | None,
-    revisions: RevisionStore,
-    *,
-    includes_source: bool = False,
+    revisions: RepairMetadata,
 ) -> dict | None:
     """Withhold stale action links while retaining saved check findings.
 
     Args:
         snapshot: Validated dashboard or checks result envelope.
         revisions: Read-only revision metadata owned by this runtime.
-        includes_source: Check exact restrictions for raw responses.
 
     Returns:
         A snapshot with the same reports and its eligible action maps.
@@ -120,8 +110,10 @@ def current_repair_actions(
         key
         for key, plan in inputs.items()
         if repair_is_retired(plan, heads)
-        or (includes_source and repair_source_unavailable(plan, revisions))
+        or repair_source_unavailable(plan, revisions)
     }
+    if not revisions.current():
+        stale = set(inputs)
     if not stale:
         return snapshot
     items = [

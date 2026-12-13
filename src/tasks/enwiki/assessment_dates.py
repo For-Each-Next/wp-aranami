@@ -3,8 +3,6 @@
 from __future__ import annotations
 
 import datetime as dt
-import hashlib
-import json
 import logging
 from dataclasses import dataclass, replace
 from time import monotonic
@@ -18,6 +16,8 @@ from pywikibot.site import Namespace
 from sqlalchemy.exc import SQLAlchemyError
 
 from data.articles import enwiki_assessment_dates as store
+from data.articles.assessment_facts import BannerFacts
+from data.revisions import RevisionStore
 from shared.assessment_profiles import assessment_profile
 from shared.sources.assessment_history import (
     HistoryBudget,
@@ -27,6 +27,7 @@ from shared.sources.wiki import template_aliases
 from shared.support.templates import active_templates, template_page
 from tasks.articles.b_entry import AssessmentRevision, EntryProgress, advance
 from tasks.enwiki.quality_dates import QUALITY_TARGETS, extract_milestone
+from tasks.enwiki.talks import parser_identity
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -106,7 +107,7 @@ class _Banners:
     shells: frozenset[Page]
     identity: str
 
-    def grade(self, text: str | None, target: str) -> str | None:
+    def grade(self, text: str) -> str | None:
         """Resolve a supported class in the active English talk header.
 
         Disagreement or constructs requiring expansion leave it unknown.
@@ -114,8 +115,6 @@ class _Banners:
         Returns:
             The source grade, a known absent marker, or none.
         """
-        if text is None:
-            return None
         lead = mwparserfromhell.parse(text).get_sections(
             include_headings=False,
         )[0]
@@ -139,7 +138,7 @@ class _Banners:
         )
         if not inherits and not any(node is project for node in lead.nodes):
             return None
-        inherited = _literal_class(shell) if inherits else ""
+        inherited = _literal_class(shell) if inherits and shell else ""
         direct = _literal_class(project)
         if (
             direct is None
@@ -147,9 +146,7 @@ class _Banners:
             or (direct and inherited and direct != inherited)
         ):
             return None
-        resolved = direct or inherited
-        # A potential implicit List grade leaves the boundary unknown.
-        return None if not resolved and target == "List" else resolved
+        return direct or inherited
 
 
 def _aliases(site: BaseSite, budget: HistoryBudget) -> _Banners | None:
@@ -169,13 +166,14 @@ def _aliases(site: BaseSite, budget: HistoryBudget) -> _Banners | None:
         )
         for aliases in names
     )
-    parser = hashlib.sha256(
-        json.dumps([
-            "enwiki-video-games-banner:1",
-            _PROFILE.identifier,
-            names,
-        ]).encode(),
-    ).hexdigest()
+    rules = [(label.raw_value, label.aliases) for label in _PROFILE.classes]
+    parser = parser_identity(
+        site,
+        f"enwiki-video-games-banner:2:{mwparserfromhell.__version__}:"
+        f"{_PROFILE.identifier}:{rules}",
+        {"project": _PROJECT, "shell": _SHELL},
+        {"project": names[0], "shell": names[1]},
+    )
     return _Banners(site, project, shells, parser)
 
 
@@ -190,7 +188,9 @@ def _candidate_rows(
     Returns:
         The bounded scan cohort with matching prior observations.
     """
-    previous = retained.filter(pl.col("parser") == parser).drop("parser")
+    previous = retained.filter(pl.col("parser") == parser).drop(
+        "parser", "visibility_version"
+    )
     head = pl.col("talk_page_rev")
     old = pl.col("talk_page_rev_previous")
     reason = pl.col("reason")
@@ -205,7 +205,7 @@ def _candidate_rows(
         )
         .filter(
             old.is_null()
-            | (old < head)
+            | (old != head)
             | (
                 (old == head)
                 & ~reason.is_in((*_COMPLETE, "cohort_mismatch"))
@@ -273,7 +273,7 @@ def _anchor(row: dict) -> int | None:
 def _advance(
     revision: HistoricalRevision,
     state: EntryProgress,
-    banners: _Banners,
+    grade: str | None,
     scope_at: dt.datetime,
 ) -> EntryProgress:
     """Consume an exact revision belonging to the snapshot.
@@ -289,7 +289,8 @@ def _advance(
             revision.revision_id,
             revision.parent_id,
             revision.timestamp,
-            banners.grade(revision.text, state.target),
+            # A blank project marker may imply List for the subject.
+            None if not grade and state.target == "List" else grade,
         ),
     )
 
@@ -317,6 +318,7 @@ def _scan(
     banners: _Banners,
     scope_at: dt.datetime,
     budget: HistoryBudget,
+    facts: BannerFacts,
 ) -> pl.DataFrame:
     """Advance bounded histories and retain each observed prefix.
 
@@ -338,7 +340,11 @@ def _scan(
     try:  # ruff: ignore[too-many-statements-in-try-clause] - Preserve earlier results if a later source batch fails.
         for batch in read_talk_revision_batches(
             banners.site,
-            {page: state.expected_revision for page, state in states.items()},
+            {
+                page: state.expected_revision
+                for page, state in states.items()
+                if state.expected_revision is not None
+            },
             budget=budget,
             stops=anchors,
             active=lambda page: (
@@ -363,7 +369,10 @@ def _scan(
                         banners.site,
                         scope_at,
                     )
-                states[page] = _advance(revision, state, banners, scope_at)
+                grade = facts.grade(
+                    page, revision.revision_id, revision.text, banners.grade
+                )
+                states[page] = _advance(revision, state, grade, scope_at)
                 seen.add(page)
     except Error, OSError, SQLAlchemyError, ValueError:
         _LOG.warning(
@@ -386,6 +395,7 @@ def _scan(
         rows.append({
             **{key: old[key] for key in store.KEY},
             "parser": banners.identity,
+            "visibility_version": old["visibility_version"],
             "scope_at": scope_at,
             "observed_at": now,
             "cursor_revision": state.cursor_revision,
@@ -415,6 +425,11 @@ def refresh(
         raise ValueError(message)
     if should_yield() or members.is_empty():
         return
+    if "talk_deleted" in members.columns:
+        members = members.filter((pl.col("talk_deleted") & 1) == 0)
+    versions = RevisionStore.for_wiki(
+        runtime, "enwiki"
+    ).talk_visibility_versions()
     members = (
         members
         .filter(
@@ -425,6 +440,7 @@ def refresh(
         .select(*store.KEY)
         .with_columns(pl.col("pa_class").cast(pl.String))
         .drop_nulls()
+        .join(versions, on="talk_page_id", how="left", validate="m:1")
     )
     if members.is_empty():
         return
@@ -445,4 +461,6 @@ def refresh(
         dt.datetime.now(dt.UTC),
     )
     if not pending.is_empty():
-        store.checkpoint(runtime, _scan(pending, banners, scope_at, budget))
+        with BannerFacts(runtime, "enwiki", banners.identity) as facts:
+            rows = _scan(pending, banners, scope_at, budget, facts)
+        store.checkpoint(runtime, rows)

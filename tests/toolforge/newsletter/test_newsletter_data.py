@@ -34,6 +34,14 @@ class Reader:
     site = offline_site()
 
     @staticmethod
+    def prime(_titles: list[str]) -> None:
+        """Keep the synthetic current pages ready for one pass."""
+
+    @staticmethod
+    def prime_history(_windows: object) -> None:
+        """Keep the synthetic historical pages ready for one pass."""
+
+    @staticmethod
     def resolve(title: str) -> str:
         """Return the unchanged canonical fixture title."""
         return title
@@ -169,7 +177,7 @@ class NewsletterDataTests(unittest.TestCase):
             schema_overrides={"date": pl.Date, "grade": pl.String},
         )
 
-        def homepage(_read: object, issue: Issue, **options: object) -> dict:
+        def homepage(issue: Issue, **options: object) -> dict:
             """Supply a competing date and an exact match with proof.
 
             Returns:
@@ -293,7 +301,7 @@ class NewsletterDataTests(unittest.TestCase):
         sections = ("featured", "good", "news", "history")
         now = dt.datetime(2026, 10, 31, tzinfo=dt.UTC)
 
-        def homepage(_read: object, issue: Issue, **options: object) -> dict:
+        def homepage(issue: Issue, **options: object) -> dict:
             """Supply independently collected historical section facts.
 
             Returns:

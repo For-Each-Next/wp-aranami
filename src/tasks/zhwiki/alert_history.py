@@ -8,11 +8,15 @@ from dataclasses import dataclass
 from itertools import zip_longest
 from typing import TYPE_CHECKING
 
+from data.alert_metadata import TagRevision
 from shared.sources.quarry.revisions import (
     RevisionWindow,
     bounded_page_revisions,
 )
-from shared.sources.revisions import read_revision_contents
+from shared.sources.revisions import (
+    mark_revision_hidden,
+    read_revision_contents,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -20,11 +24,12 @@ if TYPE_CHECKING:
     from pywikibot import Page
     from pywikibot.site import BaseSite
 
-    from shared.sources.quarry.revisions import PageRevision
+    from data.alert_metadata import AlertEvidence, AlertMetadata
     from shared.sources.revisions import RevisionContent
-    from tasks.zhwiki.alert_evidence import AlertEvidence
 
-type TagParser = Callable[[Page, str, str], tuple[AlertEvidence, ...]]
+type TagParser = Callable[
+    [Page, RevisionContent, str], tuple[AlertEvidence, ...]
+]
 
 _RECENT_REVISIONS = 16
 _DATED_REVISIONS = 12
@@ -120,9 +125,193 @@ def _same_tag(mark: AlertEvidence, candidate: AlertEvidence) -> bool:
     )
 
 
+@dataclass(frozen=True, slots=True)
+class _Parsed:
+    """A historical body replaced by checked parser evidence."""
+
+    page_id: int
+    parent_id: int | None
+    tags: dict[str, tuple[AlertEvidence, ...]]
+
+
+type _Contents = dict[int, RevisionContent | _Parsed | None]
+
+
+class _History:
+    """Resolve prior tag evidence from verified public history."""
+
+    def __init__(
+        self,
+        site: BaseSite,
+        tags: list[ActiveTag],
+        parse: TagParser,
+        facts: AlertMetadata,
+    ) -> None:
+        """Select current titles and tag parsers for each page."""
+        self.site = site
+        self.facts = facts
+        self.parse = parse
+        self.heads = {tag.current.page_id: tag.current for tag in tags}
+        self.titles = {tag.current.page_id: tag.page.title() for tag in tags}
+        self.kinds: dict[int, set[str]] = {}
+        self.contents: _Contents = {}
+        self.fresh: set[int] = set()
+        for tag in tags:
+            self.kinds.setdefault(tag.current.page_id, set()).add(
+                tag.evidence.kind
+            )
+            self.contents[tag.current.revision_id] = tag.current
+
+    def evidence(
+        self, tag: ActiveTag, revision: RevisionContent | _Parsed
+    ) -> tuple[AlertEvidence, ...]:
+        """Return historical or freshly resolved tag evidence."""
+        kind = tag.evidence.kind
+        if isinstance(revision, _Parsed):
+            return revision.tags[kind]
+        return self.parse(tag.page, revision, kind)
+
+    def windows(
+        self,
+        requested: list[RevisionWindow],
+        limit: int,
+    ) -> dict[RevisionWindow, list[TagRevision]]:
+        """Select public rows once per head and reconciliation period.
+
+        Returns:
+            Recent or dated observations in Replica order. A hidden
+            revision forces a fresh visibility check on the next pass.
+        """
+        selections = {}
+        missing = {}
+        for window in dict.fromkeys(requested):
+            head = self.heads[window.page_id]
+            parser = self.facts.observation(
+                head, f"history:1:{limit}:{window.start}:{window.end}"
+            )
+            rows = self.facts.saved_history(head, parser)
+            if rows is None:
+                missing[window] = parser
+            else:
+                selections[window] = rows
+        if missing:
+            fresh = bounded_page_revisions(
+                self.site, list(missing), limit=limit
+            )
+            for window, parser in missing.items():
+                rows = [
+                    TagRevision(
+                        row.page_id,
+                        row.revision_id,
+                        row.parent_id,
+                        row.timestamp,
+                        row.size,
+                        row.text_visible,
+                        row.author if row.text_visible else None,
+                        restored=bool(
+                            _RESTORED.match((row.comment or "").strip())
+                        ),
+                    )
+                    for row in fresh[window]
+                ]
+                if all(row.text_visible for row in rows):
+                    self.facts.retain_history(
+                        self.heads[window.page_id], parser, rows
+                    )
+                self.fresh.update(row.revision_id for row in rows)
+                selections[window] = rows
+        return {window: selections[window] for window in requested}
+
+    def _reuse(self, row: TagRevision) -> None:
+        """Apply visibility before considering any saved parse."""
+        identifier = row.revision_id
+        if not row.text_visible:
+            if self.contents.get(identifier, True) is not None:
+                mark_revision_hidden(self.site, identifier)
+            self.contents[identifier] = None
+            return
+        if identifier in self.contents:
+            return
+        title = self.titles[row.page_id]
+        tags = {}
+        for kind in self.kinds[row.page_id]:
+            saved = self.facts.saved_tags(row, title, kind)
+            if saved is None:
+                return
+            tags[kind] = saved
+        self.contents[identifier] = _Parsed(row.page_id, row.parent_id, tags)
+
+    def _needed(self, group: list[TagRevision]) -> list[TagRevision]:
+        """Stop a linear trace at a known absence or visibility gap.
+
+        Returns:
+            The prefix whose parent transitions may need checking.
+        """
+        for index, row in enumerate(group):
+            head = self.heads[row.page_id]
+            if (row.timestamp, row.revision_id) > (
+                head.timestamp,
+                head.revision_id,
+            ):
+                continue
+            saved = self.contents.get(row.revision_id)
+            if not row.text_visible or (
+                isinstance(saved, _Parsed) and not any(saved.tags.values())
+            ):
+                return group[:index]
+        return group
+
+    def load(
+        self,
+        histories: list[list[TagRevision]],
+        budget: list[int],
+        *,
+        parents: bool = True,
+        limit: int | None = None,
+    ) -> None:
+        """Request only missing public bodies."""
+        rows = {row.revision_id: row for group in histories for row in group}
+        for row in rows.values():
+            self._reuse(row)
+        selected = [group[:limit] for group in histories]
+        if parents:
+            selected = [self._needed(group) for group in selected]
+        pending = _revision_ids(
+            selected,
+            self.contents,
+            budget,
+            parents=parents,
+        )
+        metadata = {
+            identifier: {
+                "title": self.titles[row.page_id],
+                "revision_id": identifier,
+                "page_id": row.page_id,
+                "timestamp": row.timestamp,
+                "parent_id": row.parent_id,
+                "text_visible": row.text_visible,
+            }
+            for identifier in pending
+            if identifier in self.fresh
+            and (row := rows.get(identifier)) is not None
+        }
+        if metadata:
+            self.contents.update(
+                read_revision_contents(
+                    self.site, list(metadata), metadata=metadata
+                )
+            )
+        # Revalidate missing bodies outside freshly observed windows.
+        outside = [
+            identifier for identifier in pending if identifier not in metadata
+        ]
+        if outside:
+            self.contents.update(read_revision_contents(self.site, outside))
+
+
 def _revision_ids(
-    histories: list[list[PageRevision]],
-    contents: dict[int, RevisionContent | None],
+    histories: list[list[TagRevision]],
+    contents: _Contents,
     budget: list[int],
     *,
     parents: bool = True,
@@ -164,12 +353,11 @@ def _revision_ids(
 
 def _trace_tag(  # ruff: ignore[complex-structure,too-many-return-statements]
     tag: ActiveTag,
-    history: list[PageRevision],
-    contents: dict[int, RevisionContent | None],
-    parse: TagParser,
+    history: list[TagRevision],
+    selected: _History,
     *,
     from_head: bool = False,
-) -> tuple[PageRevision | None, bool]:
+) -> tuple[TagRevision | None, bool]:
     """Trace matching direct evidence to its exact parent transition.
 
     Returns:
@@ -187,7 +375,7 @@ def _trace_tag(  # ruff: ignore[complex-structure,too-many-return-statements]
             tag.current.revision_id,
         ):
             continue
-        child = contents.get(row.revision_id)
+        child = selected.contents.get(row.revision_id)
         if row.revision_id != expected:
             return None, True
         if (
@@ -198,35 +386,33 @@ def _trace_tag(  # ruff: ignore[complex-structure,too-many-return-statements]
         ):
             return None, False
         if not any(
-            _same_tag(mark, item)
-            for item in parse(tag.page, child.text, mark.kind)
+            _same_tag(mark, item) for item in selected.evidence(tag, child)
         ):
             return None, False
         parent_id = row.parent_id
-        parent = contents.get(parent_id) if parent_id else None
+        parent = selected.contents.get(parent_id) if parent_id else None
         if parent_id != 0 and (
             parent is None or parent.page_id != row.page_id
         ):
             return None, False
-        previous = parse(tag.page, parent.text, mark.kind) if parent else ()
+        previous = selected.evidence(tag, parent) if parent else ()
         if any(_same_tag(mark, item) for item in previous):
             expected = parent_id
             continue
         if any(item.section == mark.section for item in previous):
             return None, False
-        if row.comment and _RESTORED.match(row.comment.strip()):
+        if row.restored:
             return None, False
         return row, False
     return None, True
 
 
 def _read_histories(
-    site: BaseSite,
     windows: set[RevisionWindow],
     limit: int,
-    contents: dict[int, RevisionContent | None],
+    selected: _History,
     budget: list[int],
-) -> dict[RevisionWindow, list[PageRevision]]:
+) -> dict[RevisionWindow, list[TagRevision]]:
     """Load bounded metadata and exact, budgeted historical page bodies.
 
     Returns:
@@ -235,18 +421,17 @@ def _read_histories(
     order = sorted(
         windows, key=lambda item: (item.end, item.page_id), reverse=True
     )
-    histories = bounded_page_revisions(site, order, limit=limit)
-    pending = _revision_ids(list(histories.values()), contents, budget)
-    if pending:
-        contents.update(read_revision_contents(site, pending))
-    return histories
+    if not order:
+        return {}
+    histories = selected.windows(order, limit + 1)
+    selected.load(list(histories.values()), budget, limit=limit)
+    return {window: rows[:limit] for window, rows in histories.items()}
 
 
 def _sample_state(
     tag: ActiveTag,
-    row: PageRevision,
-    contents: dict[int, RevisionContent | None],
-    parse: TagParser,
+    row: TagRevision,
+    selected: _History,
 ) -> bool | None:
     """Check the direct mark in a particular readable revision.
 
@@ -254,7 +439,7 @@ def _sample_state(
         Presence, absence, or unknown if the exact revision is
         unavailable.
     """
-    child = contents.get(row.revision_id)
+    child = selected.contents.get(row.revision_id)
     if (
         not row.text_visible
         or child is None
@@ -263,28 +448,14 @@ def _sample_state(
     ):
         return None
     return any(
-        _same_tag(tag.evidence, item)
-        for item in parse(tag.page, child.text, tag.evidence.kind)
+        _same_tag(tag.evidence, item) for item in selected.evidence(tag, child)
     )
 
 
-def _probe(
-    site: BaseSite,
-    selected: list[list[PageRevision]],
-    contents: dict[int, RevisionContent | None],
-    budget: list[int],
-) -> None:
-    """Load sampled revisions within the report budget."""
-    pending = _revision_ids(selected, contents, budget, parents=False)
-    if pending:
-        contents.update(read_revision_contents(site, pending))
-
-
 def _brackets(
-    candidates: dict[int, tuple[ActiveTag, list[PageRevision]]],
+    candidates: dict[int, tuple[ActiveTag, list[TagRevision]]],
     sampled: dict[int, tuple[int, ...]],
-    contents: dict[int, RevisionContent | None],
-    parse: TagParser,
+    selected: _History,
 ) -> dict[int, tuple[int, int]]:
     """Locate the newest sampled interval ending in an absent mark.
 
@@ -297,7 +468,7 @@ def _brackets(
         tag, rows = candidates[index]
         present = 0
         for offset in offsets:
-            state = _sample_state(tag, rows[offset], contents, parse)
+            state = _sample_state(tag, rows[offset], selected)
             if state is None:
                 break
             if state is False:
@@ -307,15 +478,12 @@ def _brackets(
     return result
 
 
-def _refine(  # ruff: ignore[too-many-arguments]
-    site: BaseSite,
-    candidates: dict[int, tuple[ActiveTag, list[PageRevision]]],
+def _refine(
+    candidates: dict[int, tuple[ActiveTag, list[TagRevision]]],
     brackets: dict[int, tuple[int, int]],
-    contents: dict[int, RevisionContent | None],
+    selected: _History,
     budget: list[int],
-    *,
-    parse: TagParser,
-) -> dict[int, PageRevision]:
+) -> dict[int, TagRevision]:
     """Refine sampled intervals and verify the exact parent transition.
 
     Returns:
@@ -329,45 +497,40 @@ def _refine(  # ruff: ignore[too-many-arguments]
             for index, (present, absent) in pending.items()
             if absent - present > 1
         }
-        _probe(
-            site,
+        selected.load(
             [[candidates[i][1][j]] for i, j in middle.items()],
-            contents,
             budget,
+            parents=False,
         )
         following = {}
         for index, (present, absent) in pending.items():
             tag, rows = candidates[index]
             if index in middle:
                 offset = middle[index]
-                state = _sample_state(tag, rows[offset], contents, parse)
+                state = _sample_state(tag, rows[offset], selected)
                 if state is not None:
                     following[index] = (
                         (offset, absent) if state else (present, offset)
                     )
             elif rows[present].parent_id == rows[absent].revision_id:
-                opening, _ = _trace_tag(tag, [rows[present]], contents, parse)
+                opening, _ = _trace_tag(tag, [rows[present]], selected)
                 if opening is not None:
                     result[index] = opening
         pending = following
     return result
 
 
-def _deep_openings(  # ruff: ignore[too-many-arguments]
-    site: BaseSite,
+def _deep_openings(
     tags: list[ActiveTag],
     unresolved: set[int],
-    contents: dict[int, RevisionContent | None],
+    selected: _History,
     budget: list[int],
-    *,
-    parse: TagParser,
-) -> dict[int, PageRevision]:
+) -> dict[int, TagRevision]:
     """Find older additions behind recent edits.
 
     Sparse probes find candidate intervals. The verified adjacent pair
     dates a particular matching tag addition. The probes cannot
-    establish
-    that the tag stayed present in every intervening revision.
+    establish that the tag stayed present in every intervening revision.
 
     Returns:
         A verified tag addition for each resolved input position.
@@ -380,9 +543,7 @@ def _deep_openings(  # ruff: ignore[too-many-arguments]
         )
         for index in sorted(unresolved)
     }
-    metadata = bounded_page_revisions(
-        site, windows.values(), limit=_DEEP_REVISIONS
-    )
+    metadata = selected.windows(list(windows.values()), _DEEP_REVISIONS)
     candidates = {}
     sampled = {}
     for index, window in windows.items():
@@ -404,24 +565,25 @@ def _deep_openings(  # ruff: ignore[too-many-arguments]
                 min(offset, len(rows) - 1) for offset in _DEEP_OFFSETS
             )
         )
-    _probe(
-        site,
+    selected.load(
         [
             [candidates[i][1][j] for j in offsets]
             for i, offsets in sampled.items()
         ],
-        contents,
         budget,
+        parents=False,
     )
-    brackets = _brackets(candidates, sampled, contents, parse)
-    return _refine(site, candidates, brackets, contents, budget, parse=parse)
+    brackets = _brackets(candidates, sampled, selected)
+    return _refine(candidates, brackets, selected, budget)
 
 
 def find_tag_openings(
     site: BaseSite,
     tags: list[ActiveTag],
     parse: TagParser,
-) -> dict[int, PageRevision]:
+    *,
+    facts: AlertMetadata,
+) -> dict[int, TagRevision]:
     """Find verified introductions of current tags by input position.
 
     Args:
@@ -429,6 +591,7 @@ def find_tag_openings(
         text.
         tags: Direct tags needing date or author evidence.
         parse: Parser for a tag type in one readable revision.
+        facts: Reusable observations for verified public bodies.
 
     Returns:
         Exact introducing edits, omitting tags with unavailable or
@@ -437,30 +600,16 @@ def find_tag_openings(
     if not tags:
         return {}
     budget = [_MAX_HISTORY_BODIES, _MAX_HISTORY_BYTES]
-    contents: dict[int, RevisionContent | None] = {
-        tag.current.revision_id: tag.current for tag in tags
-    }
-    dated = [_date_windows(tag) for tag in tags]
-    date_budget = [limit // 3 for limit in budget]
-    historic = _read_histories(
-        site,
-        {window for group in dated for window in group},
-        _DATED_REVISIONS,
-        contents,
-        date_budget,
-    )
-    for index, available in enumerate(date_budget):
-        budget[index] -= budget[index] // 3 - available
+    selected = _History(site, tags, parse, facts)
     recent = [
         RevisionWindow(tag.current.page_id, tag.current.timestamp)
         for tag in tags
     ]
     recent_budget = [limit * 3 // 4 for limit in budget]
     histories = _read_histories(
-        site,
         set(recent),
         _RECENT_REVISIONS,
-        contents,
+        selected,
         recent_budget,
     )
     for index, available in enumerate(recent_budget):
@@ -471,14 +620,23 @@ def find_tag_openings(
         opening, search_older = _trace_tag(
             tag,
             histories[window],
-            contents,
-            parse,
+            selected,
             from_head=True,
         )
         if opening is not None:
             result[index] = opening
         elif search_older:
             unresolved.add(index)
+    dated = {index: _date_windows(tags[index]) for index in unresolved}
+    date_budget = [limit * 2 // 3 for limit in budget]
+    historic = _read_histories(
+        {window for group in dated.values() for window in group},
+        _DATED_REVISIONS,
+        selected,
+        date_budget,
+    )
+    for index, available in enumerate(date_budget):
+        budget[index] -= budget[index] * 2 // 3 - available
     for index in sorted(unresolved):
         openings = [
             opening
@@ -487,8 +645,7 @@ def find_tag_openings(
                 opening := _trace_tag(
                     tags[index],
                     historic[window],
-                    contents,
-                    parse,
+                    selected,
                 )[0]
             )
             is not None
@@ -499,12 +656,10 @@ def find_tag_openings(
             )
     result.update(
         _deep_openings(
-            site,
             tags,
             unresolved - result.keys(),
-            contents,
+            selected,
             budget,
-            parse=parse,
         )
     )
     return result

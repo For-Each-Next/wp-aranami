@@ -20,13 +20,14 @@ from urllib.parse import parse_qs, unquote, urlsplit
 import polars as pl
 from starlette.testclient import TestClient
 
-from data import project_data
+from data import project_base, project_data
 from data.articles import (
     enwiki_assessment_dates,
     enwiki_directory as facts,
     revision_timeline,
 )
-from webservice import browser
+from shared.project_base import CATEGORY_SCHEMA, MEMBER_SCHEMA, ProjectBase
+from webservice import browser, enwiki_articles, quality_history_directory
 from webservice.presentation import Interface
 from webservice.quality_directory import encode_directory_query
 from webservice.server import create_app
@@ -142,6 +143,7 @@ def _save_prose_history(runtime: Path) -> None:
                     "first_edit": at,
                     "last_edit": at,
                     "head": 1001,
+                    "maximum_id": 1001,
                     "after": 0,
                     "first_size_at": at,
                     "first_size_revision": revision,
@@ -701,7 +703,7 @@ class EnglishProjectArticlesTests(TestCase):
 
     def test_invalid_query_does_not_open_saved_data(self) -> None:
         """Reject invalid selections before reading snapshots."""
-        with patch.object(project_data, "latest_snapshot") as read:
+        with patch.object(enwiki_articles, "read_saved") as read:
             for query in (
                 "site=zhwiki",
                 "q=one&q=two",
@@ -792,3 +794,99 @@ class EnglishProjectArticlesTests(TestCase):
             Interface("en").text("quality_analysis.no_matches") in empty.text
         )
         assert unavailable not in empty.text
+
+    def _live_cohort(
+        self,
+        minute: int,
+        *,
+        page_deleted: int | None = 0,
+        talk_deleted: int | None = 0,
+    ) -> dt.datetime:
+        """Publish a live cohort retaining the saved evidence keys.
+
+        Returns:
+            The synthetic SQL completion timestamp.
+        """
+        cycle = _OBSERVED.replace(minute=minute)
+        observed = cycle + dt.timedelta(seconds=3, microseconds=15640)
+        rows = [
+            {
+                **_member(page, title, grade=grade),
+                "membership_project": "Video games",
+                "page_revision": 1000 + page,
+                "talk_revision": 3000 + page,
+                "page_deleted": page_deleted,
+                "talk_deleted": talk_deleted,
+            }
+            for page, title, grade in (
+                (1, "Current_member", "B"),
+                (9, "Current_feature", "FA"),
+            )
+        ]
+        project_base.capture(
+            "enwiki",
+            cycle,
+            lambda: ProjectBase(
+                observed,
+                pl.DataFrame(rows, schema=MEMBER_SCHEMA),
+                pl.DataFrame(schema=CATEGORY_SCHEMA),
+            ),
+            runtime=self.runtime,
+        )
+        return observed
+
+    def test_live_cohort_owns_directory_and_coverage_times(self) -> None:
+        """Pin both English directories to the same live cohort."""
+        _save_threshold_fixture(self.runtime)
+        assert "Threshold_1" in _rows(self.client.get(_ROUTE).text)
+        stamp = self._live_cohort(15)
+        response = self.client.get(_ROUTE, params={"lang": "en"})
+        assert response.status_code == HTTPStatus.OK
+        assert set(_rows(response.text)) == {
+            "Current_member",
+            "Current_feature",
+        }
+        cards = re.findall(
+            r'class="analysis-coverage-updated".*?<time datetime="([^"]+)"',
+            response.text,
+        )
+        assert cards == [stamp.isoformat()] * 4
+        directory = quality_history_directory.read_articles(
+            self.runtime, wiki="enwiki", today=stamp.date()
+        )
+        assert [item["title"] for item in directory] == ["Current_feature"]
+        identity = enwiki_articles.catalog_identity(self.runtime, stamp.date())
+        (self.runtime / "data/parsed/unrelated.json").touch()
+        assert (
+            enwiki_articles.catalog_identity(self.runtime, stamp.date())
+            == identity
+        )
+        newer = self._live_cohort(30)
+        assert (
+            enwiki_articles.catalog_identity(self.runtime, stamp.date())
+            != identity
+        )
+        assert newer.isoformat() in self.client.get(_ROUTE).text
+
+    def test_live_flags_restrict_previously_public_evidence(self) -> None:
+        """Hide stale authors and talk dates even on the same heads."""
+        _save_threshold_fixture(self.runtime)
+        _checkpoint_facts(self.runtime, {"prose": [(1, 1001, False, 521)]})
+        self._live_cohort(15)
+        public = _rows(self.client.get(_ROUTE).text)["Current_member"]
+        date = f'datetime="{_EDITED.date().isoformat()}"'
+        measured = 'data-sort="521"'
+        assert "Threshold Editor" in _cells(public)[5]
+        assert date in public
+        assert measured in public
+        self._live_cohort(30, page_deleted=4, talk_deleted=1)
+        restricted = self.client.get(_ROUTE).text
+        assert "Threshold Editor" not in restricted
+        current = _rows(restricted)["Current_member"]
+        assert date not in current
+        assert measured in current
+        self._live_cohort(45, page_deleted=None, talk_deleted=None)
+        unknown = _rows(self.client.get(_ROUTE).text)["Current_member"]
+        assert date not in unknown
+        assert measured not in unknown
+        assert "Threshold Editor" not in unknown

@@ -109,6 +109,8 @@ def refresh(
     path: Path,
     through: dt.date,
     build: Callable[[dt.date | None], pl.DataFrame],
+    *,
+    reconcile: Callable[[pl.DataFrame, dt.date], pl.DataFrame] | None = None,
 ) -> pl.DataFrame:
     """Append newly acquired archive facts once per completed UTC day.
 
@@ -116,6 +118,7 @@ def refresh(
         path: Runtime archive destination.
         through: Latest completed display day to acquire.
         build: Locked source callback receiving previous coverage.
+        reconcile: Optional validation of retained source observations.
 
     Returns:
         Complete archive evidence, including previous observations.
@@ -140,6 +143,9 @@ def refresh(
             return previous
         observed = build(covered)
         _validate(observed, through)
+        if covered is not None and reconcile is not None:
+            previous = reconcile(previous, covered)
+            _validate(previous, covered)
         merged = (
             pl
             .concat([previous, observed])

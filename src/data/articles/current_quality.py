@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import datetime as dt
 import logging
-from operator import itemgetter
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -19,22 +18,24 @@ from data import pageviews
 from data.articles import (
     assessment_comparison,
     assessment_history,
-    authorship_corrections,
     authorship_store,
     current_authorship,
     history_store,
     quality_analysis,
     quality_authors,
     quality_details,
+    quality_pages,
     quality_selection,
     rating_history,
 )
 from data.articles.storage import DEFAULT_ROOT, HISTORY_PATH
+from data.caching.quality_density import DensityCache
 from data.reports import ReportStore
 from data.revisions import RevisionStore
 from shared.assessment_profiles import assessment_profile
 from shared.support.dataset_activity import dataset_activity
 from shared.support.files import atomic_json, file_identity, read_json_object
+from shared.support.timestamps import parse_utc_timestamp
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -82,8 +83,6 @@ _QUANTILES = {
     "central_95_low": pl.Float64,
     "central_95_high": pl.Float64,
 }
-_DENSITY = pl.List(pl.Struct({"position": pl.Float64, "density": pl.Float64}))
-_DENSITY_STEPS = 128
 GRADE_SCHEMA = {
     "grade": pl.String,
     "pages": pl.Int64,
@@ -104,7 +103,6 @@ LENGTH_SCHEMA = {
     "pages": pl.Int64,
     "measured": pl.Int64,
     **_QUANTILES,
-    "density": _DENSITY,
 }
 YEAR_SCHEMA = {"year": pl.Int32, "grade": pl.String, "pages": pl.Int64}
 YEARS_SCHEMA = {
@@ -189,26 +187,54 @@ def _editor_totals(scope: pl.Expr) -> pl.Expr:
     )
 
 
-def _article_rows(
+def _head_proofs(
     articles: pl.DataFrame,
-    proofs: pl.DataFrame,
+    evidence: pl.DataFrame,
 ) -> pl.DataFrame:
-    """Attach main authors and inclusive ten-percent dialog evidence.
+    """Bind contributors to the selected revision and scoring policy.
 
     Returns:
-        Complete articles with shares based on the saved editor bytes.
-        These scores already exclude whitespace in exact source proofs.
+        Matching evidence with assigned byte totals for public shares.
+        The original denominator stays in the durable evidence store.
     """
-    proofs = proofs.with_columns(
-        pl
-        .col("contributors")
-        .list.eval(pl.element().struct.field("bytes").cast(pl.UInt64))
-        .list.sum()
-        .cast(pl.UInt32)
-        .alias("authorship_eligible_bytes"),
+    return (
+        articles
+        .select(
+            "page_id",
+            pl.col("article_revision_id").alias("revision_id"),
+            current_authorship.policy_contract(),
+        )
+        .join(
+            evidence,
+            on=[*current_authorship.KEY, "contract"],
+            how="inner",
+            validate="1:1",
+        )
+        .select(
+            "page_id",
+            pl.col("creation_revision").alias("authorship_start_revision"),
+            pl.col("revision_id").alias("authorship_end_revision"),
+            pl.col("creation_timestamp").alias("authorship_start_timestamp"),
+            pl.col("revision_timestamp").alias("authorship_end_timestamp"),
+            pl
+            .col("contributors")
+            .list.eval(pl.element().struct.field("bytes").cast(pl.UInt64))
+            .list.sum()
+            .alias("authorship_eligible_bytes"),
+            "contributors",
+        )
+        .cast(pl.Schema(_PROOF_SCHEMA))
     )
+
+
+def _editor_rows(proofs: pl.DataFrame) -> pl.DataFrame:
+    """Normalize public shares for both activity and directory views.
+
+    Returns:
+        Contributor rows with percentages of attributed bytes.
+    """
     eligible = pl.col("authorship_eligible_bytes")
-    contributors = (
+    return (
         proofs
         .select("page_id", "authorship_eligible_bytes", "contributors")
         .explode("contributors", empty_as_null=False)
@@ -225,6 +251,20 @@ def _article_rows(
             .alias("share"),
         )
     )
+
+
+def _article_rows(
+    articles: pl.DataFrame,
+    proofs: pl.DataFrame,
+) -> pl.DataFrame:
+    """Attach main authors and inclusive ten-percent dialog evidence.
+
+    Returns:
+        Complete articles with shares based on the saved editor bytes.
+        These scores already exclude whitespace in exact source proofs.
+    """
+    contributors = _editor_rows(proofs)
+    eligible = pl.col("authorship_eligible_bytes")
     editors = (
         contributors
         .filter(pl.col("_significant") & (eligible > 0))
@@ -262,7 +302,7 @@ def _article_rows(
             ),
         )
         .select(list(ARTICLE_SCHEMA))
-        .cast(ARTICLE_SCHEMA)
+        .cast(pl.Schema(ARTICLE_SCHEMA))
     )
 
 
@@ -276,72 +316,6 @@ def _counts() -> list[pl.Expr]:
         pl.len().cast(pl.Int64).alias("pages"),
         pl.col("prose_characters").count().cast(pl.Int64).alias("measured"),
     ]
-
-
-def _length_density(articles: pl.DataFrame, dimension: str) -> pl.DataFrame:
-    """Prepare Gaussian violin samples over each observed length range.
-
-    Use Silverman's normal-reference bandwidth and normalize each
-    group's width independently. A constant sample becomes a vertical
-    mark at its actual value. Unknown measurements produce no density.
-
-    Returns:
-        Group keys with ordered, bounded density points for rendering.
-    """
-    samples = articles.select(
-        dimension,
-        pl.col("prose_characters").cast(pl.Float64).alias("value"),
-    ).drop_nulls()
-    if samples.is_empty():
-        return pl.DataFrame(schema={dimension: pl.String, "density": _DENSITY})
-    grid = (
-        samples
-        .group_by(dimension)
-        .agg(
-            pl.col("value").min().alias("minimum"),
-            pl.col("value").max().alias("maximum"),
-            (1.06 * pl.col("value").std(ddof=0) * pl.len().pow(-0.2))
-            .clip(lower_bound=1)
-            .alias("bandwidth"),
-        )
-        .join(
-            pl.DataFrame({"step": range(_DENSITY_STEPS + 1)}),
-            how="cross",
-        )
-        .with_columns(
-            (
-                pl.col("minimum")
-                + (pl.col("maximum") - pl.col("minimum"))
-                * pl.col("step")
-                / _DENSITY_STEPS
-            ).alias("position"),
-        )
-    )
-    return (
-        grid
-        .join(samples, on=dimension, how="inner")
-        .group_by(dimension, "step", "position")
-        .agg(
-            (
-                -0.5
-                * (
-                    (pl.col("value") - pl.col("position"))
-                    / pl.col("bandwidth")
-                ).pow(2)
-            )
-            .exp()
-            .mean()
-            .alias("density"),
-        )
-        .with_columns(
-            (
-                pl.col("density") / pl.col("density").max().over(dimension)
-            ).alias("density"),
-        )
-        .sort(dimension, "step")
-        .group_by(dimension, maintain_order=True)
-        .agg(pl.struct("position", "density").alias("density"))
-    )
 
 
 def _summary_tables(
@@ -376,7 +350,7 @@ def _summary_tables(
             maintain_order="left",
         )
         .with_columns(pl.col("pages", "measured", "dated").fill_null(0))
-        .cast(GRADE_SCHEMA)
+        .cast(pl.Schema(GRADE_SCHEMA))
     )
     importance_totals = (
         importance_keys
@@ -390,7 +364,7 @@ def _summary_tables(
             maintain_order="left",
         )
         .with_columns(pl.col("pages", "measured", "dated").fill_null(0))
-        .cast(IMPORTANCE_SCHEMA)
+        .cast(pl.Schema(IMPORTANCE_SCHEMA))
     )
     lengths = []
     for dimension, keys in (
@@ -411,23 +385,15 @@ def _summary_tables(
                 how="left",
                 maintain_order="left",
             )
-            .join(
-                _length_density(articles, dimension),
-                on=dimension,
-                how="left",
-                validate="1:1",
-                maintain_order="left",
-            )
             .with_columns(
                 pl.lit(dimension).alias("group"),
                 pl.lit(None, dtype=pl.String).alias(
                     "importance" if dimension == "grade" else "grade",
                 ),
                 pl.col("pages", "measured").fill_null(0),
-                pl.col("density").fill_null(pl.lit([], dtype=_DENSITY)),
             )
             .select(list(LENGTH_SCHEMA))
-            .cast(LENGTH_SCHEMA),
+            .cast(pl.Schema(LENGTH_SCHEMA)),
         )
     year_keys = pl.DataFrame(
         {"year": range(first_year, observed_at.year + 1)},
@@ -447,7 +413,7 @@ def _summary_tables(
             maintain_order="left",
         )
         .with_columns(pl.col("pages").fill_null(0))
-        .cast(YEAR_SCHEMA)
+        .cast(pl.Schema(YEAR_SCHEMA))
     )
     year_grades = GRADES if set(grades) <= set(GRADES) else grades
     years = (
@@ -482,7 +448,7 @@ def _summary_tables(
         .sum()
         .cast(pl.Int64)
         .alias("authorship_collected"),
-    ).cast(COVERAGE_SCHEMA)
+    ).cast(pl.Schema(COVERAGE_SCHEMA))
     return {
         "articles": articles,
         "grade_totals": grade_totals,
@@ -494,23 +460,20 @@ def _summary_tables(
     }
 
 
-def _registered_candidates(articles: pl.DataFrame) -> pl.DataFrame:
-    """Select registered contributors above the minimum byte share.
+def _main_author() -> pl.Expr:
+    """Select the named contributors eligible for directory credit.
 
     Returns:
-        Article, account and saved prose measures for each candidate.
+        Shared registered-account, prose and byte-share criteria.
     """
     return (
-        articles
-        .select("page_id", "authorship_editors")
-        .explode("authorship_editors", empty_as_null=False)
-        .unnest("authorship_editors")
-        .filter(
-            (pl.col("share") > authorship_store.MAIN_SHARE_THRESHOLD)
-            & pl.col("editor").str.contains(r"^[1-9][0-9]*$")
-            & pl.col("name").is_not_null(),
+        (pl.col("share") > authorship_store.MAIN_SHARE_THRESHOLD)
+        & (
+            pl.col("prose_characters")
+            >= authorship_store.MAIN_MIN_PROSE_CHARACTERS
         )
-        .select("page_id", "name", "prose_characters")
+        & pl.col("editor").str.contains(r"^[1-9][0-9]*$")
+        & pl.col("name").is_not_null()
     )
 
 
@@ -524,11 +487,11 @@ def _author_table(
         Precomputed author totals and their current-cohort page details.
     """
     names = (
-        _registered_candidates(articles)
-        .filter(
-            pl.col("prose_characters")
-            >= authorship_store.MAIN_MIN_PROSE_CHARACTERS,
-        )
+        articles
+        .select("page_id", "authorship_editors")
+        .explode("authorship_editors", empty_as_null=False)
+        .unnest("authorship_editors")
+        .filter(_main_author())
         .group_by("page_id")
         .agg(
             pl.col("name").unique().sort().alias("authors"),
@@ -592,7 +555,7 @@ def _author_table(
             validate="1:1",
         )
         .select(list(AUTHOR_SCHEMA))
-        .cast(AUTHOR_SCHEMA)
+        .cast(pl.Schema(AUTHOR_SCHEMA))
         .sort(
             "credit",
             "last_active",
@@ -621,26 +584,7 @@ def _current_rows(
         if "creation_year" in columns
         else pl.lit(None, dtype=pl.Int32).alias("creation_year"),
     )
-    proofs = (
-        _revision_keys(articles)
-        .join(
-            evidence,
-            on=current_authorship.KEY,
-            how="inner",
-            validate="1:1",
-        )
-        .select(
-            "page_id",
-            pl.col("creation_revision").alias("authorship_start_revision"),
-            pl.col("revision_id").alias("authorship_end_revision"),
-            pl.col("creation_timestamp").alias("authorship_start_timestamp"),
-            pl.col("revision_timestamp").alias("authorship_end_timestamp"),
-            pl.col("eligible_bytes").alias("authorship_eligible_bytes"),
-            "contributors",
-        )
-        .cast(_PROOF_SCHEMA)
-    )
-    return _article_rows(articles, proofs)
+    return _article_rows(articles, _head_proofs(articles, evidence))
 
 
 def prepare_current_quality(
@@ -649,6 +593,7 @@ def prepare_current_quality(
     activity: pl.DataFrame,
     *,
     observed_at: dt.datetime,
+    cache: DensityCache | None = None,
 ) -> dict:
     """Prepare one universal catalog and its default selections.
 
@@ -658,12 +603,15 @@ def prepare_current_quality(
         evidence: Saved attribution evidence keyed by exact revision.
         activity: Saved public-edit observations for author names.
         observed_at: Actual UTC source cohort time.
+        cache: Reusable distribution samples for this projection.
 
     Returns:
         The browser catalog and its normal/all-class presets.
     """
     current_rows = _current_rows(articles, evidence)
-    first_year = current_rows["creation_year"].min() or observed_at.year
+    oldest = current_rows["creation_year"].min()
+    first_year = oldest if isinstance(oldest, int) else observed_at.year
+    cells = quality_selection.cells(current_rows).to_dicts()
     defaults = []
     for grades in (_QUALITY, GRADES):
         selected = current_rows.filter(pl.col("grade").is_in(grades))
@@ -675,13 +623,20 @@ def prepare_current_quality(
         )
         tables["authors"] = _author_table(selected, activity)
         _validate_cohort(tables, grades=grades)
-        defaults.append({
+        preset = {
             name: _iso(frame.to_dicts()) for name, frame in tables.items()
-        })
+        }
+        preset["length_groups"] = quality_selection.violin_groups(
+            [cell for cell in cells if cell["grade"] in grades],
+            first_year=first_year,
+            last_year=observed_at.year,
+            cache=cache,
+        )
+        defaults.append(preset)
     payload = {
         "articles": _iso(current_rows.to_dicts()),
         "authors": defaults[1]["authors"],
-        "cells": quality_selection.cells(current_rows).to_dicts(),
+        "cells": cells,
         "defaults": defaults,
         "first_year": first_year,
         "last_year": observed_at.year,
@@ -817,24 +772,6 @@ def _validate_cohort(
         ).height:
             message = "Current-quality saved character intervals are invalid."
             raise ValueError(message)
-    lengths = tables["lengths"]
-    points = lengths.select("density").explode("density").unnest("density")
-    if (
-        lengths.filter(
-            pl.col("density").list.len() > _DENSITY_STEPS + 1,
-        ).height
-        or points.filter(
-            pl.col("position").is_not_null()
-            & (
-                ~pl.col("position").is_finite()
-                | (pl.col("position") < 0)
-                | ~pl.col("density").is_finite()
-                | ~pl.col("density").is_between(0, 1)
-            ),
-        ).height
-    ):
-        message = "Current-quality density metadata is invalid."
-        raise ValueError(message)
 
 
 def refresh_saved_quality(runtime: Path = Path()) -> bool:
@@ -857,7 +794,7 @@ def _proven_rating_dates(inference: pl.DataFrame) -> pl.DataFrame:
     """Select proved assessment dates with exact talk identities.
 
     Returns:
-        The saved UTC entry and acquisition timestamps for each proof.
+        The saved UTC entry date and exact revision for each proof.
     """
     profile = assessment_profile("zhwiki", "电子游戏")
     return inference.filter(
@@ -875,7 +812,6 @@ def _proven_rating_dates(inference: pl.DataFrame) -> pl.DataFrame:
         ),
         pl.col("banner_entry_talk_rev_id").alias("listing_talk_revision"),
         pl.col("banner_entry_timestamp").alias("listing_timestamp"),
-        "attempted_at",
     )
 
 
@@ -928,70 +864,6 @@ def _apply_rating_dates(
             .alias("listed_review_link"),
         )
         .drop("listing_timestamp", "rating_oldid")
-    )
-
-
-def _listing_date_clock(
-    articles: pl.DataFrame,
-    history: pl.DataFrame,
-    ratings: pl.DataFrame,
-) -> dt.datetime | None:
-    """Find actual acquisition clocks behind currently displayed dates.
-
-    Returns:
-        The latest matching history observation or completed range scan.
-        Award dates, cohort observations and file/render times never
-        substitute for missing source-acquisition evidence.
-    """
-    selected = articles.filter(pl.col("listed_date").is_not_null()).select(
-        "page_id",
-        "talk_page_id",
-        "talk_revision_id",
-        pl
-        .when(pl.col("grade") == "AL")
-        .then(pl.lit("A"))
-        .otherwise(pl.col("grade"))
-        .alias("_grade"),
-        pl.col("listed_date").alias("_date"),
-    )
-    if selected.is_empty():
-        return None
-    historical = (
-        history
-        .select(
-            "page_id",
-            "talk_page_id",
-            pl.col("revision_id").alias("talk_revision_id"),
-            "observed_at",
-            "events",
-        )
-        .join(selected, on=_TALK_IDENTITY, how="inner", validate="1:1")
-        .explode("events", empty_as_null=False)
-        .unnest("events")
-        .filter(
-            (pl.col("kind") == "quality")
-            & (pl.col("action") == "added")
-            & (pl.col("grade") == pl.col("_grade"))
-            & (pl.col("date") == pl.col("_date")),
-        )["observed_at"]
-        .max()
-    )
-    inferred = (
-        ratings
-        .select(
-            *_TALK_IDENTITY,
-            pl.col("grade").alias("_grade"),
-            pl.col("listing_timestamp").dt.date().alias("_date"),
-            "attempted_at",
-        )
-        .join(selected, on=[*_TALK_IDENTITY, "_grade", "_date"], how="semi")[
-            "attempted_at"
-        ]
-        .max()
-    )
-    return max(
-        (value for value in (historical, inferred) if value is not None),
-        default=None,
     )
 
 
@@ -1113,11 +985,11 @@ def _project_rating_dates(
     articles: pl.DataFrame,
     members: pl.DataFrame,
     runtime: Path,
-) -> tuple[pl.DataFrame, pl.DataFrame, pl.DataFrame]:
+) -> tuple[pl.DataFrame, pl.DataFrame]:
     """Attach proved current rating dates and retain lookup evidence.
 
     Returns:
-        Updated articles, proved rating dates, and inference records.
+        Updated articles and their inference records.
     """
     inference = rating_history.load(runtime)["inference"]
     versions = RevisionStore.for_wiki(
@@ -1154,14 +1026,14 @@ def _project_rating_dates(
             .drop("visibility_version")
         )
     ratings = _proven_rating_dates(inference)
-    return _apply_rating_dates(articles, ratings, members), ratings, inference
+    return _apply_rating_dates(articles, ratings, members), inference
 
 
 def project_assessment_dates(
     articles: pl.DataFrame,
     members: pl.DataFrame,
     runtime: Path,
-) -> tuple[pl.DataFrame, dt.datetime | None, dict[str, str]]:
+) -> tuple[pl.DataFrame, dict[str, str]]:
     """Resolve current assessment dates using retained rating evidence.
 
     Args:
@@ -1170,17 +1042,16 @@ def project_assessment_dates(
         runtime: The runtime root for retained talk history and ratings.
 
     Returns:
-        Article rows, the date coverage time, and missing date states.
+        Dated article rows and missing date states.
     """
     history = history_store.load(runtime / HISTORY_PATH)
-    articles, ratings, inference = _project_rating_dates(
+    articles, inference = _project_rating_dates(
         articles,
         members,
         runtime,
     )
     return (
         articles,
-        _listing_date_clock(articles, history, ratings),
         _missing_date_statuses(articles, history, inference),
     )
 
@@ -1217,11 +1088,11 @@ def _banner_entry(
 def _reviewed_banner_dates(
     articles: pl.DataFrame,
     runtime: Path,
-) -> Iterator[tuple[int, dt.date, dt.datetime | None]]:
+) -> Iterator[tuple[int, dt.date]]:
     """Read exact banner transitions for current reviewed grades.
 
     Yields:
-        Article IDs, dates and successful source processing times.
+        Article IDs and confirmed banner entry dates.
         Listing dates and attribution cutoffs have separate sources.
     """
     candidates = articles.filter(
@@ -1261,7 +1132,7 @@ def _reviewed_banner_dates(
             and history.head_timestamp <= observed_at
             and (entry := _banner_entry(history, grade)) is not None
         ):
-            yield page_id, entry.date(), history.parsed_at
+            yield page_id, entry.date()
 
 
 def _authorship_lookup_statuses(
@@ -1306,51 +1177,6 @@ def _missing_length_statuses(articles: pl.DataFrame) -> dict[str, str]:
     )
 
 
-def _coverage_clocks(
-    articles: pl.DataFrame,
-    evidence: pl.DataFrame,
-    observed_at: dt.datetime,
-    *,
-    dates: dt.datetime | None,
-) -> dict[str, str | None]:
-    """Retain actual fetch clocks for evidence used by this cohort.
-
-    Returns:
-        Independent UTC clocks for membership, lengths, dates and exact
-        attribution. Unavailable evidence has a null clock.
-    """
-    current = evidence.join(
-        _revision_keys(articles),
-        on=current_authorship.KEY,
-        how="semi",
-    )["fetched_at"].max()
-    clocks = {
-        "total": observed_at,
-        "length": articles.filter(
-            pl.col("prose_characters").is_not_null(),
-        )["measured_at"].max(),
-        "authorship": current,
-        "dates": dates,
-    }
-    return {
-        key: value.isoformat() if value is not None else None
-        for key, value in clocks.items()
-    }
-
-
-def _authorship_inputs(runtime: Path) -> dict[str, pl.DataFrame]:
-    """Read retained attribution and apply exact-revision corrections.
-
-    Returns:
-        Current-revision tables with corrected contributor data.
-    """
-    tables = current_authorship.load(runtime)
-    proofs = authorship_corrections.load(
-        runtime / authorship_corrections.DEFAULT_PATH,
-    )
-    return quality_authors.apply_b_proofs(tables, proofs)
-
-
 def author_activity_names(runtime: Path) -> pl.DataFrame:
     """Find registered contributors at the current article revisions.
 
@@ -1360,21 +1186,26 @@ def author_activity_names(runtime: Path) -> pl.DataFrame:
     articles = quality_analysis.load_articles(runtime)
     if articles.is_empty():
         return pl.DataFrame(schema={"name": pl.String})
-    current = _current_rows(articles, _authorship_inputs(runtime)["evidence"])
-    return _registered_candidates(current).select("name").unique()
+    evidence = current_authorship.load(runtime)["evidence"]
+    return (
+        _editor_rows(_head_proofs(articles, evidence))
+        .filter(_main_author())
+        .select("name")
+        .unique()
+    )
 
 
 def _report_assessment_dates(
     articles: pl.DataFrame,
     members: pl.DataFrame,
     runtime: Path,
-) -> tuple[pl.DataFrame, dt.datetime | None, pl.DataFrame]:
+) -> tuple[pl.DataFrame, pl.DataFrame]:
     """Prepare banner dates and coverage for Article List.
 
     Returns:
-        Dated articles, the acquisition clock, and lookup diagnostics.
+        Dated articles and lookup diagnostics.
     """
-    articles, ratings, inference = _project_rating_dates(
+    articles, inference = _project_rating_dates(
         articles,
         members,
         runtime,
@@ -1384,7 +1215,6 @@ def _report_assessment_dates(
         schema={
             "page_id": pl.Int64,
             "_banner_date": pl.Date,
-            "_parsed_at": STAMP,
         },
         orient="row",
     )
@@ -1415,37 +1245,7 @@ def _report_assessment_dates(
         inference,
         date_column="assessment_date",
     )
-    legacy_banner_clock = reviewed_scans.join(
-        articles.filter(
-            reviewed
-            & pl.col("assessment_date").is_not_null()
-            & pl.col("_parsed_at").is_null(),
-        ).select(*_TALK_IDENTITY),
-        on=_TALK_IDENTITY,
-        how="semi",
-    )["parser_checked_at"].max()
-    inference_clock = _listing_date_clock(
-        articles.filter(~reviewed),
-        pl.DataFrame(schema=history_store.SCHEMA),
-        ratings,
-    )
-    dates = max(
-        (
-            stamp
-            for stamp in (
-                banner_dates["_parsed_at"].max(),
-                legacy_banner_clock,
-                inference_clock,
-            )
-            if stamp is not None
-        ),
-        default=None,
-    )
-    return (
-        articles.drop("_banner_date", "_parsed_at"),
-        dates,
-        date_observations,
-    )
+    return articles.drop("_banner_date"), date_observations
 
 
 def _daily_views(runtime: Path, articles: pl.DataFrame) -> dict[str, int]:
@@ -1473,14 +1273,12 @@ def _refresh_locked(runtime: Path) -> bool:
     Returns:
         Whether a complete current generation was selected.
     """
-    articles = quality_analysis.load_articles(runtime)
-    clock = articles["observed_at"].max()
+    epoch = quality_pages.restriction_identity(runtime)
+    clock, articles = quality_analysis.load_cohort(runtime)
     if clock is None:
-        clock = dt.datetime.fromisoformat(
-            quality_analysis.read_quality_analysis(runtime)["observed_at"],
-        )
-    attribution = _authorship_inputs(runtime)
-    articles, dates, date_observations = _report_assessment_dates(
+        return False
+    attribution = current_authorship.load(runtime)
+    articles, date_observations = _report_assessment_dates(
         articles,
         attribution["members"],
         runtime,
@@ -1488,9 +1286,10 @@ def _refresh_locked(runtime: Path) -> bool:
     activity = quality_authors.load_activity(
         runtime / quality_authors.ACTIVITY_PATH,
     )
-    details = {
-        "articles": quality_details.presentation(runtime, articles["page_id"]),
-    }
+    records, creation_years = quality_details.presentation(
+        runtime, articles, observed_at=clock
+    )
+    details = {"articles": records}
     for page_id, average in _daily_views(runtime, articles).items():
         details["articles"].setdefault(page_id, {})["daily_views"] = average
     article_heads = _revision_keys(articles)
@@ -1511,16 +1310,18 @@ def _refresh_locked(runtime: Path) -> bool:
     ):
         details["articles"].setdefault(str(page_id), {})["creator"] = creator
     articles = articles.join(
-        quality_details.creation_years(runtime, articles, details["articles"]),
+        creation_years,
         on="page_id",
         how="left",
         validate="1:1",
     )
+    cache = DensityCache(runtime)
     selection = prepare_current_quality(
         articles,
         attribution["evidence"],
         activity,
         observed_at=clock,
+        cache=cache,
     )
     _validate(selection)
     for page_id, state, revision in date_observations.iter_rows():
@@ -1536,22 +1337,20 @@ def _refresh_locked(runtime: Path) -> bool:
     )
     document = {
         "schema": _SCHEMA_VERSION,
+        "epoch": list(epoch),
         "details": details,
         "observed_at": clock.isoformat(),
         "prepared_at": dt.datetime.now(dt.UTC).isoformat(),
-        "coverage_updated_at": _coverage_clocks(
-            articles,
-            attribution["evidence"],
-            clock,
-            dates=dates,
-        ),
         "selection": selection,
     }
+    if quality_pages.restriction_identity(runtime) != epoch:
+        return False
     path = runtime / _PATH
     path.parent.mkdir(parents=True, exist_ok=True)
     dataset_activity("begin", path)
     atomic_json(path, document, max_bytes=_MAX_BYTES)
     dataset_activity("completed", path)
+    cache.save()
     return True
 
 
@@ -1564,7 +1363,10 @@ def current_quality_identity(runtime: Path = Path()) -> tuple:
     Returns:
         Bounded selector metadata, or an explicit missing identity.
     """
-    return file_identity(runtime / _PATH) or (None,)
+    identity = file_identity(runtime / _PATH)
+    if identity is None:
+        return (None,)
+    return (*identity, *quality_pages.restriction_identity(runtime))
 
 
 def _iso(value: object) -> object:
@@ -1625,104 +1427,6 @@ def read_quality_presets(runtime: Path) -> Iterator[tuple[bool, dict]]:
         )
 
 
-def _legacy_author_rows(authors: list[dict]) -> list[dict]:
-    """Select the high-quality directory from saved current credits.
-
-    Returns:
-        Authors ranked by their retained credits in this grade scope.
-    """
-    selected = [
-        {
-            **author,
-            "credit": author["high_quality_credit"],
-            "grades": {
-                grade: count if grade in _QUALITY else 0
-                for grade, count in author["grades"].items()
-            },
-            "articles": [
-                row for row in author["articles"] if row["grade"] in _QUALITY
-            ],
-        }
-        for author in authors
-        if author["high_quality_credit"]
-    ]
-    selected.sort(key=itemgetter("name"))
-    selected.sort(
-        key=lambda row: (row["credit"], row["last_active"] or ""),
-        reverse=True,
-    )
-    return selected
-
-
-def _legacy_current_document(document: dict) -> dict:
-    """Select current proofs from an existing schema-one generation.
-
-    Returns:
-        The report with current credits in the catalog and both presets.
-
-    Raises:
-        ValueError: The saved attribution cohorts disagree.
-    """
-    selection = document["selection"]
-    if (
-        not isinstance(selection, dict)
-        or not {
-            "current_articles",
-            "current_authors",
-        }
-        <= selection.keys()
-    ):
-        message = "Saved report is missing its current-revision attribution."
-        raise ValueError(message)
-    articles = selection["current_articles"]
-    by_id = {row["page_id"]: row for row in articles}
-    if by_id.keys() != {row["page_id"] for row in selection["articles"]}:
-        message = "Saved attribution variants have different article IDs."
-        raise ValueError(message)
-    authors = selection["current_authors"]
-    defaults = []
-    for all_grades, preset in enumerate(selection["defaults"]):
-        rows = [by_id[row["page_id"]] for row in preset["articles"]]
-        coverage = {
-            **preset["coverage"][0],
-            "authorship_collected": sum(
-                row["authorship_available"] for row in rows
-            ),
-        }
-        defaults.append({
-            **preset,
-            "articles": rows,
-            "authors": authors if all_grades else _legacy_author_rows(authors),
-            "coverage": [coverage],
-        })
-    details = document.get("details", {})
-    clocks = document["coverage_updated_at"]
-    return {
-        **document,
-        "selection": {
-            key: value
-            for key, value in selection.items()
-            if key not in {"current_articles", "current_authors"}
-        }
-        | {"articles": articles, "authors": authors, "defaults": defaults},
-        "details": {
-            **details,
-            "authorship_lookup": details.get("authorship_lookup", {}).get(
-                "current",
-                {},
-            ),
-        },
-        "coverage_updated_at": (
-            {
-                key: value
-                for key, value in clocks.items()
-                if key in {"total", "length", "dates"}
-            }
-            | {"authorship": clocks.get("authorship_current")}
-        ),
-    }
-
-
 def _read_quality_document(runtime: Path) -> dict | None:
     """Read and validate one universal catalog.
 
@@ -1737,18 +1441,23 @@ def _read_quality_document(runtime: Path) -> dict | None:
     except FileNotFoundError:
         return None
     schema = document.get("schema")
-    if schema not in {1, _SCHEMA_VERSION} or document.keys() - {"details"} != {
-        "schema",
-        "observed_at",
-        "prepared_at",
-        "coverage_updated_at",
-        "selection",
-    }:
+    selection = document.get("selection")
+    if type(schema) is int and 0 < schema < _SCHEMA_VERSION:
+        return None
+    if (
+        schema != _SCHEMA_VERSION
+        or parse_utc_timestamp(document.get("observed_at")) is None
+        or parse_utc_timestamp(document.get("prepared_at")) is None
+        or not isinstance(selection, dict)
+        or not isinstance(document.get("details", {}), dict)
+    ):
         message = "Invalid current-quality presentation document."
         raise ValueError(message)
-    if schema == 1:
-        document = _legacy_current_document(document)
-    _validate(document["selection"])
+    if document.get("epoch", []) != list(
+        quality_pages.restriction_identity(runtime)
+    ):
+        return None
+    _validate(selection)
     return document
 
 
@@ -1793,7 +1502,12 @@ def _select_quality(
     selected = matrix["defaults"][int(all_grades)]
     observed = document["observed_at"]
     prepared = document["prepared_at"]
-    coverage_clocks = document["coverage_updated_at"]
+    if comparison and any(
+        parse_utc_timestamp(comparison.get(key))
+        != parse_utc_timestamp(observed)
+        for key in ("category_observed_at", "pageassessments_observed_at")
+    ):
+        comparison = {"available": False, "rows": []}
     details = document.get("details", {})
     metadata = dict(details.get("articles", {}))
     for page_id, state in details.get("authorship_lookup", {}).items():
@@ -1811,16 +1525,11 @@ def _select_quality(
         "selection": matrix,
         "article_metadata": metadata,
         "assessment_comparison": comparison,
-        "coverage_updated_at": {
-            "total": coverage_clocks.get("total", observed),
-            "authorship": coverage_clocks.get("authorship"),
-            "dates": coverage_clocks.get("dates"),
-            **(
-                {"length": coverage_clocks["length"]}
-                if "length" in coverage_clocks
-                else {}
-            ),
-        },
+        **(
+            {"length_groups": selected["length_groups"]}
+            if "length_groups" in selected
+            else {}
+        ),
         **{
             name: selected[name]
             for name in (

@@ -1,7 +1,7 @@
 """Verify independent history sources for retired redirect articles."""
 
 # Fixtures exercise source internals and exact observed identities.
-# ruff: file-ignore[private-member-access, magic-value-comparison, pytest-unittest-raises-assertion]
+# ruff: file-ignore[magic-value-comparison, pytest-unittest-raises-assertion]
 
 from __future__ import annotations
 
@@ -19,9 +19,12 @@ from wiki_fixtures import OfflineSite
 
 from data.articles import scope as article_scope
 from runtime.fetch import newsletter_history as collection_job
-from shared.sources.quarry import Replica, projects
+from shared.project_base import REDIRECTS_SCHEMA
+from shared.sources.quarry import history_redirects, projects
 from shared.sources.revisions import RevisionContent
 from tasks.articles.history import collect_article_history, history_membership
+
+_DAILY = dt.datetime(2026, 10, 31, tzinfo=dt.UTC)
 
 
 def _members() -> pl.DataFrame:
@@ -35,6 +38,11 @@ def _members() -> pl.DataFrame:
         "page_namespace": [0],
         "full_title": ["Current"],
         "talk_page_id": [11],
+        "talk_title": ["Talk:Current"],
+        "talk_revision": [110],
+        "talk_deleted": [0],
+        "talk_rev_timestamp": [_DAILY],
+        "talk_parent_id": [0],
         "page_is_redirect": [0],
         "pa_class": ["B"],
     })
@@ -46,14 +54,24 @@ def _redirects() -> pl.DataFrame:
     Returns:
         A redirect source without a current project assessment.
     """
-    return pl.DataFrame({
-        "page_id": [2],
-        "page_namespace": [0],
-        "full_title": ["Old article"],
-        "talk_page_id": [12],
-        "page_is_redirect": [1],
-        "pa_class": pl.Series([None], dtype=pl.String),
-    })
+    return pl.DataFrame(
+        {
+            "page_id": [2],
+            "page_namespace": [0],
+            "page_title": ["Old_article"],
+            "page_revision": [20],
+            "page_length": [200],
+            "page_deleted": [0],
+            "talk_page_id": [12],
+            "talk_revision": [120],
+            "talk_deleted": [0],
+            "talk_rev_timestamp": [_DAILY - dt.timedelta(days=1)],
+            "talk_parent_id": [0],
+            "page_is_redirect": [1],
+            "depth": [1],
+        },
+        schema=REDIRECTS_SCHEMA,
+    )
 
 
 class RedirectSourceTests(TestCase):
@@ -83,9 +101,28 @@ class RedirectSourceTests(TestCase):
             Column("rd_interwiki", String),
             Column("rd_fragment", String),
         )
+        assessment = Table(
+            "page_assessments",
+            metadata,
+            Column("pa_project_id", Integer),
+            Column("pa_page_id", Integer),
+        )
+        project = Table(
+            "page_assessments_projects",
+            metadata,
+            Column("pap_project_id", Integer),
+            Column("pap_project_title", String),
+        )
+        revision = Table(
+            "revision",
+            metadata,
+            Column("rev_id", Integer),
+            Column("rev_page", Integer),
+            Column("rev_deleted", Integer),
+            Column("rev_timestamp", String),
+            Column("rev_parent_id", Integer),
+        )
         engine = create_engine("sqlite://")
-        replica = Replica("zhwiki")
-        replica._engine = engine
         subjects = (
             (1, 0, "Current", 0),
             (2, 0, "Old_article", 1),
@@ -116,6 +153,14 @@ class RedirectSourceTests(TestCase):
             with engine.begin() as connection:
                 metadata.create_all(connection)
                 connection.execute(
+                    assessment.insert(),
+                    {"pa_project_id": 1, "pa_page_id": 1},
+                )
+                connection.execute(
+                    project.insert(),
+                    {"pap_project_id": 1, "pap_project_title": "电子游戏"},
+                )
+                connection.execute(
                     page.insert(),
                     [
                         {
@@ -143,46 +188,39 @@ class RedirectSourceTests(TestCase):
                     ],
                 )
             with (
-                patch.object(
+                patch.multiple(
                     projects.tables,
-                    "Page",
-                    SimpleNamespace(__table__=page),
+                    Page=SimpleNamespace(__table__=page),
+                    Redirect=SimpleNamespace(__table__=redirect),
+                    Revision=SimpleNamespace(__table__=revision),
+                    PageAssessments=SimpleNamespace(__table__=assessment),
+                    PageAssessmentsProjects=SimpleNamespace(__table__=project),
                 ),
-                patch.object(
-                    projects.tables,
-                    "Redirect",
-                    SimpleNamespace(__table__=redirect),
-                ),
-                patch.object(projects, "_replica", return_value=replica),
+                engine.connect() as reader,
             ):
-                observed = projects.query_history_redirects(
-                    OfflineSite("zh", "wikipedia"),
-                    _members(),
-                ).sort("page_id")
-                with (
-                    patch.object(projects, "_MAX_REDIRECT_DEPTH", 1),
-                    self.assertRaisesRegex(ValueError, "depth bound"),
-                ):
-                    projects.query_history_redirects(
-                        OfflineSite("zh", "wikipedia"),
-                        _members(),
-                    )
-                with (
-                    patch.object(projects, "_MAX_HISTORY_REDIRECTS", 1),
-                    self.assertRaisesRegex(ValueError, "row bound"),
-                ):
-                    projects.query_history_redirects(
-                        OfflineSite("zh", "wikipedia"),
-                        _members(),
-                    )
-                with (
-                    patch.object(projects, "_MAX_HISTORY_REDIRECTS", 3),
-                    self.assertRaisesRegex(ValueError, "row bound"),
-                ):
-                    projects.query_history_redirects(
-                        OfflineSite("zh", "wikipedia"),
-                        _members(),
-                    )
+                rows = pl.DataFrame(
+                    [
+                        dict(row)
+                        for row in reader.execute(
+                            history_redirects.history_redirect_rows()
+                        ).mappings()
+                    ],
+                    schema=REDIRECTS_SCHEMA,
+                )
+            history_redirects.validate_redirects(rows)
+            observed = projects.history_redirects(
+                OfflineSite("zh", "wikipedia"), _members(), rows
+            ).sort("page_id")
+            with (
+                patch.object(history_redirects, "_MAX_DEPTH", 1),
+                self.assertRaisesRegex(ValueError, "depth bound"),
+            ):
+                history_redirects.validate_redirects(rows)
+            with (
+                patch.object(history_redirects, "_MAX_ROWS", 3),
+                self.assertRaisesRegex(ValueError, "row bound"),
+            ):
+                history_redirects.validate_redirects(rows)
             assert observed["page_id"].to_list() == [2, 3, 8]
             assert observed["full_title"].to_list() == [
                 "Old article",
@@ -195,12 +233,23 @@ class RedirectSourceTests(TestCase):
             engine.dispose()
 
     @staticmethod
+    def test_moved_talk_is_owned_by_current_subject() -> None:
+        """Prefer the current subject when a daily talk has moved."""
+        reassigned = _members().with_columns(
+            pl.lit(12, dtype=pl.Int64).alias("talk_page_id"),
+        )
+        assert projects.history_redirects(
+            OfflineSite("zh", "wikipedia"), reassigned, _redirects()
+        ).is_empty()
+
+    @staticmethod
     def test_empty_scope_never_queries_replica() -> None:
         """Return an explicitly typed empty observation."""
         with patch.object(projects, "_replica") as replica:
-            observed = projects.query_history_redirects(
+            observed = projects.history_redirects(
                 OfflineSite("zh", "wikipedia"),
                 _members().clear(),
+                _redirects().clear(),
             )
         replica.assert_not_called()
         assert observed.is_empty()
@@ -211,12 +260,20 @@ class RedirectHistoryTests(TestCase):
     """Retain recognition through verified redirect associations."""
 
     @staticmethod
-    def test_hourly_scope_includes_redirects_without_badge_updates() -> None:
+    def test_recognition_scope_includes_redirects_without_badge_updates() -> (
+        None
+    ):
         """Observe old sources without inventing current assessments."""
         current = _members()
-        expanded = pl.concat([current, _redirects()])
+        expanded = pl.concat([current, _redirects()], how="diagonal_relaxed")
         empty = pl.DataFrame(schema={"kind": pl.String})
+        observed = _DAILY + dt.timedelta(seconds=7)
         with (
+            patch.object(
+                collection_job.project_base,
+                "observed_at",
+                return_value=observed,
+            ),
             patch.object(
                 collection_job.pywikibot,
                 "Site",
@@ -245,10 +302,35 @@ class RedirectHistoryTests(TestCase):
             ),
             patch.object(collection_job, "sync_current_assessments") as badges,
         ):
-            collection_job.run()
+            collection_job.run(now=_DAILY)
+        assert history.call_args.kwargs["now"] == observed
+        assert scope.call_args.kwargs["observed_at"] == observed
+        assert badges.call_args.kwargs["observed_at"] == observed
         assert scope.call_args.args[0].equals(expanded)
         assert history.call_args.args[1].equals(expanded)
         assert badges.call_args.args[0].equals(current)
+
+    @staticmethod
+    def test_hidden_redirect_retires_body_and_facts_once() -> None:
+        """An unchanged daily restriction leaves later caches intact."""
+        hidden = _redirects().with_columns(
+            pl.lit(1).alias("talk_deleted"),
+            pl.lit(_DAILY).alias("redirect_observed_at"),
+        )
+        with (
+            TemporaryDirectory() as directory,
+            patch.object(collection_job.RevisionStore, "for_wiki") as archive,
+            patch.object(
+                collection_job.revision_invalidations, "invalidate_talks"
+            ) as retire,
+        ):
+            runtime = Path(directory)
+            for _ in range(2):
+                collection_job._withdraw_redirect_talks(runtime, hidden)  # ruff: ignore[private-member-access]
+            archive.return_value.unavailable.assert_called_once_with(
+                120, queue=False
+            )
+            retire.assert_called_once_with(runtime, "zhwiki", {120: 12})
 
     @staticmethod
     def test_redirect_talk_is_read_without_current_history_tags() -> None:
@@ -264,8 +346,8 @@ class RedirectHistoryTests(TestCase):
             path = Path(temporary) / "history.parquet"
             with (
                 patch(
-                    "tasks.articles.history.query_history_redirects",
-                    return_value=_redirects(),
+                    "tasks.articles.history.project_base.observed_table",
+                    return_value=(_DAILY, _redirects()),
                 ),
                 patch(
                     "tasks.articles.history.template_aliases",
@@ -278,13 +360,6 @@ class RedirectHistoryTests(TestCase):
                             pl.lit([], dtype=pl.List(pl.String)).alias("tags"),
                         )
                     ),
-                ),
-                patch(
-                    "tasks.articles.history.latest_revisions",
-                    return_value=pl.DataFrame({
-                        "page_id": [12],
-                        "page_latest": [120],
-                    }),
                 ),
                 patch(
                     "tasks.articles.history.read_revision_contents",
@@ -317,7 +392,10 @@ class RedirectHistoryTests(TestCase):
             assert quality["title"].to_list() == ["Old article"] * 2
             assert quality["talk_page_id"].to_list() == [12] * 2
             assert quality["revision_id"].to_list() == [120] * 2
-            preload.assert_called_once_with(site, [120])
+            assert quality["observed_at"].to_list() == [_DAILY, _DAILY]
+            preload.assert_called_once()
+            assert preload.call_args.args[1] == [120]
+            assert preload.call_args.kwargs["metadata"][120]["page_id"] == 12
 
     @staticmethod
     def test_verified_redirect_association_resets_scope_absence() -> None:
@@ -326,8 +404,8 @@ class RedirectHistoryTests(TestCase):
             root = Path(temporary)
             observed = dt.datetime(2025, 1, 1, tzinfo=dt.UTC)
             with patch(
-                "tasks.articles.history.query_history_redirects",
-                return_value=_redirects(),
+                "tasks.articles.history.project_base.observed_table",
+                return_value=(_DAILY, _redirects()),
             ):
                 expanded = history_membership(
                     OfflineSite("zh", "wikipedia"),

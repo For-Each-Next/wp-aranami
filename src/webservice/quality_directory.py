@@ -16,7 +16,11 @@ import regex
 
 from data.articles import quality_pages, query_index
 from data.articles.article_query import ArticleQuery, QueryOptions
-from data.articles.quality_selection import LEGACY_FIRST_YEAR, cells, quartiles
+from data.articles.quality_selection import (
+    LEGACY_FIRST_YEAR,
+    cells,
+    violin_groups,
+)
 from shared.article_query import (
     METADATA_PREDICATES,
     Truth,
@@ -25,10 +29,6 @@ from shared.article_query import (
     predicates,
     uses_wiki,
     values,
-)
-from shared.article_query_transport import (
-    ArticleQueryResults,
-    live_queries_enabled,
 )
 from webservice.presentation import (
     Interface,
@@ -967,35 +967,6 @@ def _coverage(
     return result
 
 
-def _violin_groups(cells: list[dict], saved: dict) -> dict:
-    """Derive each cohort's density and marks from its histogram.
-
-    Returns:
-        The rendered violin inputs without per-cell samples.
-    """
-    summary = {"grade": {}, "importance": {}}
-    for item in quartiles(
-        cells,
-        list({cell["grade"] for cell in cells}),
-        saved["last_year"],
-        first_year=saved.get("first_year", LEGACY_FIRST_YEAR),
-        include_density=True,
-    ):
-        dimension = item["group"]
-        summary[dimension][item[dimension]] = {
-            "minimum": item["minimum"],
-            "maximum": item["maximum"],
-            "mean": item["mean"],
-            "quartiles": [item["p25"], item["p75"]],
-            "quantiles": [None, None, item["p50"]],
-            "density": [
-                [point["position"], point["density"]]
-                for point in item["density"]
-            ],
-        }
-    return summary
-
-
 def catalog_cells(cohort: list[dict]) -> list[dict]:
     """Rebuild the counted histograms from a narrowed catalog.
 
@@ -1022,7 +993,7 @@ def catalog_cells(cohort: list[dict]) -> list[dict]:
         },
         orient="row",
     )
-    return cells(articles, include_density=False).to_dicts()
+    return cells(articles).to_dicts()
 
 
 def _summary(
@@ -1069,7 +1040,11 @@ def _summary(
             }
             for cell in selected
         ],
-        "lengths": _violin_groups(selected, saved),
+        "lengths": violin_groups(
+            selected,
+            first_year=saved.get("first_year", LEGACY_FIRST_YEAR),
+            last_year=saved["last_year"],
+        ),
         "undated": sum(
             cell["pages"] for cell in selected if cell["year"] is None
         ),
@@ -1136,7 +1111,7 @@ def _edit_time_evidence(
     return result
 
 
-def _query_articles(  # ruff: ignore[too-many-arguments] - Saved and live query dependencies.
+def _query_articles(  # ruff: ignore[too-many-arguments] - Saved article and query selections.
     runtime: Path | None,
     query: dict,
     tree: Expression,
@@ -1144,7 +1119,6 @@ def _query_articles(  # ruff: ignore[too-many-arguments] - Saved and live query 
     *,
     record: dict,
     interface: Interface,
-    query_results: ArticleQueryResults | None,
 ) -> dict:
     """Evaluate an advanced filter against the selected article IDs.
 
@@ -1166,19 +1140,13 @@ def _query_articles(  # ruff: ignore[too-many-arguments] - Saved and live query 
     }
     needs_wiki = uses_wiki(tree)
     english = source_wiki(interface) == "enwiki"
-    if needs_wiki and runtime is not None and live_queries_enabled(runtime):
-        return (query_results or ArticleQueryResults()).read(
-            query["expression"],
-            ids,
-            redirects=options.redirects,
-            variants=options.variants,
-            directory=record["directory"],
-            metadata=metadata,
-            **({"subject_site": "en"} if english else {}),
-        )
     index = (
-        query_index.load(runtime, query.get("query_generation"))
-        if needs_wiki and runtime is not None and not english
+        query_index.load(
+            runtime,
+            query.get("query_generation"),
+            subject_site="en" if english else "zh",
+        )
+        if needs_wiki and runtime is not None
         else None
     )
     evaluated = ArticleQuery(
@@ -1199,14 +1167,13 @@ def _query_articles(  # ruff: ignore[too-many-arguments] - Saved and live query 
     }
 
 
-def _apply_advanced(  # ruff: ignore[too-many-arguments] - Selection and its saved or live dependencies.
+def _apply_advanced(
     cohort: list[dict],
     query: dict,
     *,
     record: dict,
     interface: Interface,
     runtime: Path | None,
-    query_results: ArticleQueryResults | None,
 ) -> tuple[list[dict], dict, dict]:
     """Apply advanced conditions to the shared, locally filtered cohort.
 
@@ -1228,7 +1195,6 @@ def _apply_advanced(  # ruff: ignore[too-many-arguments] - Selection and its sav
         cohort,
         record=record,
         interface=interface,
-        query_results=query_results,
     )
     matches = set(details.pop("matches"))
     titles = {
@@ -1280,10 +1246,9 @@ def read_directory(  # ruff: ignore[too-many-arguments] - Saved resource and res
     encoded: str,
     *,
     runtime: Path | None = None,
-    query_results: ArticleQueryResults | None = None,
     html: bool = False,
 ) -> dict:
-    """Read one directory page or evaluate the requested live filter.
+    """Read one directory page or evaluate a saved filter.
 
     Returns:
         A bounded result from the saved generation and requested filter.
@@ -1307,7 +1272,6 @@ def read_directory(  # ruff: ignore[too-many-arguments] - Saved resource and res
         query,
         interface,
         runtime=runtime,
-        query_results=query_results,
         html=html,
     )
     if coverage:
@@ -1315,13 +1279,12 @@ def read_directory(  # ruff: ignore[too-many-arguments] - Saved resource and res
     return result
 
 
-def read_directory_record(  # ruff: ignore[too-many-arguments] - Shared directory response controls.
+def read_directory_record(
     record: dict,
     query: dict,
     interface: Interface,
     *,
     runtime: Path | None = None,
-    query_results: ArticleQueryResults | None = None,
     html: bool = False,
 ) -> dict:
     """Serve one validated view of the selected wiki's directory.
@@ -1350,7 +1313,6 @@ def read_directory_record(  # ruff: ignore[too-many-arguments] - Shared director
         query,
         interface,
         runtime=runtime,
-        query_results=query_results,
         html=html,
     )
 
@@ -1361,7 +1323,6 @@ def _selected_cohort(
     interface: Interface,
     *,
     runtime: Path | None,
-    query_results: ArticleQueryResults | None,
 ) -> tuple[list[dict], set[str], list[str], bool, dict, dict]:
     """Resolve one filter selection before charting and pagination.
 
@@ -1389,7 +1350,6 @@ def _selected_cohort(
         record=record,
         interface=interface,
         runtime=runtime,
-        query_results=query_results,
     )
     return cohort, cells, suggestions, incomplete, advanced, titles
 
@@ -1400,7 +1360,6 @@ def selection_cells(
     interface: Interface,
     *,
     runtime: Path | None,
-    query_results: ArticleQueryResults | None,
 ) -> tuple[list[dict], dict, dict]:
     """Build the initial view from a single applied selection.
 
@@ -1408,7 +1367,7 @@ def selection_cells(
         The cohort, summarized figures and initial article page.
     """
     cohort, cells, _, incomplete, advanced, _ = _selected_cohort(
-        record, query, interface, runtime=runtime, query_results=query_results
+        record, query, interface, runtime=runtime
     )
     summary = _summary(record["data"], cohort, {"author_totals": False}, cells)
     if incomplete:
@@ -1419,13 +1378,12 @@ def selection_cells(
     return cohort, summary, page
 
 
-def _read_filtered_directory(  # ruff: ignore[too-many-arguments] - Pass through directory options.
+def _read_filtered_directory(
     record: dict,
     query: dict,
     interface: Interface,
     *,
     runtime: Path | None,
-    query_results: ArticleQueryResults | None,
     html: bool,
 ) -> dict:
     """Apply the shared article selection to the requested result view.
@@ -1441,7 +1399,6 @@ def _read_filtered_directory(  # ruff: ignore[too-many-arguments] - Pass through
             query,
             interface,
             runtime=runtime,
-            query_results=query_results,
         )
     )
     result = {"advanced": advanced} if advanced else {}

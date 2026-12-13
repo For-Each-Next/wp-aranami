@@ -10,13 +10,17 @@ import hashlib
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import Mock, patch
+from typing import TYPE_CHECKING
+from unittest.mock import ANY, Mock, patch
 
 import polars as pl
 
 from data.articles.history_store import load, read_versions
 from shared.sources.revisions import RevisionContent
-from tasks.articles.history import collect_article_history, main
+from tasks.articles.history import collect_article_history
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 _MODULE = "tasks.articles.history."
 
@@ -64,10 +68,8 @@ class ArticleHistoryCollectionTests(unittest.TestCase):
                 pl.lit(["history"]).alias("tags"),
             ),
         )
-        self.revisions = self.patch(
-            "latest_revisions",
-            return_value=pl.DataFrame({"page_id": [10], "page_latest": [100]}),
-        )
+        self.revisions = pl.DataFrame({"page_id": [10], "page_latest": [100]})
+        self.deleted = 0
         self.contents = self.patch(
             "read_revision_contents",
             return_value={100: _content(10, 100, "old")},
@@ -86,13 +88,21 @@ class ArticleHistoryCollectionTests(unittest.TestCase):
             ],
         )
 
-    def patch(self, name: str, **options: object) -> Mock:
+    def patch(
+        self,
+        name: str,
+        *,
+        side_effect: Callable | None = None,
+        return_value: object = None,
+    ) -> Mock:
         """Patch a source boundary and restore it after the test.
 
         Returns:
             The test-controlled replacement.
         """
-        replacement = patch(_MODULE + name, **options)
+        replacement = patch(
+            _MODULE + name, side_effect=side_effect, return_value=return_value
+        )
         mocked = replacement.start()
         self.addCleanup(replacement.stop)
         return mocked
@@ -103,9 +113,25 @@ class ArticleHistoryCollectionTests(unittest.TestCase):
         Returns:
             Current members' flattened historical events.
         """
+        members = self.members.join(
+            self.revisions.rename({
+                "page_id": "talk_page_id",
+                "page_latest": "talk_revision",
+            }),
+            on="talk_page_id",
+            how="left",
+        ).with_columns(
+            pl.lit(0).alias("page_is_redirect"),
+            pl.lit(self.deleted, dtype=pl.Int64).alias("talk_deleted"),
+            pl.lit(0, dtype=pl.Int64).alias("talk_parent_id"),
+            pl.lit(dt.datetime(2026, 10, 30, tzinfo=dt.UTC)).alias(
+                "talk_rev_timestamp"
+            ),
+            pl.format("Talk:{}", pl.col("full_title")).alias("talk_title"),
+        )
         return collect_article_history(
             self.site,
-            self.members,
+            members,
             now=self.now,
             path=self.path,
         )
@@ -118,7 +144,9 @@ class ArticleHistoryCollectionTests(unittest.TestCase):
         assert self.path.exists()
         repeated = self.collect()
         assert repeated.equals(first)
-        self.contents.assert_called_once_with(self.site, [100])
+        self.contents.assert_called_once_with(
+            self.site, [100], metadata=ANY, require_availability=True
+        )
         self.parse.assert_called_once()
         tags = self.tags.call_args.args[2]
         assert ("history", "talk", "cat", "Category:已撤銷的特色列表") in tags
@@ -133,43 +161,43 @@ class ArticleHistoryCollectionTests(unittest.TestCase):
         assert ("history", "talk", "tl", "Template:DYKtalk") in tags
         assert ("history", "talk", "tl", "Template:ITNtalk") in tags
 
-    def test_parser_change_reuses_archived_revision(self) -> None:
-        """Reuse oldid 87963056 until SQL finds a changed revision."""
-        revision = 87963056
-        self.revisions.return_value = pl.DataFrame({
-            "page_id": [10],
-            "page_latest": [revision],
-        })
-        self.contents.return_value = {
-            revision: _content(10, revision, "archived"),
-        }
-        original = self.collect()
-        before = self.path.read_bytes()
+    def test_parser_change_recomputes_only_once(self) -> None:
+        """Keep the source identity under updated extraction rules."""
+        self.collect()
         archived_contract = load(self.path)["contract"].item()
-        self.contents.reset_mock()
-        self.parse.reset_mock()
-        self.now = dt.datetime(2027, 1, 1, tzinfo=dt.UTC)
+        self.now += dt.timedelta(minutes=15)
+        self.parse.return_value = []
         with patch(_MODULE + "_PARSER_CONTRACT", "new-history-contract"):
-            assert self.collect().equals(original)
-            self.contents.assert_not_called()
-            self.parse.assert_not_called()
-            assert self.path.read_bytes() == before
-            assert load(self.path)["contract"].item() == archived_contract
-            self.revisions.return_value = pl.DataFrame({
-                "page_id": [10],
-                "page_latest": [revision + 1],
-            })
-            self.contents.return_value = {
-                revision + 1: _content(10, revision + 1, "updated"),
-            }
-            self.collect()
-        self.contents.assert_called_once_with(self.site, [revision + 1])
-        self.parse.assert_called_once()
-        assert read_versions(self.path)["revision_id"].sort().to_list() == [
-            revision,
-            revision + 1,
-        ]
+            assert self.collect().is_empty()
+            assert self.collect().is_empty()
+        assert self.parse.call_count == 2
+        assert read_versions(self.path)["revision_id"].to_list() == [100]
         assert load(self.path)["contract"].item() != archived_contract
+
+    def test_template_revision_is_a_parser_dependency(self) -> None:
+        """Recompute a matching talk head after a template revision."""
+        self.collect()
+        with patch(_MODULE + "canonical_revision", return_value=999):
+            self.collect()
+            self.collect()
+        assert self.parse.call_count == 2
+
+    def test_suppression_prevents_fallback_and_restoration_rebuilds(
+        self,
+    ) -> None:
+        """Withdraw hidden inputs before publishing derived events."""
+        self.collect()
+        self.now += dt.timedelta(minutes=15)
+        self.deleted = 1
+        assert self.collect().is_empty()
+        assert load(self.path).is_empty()
+        assert read_versions(self.path).is_empty()
+        self.contents.assert_called_once()
+        self.now += dt.timedelta(minutes=15)
+        self.deleted = 0
+        assert self.collect()["revision_id"].to_list() == [100]
+        assert self.contents.call_count == 2
+        assert self.parse.call_count == 2
 
     def test_prior_month_revision_reuses_original_evidence(self) -> None:
         """Reuse immutable revision evidence across month boundaries."""
@@ -181,7 +209,9 @@ class ArticleHistoryCollectionTests(unittest.TestCase):
             repeated = self.collect()
         assert repeated.equals(original)
         assert self.path.read_bytes() == before
-        self.contents.assert_called_once_with(self.site, [100])
+        self.contents.assert_called_once_with(
+            self.site, [100], metadata=ANY, require_availability=True
+        )
         self.parse.assert_called_once()
         assert any("1 reused, 0 to refresh" in line for line in logs.output)
         assert read_versions(self.path).height == 1
@@ -203,7 +233,7 @@ class ArticleHistoryCollectionTests(unittest.TestCase):
         """Keep revision versions and their original source times."""
         self.collect()
         self.now += dt.timedelta(minutes=1)
-        self.revisions.return_value = pl.DataFrame({
+        self.revisions = pl.DataFrame({
             "page_id": [10],
             "page_latest": [101],
         })
@@ -227,7 +257,7 @@ class ArticleHistoryCollectionTests(unittest.TestCase):
             "full_title": ["First", "Second", "Third"],
             "talk_page_id": [10, 20, 30],
         })
-        self.revisions.return_value = pl.DataFrame({
+        self.revisions = pl.DataFrame({
             "page_id": [10, 20, 30],
             "page_latest": [110, 120, 130],
         })
@@ -235,6 +265,7 @@ class ArticleHistoryCollectionTests(unittest.TestCase):
         def read_batch(
             _site: object,
             revisions: list[int],
+            **_options: object,
         ) -> dict[int, RevisionContent]:
             """Return exact source revisions and their owning pages.
 
@@ -252,7 +283,7 @@ class ArticleHistoryCollectionTests(unittest.TestCase):
             self.collect()
             self.contents.reset_mock()
             self.now = dt.datetime(2026, 11, 1, tzinfo=dt.UTC)
-            self.revisions.return_value = pl.DataFrame({
+            self.revisions = pl.DataFrame({
                 "page_id": [10, 20, 30],
                 "page_latest": [111, 121, 131],
             })
@@ -275,7 +306,9 @@ class ArticleHistoryCollectionTests(unittest.TestCase):
             self.contents.reset_mock()
             self.contents.side_effect = read_batch
             self.collect()
-            self.contents.assert_called_once_with(self.site, [131])
+            self.contents.assert_called_once_with(
+                self.site, [131], metadata=ANY, require_availability=True
+            )
         assert read_versions(self.path).height == 6
         assert load(self.path)["observed_at"].to_list() == [self.now] * 3
 
@@ -287,13 +320,15 @@ class ArticleHistoryCollectionTests(unittest.TestCase):
         assert result["revision_id"].to_list() == [100]
         assert load(self.path)["revision_id"].to_list() == [100]
         assert self.parse.call_args.args[0] == "old"
-        self.revisions.return_value = pl.DataFrame({
+        self.revisions = pl.DataFrame({
             "page_id": [10],
             "page_latest": [101],
         })
         self.contents.return_value = {101: _content(10, 101, "new")}
         self.collect()
-        self.contents.assert_called_with(self.site, [101])
+        self.contents.assert_called_with(
+            self.site, [101], metadata=ANY, require_availability=True
+        )
         assert self.parse.call_args.args[0] == "new"
         assert load(self.path)["revision_id"].to_list() == [101]
 
@@ -309,11 +344,11 @@ class ArticleHistoryCollectionTests(unittest.TestCase):
             "talk_page_id": ids,
             "talk_page_rev": [1, 2, 3, 4, 5],
         })
-        self.revisions.return_value = pl.DataFrame({
+        self.revisions = pl.DataFrame({
             "page_id": ids,
             "page_latest": [100 + page_id for page_id in ids],
         })
-        self.contents.side_effect = lambda _site, revisions: {
+        self.contents.side_effect = lambda _site, revisions, **_options: {
             revision: _content(revision - 100, revision, f"body-{revision}")
             for revision in revisions
         }
@@ -323,7 +358,15 @@ class ArticleHistoryCollectionTests(unittest.TestCase):
         ):
             result = self.collect()
         current_pages.assert_not_called()
-        self.revisions.assert_called_once_with(self.site, ids, talk_pages=True)
+        metadata = self.contents.call_args_list[0].kwargs["metadata"]
+        assert metadata[110] == {
+            "page_id": 10,
+            "revision_id": 110,
+            "parent_id": 0,
+            "title": "Talk:Game10",
+            "timestamp": dt.datetime(2026, 10, 30, tzinfo=dt.UTC),
+            "text_visible": True,
+        }
         assert [call.args[1] for call in self.contents.call_args_list] == [
             [110, 120],
             [130, 140],
@@ -345,7 +388,7 @@ class ArticleHistoryCollectionTests(unittest.TestCase):
         """Reject another page or body before parsing or saving."""
         self.collect()
         original = self.path.read_bytes()
-        self.revisions.return_value = pl.DataFrame({
+        self.revisions = pl.DataFrame({
             "page_id": [10],
             "page_latest": [102],
         })
@@ -362,33 +405,31 @@ class ArticleHistoryCollectionTests(unittest.TestCase):
                 self.parse.assert_not_called()
                 assert self.path.read_bytes() == original
 
-    def test_replica_lag_cannot_downgrade_or_advance_newer_history(
-        self,
-    ) -> None:
-        """Keep newer evidence without advancing its observation."""
+    def test_restored_lower_head_reuses_retained_evidence(self) -> None:
+        """Select a lower pinned revision without reparsing its body."""
         self.collect()
         self.now += dt.timedelta(minutes=1)
-        self.revisions.return_value = pl.DataFrame({
+        self.revisions = pl.DataFrame({
             "page_id": [10],
             "page_latest": [101],
         })
         self.contents.return_value = {101: _content(10, 101, "new")}
         self.collect()
-        latest_observed = self.now
         self.now += dt.timedelta(minutes=1)
-        self.revisions.return_value = pl.DataFrame({
+        self.revisions = pl.DataFrame({
             "page_id": [10],
             "page_latest": [100],
         })
-        self.contents.return_value = {100: _content(10, 100, "old")}
+        latest_observed = self.now
         result = self.collect()
-        assert result["revision_id"].to_list() == [101]
+        assert result["revision_id"].to_list() == [100]
         assert result["observed_at"].to_list() == [latest_observed]
-        self.now = dt.datetime(2026, 11, 1, tzinfo=dt.UTC)
-        repeated = self.collect()
-        assert repeated["revision_id"].to_list() == [101]
-        assert load(self.path)["revision_id"].to_list() == [101]
-        assert load(self.path)["observed_at"].to_list() == [latest_observed]
+        self.now += dt.timedelta(minutes=15)
+        assert self.collect().equals(result)
+        assert self.parse.call_count == 2
+        assert self.contents.call_count == 2
+        assert load(self.path)["revision_id"].to_list() == [100]
+        assert read_versions(self.path).height == 2
 
     def test_removed_templates_refresh_to_confirmed_empty(self) -> None:
         """Recheck saved candidates after their category disappears."""
@@ -399,7 +440,7 @@ class ArticleHistoryCollectionTests(unittest.TestCase):
                 pl.lit([], dtype=pl.List(pl.String)).alias("tags"),
             )
         )
-        self.revisions.return_value = pl.DataFrame({
+        self.revisions = pl.DataFrame({
             "page_id": [10],
             "page_latest": [102],
         })
@@ -416,7 +457,7 @@ class ArticleHistoryCollectionTests(unittest.TestCase):
         """Reject partial source batches before durable replacement."""
         self.collect()
         original = self.path.read_bytes()
-        self.revisions.return_value = pl.DataFrame({
+        self.revisions = pl.DataFrame({
             "page_id": [10],
             "page_latest": [102],
         })
@@ -429,14 +470,14 @@ class ArticleHistoryCollectionTests(unittest.TestCase):
         """Require complete metadata before reusing revisions."""
         self.collect()
         original = self.path.read_bytes()
-        self.revisions.return_value = pl.DataFrame(
+        self.revisions = pl.DataFrame(
             schema={"page_id": pl.Int64, "page_latest": pl.Int64},
         )
         with self.assertRaisesRegex(ValueError, "revision query omitted"):
             self.collect()
         assert self.path.read_bytes() == original
 
-    def test_current_title_changes_without_rereading_source(self) -> None:
+    def test_current_title_changes_recompute_anchor_attribution(self) -> None:
         """Keep current article titles and original provenance."""
         self.collect()
         self.members = self.members.with_columns(
@@ -447,7 +488,8 @@ class ArticleHistoryCollectionTests(unittest.TestCase):
             .alias("full_title"),
         )
         assert self.collect()["title"].to_list() == ["Renamed"]
-        self.contents.assert_called_once()
+        assert self.parse.call_count == 2
+        assert self.parse.call_args.kwargs["article_title"] == "Renamed"
 
     def test_departed_members_remain_on_disk_without_output(self) -> None:
         """Preserve history when current project scope changes."""
@@ -457,8 +499,8 @@ class ArticleHistoryCollectionTests(unittest.TestCase):
         assert load(self.path).height == 1
         self.contents.assert_called_once()
 
-    def test_alias_change_reuses_archived_facts(self) -> None:
-        """Keep unchanged evidence under its original alias contract."""
+    def test_alias_change_rechecks_archived_facts(self) -> None:
+        """Update parser dependencies when a new alias is recognized."""
         original = self.collect()
         before = self.path.read_bytes()
         self.aliases.side_effect = lambda _site, title: (
@@ -466,16 +508,15 @@ class ArticleHistoryCollectionTests(unittest.TestCase):
             title + " alias",
         )
         assert self.collect().equals(original)
-        assert self.path.read_bytes() == before
-        self.contents.assert_called_once()
-        self.parse.assert_called_once()
+        assert self.path.read_bytes() != before
+        assert self.parse.call_count == 2
 
     def test_equal_time_newer_revision_replaces_old_observation(
         self,
     ) -> None:
         """Select the newer source when observation timestamps match."""
         self.collect()
-        self.revisions.return_value = pl.DataFrame({
+        self.revisions = pl.DataFrame({
             "page_id": [10],
             "page_latest": [102],
         })
@@ -488,7 +529,7 @@ class ArticleHistoryCollectionTests(unittest.TestCase):
         stale = load(self.path).with_columns(
             pl.col("observed_at") + pl.duration(hours=1),
         )
-        self.revisions.return_value = pl.DataFrame({
+        self.revisions = pl.DataFrame({
             "page_id": [10],
             "page_latest": [101],
         })
@@ -497,33 +538,21 @@ class ArticleHistoryCollectionTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "superseded"):
             self.collect()
 
-    def test_earlier_observation_can_supply_a_newer_revision(self) -> None:
-        """Accept newer source content from an earlier-started scan."""
+    def test_earlier_observation_cannot_supply_a_newer_revision(self) -> None:
+        """Reject a stale head even when its revision ID is higher."""
         self.collect()
         current = load(self.path).with_columns(
             pl.col("observed_at") - pl.duration(hours=1),
             pl.lit(102, dtype=pl.Int64).alias("revision_id"),
         )
-        self.revisions.return_value = pl.DataFrame({
+        self.revisions = pl.DataFrame({
             "page_id": [10],
             "page_latest": [101],
         })
         self.contents.return_value = {101: _content(10, 101, "new")}
         self.patch("merge_save", return_value=current)
-        result = self.collect()
-        assert result["revision_id"].to_list() == [102]
-        assert result["observed_at"].to_list() == [
-            dt.datetime(2026, 10, 31, 11, tzinfo=dt.UTC),
-        ]
-
-    def test_help_never_initializes_clients_or_writes(self) -> None:
-        """Keep argument help independent of runtime configuration."""
-        site = self.patch("pywikibot.Site")
-        with self.assertRaises(SystemExit) as stopped, patch("sys.stdout"):
-            main(["--help"])
-        assert stopped.exception.code == 0
-        site.assert_not_called()
-        assert not self.path.exists()
+        with self.assertRaisesRegex(ValueError, "superseded"):
+            self.collect()
 
 
 if __name__ == "__main__":

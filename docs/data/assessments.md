@@ -1,140 +1,197 @@
-# Assessment profiles
+# Project assessments and attribution
 
-Assessment values belong to a specific wiki and project. A page can have
-different class and importance in another project. PageAssessments database
-output is the source standard; stored `pa_class` and `pa_importance` retain their
-original strings. Consumers resolve display codes from the selected profile.
+Choose the evidence that answers the question. A page can have a current grade,
+a dated review and a different date for the matching banner edit. Use the
+subject page ID within its wiki to follow the page through a rename. Keep the
+talk page ID, talk revision and article revision separate.
 
-`shared.assessment_profiles.assessment_profile(wiki, project)` selects an exact
-project definition, then the site default, then lossless observed values. JSON
-files under `src/shared/profiles/assessments/` contain the audited definitions.
-The Chinese and English site defaults follow their local grading guides.
-[Chinese page assessment](https://zh.wikipedia.org/wiki/Wikipedia:页面评级) and
-[English content assessment](https://en.wikipedia.org/wiki/Wikipedia:Content_assessment#Grades)
+| Question | Evidence |
+| --- | --- |
+| Which pages belong to the project now? | The latest complete [Replica observation](../../src/runtime/fetch/project_data.py) for that wiki and project |
+| What changed between completed UTC days? | Adjacent [project snapshots](../../src/data/project_data.py) and the [assessment log](../../src/tasks/zhwiki/assessment_log.py) |
+| When did the project banner enter this grade? | A continuous sequence of exact talk revisions |
+| When did a review succeed or a grade get withdrawn? | Recorded outcomes in [Article history](../../src/data/articles/history_store.py) |
+| Who contributed text that survives today? | Public revisions through the exact article revision selected for the [project directory](../webservice/quality-analysis.md) |
 
-Use `class_label` and `importance_label` for exact raw lookup. Use `resolve`
-and `code` for reads that accept declared aliases or `expression` for the
-same mapping in Polars. Unknown labels remain unchanged and unclassified.
-Null stays null. An explicit project profile supplies the full vocabulary.
+## Preserve the source vocabulary
 
-## Video games on zhwiki
+[Project configuration](../../src/shared/config.py) selects `zhwiki` / `电子游戏`
+and `enwiki` / `Video games`.
+[Profile lookup](../../src/shared/assessment_profiles.py) tries the exact wiki
+and project, then the wiki default, then a vocabulary built from observed
+values. The
+[Chinese profile](../../src/shared/profiles/assessments/zhwiki.json) includes a
+project override. The
+[English profile](../../src/shared/profiles/assessments/enwiki.json) uses the
+site standard.
 
-The `zhwiki-video-games:1` profile separates each value's database label, code,
-long name and short name. For example:
+Keep `pa_class` and `pa_importance` as observed. Class describes quality or
+page type. Importance describes project priority. Empty English class maps to
+`Unassessed`, a null means the value is absent and an unfamiliar spelling
+remains available for inspection. Exact label lookup can return unknown for
+article status. For display or grouping, resolve aliases into separate columns.
+For example, Chinese `甲级列表` has code `AL` and article group `A`. Compatibility
+labels, rank, display order and colors have separate purposes.
 
-| Database value | Code | Long name | Short name |
-|---|---|---|---|
-| 典范 | FA | 典范级 | 典范 |
-| 特色列表 | FL | 特色列表级 | 特表 |
-| 甲 | A | 甲级 | 甲 |
-| 甲级列表 | AL | 甲级列表级 | 甲表 |
-| 优良 | GA | 优良级 | 优良 |
-| 乙上 | Bplus | 乙上级 | 乙上 |
-| 乙 | B | 乙级 | 乙 |
-| 乙级列表 | BL | 乙级列表级 | 乙表 |
-| 丙 | C | 丙级 | 丙 |
-| 丙级列表 | CL | 丙级列表级 | 丙表 |
-| 初 | Start | 初级 | 初 |
-| 列表 | List | 列表级 | 列表 |
-| 小作品 | Stub | 小作品级 | 小级 |
-| 小列表 | SL | 小列表级 | 小表 |
-| 未评 | Unassessed | 未评级 | 未评 |
+[Parquet encoding](../../src/shared/support/assessment_encoding.py) declares
+raw labels in profile order followed by sorted extra values. Readers restore
+the saved Enum declarations before validating and decoding to strings. This
+preserves earlier vocabularies across configuration changes. The six configured
+Chinese task forces are membership flags on the parent observation. The reader
+restores their names, preserving the difference between unknown membership and
+an empty list.
 
-The table defines the complete **article-type grade** vocabulary and its order.
-`消歧义` and `同类索引` are non-article types even in namespace 0. The other
-observed non-article labels are `草稿`, `文件`, `分类`, `模板`, `主题`, `专题`,
-`重定向` and `非条目`. Each observation retains namespace, assessment type
-and actual redirect status separately.
+## Compare observations
 
-The importance profile contains `极高`, `高`, `中`, `低`, `未知`, `不适用`,
-with corresponding codes `Top`, `High`, `Mid`, `Low`, `Unknown`, `NA`.
-Long names add `重要度`; short names retain the raw labels. Unknown observations
-remain null and are distinct from the observed label `未知`.
+The first complete capture on each UTC boundary date supplies the preceding
+day's snapshot. For the first boundary, 3 November 2026, the paths are
+`data/archive/20261102.parquet` for Chinese and
+`data/raw/enwiki-20261102.parquet` for English. Use the actual source timestamp
+for freshness. The [assessment adapter](../../src/data/project_assessments.py)
+accepts the completed day and advances it by one day for the project store.
+Earlier compact files may lack titles, namespaces or redirect flags. Leave
+missing historical facts unknown.
 
-The declared vocabulary and order apply to every capture, including grades
-with zero observed rows.
+The log compares page IDs for additions, removals, renames and changes in class
+or importance. The first boundary and a missing adjacent snapshot start a new
+baseline. A gap cannot establish that nothing changed. The saved proposal and
+published baseline remain separate through failed saves.
+[Assessment lists](../../src/tasks/zhwiki/assessment_lists.py) take membership
+from talk categories and join grades by subject ID.
 
-`/api/config` exposes structured profile records for consumers. An unaudited
-taskforce uses its site default. Sites without an audited profile use
-observed-only declarations. Chinese site defaults include grades such as 丁
-and 小小作品. English empty class is recorded as an empty string and displayed
-as unassessed. Unrecognized project values such as `YStart` remain unchanged.
+For Chinese daily totals, count actual redirects separately first. Among
+remaining pages, mainspace pages count as articles unless the profile
+identifies a nonarticle class. Custom grades can therefore enter totals even
+when the directory has no matching grade. Reclassifying nonarticles in a legacy
+summary can leave article importance unknown when only marginal totals survive.
 
-## Storage and display
+## Establish dates
 
-`encode_assessments(frame, profile=...)` applies the chosen source declaration
-to class/importance columns before writing Parquet Enum. It appends every
-extra raw label to the declaration. `decode_assessments` restores
-String columns at the reader boundary. Decode independently encoded tables
-before joins. Null, empty string and each explicit label remain distinct.
-Unscoped or derived report tables use their observed labels. Raw source
-tables select their wiki/project definition explicitly.
+[Banner facts](../../src/data/articles/assessment_facts.py) bind a literal
+reading to the wiki, talk page, revision, text digest and parser context.
+Chinese [banner rules](../../src/tasks/zhwiki/assessment_banner.py) prefer an
+explicit project class, allow a blank class to inherit a header shell class and
+select the highest recognized project grade. A blank banner on a title ending
+in `列表` can explain an automatic list classification without establishing its
+date. The [English parser](../../src/tasks/enwiki/assessment_dates.py) checks
+the active lead and leaves conflicting direct and inherited grades unknown.
 
-Daily manifests retain the profile identity and actual stored Enum declarations,
-including extras. When a Parquet reader returns String columns, the reader
-restores the saved Enum declarations before checking integrity. Older generic
-report tables retain their original declarations and labels.
+-  Chinese [assessment spans](../../src/tasks/articles/assessment_history.py)
+  cover half-open UTC intervals. Adjacent equal states merge. The newest edit
+  in a second determines that second's state. `not-listed` confirms banner
+  absence. `hidden`, `unparseable` and `gap` leave coverage unknown. Only a
+  finished scan replaces the published history.
+-  For Chinese `FA`, `FL`, `A`, `AL`, `GA` and `Bplus`, the
+  [current report](../../src/data/articles/current_quality.py) requires a
+  matching talk head and a known different grade or confirmed banner absence
+  immediately before the latest continuous grade.
+-  Other Chinese directory grades and supported English grades use a
+  [backward scan](../../src/tasks/articles/b_entry.py) from the selected head.
+  A known predecessor proves entry. A run reaching parent zero can supply the
+  earliest visible date. A missing parent, hidden text or a mismatched head
+  prevents inference across that boundary.
 
-Display codes, long/short names, ordering and colors come from the selected
-profile. `color` defines the grade's audited default; named `color_variants`
-preserve established chart styles where they differ. `profile.color(...)` and
-Polars `expression(..., field="color")` use the same metadata. Unverified
-colors remain null.
+[Chinese review dates](../../src/tasks/articles/quality_analysis.py) follow
+numbered actions within each history template. Independent histories require
+consistent dated endings. A withdrawal, conflicting latest outcomes or a future
+date can leave the date unknown. A-class articles and lists share `WAR`
+evidence. [English promotions](../../src/tasks/enwiki/quality_dates.py) use
+successful review actions with a GA template fallback.
 
-Keep article/list grades in factual aggregations when a newsletter groups A/AL
-or B/BL for display. Use the event's own source evidence for an article's
-creation, promotion or deletion. The saved-data guide defines snapshot identity,
-dates and observation semantics. [Saved data](storage.md)
+If a Chinese review supplies a date without a unique `oldid`, the collector can
+select the last visible article revision through the end of that UTC day. For
+an unreviewed grade the cutoff is the banner edit timestamp. Treat these
+reconstructed versions as estimates. Current credit always targets the selected
+article head.
 
-## Quality history article directory
+## Measure surviving contributions
 
-The Chinese directory uses the same current high-quality cohort as Article
-List (FA, FL, A, AL, GA and Bplus). It uses the saved date for entry into the
-current grade and joins the latest daily task forces by page ID. The project
-uses Top and High importance for its basic-article challenge, and those ratings
-also supply the basic-article note. [Project challenge](https://zh.wikipedia.org/wiki/WikiProject:电子游戏/里程碑/基础条目扩充挑战)
+[Local replay](../../src/tasks/articles/local_authorship.py) follows ordered
+public history through the selected article revision.
+[Tokenization](../../src/tasks/articles/token_attribution.py) keeps each Han
+character, groups other letters, numbers and combining marks into runs, and
+keeps remaining nonspace characters individually. It preserves case and markup.
+The matcher keeps unchanged edges, then seeks contiguous runs in the changed
+region. A moved run can retain its origin once. Exact text reverts recover the
+earlier sequence. Partial restorations can reuse deleted runs or a single token
+of at least four characters.
 
-The English directory uses the latest full English Video games membership
-snapshot through the current UTC date, restricted to main-namespace FA, FL and
-GA articles and lists. A saved promotion date must match the page, class, talk
-page and talk revision selected by the cohort. The directory reuses recorded
-Chinese Wikidata links by page ID within the snapshot's observation clock.
+Repeated text can have several plausible origins. Hidden editors and new
+material after a hidden body or missing parent can lack an owner. This
+estimates survival within one page's recorded history. It cannot establish who
+wrote imported text, performed research or proposed a review.
 
-An existing article data pass retains bounded Wiki Replica category observations
-for the recognized cohorts. Both directories can display a project's recorded
-reassessment, infobox, cover and screenshot requests. Chinese entries also use
-the current saved maintenance report for supported active subject tags. English
-observations include photo requests, Vital Articles and the six WikiProject
-Video games task-force categories. A failed refresh leaves the previous
-annotation file selected. The directory reads saved data and leaves individual
-dates, tags or counterpart links blank when an observation is unavailable.
-[Chinese maintenance categories](https://zh.wikipedia.org/wiki/WikiProject:电子游戏/开放任务#任务列表)
-· [English banner categories](https://en.wikipedia.org/wiki/Template:WikiProject_Video_games/doc#Task_forces)
-· [English Vital Articles category](https://en.wikipedia.org/wiki/Category:All_Wikipedia_vital_articles)
+[Byte scoring](../../src/tasks/articles/authorship_text.py) aligns surviving
+tokens to exact UTF-8 source positions. Raw attributed bytes include
+references. Eligible bytes exclude recognized reference tags, citations,
+reference lists and reference sections through their next peer or higher
+heading. Comments and other markup can still count. Whitespace has no token
+owner. Chinese stored shares use all eligible source bytes including unassigned
+bytes. Public directory shares divide by the sum assigned to editors.
+[English attribution](../../src/tasks/enwiki/directory.py) requires aligned
+prose and an owner for every eligible nonspace byte.
 
-## Literal assessment history
+[Prose extraction](../../src/tasks/prose.py) strips markup, trims configured
+trailing sections, includes selected episode summaries and deduplicates
+extracted fragments. It includes all template values for Chinese `FL`, `AL`,
+`BL` and English `FL`, `List`. Chinese
+[counting](../../src/shared/support/words.py) gives one unit per supported CJK
+letter and two per other letter run or decimal block. English counts each once
+after masking references. Thus `游戏 Game 42` contributes six Chinese units or
+four English words. A run belongs to the token containing its first counted
+character. Failed alignment leaves attribution uncertain. A measured zero is
+valid.
 
-The rating-history collector reads explicit Video games classes and the verified
-page-header banner-shell inheritance rule. A nonblank project class takes
-precedence; missing or blank values may inherit one literal header shell class.
-The shell can wrap the project banner or appear separately in the header.
-Only the effective value of shell parameter `1` supplies nested banners.
-If multiple active Video games banners yield valid classes, use the highest
-class in the project profile. A project banner with neither class is
-unassessed. Use the recorded class declaration for history. Ambiguous,
-dynamic and unsupported evidence remains unknown when no class can be
-resolved, including automatic classifications that require present-day state.
+## Retain and withdraw evidence
 
-The contract is pinned to Video games banner/class revisions
-[92848131](https://zh.wikipedia.org/w/index.php?oldid=92848131) and
-[92848137](https://zh.wikipedia.org/w/index.php?oldid=92848137), WPBannerMeta
-[91444890](https://zh.wikipedia.org/w/index.php?oldid=91444890), banner shell
-[95284439](https://zh.wikipedia.org/w/index.php?oldid=95284439), and PJBSClass
-modules [95173400](https://zh.wikipedia.org/w/index.php?oldid=95173400) and
-[95173398](https://zh.wikipedia.org/w/index.php?oldid=95173398).
+[History acquisition](../../src/tasks/articles/source_history.py)
+reuses the selected revision prefix or appends a verified chain from
+the saved anchor. A changed anchor or broken parent chain can require
+another full history read. Each replay checks the target's identity
+and visibility. It works through groups of 50 revisions and can fetch
+at most two batches of missing bodies per replay. Exhausting the budget
+defers credit. A later pass can resume from a verified checkpoint.
+Tests cover
+[moves, reverts and copies](../../tests/unit/test_token_attribution.py)
+and [current evidence](../../tests/unit/test_current_authorship.py).
 
-Parquet retains exact talk heads, parser identities, completed ranges and
-resumable parent cursors. Reconsider an unsupported head when the talk head,
-class or parser changes. Transient request failures and budget deferrals remain
-retryable. The article revision at or before a proved assessment supplies the
-recorded cutoff for the B-Class date.
+The
+[current Chinese evidence store](../../src/data/articles/current_authorship.py)
+keeps targets, membership, contributor evidence, attempts and public
+editors as separate tables. Look up credit by page, revision and scoring
+contract. The contract distinguishes list extraction. A retry timestamp
+records an attempt, even when no valid attribution could be stored.
+Creator records and editor attempt status have separate selections.
+
+Successful prose counts are shared by current directories and historical
+timelines. Under `data/parsed/`, each
+`article-prose-measurements--<shard>.parquet` covers a revision range
+identified by integer division of revision ID by 100,000. English files
+add the `enwiki-` prefix. Keys include page ID, revision ID and
+measurement contract. The contract captures the algorithm, parser
+version and extraction policy. A recorded zero survives a change in
+membership, subject to visibility and ownership checks.
+
+The Chinese [scope ledger](../../src/data/articles/scope.py) records absences
+after complete, nonempty observations. Departures preserve historical evidence.
+Existing deletion markers block delayed writes until a page returns. Historical
+redirects keep their own IDs. The
+[milestone inventory](../../src/data/articles/milestone_store.py) keeps source
+credits, computed authors and field-level gaps separately. A grade observed
+without a listing date stays undated.
+
+[Replay checkpoints](../../src/data/articles/attribution_checkpoints.py) under
+`data/attribution-checkpoints/` retain token text, reversible edits and digests
+by wiki and page. Reuse requires matching revision IDs, timestamps, parents and
+visibility. Changed inputs truncate the affected suffix.
+[Prose measurements](../../src/data/articles/prose_measurements.py) also
+require the same parsing and list policy.
+
+[Invalidation](../../src/data/revision_invalidations.py) withdraws affected
+evidence after verified restrictions, transfers or history changes. A
+restriction can expire prepared pages and force a new scan at an unchanged
+head. A withdrawn talk observation blocks fallback to an older public version.
+Preserve durable evidence during [cache maintenance](caching.md). See the
+[revision mirror](project-revision-mirror.md) and [storage guide](storage.md)
+for the underlying records. Live changes require explicit maintainer
+authorization.

@@ -6,8 +6,9 @@ from typing import TYPE_CHECKING, Literal
 
 import polars as pl
 
-from data.articles import quality_authors
+from data.articles import prose_measurements, quality_authors
 from data.articles.authorship_store import (
+    CONTRACT,
     MAIN_MIN_PROSE_CHARACTERS,
     MAIN_SHARE_THRESHOLD,
     SIGNIFICANT_SHARE_THRESHOLD,
@@ -25,12 +26,11 @@ type Kind = Literal[
 STAMP = pl.Datetime("us", "UTC")
 KEY = ["page_id", "rev_id", "list_prose"]
 MAIN_MIN_PROSE_WORDS = MAIN_MIN_PROSE_CHARACTERS // 2
-AUTHORS = pl.List(
-    pl.Struct({"editor": pl.String, "name": pl.String, "words": pl.UInt32})
-)
+_AUTHOR = {"editor": pl.String, "name": pl.String, "words": pl.UInt32}
+AUTHORS = pl.List(pl.Struct(_AUTHOR))
 _CONTRIBUTORS = pl.List(
     pl.Struct({
-        **AUTHORS.inner.to_schema(),
+        **_AUTHOR,
         "raw_bytes": pl.UInt32,
         "bytes": pl.UInt32,
         "share": pl.Float64,
@@ -65,10 +65,29 @@ _SCHEMAS = {
     "creators": {**_SOURCE, "creator": pl.String},
     "editors": {**_SOURCE, "public_editors": pl.List(pl.String)},
 }
+_VERSIONS = {
+    "prose": prose_measurements.VERSION,
+    "attribution": CONTRACT,
+    "credits": CONTRACT,
+}
+
+
+def path(runtime: Path, kind: Kind) -> Path:
+    """Locate the current schema and algorithm's observations.
+
+    Returns:
+        A path scoped to the English project and measurement.
+    """
+    version = f"-{_VERSIONS[kind]}" if kind in _VERSIONS else ""
+    return runtime / DEFAULT_ROOT / f"enwiki-article-{kind}{version}.parquet"
+
+
 _TABLES = {
     kind: ParquetCache(
         schema={**schema, "scope_at": STAMP, "checked_at": STAMP},
-        contract=f"enwiki-video-games-directory-{kind}:1",
+        contract=(
+            f"enwiki-video-games-directory-{kind}:1{_VERSIONS.get(kind, '')}"
+        ),
         max_rows=1_000_000,
         max_bytes=128 * 1024 * 1024,
         reuse=True,
@@ -86,7 +105,7 @@ def main_authors() -> pl.Expr:
     """Project the public main-contributor records from English proof.
 
     Returns:
-        Nullable authors with the legacy shape and the same threshold.
+        Nullable authors satisfying both contribution thresholds.
     """
     editor = pl.element().struct
     qualifying = pl.element().filter(
@@ -94,12 +113,7 @@ def main_authors() -> pl.Expr:
         & (editor.field("words") >= MAIN_MIN_PROSE_WORDS)
     )
     return pl.col("contributors").list.eval(
-        pl.struct(
-            *(
-                qualifying.struct.field(name)
-                for name in AUTHORS.inner.to_schema()
-            )
-        )
+        pl.struct(*(qualifying.struct.field(name) for name in _AUTHOR))
     )
 
 
@@ -214,9 +228,9 @@ def read(runtime: Path, kind: Kind) -> pl.DataFrame:
     Returns:
         The most recent observation for each English page ID.
     """
-    path = runtime / DEFAULT_ROOT / f"enwiki-article-{kind}.parquet"
+    target = path(runtime, kind)
     try:
-        rows = _TABLES[kind].read_required(path)
+        rows = _TABLES[kind].read_required(target)
     except FileNotFoundError:
         return empty(kind)
     _validate(rows, kind)
@@ -228,9 +242,9 @@ def checkpoint(runtime: Path, kind: Kind, rows: pl.DataFrame) -> None:
     _validate(rows, kind)
     if rows.is_empty():
         return
-    path = runtime / DEFAULT_ROOT / f"enwiki-article-{kind}.parquet"
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with exclusive_file_lock(path.with_suffix(".lock")):
+    target = path(runtime, kind)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with exclusive_file_lock(target.with_suffix(".lock")):
         previous = read(runtime, kind)
         merged = (
             pl
@@ -239,7 +253,37 @@ def checkpoint(runtime: Path, kind: Kind, rows: pl.DataFrame) -> None:
             .unique("page_id", keep="last")
             .sort("page_id")
         )
-        _TABLES[kind].write(path, merged)
+        _TABLES[kind].write(target, merged)
+
+
+def author_activity_names(runtime: Path) -> pl.DataFrame:
+    """Select registered contributors to verified public article heads.
+
+    Returns:
+        Unique account names for the next English project query.
+    """
+    editor = pl.col("authors").struct
+    visible = read(runtime, "details").filter(pl.col("text_visible"))
+    return (
+        read(runtime, "credits")
+        .join(visible, on=["page_id", "rev_id"], how="semi")
+        .select("authors")
+        .explode("authors", empty_as_null=False)
+        .filter(editor.field("editor").str.contains(r"^[1-9][0-9]*$"))
+        .select(editor.field("name"))
+        .drop_nulls()
+        .unique()
+        .sort("name")
+    )
+
+
+def author_activity_path(runtime: Path) -> Path:
+    """Locate the public account activity table.
+
+    Returns:
+        The English author activity file for this runtime.
+    """
+    return runtime / _ACTIVITY_PATH
 
 
 def read_author_activity(runtime: Path) -> pl.DataFrame:
@@ -249,14 +293,14 @@ def read_author_activity(runtime: Path) -> pl.DataFrame:
         The latest public edit and observation time for known accounts.
     """
     return quality_authors.load_activity(
-        runtime / _ACTIVITY_PATH, max_rows=_ACTIVITY_MAX_ACCOUNTS
+        author_activity_path(runtime), max_rows=_ACTIVITY_MAX_ACCOUNTS
     )
 
 
 def checkpoint_author_activity(runtime: Path, rows: pl.DataFrame) -> None:
     """Merge public account activity for English Wikipedia."""
     quality_authors.save_activity(
-        runtime / _ACTIVITY_PATH, rows, max_rows=_ACTIVITY_MAX_ACCOUNTS
+        author_activity_path(runtime), rows, max_rows=_ACTIVITY_MAX_ACCOUNTS
     )
 
 
@@ -267,3 +311,32 @@ def list_prose() -> pl.Expr:
         True for list grades with readable template values.
     """
     return pl.col("pa_class").is_in(["FL", "List"]).fill_null(value=False)
+
+
+def invalidate_history(runtime: Path, page_ids: set[int]) -> None:
+    """Discard derived facts whose historical sources changed.
+
+    Invalidate exact editor and creator identities even when the head
+    did not change. Original word counts depend on text visibility,
+    which the collection pass checks separately.
+    """
+    for kind in ("credits", "attribution", "creators", "editors", "details"):
+        _discard(runtime, kind, page_ids)
+
+
+def invalidate_text(runtime: Path, page_ids: set[int]) -> None:
+    """Drop current measurements for unavailable article revisions."""
+    invalidate_history(runtime, page_ids)
+    _discard(runtime, "prose", page_ids)
+
+
+def _discard(runtime: Path, kind: Kind, page_ids: set[int]) -> None:
+    """Remove affected article observations inside the writer lock."""
+    target = path(runtime, kind)
+    if not page_ids or not target.exists():
+        return
+    with exclusive_file_lock(target.with_suffix(".lock")):
+        previous = read(runtime, kind)
+        retained = previous.filter(~pl.col("page_id").is_in(page_ids))
+        if retained.height != previous.height:
+            _TABLES[kind].write(target, retained)

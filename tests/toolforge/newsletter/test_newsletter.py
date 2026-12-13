@@ -355,8 +355,8 @@ class NewsletterRouteTests(unittest.TestCase):
         site.assert_not_called()
         collect.assert_not_called()
 
-    def test_old_newsletter_does_not_hide_other_saved_reports(self) -> None:
-        """Preserve valid reports during newsletter migration."""
+    def test_incomplete_dashboard_remains_unpublished(self) -> None:
+        """Readers hide malformed issues without changing data."""
         path = self._save_issue({"overview": {"total": 13025}})
         snapshot = json.loads(path.read_text(encoding="utf-8"))
         facts = snapshot["newsletter"]["issues"]["2027-01"]
@@ -366,7 +366,7 @@ class NewsletterRouteTests(unittest.TestCase):
         response = self.client.get("/api/dashboard")
         assert response.status_code == HTTPStatus.OK
         assert response.json()["newsletter"] is None
-        assert response.json()["updated_at"] == snapshot["updated_at"]
+        assert "newsletter" not in response.json()["reports"]
         assert path.read_text(encoding="utf-8") == json.dumps(snapshot)
 
     def test_invalid_or_repeated_issue_returns_localized_error(self) -> None:

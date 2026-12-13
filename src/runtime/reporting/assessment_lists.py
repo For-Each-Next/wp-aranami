@@ -30,7 +30,7 @@ from updater.services.zhwiki.assessment_lists import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Mapping, Sequence
 
     import polars as pl
     from pywikibot import Page
@@ -91,6 +91,7 @@ type CategoryInputs = tuple[
 ]
 type ListInputs = tuple[str, int | None, CategoryInputs]
 type Inputs = tuple[pl.DataFrame, dict[str, ListInputs]]
+type UnchangedList = tuple[ProposedEdit, Mapping[str, int | None]]
 
 
 def fetch(site: BaseSite, _now: dt.datetime) -> Inputs:
@@ -104,7 +105,7 @@ def fetch(site: BaseSite, _now: dt.datetime) -> Inputs:
     assessments = read_assessments(site, "电子游戏")
     snapshots = {}
     for (title, config), page in zip(ASSESSMENT_LISTS, pages, strict=True):
-        if page.revision is None:
+        if page.redirect or page.revision is None:
             continue
         try:
             snapshots[title] = (
@@ -143,7 +144,7 @@ def _publish_list(  # ruff: ignore[too-many-arguments] - Share manual and retain
     assessments: pl.DataFrame | None = None,
     *,
     inputs: ListInputs | None = None,
-    unchanged: list[ProposedEdit] | None = None,
+    unchanged: list[UnchangedList] | None = None,
 ) -> bool | None:
     """Publish a prepared list and cache its matching local identities.
 
@@ -202,7 +203,7 @@ def _publish_list(  # ruff: ignore[too-many-arguments] - Share manual and retain
         result=report.result,
     )
     if unchanged is not None and can_confirm_unchanged(edit):
-        unchanged.append(edit)
+        unchanged.append((edit, report.members))
         return None
     confirmed = active.publish(edit)
     if confirmed is False and not active.dry:
@@ -227,7 +228,7 @@ def _publish_list(  # ruff: ignore[too-many-arguments] - Share manual and retain
 
 def _confirm_unchanged_lists(
     active: JobContext,
-    unchanged: list[ProposedEdit],
+    unchanged: list[UnchangedList],
     failures: list[Exception],
 ) -> bool:
     """Verify each unchanged list in the batch.
@@ -235,9 +236,18 @@ def _confirm_unchanged_lists(
     Returns:
         Whether every batched candidate was confirmed independently.
     """
-    confirmed, errors = active.publish_unchanged(unchanged)
-    for title in confirmed:
-        logger.info("Completed assessment list %s", title)
+    confirmed, errors = active.publish_unchanged([
+        edit for edit, _ in unchanged
+    ])
+    for edit, members in unchanged:
+        if edit.title in confirmed:
+            save_membership(
+                active.site,
+                edit.title,
+                active.confirmed_revision(edit.title),
+                members,
+            )
+            logger.info("Completed assessment list %s", edit.title)
     for title, error in errors.items():
         logger.error("Assessment list failed: %s", title, exc_info=error)
     failures.extend(errors.values())
