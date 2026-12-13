@@ -1,0 +1,115 @@
+{% extends "base.html" %}
+{% from "includes/popup_dialog.html" import popup with context %}
+{% from "includes/quality_authorship_tables.html" import assessment_swatch %}
+{% from "includes/reader_components.html" import accordion %}
+{% macro choices(name, options, selected, titles={}) -%}
+    {% for value in options %}
+      {% set label = options[value] if options is mapping else value %}
+      {% set title = titles.get(value) %}
+      <label class="cdx-checkbox cdx-checkbox--inline"{% if title and title != label %} title="{{ title }}"{% endif %}><span class="cdx-checkbox__wrapper">
+        <input class="cdx-checkbox__input" type="checkbox" name="{{ name }}" value="{{ value }}"{% if value in selected %} checked{% endif %}>
+        <span class="cdx-checkbox__icon" aria-hidden="true"></span><bdi class="cdx-checkbox__label">{{ label }}</bdi>
+      </span></label>
+    {% endfor %}
+{%- endmacro %}
+{% from "includes/table_pager.html" import pager, pager_fields with context %}
+{% macro property_link(code) -%}
+<a href="https://www.wikidata.org/wiki/Property:{{ code }}"><bdi>{{ code }}</bdi></a>
+{%- endmacro %}
+{% block assets %}<link rel="stylesheet" href="{{ asset_url('quality_analysis.css') }}">{% endblock %}
+{% block scripts %}
+<script type="module" src="{{ asset_url('components.js') }}"></script>
+{% if badges.available %}<script type="module" src="{{ asset_url('paged_tables.js') }}"></script>{% endif %}
+{% endblock %}
+{% block contents_links %}
+{% if badges.available %}<li><a href="#badge-results">{{ t.article_badges.topics }}</a></li>{% endif %}
+{% endblock %}
+{% block content %}
+{% if not badges.available %}
+<p class="notice">{{ t.article_badges.unavailable }}</p>
+{% else %}
+<p class="context"><time datetime="{{ badges.observed_at }}">{{ badges.observed_label }}</time> · <a id="badge-rules-link" href="#badge-rules" aria-haspopup="dialog" aria-controls="badge-rules">{{ t.article_badges.rules }}</a></p>
+{% call accordion(t.quality_analysis.filters, 'badge-filter-panel', 'h2', 'outline', expanded=true) %}
+  <form class="form-layout" action="{{ badges.url }}" method="get" role="search" aria-label="{{ t.quality_analysis.filters }}" data-paged-search="badge zh_status edition">
+    {{ pager_fields({'lang': badges.fields.lang, 'size': badges.paging.size}) }}
+    <input type="hidden" name="badge" value="none">
+    <div class="form-fields badge-filters">
+      <fieldset class="form-fieldset">
+        <legend>{{ t.article_badges.badge }}</legend>
+        <div class="form-options">{{ choices('badge', badges.labels, badges.selected_badges) }}</div>
+      </fieldset>
+      <fieldset class="form-fieldset">
+        <legend>{{ t.article_badges.project_assessment }}</legend>
+        <div class="form-options">{{ choices('zh_status', badges.zh_status_labels, badges.selected_statuses, badges.zh_status_titles) }}</div>
+      </fieldset>
+      <fieldset class="form-fieldset">
+        <legend>{{ t.article_badges.limit_language }}</legend>
+        <div class="form-options">{{ choices('edition', badges.editions, badges.selected_editions) }}</div>
+      </fieldset>
+    </div>
+    <div class="form-actions"><button class="cdx-button cdx-button--action-progressive cdx-button--weight-primary" type="submit">{{ t.quality_analysis.apply_filters }}</button></div>
+    <p class="table-filter-error" role="status" data-paged-search-error data-failed="{{ t.reports.page_failed }}"></p>
+  </form>
+{% endcall %}
+<section class="section-flat" aria-labelledby="badge-results">
+  <h2 id="badge-results">{{ t.article_badges.topics }}</h2>
+  <div class="table-filter-progress">
+    <div class="cdx-progress-bar" role="progressbar" aria-label="{{ t.quality_analysis.loading_page }}" data-paged-search-progress hidden><div class="cdx-progress-bar__bar"></div></div>
+  </div>
+  <div data-paged-table="page" data-total="{{ badges.paging.total }}" data-generation="{{ badges.observed_at }}">
+  <div data-paged-results{% if not badges.paging.total %} hidden{% endif %}>
+  {{ pager(badges.paging, badges.url, badges.fields, t.article_badges.topics) }}
+  <div class="ui-table__table-wrapper" tabindex="0" role="region" aria-labelledby="badge-results">
+    <table class="ui-table__table article-badges-table" data-no-pagination data-no-sort>
+      <caption class="visually-hidden">{{ t.article_badges.ordering }}</caption>
+      <thead><tr>
+        <th scope="col">#</th>
+        <th scope="col">{{ t.article_badges.subject }}</th>
+        <th scope="col">QID</th>
+        <th scope="col" class="ui-table__table__cell--align-number">{{ t.article_badges.edition_count }}</th>
+        <th scope="col" title="{{ t.article_badges.ordering }}">{{ t.article_badges.foreign_articles }}</th>
+      </tr></thead>
+      <tbody>
+      {% for row in badges.paging['items'] %}
+      <tr>
+        <td class="ui-table__table__cell--align-number">{{ badges.paging.offset + loop.index }}</td>
+        <th scope="row">
+          {% if row.zh_status == 'Missing' %}
+            <bdi lang="{{ row.subject.lang }}">{{ row.subject.title }}</bdi>
+          {% else %}
+            {% if row.zh_status != 'NoBanner' %}
+              {% set grade = t.assessment.description.class.get(row.grade.code, row.grade.code) if row.grade else t.article_badges.status_Other %}
+              {% set assessment = t.article_badges.assessment.format(grade=grade) %}
+              {{ assessment_swatch(row.grade_color, assessment) }}
+            {%- endif -%}
+            <a href="{{ row.subject.url }}" lang="{{ row.subject.lang }}" dir="auto" title="{{ row.subject.label }}">{{ row.subject.title }}</a>
+          {% endif %}
+        </th>
+        <td><a href="https://www.wikidata.org/wiki/{{ row.qid }}">{{ row.qid }}</a></td>
+        <td class="ui-table__table__cell--align-number">{{ row.edition_count | grouped_number }}</td>
+        <td>{% for link in row.foreign %}<a href="{{ link.url }}" hreflang="{{ link.lang }}" title="{{ link.label }}"><bdi>{{ link.edition }}</bdi></a>{% if not loop.last %}, {% endif %}{% else %}—{% endfor %}</td>
+      </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  </div>
+  <p class="notice" data-paged-empty role="status"{% if badges.paging.total %} hidden{% endif %}>{{ t.article_badges.empty }}</p>
+  </div>
+</section>
+{% call popup("badge-rules", t.article_badges.rules, "#badge-rules-link") %}
+  <h4>{{ t.article_badges.topics }}</h4>
+  <p>{{ (t.article_badges.scope | e).format(subclass=property_link('P279'), instance=property_link('P31'), subject=property_link('P921'), list_of=property_link('P360')) }}</p>
+  <h5>{{ t.article_badges.classes }}</h5>
+  <ul class="badge-scope-classes">{% for qid in badges.subject_classes %}
+    <li><a href="https://www.wikidata.org/wiki/{{ qid }}">{{ t.article_badges.class[qid] }} (<bdi>{{ qid }}</bdi>)</a></li>
+  {% endfor %}</ul>
+  <h4>{{ t.article_badges.badge }}</h4>
+  <p>{{ t.article_badges.sitelink_rule }}</p>
+  <p>{% for qid, label in badges.labels.items() %}<a href="https://www.wikidata.org/wiki/{{ qid }}">{{ label }}</a>{% if not loop.last %} · {% endif %}{% endfor %}</p>
+  <p>{{ t.article_badges.grade_source }}</p>
+  <h4>{{ t.article_badges.edition_order }}</h4>
+  <p>{{ (t.article_badges.speaker_rule | e).format(code=property_link('P424'), users=property_link('P1098')) }}</p>
+{% endcall %}
+{% endif %}
+{% endblock %}

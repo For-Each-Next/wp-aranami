@@ -1,0 +1,8 @@
+<section class="section-flat consistency-section" aria-labelledby="maintenance-consistency">
+<h2 id="maintenance-consistency">{{ category_heading }}</h2>
+{% if consistency_findings %}
+{% with findings=consistency_findings, table_label=category_heading, first_ordinal=start %}{% include "includes/consistency_table.html" %}{% endwith %}
+{% elif consistency_status.empty %}<p>{{ t.consistency.empty }}</p>{% else %}<p>{{ t.backlog.empty }}</p>{% endif %}
+{% if not consistency_status.observed_at or consistency_status.incomplete %}<p>{{ consistency_status.message }}</p>{% endif %}
+{% with updated=consistency_status.updated %}{% include "includes/source_updated.html" %}{% endwith %}
+</section>

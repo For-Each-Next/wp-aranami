@@ -1,0 +1,37 @@
+{% from "includes/consistency_action.html" import repair_button with context %}
+{% from "includes/popup_dialog.html" import popup with context %}
+{% if findings %}
+<div class="ui-table"><div class="ui-table__table-wrapper table-scroll" tabindex="0" role="region" aria-label="{{ table_label }}">
+  <table class="ui-table__table consistency-table" data-no-pagination>
+    <caption class="visually-hidden">{{ table_label }}</caption>
+    <thead><tr><th scope="col">#</th><th scope="col">{{ t.quality_authorship.article }}</th><th scope="col">{{ t.consistency.repair.summary }}</th><th scope="col">{{ t.consistency.repair.action }}</th></tr></thead>
+    <tbody>
+    {% for finding in findings %}
+    {% set preview = finding.repair_preview %}
+    {% set dialog_id = finding.heading_id ~ '-details' %}
+    <tr id="{{ finding.heading_id }}">
+      <td class="ui-table__table__cell--align-number consistency-ordinal">{{ first_ordinal + loop.index0 }}</td>
+      <th scope="row"><bdi lang="zh">{{ finding.article }}</bdi></th>
+      <td><a href="#{{ dialog_id }}" data-consistency-detail aria-haspopup="dialog" aria-controls="{{ dialog_id }}">{{ preview.summary if preview else finding.description }}{% for related in finding.related %} · {{ related.description }}{% endfor %}</a></td>
+      <td class="consistency-action-cell">
+      {% if preview and preview.action %}
+        {{ repair_button(preview.action) }}
+        {% if preview.manual_url %}<noscript><a href="{{ preview.manual_url }}">{{ t.consistency.repair.edit_manually }}</a></noscript>{% endif %}
+      {% elif preview and preview.manual_url %}
+        <a href="{{ preview.manual_url }}" target="_blank" rel="noopener">{{ t.consistency.repair.edit_manually }}</a>
+      {% else %}<span aria-hidden="true">—</span>{% endif %}
+      </td>
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div></div>
+{% for finding in findings %}
+{% set title %}<bdi lang="zh">{{ finding.title }}</bdi>{% endset %}
+{% call popup(finding.heading_id ~ '-details', title, '#' ~ finding.heading_id, 'consistency-detail') %}
+<p class="consistency-talk">{{ finding.talk }}</p>
+{% include "includes/consistency_card.html" %}
+{% for finding in finding.related %}{% include "includes/consistency_card.html" %}{% endfor %}
+{% endcall %}
+{% endfor %}
+{% endif %}

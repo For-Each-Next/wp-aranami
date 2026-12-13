@@ -1,0 +1,25 @@
+name: Verify
+
+on:
+  pull_request:
+  push:
+    branches: ["**"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    uses: For-Each-Next/wp/.github/workflows/browser.yml@a481f3c8500a48de81872ec4311374237276fe8d
+    with:
+      python-version: "3.15.0"
+      uv-version: "0.13.10"
+      verify-script: verify:distribution
+      artifact-path: |
+        dist/
+        test-results/

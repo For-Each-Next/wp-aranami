@@ -1,0 +1,7 @@
+<div id="live-server-status" {% include "includes/clock_attributes.html" %}>
+  <h2 id="server-status-heading">{{ t.server.heading }}</h2>
+  <p id="server-runtime">{{ server.version_parts[0] }}<a href="{{ server.version_url }}">{{ server.version }}</a>{{ server.version_parts[1] }}<span{% if server.started %} data-clock="uptime" data-started-at="{{ server.started }}" data-uptime-template="{{ server.template }}" data-uptime-compact-template="{{ server.compact_template }}" data-uptime-unknown="{{ server.unknown }}"{% endif %}>{{ server.label }}</span></p>
+  <ul>
+    {% for link in server.links %}<li><a href="{{ link.url }}">{{ link.label }}</a></li>{% endfor %}
+  </ul>
+</div>

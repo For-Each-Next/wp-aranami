@@ -1,0 +1,41 @@
+{% extends "quality_analysis_base.html" %}
+{% set article_directory = {
+  'route': '/article-list/',
+  'anchor': 'analysis-articles',
+  'counterpart': false,
+  'native_filters': false,
+  'title_script_option': true
+} %}
+{% set initial_selection = {} %}
+
+{% macro matrix_parent(label, attrs, grades) %}
+{{ matrix_checkbox(label, attrs, grades | selectattr('checked') | list | length, grades | length) }}
+{% endmacro %}
+
+{% block matrix_columns %}
+{% for group in quality_analysis.grade_groups %}<colgroup span="{{ group.grades | length }}"></colgroup>{% endfor %}
+{% endblock %}
+
+{% block matrix_head %}
+<tr>
+  <th scope="col" rowspan="2">{{ matrix_parent(none, {'data-matrix-all': '', 'aria-label': t.quality_analysis.select_all}, matrix_grades) }}</th>
+  {% for group in quality_analysis.grade_groups %}
+  {% set attrs = {'data-matrix-group': group.value} %}
+  {% if group.title %}{% set attrs = dict(attrs, title=group.title, **{'aria-label': group.title}) %}{% endif %}
+  <th scope="colgroup" colspan="{{ group.grades | length }}" title="{{ group.title or '' }}">{{ matrix_parent(group.label, attrs, group.grades if has_importance else []) }}</th>
+  {% endfor %}
+</tr>
+<tr>
+  {% set kind_labels = {'article': t.quality_analysis.matrix_article, 'list': t.quality_analysis.matrix_list, 'unassessed': '-'} %}
+  {% for group in quality_analysis.grade_groups %}{% for grade in group.grades %}
+  <th scope="col">{{ checkbox(kind_labels[grade.kind], {'data-matrix-grade': grade.value, 'aria-label': grade.label}, grade.checked and has_importance) }}</th>
+  {% endfor %}{% endfor %}
+</tr>
+{% endblock %}
+
+{% block matrix_row %}
+<th scope="row">{{ matrix_parent(importance.label, importance_attrs, matrix_grades) }}</th>
+{% for group in quality_analysis.grade_groups %}{% for grade in group.grades %}
+{{ matrix_cell(grade, group.value, importance) }}
+{% endfor %}{% endfor %}
+{% endblock %}

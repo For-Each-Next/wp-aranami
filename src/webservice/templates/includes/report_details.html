@@ -1,0 +1,54 @@
+{% set event = report_detail.event %}
+<div class="report-detail" id="{{ report_detail.identifier }}">
+  <p><a href="{{ report_detail.return_url }}">{{ t.reports.return_to_monitor }}</a></p>
+  {% if event %}
+  <dl class="routine-meta">
+    <div><dt>{{ t.logs.started_at }}</dt><dd>{% with time=event.time %}{% include "includes/time.html" %}{% endwith %}</dd></div>
+    <div><dt>{{ t.logs.status }}</dt><dd>{{ event.result }}
+      {% for note in event.notes %}<span class="operation-note">{{ note }}</span>{% endfor %}
+      {% if event.report_date %}<span class="operation-note">{{ t.reports.updated_daily.format(date=event.report_date) }}</span>{% endif %}
+    </dd></div>
+    <div><dt>{{ t.logs.duration_label }}</dt><dd>{% include "includes/execution_duration.html" %}</dd></div>
+  </dl>
+  <p><a href="{{ event.activity_url }}">{{ t.logs.view_run }}</a></p>
+  {% else %}
+  <p class="context">{{ t.ops.no_record }}</p>
+  {% endif %}
+
+  {% if report_detail.publications is not none %}
+  <section class="section-flat" aria-labelledby="report-publications-heading">
+    <h2 id="report-publications-heading">{{ t.observability.publications }}</h2>
+    {% if report_detail.publications %}
+    <div class="ui-table"><div class="ui-table__table-wrapper table-scroll" tabindex="0" role="region" aria-label="{{ t.observability.publications }}">
+      <table class="ui-table__table publication-table"{% if report_detail.publications | length <= 10 %} data-no-pagination{% endif %}>
+        <caption class="visually-hidden">{{ t.observability.publications }}</caption>
+        <thead><tr><th scope="col">{{ t.observability.target }}</th><th scope="col">{{ t.logs.status }}</th><th scope="col">{{ t.logs.started_at }}</th><th scope="col">{{ t.observability.confirmed_save }}</th><th scope="col">{{ t.logs.duration_label }}</th></tr></thead>
+        <tbody>
+        {% for publication in report_detail.publications %}
+          <tr>
+            <th scope="row">{{ publication.target }}</th>
+            <td><span class="publication-result">{{ publication.result }}</span>{% if publication.failure %}<span class="operation-note">{{ publication.failure }}</span>{% endif %}</td>
+            <td>{% with time=publication.started, split_time=true %}{% include "includes/time.html" %}{% endwith %}</td>
+            <td>{% with time=publication.saved, split_time=true %}{% include "includes/time.html" %}{% endwith %}</td>
+            <td>{{ publication.duration }}</td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div></div>
+    {% else %}
+    <p class="context">{{ t.observability.no_publications }}</p>
+    {% endif %}
+  </section>
+  {% endif %}
+
+  {% if event and (event.stages or event.truncated) %}
+  <section class="section-flat" aria-labelledby="report-actions-heading">
+    <h2 id="report-actions-heading">{{ t.reports.actions }}</h2>
+    {% if event.truncated %}<p class="context">{{ t.reports.stage_truncated }}</p>{% endif %}
+    <ul class="job-stages">
+      {% for stage in event.stages %}<li>{% with time=stage.time %}{% include "includes/time.html" %}{% endwith %} {{ stage.label }}</li>{% endfor %}
+    </ul>
+  </section>
+  {% endif %}
+</div>

@@ -1,0 +1,60 @@
+{% extends "quality_analysis_base.html" %}
+{% set article_directory = {
+  'route': english_directory.route,
+  'anchor': english_directory.anchor,
+  'counterpart': true,
+  'native_filters': true,
+  'title_script_option': false
+} %}
+{% set initial_selection = english_directory.selection | default({}, true) %}
+
+{% block related_pages %}
+<p><a href="{{ quality_history_url }}">{{ t.quality_history.enwiki_heading }}</a></p>
+{% endblock %}
+
+{% macro matrix_axis(label, attrs, grades, importance, selected_cells) %}
+{% set count = namespace(selected=0) %}
+{% for grade in grades %}{% for level in importance %}
+  {% set cell = grade.value ~ ':' ~ level.value %}
+  {% set checked = cell in selected_cells if selected_cells is not none else grade.checked %}
+  {% if checked %}{% set count.selected = count.selected + 1 %}{% endif %}
+{% endfor %}{% endfor %}
+{{ matrix_checkbox(label, attrs, count.selected, (grades | length) * (importance | length)) }}
+{% endmacro %}
+
+{% block native_filter_attributes %}
+data-directory-anchor="{{ article_directory.anchor }}" data-directory-selection='{{ initial_selection | tojson }}' data-query-url="{{ article_directory.route }}query/" data-query-site="en"
+{% endblock %}
+
+{% block native_filter_fields %}
+<input type="hidden" name="filter" value="1">
+<input type="hidden" name="render" value="html">
+<input type="hidden" name="lang" value="{{ language_tag }}">
+{% if initial_selection.expression %}
+<input type="hidden" name="expression" value="{{ initial_selection.expression }}">
+{% for key in ('query_redirects', 'query_variants') if key in initial_selection %}<input type="hidden" name="{{ key }}" value="{{ '1' if initial_selection[key] else '0' }}">{% endfor %}
+{% endif %}
+{% endblock %}
+
+{% block native_filter_reset %}
+<noscript><a href="{{ article_directory.route }}?lang={{ language_tag }}&amp;render=html">{{ t.quality_analysis.reset }}</a></noscript>
+{% endblock %}
+
+{% block matrix_columns %}
+<colgroup span="{{ quality_analysis.matrix.grades | length }}"></colgroup>
+{% endblock %}
+
+{% block matrix_head %}
+<tr>
+  <th scope="col">{{ matrix_axis(none, {'data-matrix-all': '', 'aria-label': t.quality_analysis.select_all}, matrix_grades, quality_analysis.matrix.importance, selected_cells) }}</th>
+  {% for grade in quality_analysis.matrix.grades %}
+  {% set label = grade.value if language_tag == 'en' else grade.label %}
+  <th scope="col">{{ matrix_axis(label, {'data-matrix-grade': grade.value}, [grade], quality_analysis.matrix.importance, selected_cells) }}</th>
+  {% endfor %}
+</tr>
+{% endblock %}
+
+{% block matrix_row %}
+<th scope="row">{{ matrix_axis(importance.label, importance_attrs, matrix_grades, [importance], selected_cells) }}</th>
+{% for grade in quality_analysis.matrix.grades %}{{ matrix_cell(grade, grade.value, importance, selected_cells) }}{% endfor %}
+{% endblock %}

@@ -1,0 +1,231 @@
+{% extends "base.html" %}
+{% from "includes/quality_authorship_tables.html" import assessment_label %}
+{% from "includes/reader_components.html" import accordion %}
+{% from "includes/table_pager.html" import pager, pager_fields with context %}
+{% set directory = history.directory | default({}) %}
+{% set list_separator = '、' if language_tag.startswith('zh') else ', ' %}
+{% macro checkboxes(name, options, selected) -%}
+{% for value, label in options.items() %}
+<label class="cdx-checkbox cdx-checkbox--inline"><span class="cdx-checkbox__wrapper">
+  <input class="cdx-checkbox__input" type="checkbox" name="{{ name }}" value="{{ value }}"{% if value in selected %} checked{% endif %}>
+  <span class="cdx-checkbox__icon" aria-hidden="true"></span><span class="cdx-checkbox__label">{{ label }}</span>
+</span></label>
+{% endfor %}
+{%- endmacro %}
+{% macro date_input(name, value, label=none, error_id=none) -%}
+{% if label %}<label><span class="visually-hidden">{{ label }}</span>{% endif %}
+<span class="cdx-text-input"><input class="cdx-text-input__input" type="date" name="{{ name }}" value="{{ value }}" max="9999-12-31"{% if error_id %} aria-describedby="{{ error_id }}"{% endif %}></span>
+{% if label %}</label>{% endif %}
+{%- endmacro %}
+{% macro dates(start_name, end_name, from_date, to_date, error_id) -%}
+<div class="form-options quality-history-dates">
+  <label class="form-field"><span>{{ t.quality_history.date_from }}</span>
+    {{ date_input(start_name, from_date) }}
+  </label>
+  <label class="form-field"><span>{{ t.quality_history.date_to }}</span>
+    {{ date_input(end_name, to_date, error_id=error_id) }}
+  </label>
+</div>
+{%- endmacro %}
+{% block assets %}
+<link rel="stylesheet" href="{{ asset_url('quality_analysis.css') }}">
+{% endblock %}
+{% block scripts %}
+<script type="module" src="{{ asset_url('components.js') }}"></script>
+{% if history.available or directory.available %}<script type="module" src="{{ asset_url('paged_tables.js') }}"></script>{% endif %}
+<script type="module" src="{{ asset_url('quality_history.js') }}"></script>
+{% endblock %}
+{% block contents_links %}
+<li><a href="#quality-history-overview">{{ t.quality_history.overview }}</a>
+{% if history.recognition_chart or history.chart %}
+  <ul>
+    {% if history.recognition_chart %}<li><a href="#quality-history-recognitions">{{ t.quality_history.recognitions }}</a></li>{% endif %}
+    {% if history.chart %}<li><a href="#quality-history-annual">{{ t.quality_history.annual }}</a></li>{% endif %}
+  </ul>
+{% endif %}</li>
+<li><a href="#quality-history-articles">{{ t.quality_history.article_list }}</a></li>
+{% if history.available %}<li><a href="#quality-history-events">{{ t.quality_history.events }}</a></li>{% endif %}
+{% endblock %}
+{% block content %}
+<section class="section-flat" aria-labelledby="quality-history-overview">
+<h2 id="quality-history-overview">{{ t.quality_history.overview }}</h2>
+<p class="page-description">{{ history.intro | default(t.quality_history.intro) }} <a href="{{ history.catalog_url }}">{{ t.nav.enwiki_articles if history.english else t.quality_analysis.heading }}</a></p>
+{% if not history.available %}
+<p>{{ t.empty.section }}</p>
+{% else %}
+{% if history.recognition_chart %}
+<section class="section-flat" aria-labelledby="quality-history-recognitions">
+  <h3 id="quality-history-recognitions" data-heading-link>{{ t.quality_history.recognitions }}</h3>
+  <p>{{ t.quality_history.recognition_description }}</p>
+  <div class="quality-history-figure">
+    <div class="table-scroll" tabindex="0" role="region" aria-labelledby="quality-history-recognitions">{{ history.recognition_chart }}</div>
+    <span class="quality-history-tooltip" aria-hidden="true" hidden></span>
+  </div>
+  <ul class="quality-history-legend">
+    {% for entry in history.recognition_legend %}
+    <li><span class="analysis-swatch-prefix"><svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><rect class="quality-history-bar" x=".5" y=".5" width="11" height="11" fill="{{ entry.color }}" data-history-grade="{{ entry.grade }}"></rect></svg></span>{{ entry.label }}</li>
+    {% endfor %}
+  </ul>
+</section>
+{% endif %}
+{% if history.chart %}
+<section class="section-flat" aria-labelledby="quality-history-annual">
+  <h3 id="quality-history-annual" data-heading-link>{{ t.quality_history.annual }}</h3>
+  <p>{{ t.quality_history.chart_description }}</p>
+  <div class="quality-history-figure">
+    <div class="table-scroll" tabindex="0" role="region" aria-labelledby="quality-history-annual">{{ history.chart }}</div>
+    <span class="quality-history-tooltip" aria-hidden="true" hidden></span>
+  </div>
+  {% if history.legend %}
+  <ul class="quality-history-legend">
+    {% for entry in history.legend %}
+    <li><span class="analysis-swatch-prefix"><svg width="26" height="12" viewBox="0 0 26 12" data-history-grade="{{ entry.grade }}" aria-hidden="true"><line class="quality-history-line" x1="3" y1="6" x2="23" y2="6" stroke="{{ entry.color }}"></line><circle class="quality-history-dot" cx="13" cy="6" r="3" fill="{{ entry.color }}"></circle></svg></span>{{ entry.label }}</li>
+    {% endfor %}
+  </ul>
+  {% endif %}
+</section>
+{% endif %}
+{% endif %}
+</section>
+<section class="section-flat" aria-labelledby="quality-history-articles">
+  <h2 id="quality-history-articles">{{ t.quality_history.article_list }}</h2>
+  {% if directory.available %}
+  {% call accordion(t.quality_analysis.filters, 'quality-history-article-filter', 'h3', 'outline', expanded=true) %}
+    <form class="quality-history-article-controls" action="{{ directory.url }}" method="get" role="search" aria-labelledby="quality-history-articles" data-paged-article-search="title case_sensitive script_sensitive regex article_grade workgroup listed_from listed_to">
+      {{ pager_fields(directory.filter_fields) }}
+      <div class="quality-history-title">
+        <div class="form-options quality-history-title-options">
+          <label class="form-label" for="quality-history-title">{{ t.quality_history.title }}</label>
+          {% for name in ['case_sensitive', 'script_sensitive', 'regex'] if name != 'script_sensitive' or not directory.english %}
+          {{ checkboxes(name, {'1': t.quality_analysis[name]}, ('1',) if directory[name] else ()) }}
+          {% endfor %}
+        </div>
+        <div class="form-fields">
+          <span class="cdx-text-input{% if directory.error %} cdx-text-input--status-error{% endif %}"><input class="cdx-text-input__input" id="quality-history-title" type="search" name="title" maxlength="{{ directory.title_limit | default(200) }}" value="{{ directory.title }}"{% if directory.error %} aria-invalid="true" aria-describedby="quality-history-title-error"{% endif %}></span>
+          <p id="quality-history-title-error" class="quality-history-search-error" role="alert" data-paged-title-error>{{ directory.error }}</p>
+        </div>
+      </div>
+      <fieldset class="form-fieldset">
+        <legend>{{ t.quality_authorship.grade }}</legend>
+        <div class="form-options">{{ checkboxes('article_grade', directory.grades, directory.selected_grades) }}</div>
+      </fieldset>
+      <fieldset class="form-fieldset quality-history-listing-range" data-history-date-range>
+        <legend>{{ t.quality_history.listed }}</legend>
+        <div class="quality-history-listing-dates">
+          {{ date_input('listed_from', directory.listed_from, t.quality_history.date_from) }}
+          <span aria-hidden="true">{{ t.quality_history.date_separator }}</span>
+          {{ date_input('listed_to', directory.listed_to, t.quality_history.date_to, 'quality-history-listing-error') }}
+        </div>
+        <p class="quality-history-search-error" id="quality-history-listing-error" role="status" data-history-date-error data-date-order="{{ t.quality_history.date_order }}"></p>
+      </fieldset>
+      {% if directory.workgroups %}
+      <fieldset class="form-fieldset">
+        <legend>{{ t.quality_history.workgroups }}</legend>
+        <div class="form-options">{{ checkboxes('workgroup', directory.workgroups, directory.selected_workgroups) }}</div>
+      </fieldset>
+      {% endif %}
+      <div class="form-actions">
+        <button class="cdx-button cdx-button--action-progressive cdx-button--weight-primary" type="submit">{{ t.backlog.search_action }}</button>
+        <a href="{{ directory.reset }}" data-paged-search-reset{% if not directory.filtered %} hidden{% endif %}>{{ t.quality_history.reset }}</a>
+      </div>
+      <p class="table-filter-error" role="status" data-paged-search-error data-failed="{{ t.reports.page_failed }}"></p>
+    </form>
+  {% endcall %}
+  <div class="table-filter-progress">
+    <div class="cdx-progress-bar" role="progressbar" aria-label="{{ t.quality_analysis.loading_page }}" data-paged-article-progress hidden><div class="cdx-progress-bar__bar"></div></div>
+  </div>
+  <div data-paged-table="article_page" data-total="{{ directory.pagination.total }}">
+  <div data-paged-results{% if not directory.articles %} hidden{% endif %}>
+  {{ pager(directory.pagination, directory.url, directory.pager_fields, t.quality_history.article_list, size_name='article_size') }}
+  <div class="table-scroll" tabindex="0" role="region" aria-labelledby="quality-history-articles">
+    <table class="ui-table__table quality-history-article-table" data-no-pagination data-no-sort>
+      <caption class="visually-hidden">{{ t.quality_history.article_list }}</caption>
+      <thead><tr>
+        <th scope="col">#</th>
+        <th scope="col">{{ t.quality_authorship.article }}</th>
+        <th scope="col">{{ t.quality_authorship.grade }}</th>
+        <th scope="col">{{ t.quality_analysis.importance }}</th>
+        <th scope="col">{{ t.quality_history.listed }}</th>
+        <th scope="col">{{ t.quality_history.workgroups }}</th>
+        <th scope="col">{{ t.quality_history.note }}</th>
+        {% if directory.english %}<th scope="col">{{ t.enwiki_articles.zh_article }}</th>{% endif %}
+      </tr></thead>
+      <tbody>
+        {% for article in directory.articles %}
+        <tr>
+          <td class="ui-table__table__cell--align-number">{{ article.number | grouped_number }}</td>
+          <th scope="row"{% if directory.english %} lang="en"{% endif %}><bdi>{{ article.article }}</bdi></th>
+          <td>{{ assessment_label(article.grade_label, article.grade_color) if article.grade_color else article.grade_label }}</td>
+          <td>{{ assessment_label(article.importance_label, article.importance_color) if article.importance_color else article.importance_label }}</td>
+          <td>{% if article.listed_date %}<time datetime="{{ article.listed_date }}">{{ article.listed_date_label }}</time>{% else %}<span class="context">{{ article.listed_date_label }}</span>{% endif %}</td>
+          <td>{{ article.workgroups | join(list_separator) }}</td>
+          <td>{{ article.notes | join(list_separator) }}</td>
+          {% if directory.english %}<td>{% if article.zh_article %}<bdi lang="zh">{{ article.zh_article }}</bdi>{% endif %}</td>{% endif %}
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  </div>
+  <p class="quality-history-article-empty" data-paged-empty role="status"{% if directory.articles or directory.error %} hidden{% endif %}>{{ t.quality_history.article_empty }}</p>
+  </div>
+  {% else %}
+  <p class="quality-history-article-unavailable">{{ t.quality_history.directory_unavailable }}</p>
+  {% endif %}
+</section>
+{% if history.available %}
+<section class="section-flat" aria-labelledby="quality-history-events">
+  <h2 id="quality-history-events">{{ t.quality_history.events }}</h2>
+  {% call accordion(t.quality_analysis.filters, 'quality-history-filter', 'h3', 'outline', expanded=history.filtered) %}
+    <form class="quality-history-controls" action="{{ history.event_url }}" method="get" data-paged-search="{{ history.search_fields | join(' ') }}">
+      {{ pager_fields(history.filter_fields) }}
+      <fieldset class="form-fieldset">
+        <legend>{{ t.quality_history.filter_grade }}</legend>
+        <div class="form-options">{{ checkboxes('grade', history.grades, history.selected_grades) }}</div>
+      </fieldset>
+      <fieldset class="form-fieldset">
+        <legend>{{ t.quality_history.filter_result }}</legend>
+        <div class="form-options">{{ checkboxes('view', history.results, history.selected_results) }}</div>
+      </fieldset>
+      <fieldset class="form-fieldset" data-history-date-range>
+        <legend>{{ t.quality_history.year }}</legend>
+        {{ dates('date_from', 'date_to', history.date_from, history.date_to, 'quality-history-search-error') }}
+        <p class="quality-history-search-error" id="quality-history-search-error" role="status" data-history-date-error data-paged-search-error data-date-order="{{ t.quality_history.date_order }}" data-failed="{{ t.reports.page_failed }}"></p>
+      </fieldset>
+      <div class="form-actions">
+        <button class="cdx-button cdx-button--action-progressive{% if not directory.available %} cdx-button--weight-primary{% endif %}" type="submit">{{ t.backlog.search_action }}</button>
+        <a href="{{ history.reset }}" data-paged-search-reset{% if not history.filtered %} hidden{% endif %}>{{ t.quality_history.reset }}</a>
+      </div>
+    </form>
+  {% endcall %}
+  <div class="quality-history-progress">
+    <div class="cdx-progress-bar" role="progressbar" aria-label="{{ t.quality_history.loading }}" data-paged-search-progress hidden><div class="cdx-progress-bar__bar"></div></div>
+  </div>
+  <div data-paged-table="page" data-total="{{ history.pagination.total }}">
+  <div data-paged-results{% if not history.events %} hidden{% endif %}>
+  {{ pager(history.pagination, history.event_url, history.pager_fields, t.quality_history.events) }}
+  <div class="table-scroll" tabindex="0" role="region" aria-label="{{ t.quality_history.events }}">
+    <table class="ui-table__table quality-history-table" data-no-pagination>
+      <caption class="visually-hidden">{{ t.quality_authorship.sort_caption }}</caption>
+      <thead><tr>{% for column in history.columns %}
+        <th scope="col"{% if column.order %} aria-sort="{{ column.order }}"{% endif %}>{% if column.url %}<a class="ui-table__table__sort-button" href="{{ column.url }}">{{ column.label }}</a>{% else %}{{ column.label }}{% endif %}</th>
+      {% endfor %}</tr></thead>
+      <tbody>
+        {% for event in history.events %}
+        <tr>
+          <th scope="row">{{ event.article }}</th>
+          <td>{{ assessment_label(event.grade, event.grade_color) }}</td>
+          <td><a href="{{ event.source }}">{{ event.action }}</a></td>
+          <td>{% if event.date %}<time datetime="{{ event.date }}">{{ event.date_label }}</time>{% else %}{{ event.date_label }}{% endif %}</td>
+          <td>{{ event.note }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  </div>
+  <p data-paged-empty role="status"{% if history.events %} hidden{% endif %}>{{ t.empty.period }}</p>
+  </div>
+</section>
+{% endif %}
+{% endblock %}

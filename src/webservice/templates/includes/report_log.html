@@ -1,0 +1,26 @@
+{% from "includes/table_pager.html" import pager with context %}
+<section class="section-flat" aria-labelledby="recent-events">
+  <h3 id="recent-events" data-heading-link>{{ t.reports.log }}</h3>
+  <p class="operations-links"><span>{{ t.reports.history_note if events else t.reports.empty }}</span><a href="/logs/?lang={{ language_tag }}">{{ t.logs.heading }}</a></p>
+  <div data-execution-history data-page="{{ history_pagination.page }}" data-total="{{ history_pagination.total }}">
+    {{ pager(history_pagination, '/monitor/#recent-events', {'lang': language_tag}, t.reports.log, 'history-pagination') }}
+    <div class="ui-table"><div class="ui-table__table-wrapper table-scroll" tabindex="0" role="region" aria-label="{{ t.reports.log }}">
+      <table class="ui-table__table operations-table history-table">
+        <caption class="visually-hidden">{{ t.reports.log }}</caption>
+        <thead><tr><th scope="col">{{ t.logs.started_at }}</th><th scope="col">{{ t.logs.task_label }}</th><th scope="col">{{ t.logs.status }}</th></tr></thead>
+        <tbody>
+        {% for event in events %}
+          <tr data-key="{{ event.popup_id }}">
+            <td>{% with time=event.time, split_time=true %}{% include "includes/time.html" %}{% endwith %}</td>
+            <td>{{ event.task }}</td>
+            <td><a id="{{ event.popup_id }}" class="status-link" href="{{ event.detail_url }}">{{ event.result }}</a>
+              {%- if event.edit_suffix %}<span class="operation-note">{{ event.edit_suffix }}</span>{% endif %}
+              {%- for note in event.notes %}<span class="operation-note"> {{ note }}</span>{% endfor %}
+            </td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div></div>
+  </div>
+</section>

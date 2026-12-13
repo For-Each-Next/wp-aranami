@@ -1,0 +1,10 @@
+<div id="tool-status" {% include "includes/clock_attributes.html" %}>
+<p id="live-notice" class="ui-message ui-message--notice ui-message--inline" role="status" hidden>{{ t.ops.live_stale }}</p>
+{% if not status_available %}<p class="ui-message ui-message--notice">{{ status_availability }}</p>{% endif %}
+<section class="section-flat" aria-labelledby="tool-status-heading">
+<h3 id="tool-status-heading" data-heading-link>{{ t.reports.panel }}</h3>
+<ul class="routine-rows" role="list">
+{% for routine in routines %}{% include "includes/routine_card.html" %}{% endfor %}
+</ul>
+</section>
+</div>

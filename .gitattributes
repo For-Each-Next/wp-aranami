@@ -1,0 +1,6 @@
+# Wikitext fixtures preserve whitespace from their audited source revisions.
+tests/fixtures/**/*.wikitext whitespace=-blank-at-eol
+
+# Preserve the line endings and spacing of vendored assets and notices.
+src/webservice/public_html/assets/icons/**/*.svg whitespace=cr-at-eol
+src/webservice/public_html/opencc-license.html whitespace=-blank-at-eol

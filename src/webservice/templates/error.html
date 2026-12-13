@@ -1,0 +1,5 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="ui-message ui-message--error" role="alert"><svg class="ui-icon ui-message__icon" viewBox="0 0 20 20" aria-hidden="true"><use href="{{ asset_url('assets/icons/report-icons.svg') }}#message-error"></use></svg><div class="ui-message__content">{{ message }}</div></div>
+<p><a href="/">{{ t.nav.dashboard }}</a></p>
+{% endblock %}

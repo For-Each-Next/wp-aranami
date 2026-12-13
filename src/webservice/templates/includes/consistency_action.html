@@ -1,0 +1,4 @@
+{% macro repair_button(action) -%}
+<button type="button" class="cdx-button cdx-button--action-progressive consistency-review-action" data-consistency-open="{{ action.url }}" data-consistency-packet="{{ action.packet }}" aria-describedby="consistency-userscript" data-requires-script>{{ action.label }}</button>
+<span class="consistency-action-status" data-consistency-open-failure="{{ t.consistency.repair.open_failed }}" role="status"></span>
+{%- endmacro %}

@@ -1,0 +1,61 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<svg
+   xmlns:dc="http://purl.org/dc/elements/1.1/"
+   xmlns:cc="http://creativecommons.org/ns#"
+   xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"
+   xmlns:svg="http://www.w3.org/2000/svg"
+   xmlns="http://www.w3.org/2000/svg"
+   xmlns:sodipodi="http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd"
+   xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape"
+   version="1.1"
+   width="180"
+   height="185"
+   id="svg2"
+   inkscape:version="0.91 r13725"
+   sodipodi:docname="Symbol_start_class.svg">
+  <defs
+     id="defs12" />
+  <sodipodi:namedview
+     pagecolor="#ffffff"
+     bordercolor="#666666"
+     borderopacity="1"
+     objecttolerance="10"
+     gridtolerance="10"
+     guidetolerance="10"
+     inkscape:pageopacity="0"
+     inkscape:pageshadow="2"
+     inkscape:window-width="711"
+     inkscape:window-height="480"
+     id="namedview10"
+     showgrid="false"
+     inkscape:zoom="1.2756757"
+     inkscape:cx="104.11017"
+     inkscape:cy="92.5"
+     inkscape:window-x="716"
+     inkscape:window-y="342"
+     inkscape:window-maximized="0"
+     inkscape:current-layer="svg2" />
+  <metadata
+     id="metadata4">
+    <rdf:RDF>
+      <cc:Work
+         rdf:about="">
+        <dc:format>image/svg+xml</dc:format>
+        <dc:type
+           rdf:resource="http://purl.org/dc/dcmitype/StillImage" />
+      </cc:Work>
+    </rdf:RDF>
+  </metadata>
+  <path
+     d="M 165.71698,84.625924 C 172.44698,132.55592 142.04698,176.42592 97.846982,182.72592 C 53.546982,188.92592 12.246984,155.12592 5.5769839,107.21592 C -1.1430161,59.295924 29.246982,15.405924 73.490594,9.125924 C 117.74698,2.925924 159.04698,36.725924 165.64698,84.635924 L 165.71698,84.625924 z "
+     fill-opacity="0.2"
+     id="path6" />
+  <path
+     d="M -77.328045 11.011901 A 38.174603 33.525131 0 1 1  -153.67725,11.011901 A 38.174603 33.525131 0 1 1  -77.328045 11.011901 z"
+     transform="matrix(1.9078766,0,0,2.3628456,316.68757,66.553325)"
+     fill="#ffaa66"
+     stroke="#e96534"
+     stroke-width="7.934"
+     id="path8"
+     style="fill:#ffe2cb;fill-opacity:1;stroke:#cc5b00;stroke-opacity:1" />
+</svg>

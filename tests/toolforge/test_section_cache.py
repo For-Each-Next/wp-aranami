@@ -1,0 +1,1476 @@
+"""Verify independent persisted dashboard refreshes."""
+
+# Fixture counts are literal assertions; this suite uses unittest.
+# ruff: file-ignore[magic-value-comparison, pytest-unittest-raises-assertion]
+
+from __future__ import annotations
+
+import datetime as dt
+import hashlib
+import json
+import tempfile
+from copy import deepcopy
+from pathlib import Path
+from unittest import TestCase
+from unittest.mock import Mock, call, patch
+
+import polars as pl
+from wiki_fixtures import offline_site
+
+from data.articles.milestone_store import SCHEMA as MILESTONE_SCHEMA
+from data.newsletter.schema import read_newsletter_data
+from data.website import (
+    REPORT_KEYS,
+    SNAPSHOT_SCHEMA,
+    read_dashboard,
+    read_homepage_forecasts,
+    read_report_cache,
+    read_snapshot,
+    read_timestamp,
+    save_snapshot,
+    valid_report_data,
+    validate_dashboard_snapshot,
+)
+from shared.config import HOMEPAGE_FORECAST_DAYS
+from shared.newsletter import Issue
+from shared.sources.wiki import SourcePage
+from tasks.website.collect import collect_dashboard, report_intervals
+from tasks.zhwiki.homepage import collect_upcoming
+
+
+class SectionTimestampTests(TestCase):
+    """Check the dashboard cache's existing exact UTC seconds format."""
+
+    @staticmethod
+    def test_cache_timestamps_require_canonical_whole_seconds() -> None:
+        """Keep the wire format narrower than general ISO parsing."""
+        instant = dt.datetime(2026, 11, 22, 1, 14, 30, tzinfo=dt.UTC)
+        assert read_timestamp("2026-11-22T01:14:30Z") == instant
+        assert read_timestamp("2026-11-22T01:14:30+00:00") == instant
+        for value in (
+            "2026-11-22T01:14:30.000Z",
+            "2026-11-22 01:14:30Z",
+            "2026-11-22T01:14:30-00:00",
+            "2026-11-22T09:14:30+08:00",
+        ):
+            assert read_timestamp(value) is None
+
+
+class DashboardFixture(TestCase):
+    """Supply offline sources and a temporary report cache."""
+
+    def setUp(self) -> None:
+        """Provide offline Chinese sources and a private cache."""
+        self.clock = dt.datetime(2026, 10, 18, 19, tzinfo=dt.UTC)
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.cache = Path(directory.name)
+        self.reader = Mock()
+        self.reader.site = offline_site()
+        self.reader.sources = {}
+        self.reader.summary.return_value = ""
+        self.reader.history.return_value = []
+        self.game_titles = self._patch(
+            "tasks.website.collect.refresh_game_titles",
+        )
+        self.reviews = self._patch(
+            "tasks.website.collect.reviews.collect_reviews",
+            return_value={"items": []},
+        )
+        self.alerts = self._patch(
+            "tasks.website.collect.project_alerts.collect_alerts",
+            return_value={"items": []},
+        )
+        self.discussions = self._patch(
+            "tasks.website.collect.discussions.collect_discussions",
+            return_value=[],
+        )
+        self.consistency = self._patch(
+            "tasks.website.collect.consistency.collect_consistency",
+            return_value={
+                "schema": 1,
+                "wiki": "zhwiki",
+                "project": "电子游戏",
+                "checked_at": self.clock.isoformat(),
+                "items": [],
+                "checks": [],
+                "sources": [],
+            },
+        )
+        self.newsletter = self._patch(
+            "tasks.zhwiki.newsletter.refresh.collection.collect_source_facts",
+            return_value={"issues": {}},
+        )
+        self.article_history = self._patch(
+            "tasks.website.collect.article_milestones.read_events",
+            return_value=pl.DataFrame(schema=MILESTONE_SCHEMA),
+        )
+        self.site = self._patch("tasks.website.collect.pywikibot.Site")
+        self._patch(
+            "tasks.website.collect.WikiReader",
+            return_value=self.reader,
+        )
+        self.membership = self._patch(
+            "tasks.website.collect.query_pages_by_wikiproject",
+            return_value=pl.DataFrame({
+                "page_id": [11, 22],
+                "page_namespace": [0, 14],
+                "full_title": ["Game", "Category:Games"],
+                "pa_class": ["GA", "NA"],
+                "pa_importance": ["低", "不适用"],
+            }),
+        )
+        self.page_projects = self._patch(
+            "tasks.zhwiki.newsletter.refresh.query_project_intersections",
+            return_value=pl.DataFrame(
+                schema={"page_id": pl.Int64, "project": pl.String},
+            ),
+        )
+        self.collectors = {
+            key: self._patch(
+                f"tasks.website.collect.homepage.collect_{key}",
+                return_value=[],
+            )
+            for key in (
+                "featured",
+                "good",
+                "upcoming",
+                "dyk",
+                "news",
+                "history",
+            )
+        }
+        self._patch(
+            "tasks.zhwiki.homepage.read_current_pages",
+            side_effect=lambda _site, titles: [
+                SourcePage(
+                    title=title,
+                    namespace=4,
+                    redirect=False,
+                    revision=None,
+                )
+                for title in titles
+            ],
+        )
+        self.forecasts = {
+            key: self._patch(
+                f"tasks.website.collect.homepage.collect_{key}_forecast",
+                return_value=[],
+            )
+            for key in ("dyk", "history")
+        }
+        self.popularity = self._patch(
+            "tasks.website.collect.pageviews.collect_pageviews",
+            return_value=self._pageviews(),
+        )
+
+    def _patch(self, name: str, **kwargs: object) -> Mock:
+        """Replace a source for one test.
+
+        Returns:
+            The mock restored automatically after the test.
+        """
+        replacement = patch(name, **kwargs)
+        result = replacement.start()
+        self.addCleanup(replacement.stop)
+        return result
+
+    def _pageviews(self, age: int = 1) -> dict[str, object]:
+        """Return a measured empty day within the source fallback.
+
+        Returns:
+            Original daily observation metadata and an empty ranking.
+        """
+        day = self.clock.date() - dt.timedelta(days=age)
+        return {
+            "date": day.isoformat(),
+            "limit": 10,
+            "scope": "site_top_1000",
+            "source_url": (
+                "https://wikimedia.org/api/rest_v1/metrics/pageviews/top/"
+                f"zh.wikipedia.org/all-access/{day:%Y/%m/%d}"
+            ),
+            "items": [],
+        }
+
+    def _collect(
+        self,
+        elapsed: dt.timedelta = dt.timedelta(),
+        **kwargs: object,
+    ) -> dict[str, object]:
+        """Collect reports at a controlled clock.
+
+        Returns:
+            The assembled presentation snapshot.
+        """
+        now = self.clock + elapsed
+        kwargs.setdefault("draft_archive_path", self.cache / "drafts")
+        kwargs.setdefault(
+            "observations_path",
+            self.cache / "data/observations",
+        )
+        kwargs.setdefault(
+            "milestones_path",
+            self.cache / "data/recognition.parquet",
+        )
+        return collect_dashboard(
+            now.date(),
+            cache_directory=self.cache,
+            now=now,
+            **kwargs,
+        )
+
+    def _newsletter_facts(self) -> dict | None:
+        """Read canonical saved facts independently of dashboard data.
+
+        Returns:
+            The current complete newsletter observation, when acquired.
+        """
+        return read_newsletter_data(self.cache / "data/observations")
+
+
+class TestDashboardReportCache(DashboardFixture):
+    """Select due reports and isolate refresh failures."""
+
+    def test_saved_project_alerts_refresh_and_retain_previous_results(
+        self,
+    ) -> None:
+        """Retain maintenance tags independently of nominations."""
+        self.alerts.return_value = {
+            "items": [
+                {
+                    "kind": "rfc",
+                    "page_id": 11,
+                    "title": "Game",
+                    "url": "https://zh.wikipedia.org/wiki/Game",
+                    "discussion_url": "https://zh.wikipedia.org/wiki/Talk:Game",
+                }
+            ],
+        }
+        only = {"only_reports": frozenset({"project_alerts"})}
+        first = self._collect(**only)
+        assert validate_dashboard_snapshot(first)
+        assert first["project_alerts"] == self.alerts.return_value
+        self.reviews.assert_not_called()
+
+        self.alerts.side_effect = RuntimeError("replica unavailable")
+        with self.assertLogs("tasks.website.collect", level="ERROR"):
+            retry = self._collect(dt.timedelta(hours=1), **only)
+        assert retry["reports"]["project_alerts"]["failed"]
+        assert retry["project_alerts"] == first["project_alerts"]
+        self.alerts.side_effect = None
+        self.alerts.return_value = {"items": []}
+        fresh = self._collect(dt.timedelta(hours=2), **only)
+        assert fresh["project_alerts"] == {"items": []}
+        assert not fresh["reports"]["project_alerts"]["failed"]
+        del first["reports"]["project_alerts"], first["project_alerts"]
+        assert validate_dashboard_snapshot(first)
+
+    def test_upgraded_project_alerts_refresh_before_legacy_expiry(
+        self,
+    ) -> None:
+        """Retain the prior observation while new sources retry."""
+        name = "project_alerts"
+        path = self.cache / f"{name}.json"
+        legacy = {
+            "items": [
+                {
+                    "kind": "afd",
+                    "page_id": 11,
+                    "title": "Game",
+                    "url": "https://zh.wikipedia.org/wiki/Game",
+                    "discussion_url": None,
+                }
+            ]
+        }
+        legacy_identity = hashlib.sha256(
+            b"dashboard:project_alerts:zhwiki-project-alert-categories:1:3600",
+        ).hexdigest()
+        observed = self.clock.isoformat()
+        save_snapshot(
+            path,
+            {
+                "schema": SNAPSHOT_SCHEMA,
+                "config_id": legacy_identity,
+                "attempt_config_id": legacy_identity,
+                "observed_at": observed,
+                "attempted_at": observed,
+                "failed": False,
+                "data": legacy,
+            },
+        )
+        only = frozenset({name})
+        elapsed = dt.timedelta(minutes=1)
+        self.alerts.side_effect = OSError("new source unavailable")
+        with self.assertLogs("tasks.website.collect", level="ERROR"):
+            failed = self._collect(elapsed, only_reports=only)
+        metadata = failed["reports"][name]
+        assert failed[name] == legacy
+        assert metadata["failed"]
+        assert metadata["last_success_at"] == observed
+        assert metadata["source_config_id"] == legacy_identity
+        assert metadata["config_id"] != legacy_identity
+        assert validate_dashboard_snapshot(failed)
+        assert self.alerts.call_args.kwargs["now"] == self.clock + elapsed
+
+        cached = self._collect(dt.timedelta(hours=1), only_reports=only)
+        assert cached[name] == legacy
+        self.alerts.assert_called_once()
+        self.alerts.side_effect = None
+        recovered = self._collect(
+            elapsed + dt.timedelta(hours=1), only_reports=only
+        )
+        assert recovered[name] == {"items": []}
+        assert not recovered["reports"][name]["failed"]
+        self.reviews.assert_not_called()
+
+    def test_project_alert_evidence_uses_both_saved_readers(self) -> None:
+        """Retain differing discussions, precision and known zeroes."""
+        name = "project_alerts"
+        title_url = "https://zh.wikipedia.org/wiki/"
+        afd = {
+            "kind": "afd",
+            "page_id": 11,
+            "title": "Game",
+            "url": title_url + "Game",
+            "discussion_url": f"{title_url}Wikipedia:AFD/2026/10/17#Game",
+            "discussion_kind": "discussion",
+            "started_at": "2026-10-17T14:35:00Z",
+            "nominator": "Editor",
+            "source_url": "https://zh.wikipedia.org/w/index.php?oldid=10",
+            "source_revision_id": 10,
+            "participant_count": 0,
+            "delete_count": 0,
+            "keep_count": 0,
+        }
+        another = {
+            **afd,
+            "discussion_url": f"{title_url}Wikipedia:AFD/2026/10/18#Game",
+            "source_url": "https://zh.wikipedia.org/w/index.php?oldid=11",
+            "source_revision_id": 11,
+            "opening_kind": None,
+            "started_at": None,
+            "started_on": "2026-10-18",
+            "participant_count": None,
+            "delete_count": None,
+            "keep_count": None,
+        }
+        split = {
+            "kind": "split",
+            "page_id": 11,
+            "title": "Game",
+            "url": title_url + "Game",
+            "discussion_url": title_url + "Talk:Game",
+            "discussion_kind": "talk",
+            "started_on": "2026-10",
+            "reason": "Separate the series from the first game",
+            "targets": [
+                {
+                    "title": "Game series",
+                    "url": title_url + "Game_series",
+                    "direction": "to",
+                }
+            ],
+        }
+        tagged = {
+            "kind": "speedy",
+            "page_id": 11,
+            "title": "Game",
+            "url": title_url + "Game",
+            "discussion_url": None,
+            "opening_kind": "tag",
+            "started_at": "2026-10-18T15:00:00Z",
+            "nominator": "Tagging editor",
+            "source_url": "https://zh.wikipedia.org/w/index.php?oldid=12",
+            "source_revision_id": 12,
+        }
+        data = {"items": [afd, another, split, tagged]}
+        self.alerts.return_value = data
+        snapshot = self._collect(only_reports=frozenset({name}))
+        private = self.cache / f"{name}.json"
+        public = self.cache / "dashboard.json"
+        save_snapshot(public, snapshot)
+        assert read_report_cache(private, name, 1, self.clock)["data"] == data
+        assert read_dashboard(public)[name] == data
+
+        legacy = {
+            key: afd[key]
+            for key in ("kind", "page_id", "title", "url", "discussion_url")
+        }
+        invalid_rows = (
+            [{**afd, "started_on": "2026-10-17"}],
+            [{**afd, "started_at": "2026-10-17T14:35:00+08:00"}],
+            [{**split, "started_on": "2026-10-32"}],
+            [{**split, "started_on": "2026-00"}],
+            [{**tagged, "opening_kind": "proposal"}],
+            [{**tagged, "started_at": None}],
+            [{**tagged, "source_url": None, "source_revision_id": None}],
+            [{**afd, "discussion_url": None}],
+            [{**afd, "source_revision_id": None}],
+            [{**afd, "source_url": "https://example.org/wiki/Game"}],
+            [{**afd, "participant_count": False}],
+            [{**afd, "delete_count": 1}],
+            [{**afd, "keep_count": -1}],
+            [{**afd, "nominator": "Invalid\naccount"}],
+            [
+                {
+                    **split,
+                    "targets": [{**split["targets"][0], "direction": "up"}],
+                }
+            ],
+            [afd, legacy],
+            [legacy, afd],
+            [afd, afd],
+        )
+        for rows in invalid_rows:
+            with self.subTest(rows=rows):
+                invalid = {"items": rows}
+                record = read_snapshot(private)
+                record["data"] = invalid
+                save_snapshot(private, record)
+                assert read_report_cache(private, name, 1, self.clock) is None
+                save_snapshot(public, {**snapshot, name: invalid})
+                with self.assertRaisesRegex(
+                    ValueError, "Invalid saved dashboard"
+                ):
+                    read_dashboard(public)
+
+    def test_signed_merge_cases_can_share_a_discussion_link(self) -> None:
+        """Distinguish two signed proposals on the same monthly page."""
+        name = "project_alerts"
+        wiki = "https://zh.wikipedia.org/wiki/"
+        first = {
+            "kind": "merge",
+            "page_id": 11,
+            "title": "Game",
+            "url": wiki + "Game",
+            "discussion_url": wiki + "Wikipedia:合併條目#2026年10月",
+            "discussion_kind": "discussion",
+            "case_id": "a" * 64,
+            "started_at": "2026-10-17T14:35:00Z",
+            "nominator": "First editor",
+            "source_url": "https://zh.wikipedia.org/w/index.php?oldid=10",
+            "source_revision_id": 10,
+            "targets": [
+                {"title": "Series", "url": wiki + "Series", "direction": "to"},
+            ],
+        }
+        second = {
+            **first,
+            "case_id": "b" * 64,
+            "started_at": "2026-10-18T15:15:00Z",
+            "nominator": "Second editor",
+            "targets": [
+                {
+                    "title": "Sequel",
+                    "url": wiki + "Sequel",
+                    "direction": "from",
+                },
+            ],
+        }
+        legacy = {
+            key: value for key, value in first.items() if key != "case_id"
+        }
+        assert valid_report_data(name, {"items": [first, second]}, 1)
+        assert valid_report_data(name, {"items": [legacy]}, 1)
+        for rows in (
+            [first, {**second, "case_id": first["case_id"]}],
+            [legacy, legacy],
+            [first, legacy],
+            [legacy, first],
+            [first, {**legacy, "discussion_kind": None}],
+            [{**first, "case_id": "A" * 64}],
+            [{**first, "kind": "move"}],
+            [{**first, "discussion_kind": "talk"}],
+            [{**first, "opening_kind": "tag"}],
+            [{**first, "started_at": None}],
+            [{**first, "nominator": None}],
+            [{**first, "targets": []}],
+            [{**first, "source_url": None, "source_revision_id": None}],
+        ):
+            with self.subTest(rows=rows):
+                assert not valid_report_data(name, {"items": rows}, 1)
+
+    def test_game_labels_cover_report_titles_and_skip_cached_pass(
+        self,
+    ) -> None:
+        """Reuse saved reports without conversion requests."""
+        self.collectors["featured"].return_value = [
+            {
+                "title": "火焰之纹章",
+                "url": "https://zh.wikipedia.org/wiki/Fire_Emblem",
+                "date": "2026-10-17",
+            },
+        ]
+        snapshot = self._collect()
+        assert validate_dashboard_snapshot(snapshot)
+        self.game_titles.assert_called_once()
+        assert set(self.game_titles.call_args.args[1]) == {
+            "Game",
+            "火焰之纹章",
+        }
+        assert self.game_titles.call_args.kwargs["path"] == (
+            self.cache / "game-title-conversions.parquet"
+        )
+        self.game_titles.reset_mock()
+        self._collect(dt.timedelta(minutes=10))
+        self.game_titles.assert_not_called()
+
+    def test_optional_label_failure_preserves_completed_reports(self) -> None:
+        """Retain reports when the optional label source fails."""
+        self.game_titles.side_effect = RuntimeError("optional source offline")
+        with self.assertLogs("tasks.website.collect", level="ERROR"):
+            snapshot = self._collect()
+        assert validate_dashboard_snapshot(snapshot)
+        assert all(
+            not report["failed"] for report in snapshot["reports"].values()
+        )
+
+    def test_dyk_projection_requires_its_explicit_estimate_basis(self) -> None:
+        """Retain today's and later queue estimates with their basis."""
+        self.forecasts["dyk"].return_value = [
+            {
+                "title": "Game",
+                "url": "https://zh.wikipedia.org/wiki/Game",
+                "date": day,
+                "date_kind": "estimated",
+                "scheduled_at": f"{day}T20:00:00+00:00",
+                "schedule_basis": "source-order-cadence-estimate",
+            }
+            for day in ("2026-10-18", "2026-10-19", "2026-10-22")
+        ]
+        snapshot = self._collect()
+        assert validate_dashboard_snapshot(snapshot)
+        assert snapshot["homepage"]["dyk"] == []
+        saved = read_snapshot(self.cache / "dyk.json")["data"]
+        for actual, expected in zip(
+            saved["homepage_forecasts"]["dyk"],
+            self.forecasts["dyk"].return_value,
+            strict=True,
+        ):
+            assert {key: actual[key] for key in expected} == expected
+        invalid = deepcopy(saved)
+        invalid["homepage_forecasts"]["dyk"][0]["date"] = "2026-10-17"
+        assert not valid_report_data("dyk", invalid, 100)
+        invalid = deepcopy(saved)
+        del invalid["homepage_forecasts"]["dyk"][0]["schedule_basis"]
+        assert not valid_report_data("dyk", invalid, 100)
+
+    def test_public_validation_reuses_complete_report_contracts(self) -> None:
+        """Accept empty successful reports and reject damaged data."""
+        snapshot = self._collect()
+        assert validate_dashboard_snapshot(snapshot)
+        previous = deepcopy(snapshot)
+        del previous["collection"]
+        assert validate_dashboard_snapshot(previous)
+        for path, invalid in (
+            (("schema",), True),
+            (("period", "start"), "2026-02-30"),
+            (("reports", "recognized", "refresh_interval_seconds"), True),
+            (("reports", "recognized", "refresh_interval_seconds"), 10**1000),
+            (("reports", "recognized", "last_success_at"), "not a date"),
+            (("homepage", "upcoming"), [{}]),
+            (("pageviews", "date"), "2026-10-18"),
+            (("sources",), [{"label": "bad", "url": "javascript:bad"}]),
+            (("errors",), [{}]),
+            (("collection", "attempted"), True),
+            (("collection", "failed"), -1),
+            (("collection", "failed"), len(REPORT_KEYS) + 1),
+            (("collection",), None),
+        ):
+            with self.subTest(path=path):
+                damaged = deepcopy(snapshot)
+                target = damaged
+                for field in path[:-1]:
+                    target = target[field]
+                target[path[-1]] = invalid
+                assert not validate_dashboard_snapshot(damaged)
+
+    def test_cached_failure_does_not_become_a_new_failed_attempt(self) -> None:
+        """Retain old source errors while reporting a no-work pass."""
+        self.collectors["good"].side_effect = RuntimeError("source offline")
+        with self.assertLogs("tasks.website.collect", level="ERROR"):
+            failed = self._collect()
+        assert failed["collection"] == {
+            "attempted": len(REPORT_KEYS),
+            "failed": 1,
+        }
+        self.membership.reset_mock()
+        cached = self._collect(dt.timedelta(minutes=30))
+        self.membership.assert_not_called()
+        assert cached["collection"] == {"attempted": 0, "failed": 0}
+        assert cached["errors"] == failed["errors"]
+        assert cached["reports"]["recognized"]["failed"]
+        assert validate_dashboard_snapshot(cached)
+
+    def test_public_validation_preserves_fallbacks(self) -> None:
+        """Keep null failures and older successful data valid."""
+        self.membership.side_effect = RuntimeError("offline")
+        with self.assertLogs("tasks.website.collect", level="ERROR"):
+            unavailable = self._collect()
+        assert validate_dashboard_snapshot(unavailable)
+        self.membership.side_effect = None
+        current = self._collect(dt.timedelta(hours=1))
+        assert validate_dashboard_snapshot(current)
+        self.popularity.side_effect = RuntimeError("offline")
+        with self.assertLogs("tasks.website.collect", level="ERROR"):
+            fallback = self._collect(dt.timedelta(days=30))
+        assert validate_dashboard_snapshot(fallback)
+        assert fallback["pageviews"] == current["pageviews"]
+
+    def test_introductions_are_shared_across_all_homepage_reports(
+        self,
+    ) -> None:
+        """Reuse one title request across sections and restarts."""
+        self.reader.summary.return_value = "第一句。第二句。"
+        self.membership.return_value = pl.DataFrame({
+            "page_id": [11],
+            "full_title": ["Game"],
+            "page_namespace": [0],
+            "pa_class": ["C"],
+            "pa_importance": ["Low"],
+        })
+        article = {
+            "title": "Game",
+            "url": "https://zh.wikipedia.org/wiki/Game",
+            "date": self.clock.date().isoformat(),
+        }
+        self.forecasts["dyk"].return_value = [
+            {
+                **article,
+                "date": "2026-10-20",
+                "date_kind": "estimated",
+                "scheduled_at": "2026-10-20T03:00:00Z",
+                "schedule_basis": "source-order-cadence-estimate",
+            },
+        ]
+        for key, collector in self.collectors.items():
+            collector.return_value = [
+                {
+                    **article,
+                    **(
+                        {
+                            "date": "2026-10-20",
+                            "date_kind": "scheduled",
+                            "kind": "fa",
+                        }
+                        if key == "upcoming"
+                        else {"date_kind": "appearance"}
+                        if key == "news"
+                        else {}
+                    ),
+                },
+            ]
+        self.article_history.return_value = pl.DataFrame({
+            "page_id": [11],
+            "title": ["Game"],
+            "kind": ["news"],
+            "date": [self.clock.date()],
+        })
+        self.popularity.return_value["items"] = [
+            {
+                "title": "Game",
+                "url": article["url"],
+                "views": 0,
+                "rank": 1,
+                "site_rank": 6,
+            },
+        ]
+        first = self._collect()
+        for rows in first["homepage"].values():
+            assert rows[0]["extract"] == "第一句。第二句。"
+            assert rows[0]["assessment_class"] == "C"
+            assert rows[0]["assessment_importance"] == "Low"
+        forecasts = read_homepage_forecasts(self.cache, self.clock)["homepage"]
+        assert forecasts["upcoming"][0]["date_kind"] == "scheduled"
+        assert forecasts["dyk"][0]["date_kind"] == "estimated"
+        for section in ("upcoming", "dyk"):
+            assert forecasts[section][0]["extract"] == "第一句。第二句。"
+            assert forecasts[section][0]["extract_hant"] == "第一句。第二句。"
+        assert first["pageviews"]["items"][0]["views"] == 0
+        assert first["pageviews"]["items"][0]["extract"] == "第一句。第二句。"
+        assert self.reader.summary.call_args_list == [
+            call("Game", "zh-hans"),
+            call("Game", "zh-hant"),
+            call("Game", "zh"),
+            call("Game", "zh-tw"),
+            call("Game", "zh-hk"),
+        ]
+        self.reader.summary.reset_mock()
+        repeated = self._collect(dt.timedelta(hours=23))
+        assert repeated["homepage"] == first["homepage"]
+        self.reader.summary.assert_not_called()
+        self.reader.summary.side_effect = OSError("summary offline")
+        refreshed = self._collect(dt.timedelta(hours=24))
+        assert (
+            refreshed["pageviews"]["items"][0]["extract"] == "第一句。第二句。"
+        )
+        assert not refreshed["reports"]["pageviews"]["failed"]
+        assert self.reader.summary.call_args_list == [
+            call("Game", "zh-hans"),
+            call("Game", "zh-hant"),
+            call("Game", "zh"),
+            call("Game", "zh-tw"),
+            call("Game", "zh-hk"),
+        ]
+
+    def test_ended_displays_survive_the_history_window_and_restart(
+        self,
+    ) -> None:
+        """Keep ITN and OTD appearances through empty refreshes."""
+        day = self.clock.date()
+        article = {
+            "title": "Game",
+            "url": "https://zh.wikipedia.org/wiki/Game",
+            "date": day.isoformat(),
+        }
+        self.collectors["news"].return_value = [
+            {
+                **article,
+                "date_kind": "appearance",
+                "appeared_at": "2026-10-18T03:00:00Z",
+            },
+        ]
+        self.collectors["history"].return_value = [article]
+        reports = frozenset({"news_history"})
+        first = self._collect(days=1, only_reports=reports)
+        self.collectors["news"].return_value = []
+        self.collectors["history"].return_value = []
+        later = dt.timedelta(days=2)
+        refreshed = self._collect(later, days=1, only_reports=reports)
+        assert self.collectors["news"].call_args.args[0] == day + dt.timedelta(
+            days=1,
+        )
+        assert refreshed["homepage"] == first["homepage"]
+        assert validate_dashboard_snapshot(refreshed)
+        self.reader.reset_mock()
+        restarted = self._collect(later, days=1, only_reports=frozenset())
+        self.reader.history.assert_not_called()
+        assert restarted["homepage"] == first["homepage"]
+
+    def test_news_rebuild_preserves_retained_anniversaries(self) -> None:
+        """Reread ITN while keeping verified anniversary history."""
+        day = self.clock.date()
+        article = {
+            "title": "Game",
+            "url": "https://zh.wikipedia.org/wiki/Game",
+            "date": day.isoformat(),
+        }
+        self.collectors["history"].return_value = [article]
+        self.collectors["news"].return_value = [
+            {
+                **article,
+                "title": "Rockstar Games",
+                "url": "https://zh.wikipedia.org/wiki/Rockstar_Games",
+            },
+        ]
+        reports = frozenset({"news_history"})
+        first = self._collect(days=1, only_reports=reports)
+        path = self.cache / "news_history.json"
+        record = read_snapshot(path)
+        old_id = hashlib.sha256(b"prior news and history contract").hexdigest()
+        record.update(config_id=old_id, attempt_config_id=old_id)
+        record["data"]["subject_contract"] = "displayed-bold-subjects:1"
+        save_snapshot(path, record)
+
+        self.collectors["history"].return_value = []
+        self.collectors["news"].return_value = []
+        refreshed = self._collect(
+            dt.timedelta(days=2),
+            days=1,
+            only_reports=reports,
+        )
+        assert refreshed["homepage"]["history"] == first["homepage"]["history"]
+        assert refreshed["homepage"]["news"] == []
+        history_start = day + dt.timedelta(days=1)
+        news_start = day + dt.timedelta(days=2)
+        assert self.collectors["history"].call_args.args[0] == history_start
+        assert self.collectors["news"].call_args.args[0] == news_start
+
+    def test_restart_reuses_every_report_without_constructing_clients(
+        self,
+    ) -> None:
+        """Reuse current reports without source reads."""
+        first = self._collect()
+        assert first["schema"] == 2
+        assert "quality" not in first
+        assert first["homepage"]["dyk"] == []
+        self.site.reset_mock()
+        self.membership.reset_mock()
+        repeated = self._collect(dt.timedelta(minutes=30))
+        self.site.assert_not_called()
+        self.membership.assert_not_called()
+        assert repeated["reports"] == first["reports"]
+        assert repeated["pageviews"] == first["pageviews"]
+        assert all(
+            (
+                self.cache
+                / (
+                    f"{name}.parquet"
+                    if name == "consistency"
+                    else f"{name}.json"
+                )
+            ).is_file()
+            for name in REPORT_KEYS
+            if name != "consistency"
+        )
+        generation = self.cache / "consistency.parquet"
+        assert generation is not None
+        assert generation.is_file()
+
+    def test_newsletter_observes_exact_article_project_memberships(
+        self,
+    ) -> None:
+        """Read article projects only while the newsletter is due."""
+        projects = ("虚构角色", "传记", "公司", "音乐")
+        self.page_projects.return_value = pl.DataFrame({
+            "page_id": [11, 11, 11, 11, 22, 999],
+            "project": [*projects, "公司", "音樂"],
+        })
+        self._collect()
+        self.membership.assert_called_once_with(self.reader.site, "电子游戏")
+        self.page_projects.assert_called_once()
+        site, scope_project, names = self.page_projects.call_args.args
+        assert site is self.reader.site
+        assert scope_project == "电子游戏"
+        assert set(projects).issubset(names)
+        assert "音樂" in names
+        observed = self.newsletter.call_args.kwargs["dyk_projects"]
+        assert observed.sort("project").to_dicts() == [
+            {"full_title": "Game", "project": project}
+            for project in sorted(projects)
+        ]
+        self.membership.reset_mock()
+        self.page_projects.reset_mock()
+        self.newsletter.reset_mock()
+        repeated = self._collect(dt.timedelta(minutes=30))
+        assert repeated["newsletter"] is None
+        assert self._newsletter_facts() == self.newsletter.return_value
+        self.membership.assert_not_called()
+        self.page_projects.assert_not_called()
+        self.newsletter.assert_not_called()
+        self._collect(dt.timedelta(hours=1))
+        self.membership.assert_called_once_with(self.reader.site, "电子游戏")
+        self.page_projects.assert_not_called()
+        self.newsletter.assert_not_called()
+
+    def test_newsletter_project_failure_preserves_complete_observation(
+        self,
+    ) -> None:
+        """Keep saved facts when a topic project read fails."""
+        first = self._collect()
+        observation = self.cache / "data/observations/current.json"
+        original = observation.read_bytes()
+        self.page_projects.side_effect = RuntimeError(
+            "topic project unavailable",
+        )
+        with self.assertLogs("tasks.website.collect", level="ERROR"):
+            failed = self._collect(dt.timedelta(days=1))
+        assert failed["newsletter"] is None
+        assert self._newsletter_facts() == self.newsletter.return_value
+        assert failed["reports"]["newsletter"]["failed"] is True
+        assert (
+            failed["reports"]["newsletter"]["last_success_at"]
+            == first["reports"]["newsletter"]["last_success_at"]
+        )
+        assert observation.read_bytes() == original
+        assert self.newsletter.call_count == 1
+
+
+class TestDashboardRefreshIntervals(DashboardFixture):
+    """Refresh due reports while retaining independent observations."""
+
+    def test_consistency_refresh_retains_prior_evidence_on_failure(
+        self,
+    ) -> None:
+        """Refresh hourly and preserve the last complete observation."""
+        first = self._collect()
+        assert (
+            first["reports"]["consistency"]["refresh_interval_seconds"] == 3600
+        )
+        self._collect(dt.timedelta(minutes=59))
+        assert self.consistency.call_count == 1
+        self.consistency.side_effect = OSError("source unavailable")
+        with self.assertLogs("tasks.website.collect", level="ERROR"):
+            failed = self._collect(dt.timedelta(hours=1))
+        assert failed["consistency"] == first["consistency"]
+        assert failed["reports"]["consistency"]["failed"]
+        assert (
+            failed["reports"]["consistency"]["last_success_at"]
+            == first["reports"]["consistency"]["last_success_at"]
+        )
+        assert validate_dashboard_snapshot(failed)
+        self.consistency.side_effect = None
+        recovered = self._collect(dt.timedelta(hours=2))
+        assert not recovered["reports"]["consistency"]["failed"]
+        legacy = deepcopy(first)
+        del legacy["consistency"]
+        del legacy["reports"]["consistency"]
+        assert validate_dashboard_snapshot(legacy)
+
+    def test_interval_changes_refresh_only_the_selected_report(self) -> None:
+        """Change popularity without refreshing other reports."""
+        first = self._collect()
+        self.site.reset_mock()
+        second = self._collect(
+            dt.timedelta(hours=1),
+            refresh_intervals={"pageviews": 7200},
+        )
+        assert self.site.call_count == 1
+        assert self.membership.call_count == 2
+        assert self.popularity.call_count == 2
+        for key in ("featured", "good", "upcoming", "dyk", "news", "history"):
+            assert self.collectors[key].call_count == 2
+        for key in REPORT_KEYS:
+            if key not in {
+                "pageviews",
+                "reviews",
+                "project_alerts",
+                "recognized",
+                "dyk",
+                "consistency",
+                "news_history",
+            }:
+                assert second["reports"][key] == first["reports"][key]
+        assert (
+            second["reports"]["pageviews"]["config_id"]
+            != first["reports"]["pageviews"]["config_id"]
+        )
+
+    def test_reviews_refresh_hourly_and_retain_success_on_failure(
+        self,
+    ) -> None:
+        """Refresh reviews independently and retry failures hourly."""
+        self.reviews.return_value = {
+            "items": [
+                {
+                    "title": "Game",
+                    "url": "https://zh.wikipedia.org/wiki/Game",
+                    "review_type": "fac",
+                    "review_url": "https://zh.wikipedia.org/wiki/Wikipedia:FAC#Game",
+                    "started_at": "2026-10-07T03:04:00Z",
+                },
+            ],
+        }
+        self.reader.summary.return_value = "A saved introduction."
+        first = self._collect()
+        assert first["reports"]["reviews"]["refresh_interval_seconds"] == 3600
+        assert (
+            first["reviews"]["items"][0]["extract"] == "A saved introduction."
+        )
+        self.reader.summary.reset_mock()
+        assert (
+            self._collect(dt.timedelta(minutes=59))["reviews"]
+            == first["reviews"]
+        )
+        assert self.reviews.call_count == 1
+        second = self._collect(dt.timedelta(hours=1))
+        assert self.reviews.call_count == 2
+        self.reader.summary.assert_not_called()
+        for name in REPORT_KEYS:
+            if name not in {
+                "reviews",
+                "project_alerts",
+                "consistency",
+                "news_history",
+                "recognized",
+                "dyk",
+            }:
+                assert second["reports"][name] == first["reports"][name]
+        self.reviews.side_effect = OSError("nomination source unavailable")
+        with self.assertLogs("tasks.website.collect", level="ERROR"):
+            failed = self._collect(dt.timedelta(hours=2))
+        assert failed["reviews"] == second["reviews"]
+        assert (
+            failed["reports"]["reviews"]["last_success_at"]
+            == second["reports"]["reviews"]["last_success_at"]
+        )
+        assert validate_dashboard_snapshot(failed)
+        self._collect(dt.timedelta(hours=2, minutes=59))
+        assert self.reviews.call_count == 3
+
+        self.reviews.side_effect = None
+        self.reviews.return_value = {"items": []}
+        empty = self._collect(dt.timedelta(hours=3))
+        assert empty["reviews"] == {"items": [], "discussions": []}
+        assert not empty["reports"]["reviews"]["failed"]
+
+    def test_reviews_validate_saved_dates_links_and_older_snapshots(
+        self,
+    ) -> None:
+        """Accept old dashboards and reject invalid review data."""
+        first = self._collect()
+        old = deepcopy(first)
+        del old["reports"]["reviews"]
+        del old["reviews"]
+        assert validate_dashboard_snapshot(old)
+        row = {
+            "title": "Game",
+            "url": "https://zh.wikipedia.org/wiki/Game",
+            "review_type": "ppr",
+            "review_url": "https://zh.wikipedia.org/wiki/Talk:Game",
+            "started_at": None,
+        }
+        first["reviews"] = {"items": [row]}
+        assert validate_dashboard_snapshot(first)
+        first["reviews"]["items"] = [
+            {**row, "review_type": "fac", "activity_kind": "far"},
+        ]
+        assert validate_dashboard_snapshot(first)
+        for key, bad in (
+            ("started_at", "2026-10-25"),
+            ("started_at", "2026-10-25T12:00:00"),
+            ("review_type", "unexpected"),
+            ("activity_kind", "far"),
+            ("activity_kind", "unexpected"),
+            ("review_url", "javascript:alert(1)"),
+            ("ends_at", "2026-10-25"),
+            ("ends_at", "2026-10-25T12:00:00"),
+            ("result", "expired-therefore-failed"),
+        ):
+            with self.subTest(key=key, bad=bad):
+                first["reviews"]["items"] = [{**row, key: bad}]
+                assert not validate_dashboard_snapshot(first)
+
+    def test_review_reply_dates_and_counts_survive_restart(self) -> None:
+        """Retain review facts and accept older saved rows."""
+        row = {
+            "title": "Game",
+            "url": "https://zh.wikipedia.org/wiki/Game",
+            "review_type": "fac",
+            "review_url": "https://zh.wikipedia.org/wiki/Wikipedia:FAC#Game",
+            "started_at": "2026-10-07T03:04:00Z",
+            "replied_at": "2026-10-18T10:00:00Z",
+            "participant_count": 2,
+        }
+        self.reviews.return_value = {"items": [row]}
+        first = self._collect()
+        assert validate_dashboard_snapshot(first)
+        self.reviews.reset_mock()
+        repeated = self._collect(dt.timedelta(minutes=1))
+        self.reviews.assert_not_called()
+        assert repeated["reviews"] == first["reviews"]
+        for replied in (None, "2026-10-07T03:04:00+00:00"):
+            first["reviews"]["items"] = [{**row, "replied_at": replied}]
+            assert validate_dashboard_snapshot(first)
+        for replied in (
+            "2026-10-18",
+            "2026-10-18T10:00:00",
+            "2026-10-18T18:00:00+08:00",
+            "2026-10-06T10:00:00Z",
+            42,
+        ):
+            with self.subTest(replied=replied):
+                first["reviews"]["items"] = [{**row, "replied_at": replied}]
+                assert not validate_dashboard_snapshot(first)
+        for count in (None, 2, 10_000):
+            first["reviews"]["items"] = [{**row, "participant_count": count}]
+            assert validate_dashboard_snapshot(first)
+        for count in (0, -1, 10_001, True, False, 1, 2.0, "2"):
+            with self.subTest(count=count):
+                first["reviews"]["items"] = [
+                    {**row, "participant_count": count},
+                ]
+                assert not validate_dashboard_snapshot(first)
+        first["reviews"]["items"] = [
+            {**row, "replied_at": None, "participant_count": 1},
+        ]
+        assert validate_dashboard_snapshot(first)
+        del row["participant_count"]
+        first["reviews"]["items"] = [row]
+        assert validate_dashboard_snapshot(first)
+        del row["replied_at"]
+        first["reviews"]["items"] = [row]
+        assert validate_dashboard_snapshot(first)
+
+    def test_review_deadlines_and_results_survive_restart(self) -> None:
+        """Retain deadlines independently of observed outcomes."""
+        row = {
+            "title": "Game",
+            "url": "https://zh.wikipedia.org/wiki/Game",
+            "review_type": "dykc",
+            "review_url": "https://zh.wikipedia.org/wiki/Wikipedia:DYK#Game",
+            "started_at": "2026-10-07T03:04:00Z",
+            "ends_at": "2026-10-14T03:04:00Z",
+            "result": "ended",
+        }
+        self.reviews.return_value = {"items": [row]}
+        first = self._collect()
+        assert validate_dashboard_snapshot(first)
+        self.reviews.reset_mock()
+        assert (
+            self._collect(dt.timedelta(minutes=1))["reviews"]
+            == first["reviews"]
+        )
+        self.reviews.assert_not_called()
+        for result in (None, "passed", "failed", "ended"):
+            first["reviews"]["items"] = [{**row, "result": result}]
+            assert validate_dashboard_snapshot(first)
+        first["reviews"]["items"] = [{**row, "ends_at": row["started_at"]}]
+        assert not validate_dashboard_snapshot(first)
+
+    def test_review_archive_contract_refreshes_only_reviews(self) -> None:
+        """Refresh saved discussions after the archive rule changes."""
+        first = self._collect()
+        path = self.cache / "reviews.json"
+        record = read_snapshot(path)
+        previous_id = hashlib.sha256(
+            b"dashboard:reviews:"
+            b"nomination-sources:discussions:deadlines-outcomes:12:3600",
+        ).hexdigest()
+        record.update(config_id=previous_id, attempt_config_id=previous_id)
+        save_snapshot(path, record)
+        second = self._collect(dt.timedelta(minutes=1))
+        assert self.reviews.call_count == 2
+        for name in REPORT_KEYS:
+            if name != "reviews":
+                assert second["reports"][name] == first["reports"][name]
+
+    def test_two_day_schedule_contract_retries_only_recognized(self) -> None:
+        """Expire broad future windows without invalidating peers."""
+        first = self._collect()
+        path = self.cache / "recognized.json"
+        record = read_snapshot(path)
+        previous_source = (
+            "days:100:complete-extracts:showcase-window:draft:"
+            + Issue.upcoming(self.clock.date()).value
+        )
+        interval = first["reports"]["recognized"]["refresh_interval_seconds"]
+        previous_id = hashlib.sha256(
+            f"dashboard:recognized:{previous_source}:{interval}".encode(),
+        ).hexdigest()
+        record.update(
+            config_id=previous_id,
+            attempt_config_id=previous_id,
+            failed=True,
+        )
+        save_snapshot(path, record)
+        second = self._collect(dt.timedelta(minutes=1))
+        assert second["collection"] == {"attempted": 1, "failed": 0}
+        assert self.collectors["upcoming"].call_count == 2
+        for name in REPORT_KEYS:
+            if name != "recognized":
+                assert second["reports"][name] == first["reports"][name]
+
+    def test_subject_contract_rebuilds_only_affected_display_history(
+        self,
+    ) -> None:
+        """Rebuild affected reports across the full display window."""
+        day = (self.clock.date() - dt.timedelta(days=1)).isoformat()
+        subject = {
+            "title": "Game",
+            "url": "https://zh.wikipedia.org/wiki/Game",
+            "date": day,
+        }
+        mention = {
+            **subject,
+            "title": "Rockstar Games",
+            "url": "https://zh.wikipedia.org/wiki/Rockstar_Games",
+        }
+        sections = ("dyk", "news", "history")
+        self.collectors["featured"].return_value = [subject]
+        for section in sections:
+            self.collectors[section].return_value = [subject, mention]
+        first = self._collect()
+
+        for name in ("dyk", "news_history"):
+            path = self.cache / f"{name}.json"
+            record = read_snapshot(path)
+            previous_source = (
+                "days:100:retained-appearances:"
+                f"homepage-forecasts:{HOMEPAGE_FORECAST_DAYS}:script-extracts"
+            )
+            if name == "news_history":
+                previous_source += (
+                    f":draft:{Issue.upcoming(self.clock.date()).value}"
+                )
+            interval = first["reports"][name]["refresh_interval_seconds"]
+            previous_id = hashlib.sha256(
+                f"dashboard:{name}:{previous_source}:{interval}".encode(),
+            ).hexdigest()
+            record.update(config_id=previous_id, attempt_config_id=previous_id)
+            del record["data"]["subject_contract"]
+            save_snapshot(path, record)
+
+        for section in sections:
+            self.collectors[section].return_value = [subject]
+        second = self._collect(dt.timedelta(minutes=1))
+
+        assert second["collection"] == {"attempted": 2, "failed": 0}
+        start = dt.date.fromisoformat(second["period"]["start"])
+        for section in sections:
+            assert self.collectors[section].call_args.args[0] == start
+            assert [row["title"] for row in second["homepage"][section]] == [
+                "Game",
+            ]
+        assert second["homepage"]["featured"] == first["homepage"]["featured"]
+        for name in REPORT_KEYS:
+            if name not in {"dyk", "news_history"}:
+                assert second["reports"][name] == first["reports"][name]
+
+        restarted = self._collect(dt.timedelta(minutes=2))
+        assert restarted["collection"] == {"attempted": 0, "failed": 0}
+        assert restarted["homepage"] == second["homepage"]
+
+    def test_independent_intervals_and_original_fallback_source_day(
+        self,
+    ) -> None:
+        """Share membership and retain the actual measurement date."""
+        options = {"pageviews": 3600, "dyk": 7200}
+        self.popularity.return_value = self._pageviews(age=6)
+        first = self._collect(refresh_intervals=options)
+        second = self._collect(
+            dt.timedelta(hours=1),
+            refresh_intervals=options,
+        )
+        assert self.popularity.call_count == 2
+        assert self.collectors["dyk"].call_count == 1
+        assert second["pageviews"]["date"] == "2026-10-12"
+        assert (
+            second["reports"]["recognized"]["last_success_at"]
+            != first["reports"]["recognized"]["last_success_at"]
+        )
+        assert self.collectors["featured"].call_count == 2
+        self._collect(dt.timedelta(hours=2), refresh_intervals=options)
+        assert self.membership.call_count == 3
+        assert self.popularity.call_count == 3
+        assert self.collectors["dyk"].call_count == 2
+
+    def test_failed_new_configuration_preserves_last_success(self) -> None:
+        """Keep old data while retrying a changed configuration."""
+        first = self._collect()
+        self.popularity.side_effect = RuntimeError("offline")
+        options = {"pageviews": 7200}
+        changed = self._collect(
+            dt.timedelta(minutes=1),
+            refresh_intervals=options,
+        )
+        assert changed["pageviews"] == first["pageviews"]
+        metadata = changed["reports"]["pageviews"]
+        assert (
+            metadata["last_success_at"]
+            == first["reports"]["pageviews"]["last_success_at"]
+        )
+        assert (
+            metadata["source_config_id"]
+            == first["reports"]["pageviews"]["config_id"]
+        )
+        assert metadata["config_id"] != metadata["source_config_id"]
+        self._collect(dt.timedelta(minutes=30), refresh_intervals=options)
+        assert self.popularity.call_count == 2
+        self._collect(dt.timedelta(minutes=61), refresh_intervals=options)
+        assert self.popularity.call_count == 3
+
+    def test_failure_preserves_one_group_without_rolling_back_other_success(
+        self,
+    ) -> None:
+        """Preserve failed content while DYK commits its new data."""
+        first = self._collect()
+        self.collectors["featured"].side_effect = RuntimeError("offline")
+        self.collectors["dyk"].return_value = [
+            {
+                "title": "Game",
+                "url": "https://zh.wikipedia.org/wiki/Game",
+                "date": "2026-10-18",
+                "date_kind": "appearance",
+            },
+        ]
+        second = self._collect(dt.timedelta(hours=24))
+        assert (
+            second["reports"]["recognized"]["last_success_at"]
+            == first["reports"]["recognized"]["last_success_at"]
+        )
+        assert second["reports"]["recognized"]["failed"] is True
+        assert second["homepage"]["featured"] == first["homepage"]["featured"]
+        assert (
+            second["reports"]["dyk"]["last_success_at"]
+            != first["reports"]["dyk"]["last_success_at"]
+        )
+        assert second["homepage"]["dyk"][0]["title"] == "Game"
+        persisted = read_snapshot(self.cache / "recognized.json")
+        assert (
+            persisted["observed_at"]
+            == first["reports"]["recognized"]["last_success_at"]
+        )
+        assert persisted["failed"] is True
+
+    def test_failures_retry_hourly_even_when_healthy_interval_is_shorter(
+        self,
+    ) -> None:
+        """Delay failed reports for an hour before retrying."""
+        options = {"recognized": 60}
+        self._collect(refresh_intervals=options)
+        self.collectors["featured"].side_effect = RuntimeError("offline")
+        self._collect(dt.timedelta(minutes=2), refresh_intervals=options)
+        self._collect(dt.timedelta(minutes=30), refresh_intervals=options)
+        assert self.collectors["featured"].call_count == 2
+        self._collect(dt.timedelta(minutes=62), refresh_intervals=options)
+        assert self.collectors["featured"].call_count == 3
+
+    def test_missing_membership_retries_independently_and_survives_restart(
+        self,
+    ) -> None:
+        """Persist retry times before the first successful result."""
+        self.membership.side_effect = RuntimeError("offline")
+        with self.assertLogs("tasks.website.collect", level="ERROR") as logs:
+            failed = self._collect()
+        assert len(logs.records) == 1
+        assert logs.records[0].exc_info is not None
+        self.reviews.assert_not_called()
+        self.popularity.assert_not_called()
+        self.newsletter.assert_not_called()
+        assert len(failed["errors"]) == len(REPORT_KEYS)
+        assert all(
+            value["last_success_at"] is None
+            for value in failed["reports"].values()
+        )
+        assert failed["newsletter"] is None
+        self.site.reset_mock()
+        self._collect(dt.timedelta(minutes=59))
+        self.site.assert_not_called()
+        self.membership.side_effect = None
+        recovered = self._collect(dt.timedelta(hours=1))
+        assert recovered["errors"] == []
+        assert recovered["homepage"]["dyk"] == []
+
+    def test_malformed_report_recollects_only_that_report(self) -> None:
+        """Keep healthy reports when one envelope is corrupt."""
+        self._collect()
+        (self.cache / "dyk.json").write_text('{"schema":2,"data":[]}')
+        self._collect(dt.timedelta(minutes=1))
+        assert self.collectors["dyk"].call_count == 2
+        assert self.collectors["featured"].call_count == 1
+        assert self.popularity.call_count == 1
+
+    def test_incomplete_failed_envelope_requires_revalidation(self) -> None:
+        """Revalidate retry envelopes with missing data."""
+        self._collect()
+        path = self.cache / "dyk.json"
+        record = read_snapshot(path)
+        record.update(failed=True, observed_at=None)
+        del record["data"]
+        save_snapshot(path, record)
+        self._collect(dt.timedelta(minutes=1))
+        assert self.collectors["dyk"].call_count == 2
+
+    def test_stale_fallback_keeps_actual_source_dates_and_periods(
+        self,
+    ) -> None:
+        """Preserve source dates during a later outage."""
+        first = self._collect()
+        self.membership.side_effect = RuntimeError("offline")
+        stale = self._collect(dt.timedelta(days=8))
+        assert stale["pageviews"] == first["pageviews"]
+        for key in REPORT_KEYS:
+            assert (
+                stale["reports"][key]["last_success_at"]
+                == first["reports"][key]["last_success_at"]
+            )
+        assert (
+            stale["reports"]["recognized"]["period"]
+            == first["reports"]["recognized"]["period"]
+        )
+
+    def test_scope_and_bounds_remain_explicit(self) -> None:
+        """Share main-namespace membership with every collector."""
+        result = self._collect()
+        for collector in self.collectors.values():
+            assert collector.call_args.args[2] == {"Game"}
+        assert self.collectors["upcoming"].call_args.args[:2] == (
+            dt.date(2026, 10, 19),
+            dt.date(2026, 10, 21),
+        )
+        assert "read_at" not in self.collectors["upcoming"].call_args.kwargs
+        assert self.collectors["history"].call_args.args[:2] == (
+            dt.date(2026, 7, 11),
+            dt.date(2026, 10, 19),
+        )
+        assert self.forecasts["history"].call_args.args[:2] == (
+            dt.date(2026, 10, 19),
+            dt.date(2026, 10, 21),
+        )
+        assert "end" not in self.forecasts["dyk"].call_args.kwargs
+        assert result["period"]["start"] == "2026-07-11"
+
+    def test_configuration_validation(self) -> None:
+        """Reject unknown reports and invalid refresh intervals."""
+        assert set(report_intervals()) == set(REPORT_KEYS)
+        for values in (
+            {"unknown": 3600},
+            {"dyk": 0},
+            {"backlog": float("nan")},
+        ):
+            with self.assertRaises(ValueError):
+                report_intervals(values)
+        with self.assertRaises(ValueError):
+            collect_dashboard(
+                self.clock.date(),
+                now=self.clock.replace(tzinfo=None),
+            )
+
+    def test_newsletter_facts_stay_in_the_canonical_store(self) -> None:
+        """Expose newsletter status while facts stay in their store."""
+        snapshot = self._collect()
+        assert snapshot["newsletter"] is None
+        assert "issues" not in json.dumps(snapshot)
+        metadata = snapshot["reports"]["newsletter"]
+        assert metadata["last_success_at"] is not None
+        assert metadata["source_config_id"] is not None
+        assert metadata["failed"] is False
+        assert self._newsletter_facts() == self.newsletter.return_value
+
+
+class TestDashboardFutureWindow(DashboardFixture):
+    """Bound future reads and preserve independent daily results."""
+
+    def test_forecast_failure_keeps_confirmed_homepage_fresh(self) -> None:
+        """Refresh confirmed appearances when a schedule fails."""
+        upcoming = {
+            "title": "Scheduled game",
+            "url": "https://zh.wikipedia.org/wiki/Scheduled_game",
+            "date": "2026-10-19",
+            "date_kind": "scheduled",
+            "kind": "ga",
+        }
+        self.collectors["upcoming"].return_value = [upcoming]
+        self._collect()
+        self.collectors["upcoming"].side_effect = OSError("missing forecast")
+        self.collectors["featured"].return_value = [
+            {
+                "title": "Game",
+                "url": "https://zh.wikipedia.org/wiki/Game",
+                "date": "2026-10-18",
+                "kind": "fa",
+            },
+        ]
+        with self.assertLogs("tasks.website.collect", level="WARNING"):
+            snapshot = self._collect(dt.timedelta(hours=1))
+        assert snapshot["homepage"]["featured"][0]["title"] == "Game"
+        assert "upcoming" not in snapshot["homepage"]
+        assert not snapshot["reports"]["recognized"]["failed"]
+        stamp = self.clock + dt.timedelta(hours=1)
+        [retained] = read_homepage_forecasts(self.cache, stamp)["homepage"][
+            "upcoming"
+        ]
+        assert {key: retained[key] for key in upcoming} == upcoming
+
+    def test_upcoming_reads_only_two_days_across_year_boundary(self) -> None:
+        """Read only the displayed future FA/GA sources."""
+        self.clock = dt.datetime(2026, 12, 31, 19, tzinfo=dt.UTC)
+        self.collectors["upcoming"].side_effect = collect_upcoming
+        self.reader.return_value = ""
+        self._collect()
+        assert self.reader.call_args_list == [
+            call("Wikipedia:典范条目/2027年1月1日"),
+            call("Wikipedia:典范条目/2027年1月2日"),
+            call("Wikipedia:优良条目/2027年1月1日"),
+            call("Wikipedia:优良条目/2027年1月2日"),
+        ]
+        assert self.collectors["featured"].call_args.args[:2] == (
+            dt.date(2026, 9, 23),
+            dt.date(2027, 1, 1),
+        )
+        assert self.collectors["good"].call_args.args[:2] == (
+            dt.date(2026, 9, 23),
+            dt.date(2027, 1, 1),
+        )

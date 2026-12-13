@@ -1,0 +1,89 @@
+{% extends "base.html" %}
+{% from "includes/reader_components.html" import accordion %}
+{% block contents_links %}
+{% if available %}
+  {% for draft in drafts %}<li><a href="#newsletter-page-{{ loop.index }}">{{ draft.heading }}</a></li>{% endfor %}
+{% endif %}
+{% endblock %}
+{% block assets %}<link rel="stylesheet" href="{{ asset_url('newsletter.css') }}">{% endblock %}
+{% block scripts %}<script type="module" src="{{ asset_url('newsletter.js') }}"></script>{% endblock %}
+{% macro native_submit(label) -%}
+<noscript><button type="submit" class="ui-button ui-button--action-progressive ui-button--weight-primary">{{ label }}</button></noscript>
+{%- endmacro %}
+{% block content %}
+<div data-newsletter-content>
+<p class="page-description">{{ introduction }}</p>
+<fieldset id="newsletter-issue" class="newsletter-query form-module">
+  <legend class="form-label">{{ t.newsletter.query }}</legend>
+  <div class="form-fields form-columns">
+    <form class="newsletter-controls form-layout" action="/newsletter/" method="get" data-newsletter-issue-form>
+      <div class="form-field">
+        <span class="form-label" id="newsletter-issue-label">{{ t.newsletter.issue }}</span>
+        <div class="form-fields" data-newsletter-issue-options>
+          {% if archived_issue %}<p class="context" data-newsletter-archived-issue="{{ selected_issue }}">{{ selected_issue }} ({{ t.newsletter.choice.archived }})</p>{% endif %}
+          <div class="newsletter-issue-selection form-options" role="radiogroup" aria-labelledby="newsletter-issue-label">
+            {% for choice in issue_choices %}<label><input type="radio" name="issue" value="{{ choice.value }}"{% if choice.checked %} checked{% endif %} required><span>{{ choice.value }} ({{ choice.label }})</span></label>{% endfor %}
+          </div>
+          {% if archive_choices %}
+          <nav class="newsletter-archives" aria-label="{{ t.newsletter.archives }}"><span>{{ t.newsletter.archives }}</span><ul>{% for archive in archive_choices %}<li><a href="{{ archive.url }}"{% if archive.current %} aria-current="page"{% endif %}>{{ archive.value }}</a></li>{% endfor %}</ul></nav>
+          {% endif %}
+        </div>
+      </div>
+      {{ native_submit(t.newsletter.issue_view) }}
+      <input type="hidden" name="lang" value="{{ locale }}">
+    </form>
+    <div data-newsletter-date-controls>
+      {% if draft_history.dates or draft_history.selected %}
+      <form class="newsletter-date-controls" action="/newsletter/" method="get">
+        <div class="newsletter-date-selection form-layout">
+          <div class="form-field">
+            <label class="form-label" id="newsletter-date-label" for="newsletter-data-date">{{ t.newsletter.history.date }}</label>
+            <div class="ui-text-input"><input class="ui-text-input__input" id="newsletter-data-date" name="date" type="date" value="{{ draft_history.form_date }}"{% if draft_history.minimum %} min="{{ draft_history.minimum }}" max="{{ draft_history.maximum }}" list="newsletter-saved-dates"{% endif %} required></div>
+          </div>
+          {{ native_submit(t.newsletter.history.view) }}
+        </div>
+        <input type="hidden" name="issue" value="{{ selected_issue }}">
+        <input type="hidden" name="lang" value="{{ locale }}">
+        {% if draft_history.dates %}<datalist id="newsletter-saved-dates">{% for day in draft_history.dates %}<option value="{{ day }}"></option>{% endfor %}</datalist>{% endif %}
+      </form>
+      {% endif %}
+    </div>
+  </div>
+</fieldset>
+<div class="ui-message ui-message--warning ui-message--inline" role="status" hidden data-newsletter-load-status data-failure="{{ t.newsletter.load_failed }}"><svg class="ui-icon ui-message__icon" viewBox="0 0 20 20" aria-hidden="true"><use href="{{ asset_url('assets/icons/report-icons.svg') }}#message-notice"></use></svg><div class="ui-message__content"></div></div>
+<div data-newsletter-result>
+{% if draft_history.selected and available %}<p class="context newsletter-observation">{{ t.newsletter.history.through }} <time datetime="{{ draft_history.selected }}">{{ draft_history.selected }}</time> · {{ t.newsletter.history.generated }} {% with time=draft_history.generated %}{% include "includes/time.html" %}{% endwith %}</p>
+{% endif %}
+{% if not available %}<div class="ui-message ui-message--notice" role="status"><svg class="ui-icon ui-message__icon" viewBox="0 0 20 20" aria-hidden="true"><use href="{{ asset_url('assets/icons/report-icons.svg') }}#message-notice"></use></svg><div class="ui-message__content">{{ t.newsletter.unavailable }}</div></div>{% endif %}
+{% if available %}
+{% for draft in drafts %}
+<section class="newsletter-draft" id="newsletter-page-{{ loop.index }}" aria-labelledby="newsletter-heading-{{ loop.index }}">
+  <h2 id="newsletter-heading-{{ loop.index }}">{{ draft.heading }}</h2>
+  {% with draft_index=loop.index %}{% include "includes/newsletter_draft.html" %}{% endwith %}
+  {% if draft.charts %}
+  {% set figures_label %}<span id="newsletter-figures-heading-{{ loop.index }}">{{ t.newsletter.figure_files }}</span>{% endset %}
+  {% call accordion(figures_label, "newsletter-figures") %}
+  <div class="newsletter-charts" id="newsletter-figures-{{ loop.index }}">
+    {% for chart in draft.charts %}
+    <figure lang="{{ chart.language }}">
+      <noscript><img src="{{ chart.url }}" alt="{{ chart.title }}" loading="lazy"></noscript>
+      <img data-newsletter-chart-src="{{ chart.url }}" alt="{{ chart.title }}" loading="lazy">
+      <figcaption><a href="{{ chart.url }}" download="{{ chart.filename }}">{{ chart.title }} · {{ chart.label }}</a>{% if chart.data_through %}<div class="context">{{ t.newsletter.history.through }} <time datetime="{{ chart.data_through }}">{{ chart.data_through }}</time></div>{% endif %}{% if chart.source_url %}<div><a href="{{ chart.source_url }}">{{ t.newsletter.chart_source }}</a></div>{% endif %}</figcaption>
+    </figure>
+    {% endfor %}
+  </div>
+  {% endcall %}
+  {% endif %}
+  <div class="newsletter-copy-controls">
+    <button type="button" class="ui-button ui-button--action-default ui-button--weight-normal" data-newsletter-copy="newsletter-text-{{ loop.index }}" data-copy-success="{{ t.newsletter.copied }}" data-copy-failure="{{ t.newsletter.copy_fallback }}" aria-describedby="newsletter-copy-status-{{ loop.index }}">{{ t.newsletter['copy'] }}</button>
+    <a class="ui-button ui-button--fake-button ui-button--fake-button--enabled ui-button--action-default ui-button--weight-normal" href="{{ draft.url }}">{{ t.newsletter.view_page }}</a>
+    <a class="ui-button ui-button--fake-button ui-button--fake-button--enabled ui-button--action-progressive ui-button--weight-primary" href="{{ draft.edit_url }}">{{ t.newsletter.edit_page }}</a>
+    {% if draft.charts %}<a class="ui-button ui-button--fake-button ui-button--fake-button--enabled" href="#newsletter-figures-{{ loop.index }}" data-newsletter-figures>{{ t.newsletter.download_figures }}</a>{% endif %}
+    <span id="newsletter-copy-status-{{ loop.index }}" role="status" aria-live="polite" data-newsletter-status></span>
+  </div>
+</section>
+{% endfor %}
+{% endif %}
+</div>
+</div>
+{% endblock %}

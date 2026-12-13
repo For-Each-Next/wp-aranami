@@ -1,0 +1,5 @@
+<section class="consistency-group" aria-labelledby="{{ section.key }}">
+  <header class="consistency-group-heading"><h2 id="{{ section.key }}">{{ section.label }}</h2></header>
+  {% with findings=section.findings, table_label=section.label, first_ordinal=1 %}{% include "includes/consistency_table.html" %}{% endwith %}
+  {% if section.worklist_url %}<p class="consistency-worklist-link"><a href="{{ section.worklist_url }}" aria-label="{{ section.label }} · {{ section.worklist_label }}">{{ section.worklist_label }}</a></p>{% endif %}
+</section>

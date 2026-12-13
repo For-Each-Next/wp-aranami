@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% block contents_links %}<li><a href="#credits">{{ t.about.credits }}</a></li>{% endblock %}
+{% block content %}
+<div class="about-page">
+  <p class="page-description">{{ introduction }}</p>
+  <p>{{ contact }}</p>
+  <section class="section-flat" aria-labelledby="credits"><h2 id="credits">{{ t.about.credits }}</h2>
+    <ul class="about-credits">
+      <li>{{ t.about.aranami_license_title }} · <a href="https://creativecommons.org/publicdomain/zero/1.0/">CC0-1.0</a></li>
+      <li>{{ t.about.logo_artwork }} · {{ t.about.public_domain }} · <a href="https://commons.wikimedia.org/wiki/File:Tsunami_by_hokusai_19th_century.jpg">{{ t.about.logo_artwork_title }}</a></li>
+      <li>{{ t.about.wikipedia }} · {{ extract_attribution.before }}<a href="https://creativecommons.org/licenses/by-sa/4.0/">CC BY-SA 4.0</a>{{ extract_attribution.after }}</li>
+      <li><a href="https://fastapi.tiangolo.com/">FastAPI</a> · <a href="https://github.com/fastapi/fastapi/blob/master/LICENSE">MIT</a> · <a href="/codex-license.html">{{ t.credits.title.codex }}</a></li>
+      <li>{{ t.credits.interface_icons }} · <a href="https://doc.wikimedia.org/codex/latest/icons/overview.html">Wikimedia Design, OOUI team and other contributors</a> · <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a></li>
+      <li>{{ t.about.wikicode_colors }} · <a href="https://www.mediawiki.org/wiki/Extension:SyntaxHighlight">MediaWiki SyntaxHighlight</a> (<a href="https://github.com/wikimedia/mediawiki-extensions-SyntaxHighlight_GeSHi/blob/master/COPYING">GPL-2.0-or-later</a>) · <a href="https://pygments.org/">Pygments</a> (<a href="https://github.com/pygments/pygments/blob/master/LICENSE">BSD-2-Clause</a>)</li>
+      <li>{{ t.about.newsletter_chart_fonts }} · <a href="https://github.com/adobe-fonts/source-han-sans/releases/tag/2.005R">Adobe Source Han Sans</a> · <a href="/newsletter/charts/SourceHanSans.LICENSE">SIL OFL 1.1</a></li>
+      <li><a href="/assets/icons/credits.html">{{ t.about.review_icons }}</a></li>
+      <li><a href="/assets/icons/maintenance/credits.html">{{ t.about.maintenance_icons }}</a></li>
+      <li>{{ t.about.alert_categories }} · <a href="https://github.com/shizhao/alertlive">Alertlivebot</a></li>
+    </ul>
+  </section>
+</div>
+{% endblock %}
