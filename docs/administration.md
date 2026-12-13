@@ -207,27 +207,45 @@ separately. Preserve visibility changes across every recovery.
 
 ## Retire superseded generations
 
-Use [retire_generations.py](../scripts/toolforge/retire_generations.py)
-with Python 3.11 or later and `-B`. Inventory all running, draining and
-otherwise pinned sources first. Pass each additional source by its
-literal `app-staging-<token>` basename using a separate `--active`
-option. The script cannot discover every running process on its own.
+Inventory the sources used by running and draining processes and any
+other pinned generations. [retire_generations.py](../scripts/toolforge/retire_generations.py)
+reads the `app` link. Supply each additional source with a separate
+`--active` option using its literal `app-staging-<token>` basename.
+Omit `--active` when every process uses the selected generation and
+there are no other pins.
+
+From the tool home, preview the plan with Python 3.11 or later and
+`-B`. This command only reads deployment state.
 
 ```sh
 python3 -B app/scripts/toolforge/retire_generations.py --active "$other_active_source"
 ```
 
-Omit the option only when the selector covers all active sources. Review
-`selected`, `protected`, `retire`, `skipped` and `sha256`. The plan
-protects every active generation and follows up to two `app.before`
-links from each. Preserve both predecessors for rollback and versioned
-asset lookup. Investigate gaps in this chain before cleanup.
+Check `selected` against the literal `app` target. Confirm that
+`protected` covers every active source and its two predecessors for
+rollback and versioned assets. The script follows up to two
+`app.before` links from each source. Investigate gaps before cleanup.
 
-Applying the plan deletes the listed roots. With explicit deletion
-authorization, repeat the identical active set and add
+Review the paths in `retire` and the reasons in `skipped`. Only
+generations older than the selected setup qualify. An environment,
+even one whose source is gone, requires a matching Python 3.15.0
+`setup-success.json` receipt. Its `pyvenv.cfg` must identify CPython
+with `version_info` of `3.15` or `3.15.0`.
+
+While both source and environment remain, the source inventory must
+be complete. A source without an environment can qualify with a partial
+inventory if `deployment.json`, `.python-version`, `pyproject.toml` and
+`src/shared/config.py` remain. The script validates all declared paths,
+checks each surviving payload file against its SHA-256 and rejects extra
+files. For a source without a setup receipt, it compares the directory's
+change time with the selected receipt's modification time.
+
+With explicit deletion authorization, repeat the same active set and
+pass the reviewed `selected` and `sha256` values as
 `--expected-app "$reviewed_selector" --apply "$reviewed_sha256"`.
-The script recomputes the plan under the deployment lock, rechecks the
-selector, directory identities and UTC window, and limits removal to
-verified older source, environment and associated bytecode roots.
-Backups and runtime data remain. Review a fresh plan if state changes
-or an interruption leaves partial cleanup.
+The script recomputes the plan under `deployment.lock/` and requires
+both values to match. Before removing each listed source, environment
+or bytecode directory, it checks the selector, directory identity and
+UTC time. A time check from 23:59 through 00:01:59 UTC stops the run.
+Backups and runtime data remain. Review a fresh plan after a change or
+interruption because earlier removals can already have taken effect.

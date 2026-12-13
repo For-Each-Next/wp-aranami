@@ -15,8 +15,10 @@ from unittest import TestCase
 from unittest.mock import Mock, patch
 
 import polars as pl
+from sqlalchemy import create_engine
 
 from data import project_base, revisions
+from data.project_revision_archive import ProjectRevisionArchive
 from data.revisions import TALK_INVENTORY_SCHEMA, RevisionStore
 from runtime.fetch import talk_revisions
 from runtime.fetch.project_observations import project_cycle
@@ -108,7 +110,7 @@ def _observation(
     )
 
 
-class RevisionStoreTests(TestCase):
+class RevisionStoreTests(TestCase):  # ruff: ignore[too-many-public-methods]
     """Keep verified and unavailable observations in shards."""
 
     def setUp(self) -> None:
@@ -716,6 +718,93 @@ class RevisionStoreTests(TestCase):
                 call.kwargs["revids"]
                 for call in site.simple_request.call_args_list
             ] == [[21, 22]]
+
+    def test_unverified_mirror_body_retries_without_losing_neighbors(
+        self,
+    ) -> None:
+        """Commit good heads and retry only a failed historical slot."""
+        site = Mock()
+        site.dbName.return_value = "enwiki"
+        stamp = dt.datetime(2026, 11, 23, 12, tzinfo=dt.UTC)
+        members = _observation("Video games", stamp, stamp).members
+        engine = create_engine("sqlite://")
+        self.addCleanup(engine.dispose)
+        archive = ProjectRevisionArchive(engine, "enwiki")
+        archive.initialize()
+        store = RevisionStore(
+            self.root, wiki="enwiki", project_archive=archive
+        )
+        store.record_talk_inventory(
+            [12], _inventory([(12, 20, True, 0, 22), (12, 22, True, 20, 22)])
+        )
+
+        talk, head = 12, 22
+
+        def page(owner: int, revision: int, *, invalid: bool = False) -> dict:
+            """Return an API page with optional digest drift."""
+            source = _source_page(owner, revision, stamp, "body")
+            item = source["query"]["pages"][0]
+            row = item["revisions"][0]
+            row.update(
+                size=4,
+                roles=["main"],
+                tags=[],
+                userid=1,
+                user="Editor",
+                comment="",
+                parentid=20 if revision == head else 0,
+            )
+            row["slots"]["main"].update(
+                contentmodel="wikitext",
+                contentformat="text/x-wiki",
+                size=4,
+                sha1="a" * 40 if invalid else row["sha1"],
+            )
+            return {**item, "ns": int(owner == talk)}
+
+        fill = talk_revisions._fill_revision_bodies  # ruff: ignore[private-member-access] - Exercise a complete collection slice.
+        with (
+            patch.object(RevisionStore, "mirror_targets", side_effect=dict),
+            patch("shared.sources.project_revision_records._request") as api,
+            patch(
+                "shared.sources.revisions._rest_revision_response",
+                return_value={},
+            ) as rest,
+        ):
+            api.side_effect = [
+                {
+                    "query": {
+                        "pages": [
+                            page(11, 21),
+                            page(talk, 20, invalid=True),
+                            page(talk, head),
+                        ]
+                    }
+                },
+                {"query": {"pages": [page(talk, 20)]}},
+            ]
+            with self.assertLogs(talk_revisions.__name__, "WARNING") as logs:
+                fill(site, members, store, None)
+            assert "retry: [20]" in logs.output[0]
+            reopened = RevisionStore(
+                self.root, wiki="enwiki", project_archive=archive
+            )
+            assert reopened.article_head_revisions().rows() == [(11, 21, True)]
+            assert reopened.talk_inventory().select(
+                "revision_id", "body_retained"
+            ).rows() == [(20, False), (22, True)]
+            assert archive.read(20) is None
+            assert reopened.verified_text(21) == "body"
+            assert reopened.verified_text(22) == "body"
+            fill(site, members, reopened, None)
+            assert reopened.verified_text(20) == "body"
+            assert reopened.talk_inventory()["body_retained"].all()
+            assert [set(call.args[1]) for call in api.call_args_list] == [
+                {20, 21, 22},
+                {20},
+            ]
+            rest.assert_called_once_with(site, 20)
+            site.simple_request.assert_not_called()
 
     def test_body_audit_repairs_corruption_and_deduplicates(self) -> None:
         """Repair damaged files when heads stay unchanged."""

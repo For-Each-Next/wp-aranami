@@ -217,8 +217,11 @@ class WebsiteSourceCycleTests(TestCase):
     @staticmethod
     def test_daily_newsletter_reuses_reads_in_its_source_cycle() -> None:
         """Collect just newsletter facts in the daily source cycle."""
-        now = dt.datetime(2026, 10, 31, 0, 2, tzinfo=dt.UTC)
-        measured = now + dt.timedelta(microseconds=123456)
+        now = dt.datetime(2026, 10, 31, 18, tzinfo=dt.UTC)
+        measured = now.replace(hour=0, second=19, microsecond=123456)
+        daily = SimpleNamespace(
+            manifest={"calculated_at": measured.isoformat()}
+        )
         fetch = Mock(
             return_value=TopPageviews(
                 "zh.wikipedia.org",
@@ -247,8 +250,13 @@ class WebsiteSourceCycleTests(TestCase):
         with (
             patch.object(website_job, "collection_run"),
             patch.object(
-                website_job.project_base, "observed_at", return_value=measured
-            ) as source_time,
+                website_job.project_base,
+                "observed_at",
+                return_value=now.replace(hour=17, minute=41, second=53),
+            ) as live_time,
+            patch.object(
+                website_job.project_data, "read_snapshot", return_value=daily
+            ) as source,
             patch.object(
                 website_job,
                 "collect_dashboard",
@@ -262,8 +270,27 @@ class WebsiteSourceCycleTests(TestCase):
         ):
             website_job.fetch(now, newsletter=True)
         cycle.assert_called_once_with(daily=True, now=now)
-        source_time.assert_called_once_with("zhwiki", cycle=now, daily=True)
+        source.assert_called_once_with("zhwiki", "电子游戏", now.date())
+        live_time.assert_not_called()
         fetch.assert_called_once()
+
+    def test_missing_daily_newsletter_snapshot_keeps_saved_facts(self) -> None:
+        """Require the exact daily boundary even on a later retry."""
+        now = dt.datetime(2026, 10, 31, 18, tzinfo=dt.UTC)
+        with (
+            patch.object(website_job, "collection_run"),
+            patch.object(
+                website_job.project_data, "read_snapshot", return_value=None
+            ),
+            patch.object(website_job.project_base, "observed_at") as live_time,
+            patch.object(website_job, "collect_dashboard") as collect,
+            self.assertRaisesRegex(
+                RuntimeError, "selected project observation"
+            ),
+        ):
+            website_job.fetch(now, newsletter=True)
+        live_time.assert_not_called()
+        collect.assert_not_called()
 
 
 class WebsitePublicationTests(TestCase):

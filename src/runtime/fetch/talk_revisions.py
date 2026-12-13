@@ -765,6 +765,13 @@ def _body_batch(
                 list(missing),
                 require_availability=True,
                 metadata=missing,
+                defer_unverified=True,
+            )
+        if deferred := missing.keys() - fetched.keys():
+            _LOGGER.warning(
+                "%s deferred unverified revision bodies for retry: %s.",
+                store.wiki,
+                sorted(deferred),
             )
         verified.extend(
             revision for revision, body in fetched.items() if body is not None

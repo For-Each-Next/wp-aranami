@@ -1,5 +1,15 @@
 # Aranami changelog
 
+## 2026.1213.12 · 13 December 2026
+
+- Bind daily newsletter retries to the completed-day membership snapshot,
+  including on days when a deployment starts after midnight.
+- Retain verified revision bodies when another item in a batch fails
+  verification. Retry the unconfirmed revision separately.
+- Verify remaining files in partially retired source directories and recognize
+  CPython environments that record a major and minor version in their
+  configuration. A matching setup receipt still identifies the exact runtime.
+
 ## 2026.1213.11 · 13 December 2026
 
 ### Collection and reporting

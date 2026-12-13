@@ -44,7 +44,9 @@ def _generation(home: Path, index: int, previous: str = "") -> Path:
     env = home / f"deployment-envs/source-{index:032x}"
     backup.mkdir(parents=True)
     env.mkdir(parents=True)
-    (env / "pyvenv.cfg").write_text("version_info = 3.15.0\n")
+    (env / "pyvenv.cfg").write_text(
+        "implementation = CPython\nversion_info = 3.15.0\n"
+    )
     (env / "python").symlink_to(home / "data")
     files = {
         ".python-version": b"3.15.0",
@@ -52,6 +54,7 @@ def _generation(home: Path, index: int, previous: str = "") -> Path:
         "uv.lock": b"version = 1",
         "src/shared/config.py": b"",
         "src/webservice/server.py": b"",
+        "src/shared/other.py": b"retained",
     }
     for name, content in files.items():
         (stage / name).parent.mkdir(parents=True, exist_ok=True)
@@ -143,6 +146,69 @@ class TestGenerationRetention(TestCase):
         reviewed = self.tool.plan(self.home, set())
         assert set(reviewed["retire"]) == active
         (self.backup / "setup-success.json").unlink()
+        assert not self.tool.plan(self.home, set())["retire"]
+
+    def test_environment_version_requires_exact_setup(self) -> None:
+        """Accept uv precision variants with an exact setup receipt."""
+        config = self.env / "pyvenv.cfg"
+        for version in ("3.15.1", "3.14", "3.15.0", "3.15"):
+            config.write_text(
+                f"implementation = CPython\nversion_info = {version}\n"
+            )
+            retired = self.tool.plan(self.home, set())["retire"]
+            assert bool(retired) == (version in {"3.15", "3.15.0"})
+        receipt = self.backup / "setup-success.json"
+        proof = json.loads(receipt.read_text())
+        proof["python"] = "3.15"
+        receipt.write_text(json.dumps(proof))
+        os.utime(receipt, (0, 0))
+        assert not self.tool.plan(self.home, set())["retire"]
+
+    def test_partial_source_requires_matching_inventory(self) -> None:
+        """Validate all surviving files before resuming retirement."""
+        source = self.sources[0]
+        (source / "uv.lock").unlink()
+        (source / "src/webservice/server.py").unlink()
+        assert not self.tool.plan(self.home, set())["retire"]
+        shutil.rmtree(self.env)
+        reviewed = self.tool.plan(self.home, set())
+        assert set(reviewed["retire"]) == {source.name}
+        assert set(reviewed["protected"]) == {
+            stage.name for stage in self.sources[1:]
+        }
+        code = source / "src/shared/other.py"
+        code.write_text("unexpected")
+        assert not self.tool.plan(self.home, set())["retire"]
+        code.write_text("retained")
+        assert self.tool.plan(self.home, set())["retire"]
+        (source / "src/extra.py").touch()
+        assert not self.tool.plan(self.home, set())["retire"]
+        (source / "src/extra.py").unlink()
+        (source / "pyproject.toml").unlink()
+        assert not self.tool.plan(self.home, set())["retire"]
+
+    def test_partial_upload_validates_missing_paths(self) -> None:
+        """Reject unsafe manifest entries for files already gone."""
+        shutil.rmtree(self.env)
+        shutil.rmtree(self.backup)
+        current = (
+            self.home
+            / f"deployment-backups/source-{3:032x}/setup-success.json"
+        )
+        timestamp = time.time() + 60
+        os.utime(current, (timestamp, timestamp))
+        source = self.sources[0]
+        (source / "uv.lock").unlink()
+        (source / "src/webservice/server.py").unlink()
+        assert self.tool.plan(self.home, set())["retire"]
+        record = source / "deployment.json"
+        manifest = json.loads(record.read_text())
+        for path in ("src/../data", "src//bad", "/absolute", "src/./bad"):
+            manifest["files"][path] = "0" * 64
+            record.write_text(json.dumps(manifest))
+            assert not self.tool.plan(self.home, set())["retire"]
+            del manifest["files"][path]
+        record.unlink()
         assert not self.tool.plan(self.home, set())["retire"]
 
     def test_source_only_upload(self) -> None:

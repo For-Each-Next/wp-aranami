@@ -44,7 +44,11 @@ The [hub](../../src/runtime/services/refresh.py) runs `newsletter-history`
 every 15 minutes after project capture. It keeps recognition events from
 article talk revisions and current assessments. At 00:00 UTC,
 `fetch-newsletter-daily` waits for that history and uses the daily project
-observation. Unfinished daily work becomes eligible again on the hour.
+observation. Its membership and Replica completion time come from the
+same immutable Chinese project snapshot for that midnight boundary.
+Hourly retries reuse that snapshot even when a deployment first captures
+the live project later in the day. A missing snapshot leaves the last
+successful draft available for the next retry.
 
 The [collector](../../src/tasks/zhwiki/newsletter/collection.py) records
 source revisions and cutoffs. `observation_end` is exclusive. The data date

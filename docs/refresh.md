@@ -147,3 +147,22 @@ groups. Maintenance results become visible through later projections.
 For operational diagnostics and recovery, use the [runbook](administration.md).
 For regression cases see the [service tests](../tests/unit/services/test_toolforge_jobs.py)
 and [offline two-wiki pipeline](../tests/integration/test_refresh_pipeline.py).
+
+## Revision body retries
+
+The regular refresh collects current article revisions and talk-page
+revisions, including older edits, in one queue per wiki. The historical
+sweep updates the talk inventory. A completed sweep can still leave
+bodies pending.
+
+Check the warning `deferred unverified revision bodies for retry` for
+the wiki and revision IDs. For example, when the text and reported SHA-1
+disagree, the collector checks the exact revision through MediaWiki REST.
+If it cannot confirm the same page, revision, timestamp and public
+wikitext, it leaves that ID pending and retains the verified bodies in
+the batch. A later pass retries outstanding IDs.
+
+Only verified public text counts toward body coverage. Treat a deferred
+ID as unresolved. MediaWiki reports hidden and missing revisions
+explicitly. Conflicting owners and malformed batch responses fail the
+collection.

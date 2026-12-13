@@ -74,7 +74,7 @@ def _rest_source() -> dict:
     }
 
 
-class TestRevisionContents(TestCase):
+class TestRevisionContents(TestCase):  # ruff: ignore[too-many-public-methods]
     """Keep exact contents and unavailable API outcomes explicit."""
 
     def setUp(self) -> None:
@@ -164,6 +164,26 @@ class TestRevisionContents(TestCase):
         )
         self.rest_open.assert_called_once_with(request, timeout=15)
         self.rest_response.read.assert_called_once_with(16 * 1024 * 1024 + 1)
+
+    def test_deferred_digest_mismatch_is_distinct_from_hidden(self) -> None:
+        """Keep verified and hidden neighbors distinct from failures."""
+        response = _response([1, 2, 3])
+        rows = response["query"]["pages"][0]["revisions"]
+        rows[0]["sha1"] = "a" * 40
+        rows[2]["texthidden"] = True
+        self.site.simple_request.return_value.submit.return_value = response
+        self.rest_response.read.return_value = b"{}"
+        contents = read_revision_contents(
+            self.site,
+            [1, 2, 3],
+            require_availability=True,
+            defer_unverified=True,
+        )
+        assert list(contents) == [2, 3]
+        assert contents[2].text == "body"
+        assert contents[3] is None
+        self.site.simple_request.assert_called_once()
+        self.rest_open.assert_called_once()
 
     def test_mismatched_hash_rejects_inconsistent_rest_source(self) -> None:
         """Require an identical public wikitext revision from REST."""

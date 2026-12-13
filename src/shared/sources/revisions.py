@@ -276,6 +276,7 @@ def _refresh_mirrored_contents(
     mirror: _ProjectMirror,
     metadata: Mapping[int, dict],
     retained: Mapping[int, RevisionContent | None],
+    deferred: set[int] | None = None,
 ) -> dict[int, RevisionContent | None]:
     """Complete project misses through the committed archive.
 
@@ -295,7 +296,11 @@ def _refresh_mirrored_contents(
     result = {}
     for keys in batched(requested, _REVISION_BATCH_SIZE, strict=False):
         owners = {revision: requested[revision] for revision in keys}
-        incoming = read_project_revision_records(site, owners)
+        incoming = (
+            read_project_revision_records(site, owners)
+            if deferred is None
+            else read_project_revision_records(site, owners, deferred=deferred)
+        )
         for revision, record in incoming.items():
             if record["status"] == "available":
                 _verify_identity(
@@ -304,8 +309,10 @@ def _refresh_mirrored_contents(
                     _timestamp(record["timestamp"]),
                     record["parent_id"],
                 )
-        saved = mirror.retain_mirrored(incoming.values())
+        saved = mirror.retain_mirrored(incoming.values()) if incoming else {}
         for revision, page in owners.items():
+            if deferred is not None and revision in deferred:
+                continue
             row = saved.get(revision)
             if row is None or row["page_id"] != page:
                 message = "The committed project revision identity changed."
@@ -786,6 +793,7 @@ def _download(
     metadata: Mapping[int, dict],
     *,
     require_availability: bool,
+    deferred: set[int] | None,
 ) -> tuple[dict[int, RevisionContent | None], set[int]]:
     """Validate a batch before retaining any newly public content.
 
@@ -817,7 +825,7 @@ def _download(
         message = "The revision content query failed."
         raise ValueError(message) from error
     contents, unavailable = _revision_response(response, batch)
-    for identifier, content in contents.items():
+    for identifier, content in tuple(contents.items()):
         if content is None:
             if require_availability and identifier not in unavailable:
                 message = (
@@ -838,9 +846,15 @@ def _download(
                 if content.parent_id is None
                 else content.parent_id,
             )
-        contents[identifier] = replace(
-            verify_revision_content(site, candidate), read_started_ns=started
-        )
+        try:
+            verified = verify_revision_content(site, candidate)
+        except ValueError:
+            if deferred is None:
+                raise
+            deferred.add(identifier)
+            del contents[identifier]
+            continue
+        contents[identifier] = replace(verified, read_started_ns=started)
     return contents, unavailable
 
 
@@ -848,6 +862,7 @@ def _reuse(
     site: BaseSite,
     cache: RevisionTextCache | None,
     selected: Mapping[int, dict],
+    deferred: set[int] | None,
 ) -> dict[int, RevisionContent | None]:
     """Honor restrictions even when local text reuse is disabled.
 
@@ -870,18 +885,19 @@ def _reuse(
     result = _retained_contents(reusable, cache) if reusable else {}
     if isinstance(cache, _ProjectMirror):
         result.update(
-            _refresh_mirrored_contents(site, cache, selected, result)
+            _refresh_mirrored_contents(site, cache, selected, result, deferred)
         )
     return result
 
 
-def read_revision_contents(
+def read_revision_contents(  # ruff: ignore[too-many-arguments] - Keep retry policy explicit for collectors.
     site: BaseSite,
     revision_ids: Iterable[int],
     *,
     require_availability: bool = False,
     use_cache: bool = True,
     metadata: Mapping[int, dict] | None = None,
+    defer_unverified: bool = False,
 ) -> dict[int, RevisionContent | None]:
     """Read known revision contents in batches of at most fifty.
 
@@ -900,6 +916,8 @@ def read_revision_contents(
         metadata: Fresh owner and visibility observations keyed by exact
             ID for this wiki. Supply title, timestamp and parent ID for
             local reuse. An explicit selection bypasses SQL.
+        defer_unverified: Omit unverified individual bodies for retry
+            without marking them unavailable or trying a second route.
 
     Returns:
         First-requested identity order with duplicate inputs removed.
@@ -924,10 +942,18 @@ def read_revision_contents(
             if metadata is not None
             else {},
         )
-    result = _reuse(site, cache, selected)
-    pending = (
-        identifier for identifier in identifiers if identifier not in result
-    )
+    deferred = set() if defer_unverified else None
+    result = _reuse(site, cache, selected, deferred)
+
+    def pending_ids(requested: list[int]) -> list[int]:
+        """Return IDs still awaiting a source response."""
+        return [
+            key
+            for key in requested
+            if key not in result and (deferred is None or key not in deferred)
+        ]
+
+    pending = pending_ids(identifiers)
     for group in batched(pending, _REVISION_BATCH_SIZE, strict=False):
         batch = list(group)
         while batch:
@@ -936,6 +962,7 @@ def read_revision_contents(
                 batch,
                 selected,
                 require_availability=require_availability,
+                deferred=deferred,
             )
             if cache is not None:
                 for identifier in unavailable:
@@ -947,8 +974,8 @@ def read_revision_contents(
                     ):
                         contents[identifier] = _retain_content(cache, content)
             result.update(contents)
-            batch = [value for value in batch if value not in result]
-    return {identifier: result[identifier] for identifier in identifiers}
+            batch = pending_ids(batch)
+    return {key: result[key] for key in identifiers if key in result}
 
 
 def _load(path: Path | None, now: int) -> pl.DataFrame:

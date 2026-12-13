@@ -23,13 +23,12 @@ _STAGE = re.compile(r"app-staging-([0-9a-f]{32})")
 _SHA256 = re.compile(r"[0-9a-f]{64}")
 _MAX_RECORD = 4 * 1024 * 1024
 _MAX_SOURCE = 128 * 1024 * 1024
-_REQUIRED_FILES = {
+_SOURCE_IDENTITY = {
     ".python-version",
     "pyproject.toml",
-    "uv.lock",
     "src/shared/config.py",
-    "src/webservice/server.py",
 }
+_REQUIRED_FILES = _SOURCE_IDENTITY | {"uv.lock", "src/webservice/server.py"}
 _UNVERIFIED = (FileNotFoundError, TypeError, ValueError)
 _HISTORY_DEPTH = 2
 _OPEN_DIR = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
@@ -171,13 +170,37 @@ def _retained(home: Path, active: set[str]) -> set[str]:
     return retained
 
 
-def _inventory(root: Path) -> set[str]:
+def _valid_path(path: Path, name: str, digest: object) -> bool:
+    return (
+        path.as_posix() == name
+        and ".." not in path.parts
+        and "\\" not in name
+        and name.isprintable()
+        and isinstance(digest, str)
+        and _SHA256.fullmatch(digest) is not None
+    )
+
+
+def _inventory(root: Path, declared: dict) -> set[str]:
+    directories = set()
+    for name, digest in declared.items():
+        path = Path(name)
+        if (
+            name not in _REQUIRED_FILES
+            and not name.startswith(("src/", "scripts/toolforge/"))
+        ) or not _valid_path(path, name, digest):
+            message = f"Unsafe manifest entry in {root.name}"
+            raise ValueError(message)
+        directories.update(root / parent for parent in path.parents)
     files = set()
     pending = [root]
     while pending:
         with os.scandir(pending.pop()) as entries:
             for item in entries:
-                if item.is_dir(follow_symlinks=False):
+                if (
+                    item.is_dir(follow_symlinks=False)
+                    and Path(item.path) in directories
+                ):
                     pending.append(Path(item.path))
                 elif item.is_file(follow_symlinks=False):
                     files.add(str(Path(item.path).relative_to(root)))
@@ -188,7 +211,7 @@ def _inventory(root: Path) -> set[str]:
 
 
 def _verify_upload(root: Path, files: dict, version: str) -> None:
-    # Without a setup receipt, validate every uploaded digest.
+    # Validate all surviving files of source-only deployments.
     metadata, _ = _read(root / "pyproject.toml")
     project = tomllib.loads(metadata.decode()).get("project")
     if (
@@ -200,12 +223,6 @@ def _verify_upload(root: Path, files: dict, version: str) -> None:
         raise ValueError(message)
     total = 0
     for path, expected in files.items():
-        if path not in _REQUIRED_FILES and not path.startswith((
-            "src/",
-            "scripts/toolforge/",
-        )):
-            message = f"Unexpected upload path in {root.name}"
-            raise ValueError(message)
         with os.fdopen(
             os.open(root / path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK),
             "rb",
@@ -222,11 +239,13 @@ def _verify_upload(root: Path, files: dict, version: str) -> None:
                 raise ValueError(message)
 
 
-def _source_proof(root: Path, proof: dict | None) -> str:
+def _source_proof(
+    root: Path, proof: dict | None, *, source_only: bool = False
+) -> str:
     """Check the source inventory and immutable deployment identity.
 
     Returns:
-        Manifest digest for a verified setup or unpromoted upload.
+        Digest of the verified deployment or surviving upload paths.
 
     Raises:
         ValueError: The inventory contains unexpected or missing files.
@@ -238,16 +257,30 @@ def _source_proof(root: Path, proof: dict | None) -> str:
         or not isinstance(manifest.get("version"), str)
         or not isinstance(files, dict)
         or not files.keys() >= _REQUIRED_FILES
-        or _inventory(root) != {*files, "deployment.json"}
     ):
         message = f"Unrecognized source inventory for {root.name}"
         raise ValueError(message)
-    if proof is None:
-        _verify_upload(root, files, manifest["version"])
-    elif digest != proof["manifest_sha256"]:
+    if proof is not None and digest != proof["manifest_sha256"]:
         message = f"Unverified source manifest: {root.name}"
         raise ValueError(message)
-    return digest
+    remaining = _inventory(root, files) - {"deployment.json"}
+    if not source_only:
+        if remaining != files.keys():
+            message = f"Incomplete deployment: {root.name}"
+            raise ValueError(message)
+        return digest
+    if not _SOURCE_IDENTITY <= remaining <= files.keys():
+        message = f"Unexpected source-only inventory: {root.name}"
+        raise ValueError(message)
+    _verify_upload(
+        root,
+        {name: files[name] for name in remaining},
+        manifest["version"],
+    )
+    # Bind the exact surviving paths to the reviewed retirement plan.
+    return hashlib.sha256(
+        json.dumps([digest, sorted(remaining)]).encode()
+    ).hexdigest()
 
 
 def _artifacts(home: Path, stage: str) -> list[Path]:
@@ -296,10 +329,15 @@ def _candidate(home: Path, name: str, cutoff: int) -> dict:
         message = "Only superseded generations can be retired."
         raise ValueError(message)
     if source in paths:
-        digest = _source_proof(source, proof)
+        digest = _source_proof(source, proof, source_only=env not in paths)
     if env in paths:
         config, _ = _read(env / "pyvenv.cfg")
-        if b"version_info = 3.15.0" not in config.splitlines():
+        lines = config.splitlines()
+        versions = [line for line in lines if line.startswith(b"version_info")]
+        if b"implementation = CPython" not in lines or versions not in (
+            [b"version_info = 3.15"],
+            [b"version_info = 3.15.0"],
+        ):
             message = "Unknown environment."
             raise ValueError(message)
     return {

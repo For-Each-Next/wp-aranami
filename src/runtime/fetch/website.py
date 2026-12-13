@@ -2,19 +2,16 @@
 
 from __future__ import annotations
 
+import datetime as dt
 from pathlib import Path
 from time import monotonic
-from typing import TYPE_CHECKING
 
-from data import project_base
+from data import project_base, project_data
 from runtime.fetch.project_observations import project_cycle
 from runtime.observability.collection_status import collection_run
 from runtime.services.lifecycle import worker_deadline
 from tasks.website.collect import LIVE_REPORTS, collect_dashboard
 from tasks.zhwiki.homepage import saved_subjects
-
-if TYPE_CHECKING:
-    import datetime as dt
 
 DEFAULT_OUTPUT = Path("data/parsed/dashboard.json")
 DEFAULT_DAYS = 100
@@ -31,6 +28,18 @@ def fetch(now: dt.datetime, *, newsletter: bool = False) -> None:
 def fetch_pageviews(now: dt.datetime) -> None:
     """Refresh the homepage's daily top list from current membership."""
     _fetch_reports(now, "website-pageviews", frozenset({"pageviews"}))
+
+
+def _observed_at(now: dt.datetime, *, newsletter: bool) -> dt.datetime | None:
+    """Return the completion time of the selected membership source."""
+    if not newsletter:
+        return project_base.observed_at("zhwiki", cycle=now)
+    # The frozen membership can predate the first live base of the day.
+    # Reuse the immutable snapshot reader shared with project_cycle.
+    snapshot = project_data.read_snapshot("zhwiki", "电子游戏", now.date())
+    if snapshot is None:
+        return None
+    return dt.datetime.fromisoformat(str(snapshot.manifest["calculated_at"]))
 
 
 def _fetch_reports(
@@ -54,9 +63,7 @@ def _fetch_reports(
             else None
         ),
     ):
-        observed = project_base.observed_at(
-            "zhwiki", cycle=now, daily=newsletter
-        )
+        observed = _observed_at(now, newsletter=newsletter)
         if observed is None:
             message = f"{key} requires the selected project observation."
             raise RuntimeError(message)
