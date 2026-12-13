@@ -11,6 +11,7 @@ from unittest.mock import patch
 
 import polars as pl
 
+from data import parquet_preview, revision_invalidations
 from data.runtime import dataset_updates as update_store
 from data.runtime.dataset_updates import read_updates, save_run
 from runtime.observability.collection_status import collection_run
@@ -18,6 +19,7 @@ from runtime.observability.dataset_updates import (
     DatasetUpdateRun,
     resumed_dataset_updates,
 )
+from shared.support.cache import ParquetCache
 from shared.support.dataset_activity import dataset_activity
 from shared.support.files import atomic_json
 from shared.toolforge.jobs import JOB_DEFINITIONS, WORKLOAD_SERVICES
@@ -77,6 +79,48 @@ class TestDatasetUpdateTracking(TestCase):
         run = {**_run(1, finished=True), "task_id": task}
         save_run(self.runtime, run)
         assert read_updates(self.runtime)["tasks"][task]["current"] == run
+
+    def test_private_sources_do_not_create_update_copies(self) -> None:
+        """Ignore the original cache path and renamed private tables."""
+        run = _run(1)
+        tracker = DatasetUpdateRun(
+            run["task_id"], run["run_id"], run["started_at"], self.runtime
+        )
+        source = self.runtime / "cache/revision-contents/example.parquet"
+        source.parent.mkdir(parents=True)
+        pl.DataFrame({
+            "revision": [1],
+            "sha1": ["x"],
+            "text": ["private-body"],
+        }).write_parquet(source)
+        for kind in ("begin", "completed"):
+            tracker.observe(kind, source, None)
+        assert tracker.record["files"] == {}
+        copy = self.runtime / "cache/copied.parquet"
+        copy.hardlink_to(source)
+        assert (
+            update_store.baseline_evidence(
+                copy, self.runtime, run["run_id"], preserve=True
+            )
+            is None
+        )
+        assert not (self.runtime / "cache/dataset-updates").exists()
+
+    def test_project_alert_children_stay_private(self) -> None:
+        """Exclude every child of the flat project alert cache."""
+        path = self.runtime / "data/parsed/project-alerts.parquet"
+        frame = pl.DataFrame({"titles": [["example"]]})
+        ParquetCache(
+            schema=frame.schema,
+            contract="project-alert-metadata:2",
+            max_rows=1,
+            max_bytes=64 * 1024,
+        ).write(path, frame)
+        (child,) = (self.runtime / "data/shared").rglob("*.parquet")
+        assert update_store.public_path(child, self.runtime) is None
+        assert not parquet_preview.preview_available(
+            child.relative_to(self.runtime).as_posix(), self.runtime
+        )
 
     def test_retains_all_configured_job_and_workload_tasks(self) -> None:
         """Keep new files visible after other tasks have run."""
@@ -262,15 +306,15 @@ class TestRecentDatasetUpdates(TestCase):
     ) -> None:
         """Keep two-hour evidence after both task slots have rotated."""
         first = self.completed(1, "data/raw/first.parquet")
-        baseline = self.runtime / "cache/dataset-updates" / first["run_id"]
-        baseline.mkdir(parents=True)
-        previous = baseline / "previous.parquet"
-        pl.DataFrame({"page_id": [1]}).write_parquet(previous)
-        first["files"]["data/raw/first.parquet"]["baseline"] = {
-            "filename": previous.relative_to(self.runtime).as_posix(),
-            "rows": 1,
-            "columns": 1,
-        }
+        source = self.runtime / "data/raw/first.parquet"
+        source.parent.mkdir(parents=True)
+        pl.DataFrame({"page_id": [1]}).write_parquet(source)
+        baseline = update_store.baseline_evidence(
+            source, self.runtime, first["run_id"], preserve=True
+        )
+        assert baseline is not None
+        first["files"]["data/raw/first.parquet"]["baseline"] = baseline
+        previous = self.runtime / baseline["filename"]
         save_run(self.runtime, first)
         save_run(self.runtime, self.completed(2, "data/raw/second.parquet"))
         save_run(self.runtime, self.completed(3, "data/raw/third.parquet"))
@@ -307,11 +351,62 @@ class TestRecentDatasetUpdates(TestCase):
         save_run(self.runtime, _run(5, finished=True))
         assert not previous.exists()
 
+    def test_restriction_withdraws_baseline_and_direct_preview(self) -> None:
+        """Expire baseline links in both persisted indexes."""
+        filename = "data/parsed/current.parquet"
+        run = self.completed(1, filename)
+        path = self.runtime / filename
+        path.parent.mkdir(parents=True)
+        pl.DataFrame({"page_id": [1]}).write_parquet(path)
+        baseline = update_store.baseline_evidence(
+            path, self.runtime, run["run_id"], preserve=True
+        )
+        assert baseline is not None
+        name = baseline["filename"]
+        run["files"][filename]["baseline"] = baseline
+        save_run(self.runtime, run)
+        with (
+            patch.object(
+                update_store,
+                "baseline_epoch",
+                wraps=update_store.baseline_epoch,
+            ) as epoch,
+            patch.object(pl, "read_parquet_metadata") as footer,
+        ):
+            assert read_updates(self.runtime)["recent"]
+            epoch.assert_called_once()
+            footer.assert_not_called()
+        assert parquet_preview.preview_available(name, self.runtime)
+        assert parquet_preview.read_preview(name, self.runtime, 1)["rows"] == [
+            {"page_id": 1}
+        ]
+        state = self.runtime / update_store.STATE_PATH
+        before = state.read_bytes()
+        revision_invalidations.notify(self.runtime)
+        saved = read_updates(self.runtime)
+        current = saved["tasks"][run["task_id"]]["current"]
+        assert current["files"][filename]["baseline"] is None
+        assert saved["recent"][0]["file"]["baseline"] is None
+        assert not parquet_preview.preview_available(name, self.runtime)
+        with self.assertRaises(FileNotFoundError):  # ruff: ignore[pytest-unittest-raises-assertion]
+            parquet_preview.read_preview(name, self.runtime, 1)
+        assert (self.runtime / name).is_file()
+        assert state.read_bytes() == before
+        save_run(self.runtime, _run(2))
+        assert name.encode() not in state.read_bytes()
+
     def test_legacy_slots_seed_recent_outcomes_without_request_writes(
         self,
     ) -> None:
         """Migrate valid old evidence only during a collector write."""
         first = self.completed(1, "data/raw/first.parquet")
+        private = "cache/revision-contents/example.parquet"
+        first["files"][private] = _file(private)
+        legacy = f"cache/dataset-updates/{first['run_id']}/{'a' * 64}.parquet"
+        first["files"]["data/raw/first.parquet"]["baseline"] = {
+            "filename": legacy,
+            "original_filename": private,
+        }
         path = self.runtime / "state/observability/dataset-updates.json"
         path.parent.mkdir(parents=True)
         atomic_json(
@@ -325,9 +420,15 @@ class TestRecentDatasetUpdates(TestCase):
             max_bytes=8 * 1024 * 1024,
         )
         before = path.read_bytes()
-        assert "recent" not in read_updates(self.runtime)
+        saved = read_updates(self.runtime)
+        assert "recent" not in saved
+        files = saved["tasks"]["quality-analysis"]["current"]["files"]
+        assert private not in files
+        assert files["data/raw/first.parquet"]["baseline"] is None
         assert path.read_bytes() == before
         save_run(self.runtime, self.completed(2, "data/raw/second.parquet"))
+        assert private.encode() not in path.read_bytes()
+        assert legacy.encode() not in path.read_bytes()
         assert {
             item["file"]["filename"]
             for item in read_updates(self.runtime)["recent"]

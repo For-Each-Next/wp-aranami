@@ -395,6 +395,8 @@ def _collect(
         ):
             site = pywikibot.Site("zh", "wikipedia")
             membership = query_pages_by_wikiproject(site, "电子游戏")
+            if toolforge_job and task_id == _AUTHOR_TASK_ID:
+                time_budget = max(0, deadline - monotonic())
             _collect_group(
                 task_id,
                 site,
@@ -609,57 +611,78 @@ def _collect_authorship(  # ruff: ignore[too-many-arguments] - Explicit request 
     should_yield: Callable[[], bool],
     observed_at: dt.datetime | None = None,
 ) -> None:
-    """Collect public editor histories, rating metadata and credit."""
-    deadline = monotonic() + time_budget
-    clock = {"observed_at": observed_at} if observed_at is not None else {}
-    if should_yield():
+    """Share the available window between replay and metadata."""
+    if time_budget <= 0 or should_yield():
         return
-    unavailable = None
+    start = monotonic()
+    deadline = start + time_budget
+    replay_deadline = start + time_budget / 2
+    clock = {"observed_at": observed_at} if observed_at is not None else {}
+
+    def replay_done() -> bool:
+        """Include the target checkpoint in the replay window.
+
+        Returns:
+            Whether to defer attribution to the next pass.
+        """
+        return monotonic() >= replay_deadline or should_yield()
+
     try:
         unavailable = unavailable_heads(site, membership)
-        refresh_article_editor_histories(
-            site,
-            membership,
-            runtime=runtime,
-            time_budget=min(_PUBLIC_EDITOR_SECONDS, time_budget / 4),
-            should_yield=should_yield,
-            unavailable_revisions=unavailable,
-            **clock,
-        )
     except OSError, SQLAlchemyError, ValueError, PolarsError:
-        _LOG.warning(
-            "Could not refresh public editor histories.", exc_info=True
-        )
-    refresh_rating_history(
-        site,
-        membership,
-        runtime=runtime,
-        max_requests=max_pages,
-        time_budget=time_budget * 0.375,
-        should_yield=should_yield,
-        **clock,
-    )
-    refresh_rating_cutoffs(
-        site,
-        membership,
-        runtime=runtime,
-        max_requests=max_pages,
-        time_budget=max(0, deadline - monotonic()),
-        should_yield=should_yield,
-        **clock,
-    )
-    if unavailable is None or should_yield() or monotonic() >= deadline:
-        return
-    refresh_current_versions(
-        site,
-        membership,
-        runtime=runtime,
-        max_requests=max_pages,
-        time_budget=max(0, deadline - monotonic()),
-        should_yield=should_yield,
-        unavailable_revisions=unavailable,
-        **clock,
-    )
+        _LOG.warning("Could not verify article visibility.", exc_info=True)
+        unavailable = None
+    try:
+        if unavailable is not None and not replay_done():
+            refresh_current_versions(
+                site,
+                membership,
+                runtime=runtime,
+                max_requests=max_pages,
+                time_budget=max(0, replay_deadline - monotonic()),
+                should_yield=replay_done,
+                unavailable_revisions=unavailable,
+                collect_creators=False,
+                **clock,
+            )
+    finally:
+        remaining = deadline - monotonic()
+        if unavailable is not None and remaining > 0 and not should_yield():
+            try:
+                refresh_article_editor_histories(
+                    site,
+                    membership,
+                    runtime=runtime,
+                    time_budget=min(_PUBLIC_EDITOR_SECONDS, remaining / 4),
+                    should_yield=should_yield,
+                    unavailable_revisions=unavailable,
+                    **clock,
+                )
+            except OSError, SQLAlchemyError, ValueError, PolarsError:
+                _LOG.warning(
+                    "Could not refresh public editor histories.", exc_info=True
+                )
+        remaining = deadline - monotonic()
+        if remaining > 0 and not should_yield():
+            refresh_rating_history(
+                site,
+                membership,
+                runtime=runtime,
+                max_requests=max_pages,
+                time_budget=min(time_budget * 0.375, remaining * 2 / 3),
+                should_yield=should_yield,
+                **clock,
+            )
+            # A zero budget still saves the matching rating cohort.
+            refresh_rating_cutoffs(
+                site,
+                membership,
+                runtime=runtime,
+                max_requests=max_pages,
+                time_budget=max(0, deadline - monotonic()),
+                should_yield=should_yield,
+                **clock,
+            )
 
 
 def main(argv: Sequence[str] | None = None) -> None:

@@ -194,10 +194,12 @@ redact a segment. Invalid selections return 400 and missing segments 404.
 
 `/data/?file=<relative-path>&page=1&size=10` renders metadata, stored
 types and rows in saved order. Use paths from recorded actions. The
-[preview reader](../../src/data/parquet_preview.py) allows canonical
+[preview reader](../../src/data/parquet_preview.py) accepts eligible public
 `.parquet` files under `cache/` and the `archive`, `jobs`, `parsed`,
-`raw` and `shared` branches of `data/`. It rejects hidden components
-and follows no symlinks. The viewer distinguishes invalid selectors
+`raw` and `shared` branches of `data/`. The [storage rules](../data/storage.md#public-previews-and-update-links)
+exclude private sources, staging files and withdrawn generations. Paths
+must be canonical and free of hidden components and symlinks.
+The viewer distinguishes invalid selectors
 (400), absent files (404) and unreadable or unverifiable captures (503).
 Omit `file` for selection help.
 

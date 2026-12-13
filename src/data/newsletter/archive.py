@@ -519,7 +519,7 @@ class NewsletterDraftArchive:
         record = _feature_record(
             issue,
             review,
-            generated_at.astimezone(dt.UTC).isoformat(timespec="seconds"),
+            generated_at.astimezone(dt.UTC).isoformat(),
         )
         directory = self._feature_directory(issue, create=True)
         with exclusive_file_lock(artifact_path(directory, ".lock")):
@@ -576,7 +576,7 @@ class NewsletterDraftArchive:
             message = "Daily capture requires an aware timestamp."
             raise ValueError(message)
         generated = generated.astimezone(dt.UTC)
-        stamp = generated.isoformat(timespec="seconds")
+        stamp = generated.isoformat()
         for key, facts in data["issues"].items():
             issue = Issue.parse(key)
             self._capture_feature(issue, facts, generated)

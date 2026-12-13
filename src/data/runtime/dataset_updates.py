@@ -15,6 +15,7 @@ import json
 import re
 import shutil
 import stat
+from functools import cache
 from pathlib import Path
 from threading import RLock
 from typing import TYPE_CHECKING
@@ -24,11 +25,18 @@ import polars as pl
 from shared.support.files import atomic_json, encode_json, read_json_object
 from shared.support.parquet_tables import RELATIONS, link_table
 from shared.support.timestamps import parse_utc_timestamp
+lazy from data.parquet_preview import (
+    baseline_epoch,
+    preview_path,
+    public_metadata,
+    selected_for_preview,
+)
 lazy from data.project_data import snapshot_path
 lazy from shared.config import COLLECTION_DEFINITIONS, PROJECT_DATA_SCOPES
 
 if TYPE_CHECKING:
     import os
+    from collections.abc import Callable
 
 STATE_PATH = Path("state/observability/dataset-updates.json")
 MAX_FILES = 2048
@@ -63,35 +71,30 @@ def public_path(
     runtime: Path,
     *,
     checked: dict[Path, os.stat_result | None] | None = None,
+    epoch: str | None = None,
 ) -> str | None:
     """Return an existing or intended public Parquet path, when safe."""
     candidate = path if path.is_absolute() else runtime / path
     try:
-        relative = candidate.relative_to(runtime)
+        relative = preview_path(candidate.relative_to(runtime).as_posix())
     except ValueError:
         return None
-    public_root = relative.parts[:2] in {
-        ("data", "archive"),
-        ("data", "jobs"),
-        ("data", "raw"),
-        ("data", "parsed"),
-        ("data", "shared"),
-    } or relative.parts[:1] == ("cache",)
     checked = {} if checked is None else checked
-    if (
-        relative.suffix != ".parquet"
-        or ".." in relative.parts
-        or not public_root
-        or any(part.startswith(".") for part in relative.parts)
-        or any(
-            info is not None and stat.S_ISLNK(info.st_mode)
-            for parent in (candidate, *candidate.parents)
-            if parent != runtime.parent and parent.is_relative_to(runtime)
-            for info in (_file_info(parent, checked),)
-        )
+    if any(
+        info is not None and stat.S_ISLNK(info.st_mode)
+        for parent in (candidate, *candidate.parents)
+        if parent != runtime.parent and parent.is_relative_to(runtime)
+        for info in (_file_info(parent, checked),)
     ):
         return None
-    return relative.as_posix()
+    try:
+        return (
+            relative.as_posix()
+            if selected_for_preview(relative, runtime, epoch=epoch)
+            else None
+        )
+    except OSError, ValueError:
+        return None
 
 
 def file_evidence(path: Path, runtime: Path) -> dict | None:
@@ -107,7 +110,7 @@ def file_evidence(path: Path, runtime: Path) -> dict | None:
     if not candidate.is_file():
         return None
     try:
-        metadata = pl.read_parquet_metadata(candidate)
+        metadata = public_metadata(candidate)
         storage = json.loads(metadata.get("aranami.storage", "{}"))
         rows = storage.get("rows")
         columns = storage.get("columns")
@@ -123,6 +126,7 @@ def file_evidence(path: Path, runtime: Path) -> dict | None:
         ValueError,
         TypeError,
         AttributeError,
+        RecursionError,
         pl.exceptions.PolarsError,
     ):
         return None
@@ -144,6 +148,7 @@ def baseline_evidence(
         OSError: The complete baseline could not be copied.
         ValueError: The baseline identity or destination is unsafe.
     """
+    epoch = baseline_epoch(runtime)
     evidence = file_evidence(path, runtime)
     if (
         evidence is None
@@ -155,7 +160,13 @@ def baseline_evidence(
         message = "Dataset baselines require a run identity."
         raise ValueError(message)
     digest = hashlib.sha256(evidence["filename"].encode()).hexdigest()
-    target = runtime / "cache/dataset-updates" / run_id / f"{digest}.parquet"
+    target = (
+        runtime
+        / "cache/dataset-updates"
+        / run_id
+        / epoch
+        / f"{digest}.parquet"
+    )
     if public_path(target, runtime) is None:
         message = "Unsafe baseline destination."
         raise ValueError(message)
@@ -168,6 +179,8 @@ def baseline_evidence(
             if RELATIONS in pl.read_parquet_metadata(source):
                 raise
             shutil.copyfile(source, target)
+    if epoch != baseline_epoch(runtime):
+        return None
     return {
         **evidence,
         "original_filename": evidence["filename"],
@@ -193,13 +206,15 @@ def _validate_time(value: object) -> None:
 
 def _validate_file(
     row: dict,
-    runtime: Path,
-    checked: dict[Path, os.stat_result | None],
-) -> None:
+    public: Callable[[str], bool],
+) -> bool:
     """Check paths, shapes and timestamps independently of task success.
 
+    Returns:
+        Whether the file can still appear in public update evidence.
+
     Raises:
-        ValueError: The file path, shape or state is invalid.
+        ValueError: The file shape or state is invalid.
     """
     if row["state"] not in _STATES:
         message = "Invalid dataset-update state."
@@ -207,12 +222,14 @@ def _validate_file(
     for observed in (row, row.get("baseline")):
         if observed is None:
             continue
-        if (
-            public_path(Path(observed["filename"]), runtime, checked=checked)
-            != observed["filename"]
-        ):
-            message = "Invalid dataset-update file path."
-            raise ValueError(message)
+        names = [observed["filename"]]
+        if "original_filename" in observed:
+            names.append(observed["original_filename"])
+        if not all(map(public, names)):
+            if observed is row:
+                return False
+            row["baseline"] = None
+            continue
         for key in ("rows", "columns"):
             count = observed.get(key)
             if count is not None and (type(count) is not int or count < 0):
@@ -220,6 +237,7 @@ def _validate_file(
                 raise ValueError(message)
     for field in ("started_at", "finished_at"):
         _validate_time(row.get(field))
+    return True
 
 
 def _validate(value: dict, runtime: Path) -> dict[Path, os.stat_result | None]:
@@ -238,6 +256,16 @@ def _validate(value: dict, runtime: Path) -> dict[Path, os.stat_result | None]:
         message = "Invalid dataset-update schema."
         raise ValueError(message)
     checked: dict[Path, os.stat_result | None] = {}
+    epoch = baseline_epoch(runtime)
+
+    @cache
+    def public(name: str) -> bool:
+        """Return whether a name belongs to this public observation."""
+        return (
+            public_path(Path(name), runtime, checked=checked, epoch=epoch)
+            == name
+        )
+
     tasks = value["tasks"]
     if not isinstance(tasks, dict) or len(tasks) > _MAX_TASKS:
         message = "Invalid dataset-update task count."
@@ -263,16 +291,18 @@ def _validate(value: dict, runtime: Path) -> dict[Path, os.stat_result | None]:
             if len(run["files"]) > MAX_FILES:
                 message = "Dataset-update file bound exceeded."
                 raise ValueError(message)
-            for row in run["files"].values():
-                _validate_file(row, runtime, checked)
-    _validate_recent(value.get("recent", []), runtime, checked)
+            run["files"] = {
+                key: row
+                for key, row in run["files"].items()
+                if _validate_file(row, public)
+            }
+    _validate_recent(value.get("recent", []), public)
     return checked
 
 
 def _validate_recent(
     recent: list,
-    runtime: Path,
-    checked: dict[Path, os.stat_result | None],
+    public: Callable[[str], bool],
 ) -> None:
     """Check independently retained completed file observations.
 
@@ -283,6 +313,7 @@ def _validate_recent(
         message = "Invalid recent dataset-update count."
         raise ValueError(message)
     filenames = set()
+    retained = []
     for item in recent:
         if (
             set(item) != {"run_id", "task_id", "file"}
@@ -292,7 +323,8 @@ def _validate_recent(
             message = "Invalid recent dataset-update identity."
             raise ValueError(message)
         row = item["file"]
-        _validate_file(row, runtime, checked)
+        if not _validate_file(row, public):
+            continue
         if (
             row["state"] not in {"succeeded", "failed", "unknown"}
             or row.get("finished_at") is None
@@ -301,6 +333,8 @@ def _validate_recent(
             message = "Invalid recent dataset-update outcome."
             raise ValueError(message)
         filenames.add(row["filename"])
+        retained.append(item)
+    recent[:] = retained
 
 
 def _available(

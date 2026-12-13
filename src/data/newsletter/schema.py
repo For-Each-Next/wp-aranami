@@ -689,7 +689,7 @@ def _valid_annual_statistics(
 def _valid_dyk_current(
     value: object,
     year: int,
-    stamp: dt.datetime,
+    through: dt.date,
     quarters: list[dict] | None,
 ) -> bool:
     """Validate the latest observed DYK point against quarter totals.
@@ -700,7 +700,7 @@ def _valid_dyk_current(
     """
     if value is None:
         return True
-    day = min(stamp.astimezone(dt.UTC).date(), dt.date(year, 12, 31))
+    day = min(through, dt.date(year, 12, 31))
     return (
         isinstance(value, dict)
         and set(value) == {"date", "count"}
@@ -804,7 +804,7 @@ def _valid_year_review(
         and _valid_dyk_current(
             value.get("dyk_current"),
             start.year,
-            stamp,
+            through,
             value.get("dyk_new_quarters"),
         )
         and _counts(value.get("overview"))

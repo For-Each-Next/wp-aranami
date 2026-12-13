@@ -12,8 +12,9 @@ from contextlib import nullcontext, redirect_stdout
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Event
+from typing import TYPE_CHECKING
 from unittest import TestCase
-from unittest.mock import Mock, call, patch
+from unittest.mock import ANY, Mock, call, patch
 
 import polars as pl
 from apscheduler.triggers.cron import CronTrigger
@@ -22,6 +23,9 @@ from data.articles import current_authorship, current_quality, quality_analysis
 from runtime.backfills import quality_analysis as worker
 from shared.config import COLLECTION_DEFINITIONS
 from tasks.articles import current_authorship as authorship_sources
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 _BOOT = "a" * 32
 _RUN = "b" * 32
@@ -469,8 +473,8 @@ class AuthorWorkerTests(TestCase):
         )
 
     @staticmethod
-    def test_cached_ranges_leave_time_for_current_credit() -> None:
-        """Give the remaining budget to local authorship analysis."""
+    def test_cached_sources_release_time_for_rating_cutoffs() -> None:
+        """Pass unused time to the later stages without raising caps."""
         site, members, unavailable = object(), object(), object()
         should_yield = Mock(return_value=False)
         with (
@@ -524,13 +528,16 @@ class AuthorWorkerTests(TestCase):
                 members,
                 runtime=Path(),
                 max_requests=80,
-                time_budget=240,
-                should_yield=should_yield,
+                time_budget=120,
+                should_yield=ANY,
                 unavailable_revisions=unavailable,
+                collect_creators=False,
             )
+            assert not versions.call_args.kwargs["should_yield"]()
+            should_yield.return_value = True
+            assert versions.call_args.kwargs["should_yield"]()
             editors.reset_mock()
             versions.reset_mock()
-            should_yield.return_value = True
             worker._collect_authorship(
                 site,
                 members,
@@ -543,37 +550,142 @@ class AuthorWorkerTests(TestCase):
             versions.assert_not_called()
 
     @staticmethod
-    def test_range_time_reduces_the_remaining_overall_deadline() -> None:
-        """Use the remaining slice for current attribution."""
-        for clock, expected in (
-            ([100, 130, 150, 180], 160),
-            ([100, 341, 341], None),
+    def test_busy_sources_share_the_window_after_worker_setup() -> None:
+        """Preserve current replay and cutoff time during a backlog."""
+        clock = Mock(return_value=100)
+        observed = dt.datetime(2026, 12, 12, 11, 15, 21, tzinfo=dt.UTC)
+        starts = []
+
+        def membership(*_args: object) -> Mock:
+            clock.return_value += 10
+            return Mock()
+
+        def consume(
+            *_args: object,
+            observed_at: dt.datetime,
+            time_budget: float,
+            should_yield: Callable[[], bool],
+            **_options: object,
+        ) -> None:
+            assert observed_at == observed
+            assert not should_yield()
+            starts.append(clock.return_value)
+            clock.return_value += time_budget
+
+        with (
+            patch.dict(worker.os.environ, {"ARANAMI_TOOLFORGE_WORKER": "1"}),
+            patch.object(worker, "monotonic", clock),
+            patch.object(worker.signal, "signal"),
+            patch.object(worker.os, "chdir"),
+            patch.object(
+                worker,
+                "collection_lease",
+                return_value=nullcontext(enter_result=True),
+            ),
+            patch.object(
+                worker.project_base, "observed_at", return_value=observed
+            ),
+            patch.object(worker, "configure_pywikibot"),
+            patch.object(worker.pywikibot, "Site"),
+            patch.object(worker, "project_cycle", return_value=nullcontext()),
+            patch.object(
+                worker, "query_pages_by_wikiproject", side_effect=membership
+            ),
+            patch.object(worker, "unavailable_heads"),
+            patch.object(
+                worker, "refresh_current_versions", side_effect=consume
+            ) as versions,
+            patch.object(
+                worker, "refresh_article_editor_histories", side_effect=consume
+            ) as editors,
+            patch.object(
+                worker, "refresh_rating_history", side_effect=consume
+            ) as ranges,
+            patch.object(
+                worker, "refresh_rating_cutoffs", side_effect=consume
+            ) as cutoffs,
         ):
-            with (
-                patch.object(
-                    worker,
-                    "monotonic",
-                    side_effect=clock,
-                ),
-                patch.object(worker, "refresh_rating_history"),
-                patch.object(worker, "refresh_rating_cutoffs"),
-                patch.object(worker, "refresh_current_versions") as versions,
-                patch.object(worker, "refresh_article_editor_histories"),
-                patch.object(worker, "unavailable_heads"),
-            ):
-                worker._collect_authorship(
-                    object(),
-                    object(),
-                    Path(),
-                    max_pages=80,
-                    time_budget=240,
-                    should_yield=Mock(return_value=False),
-                )
-            if expected is None:
-                versions.assert_not_called()
-            else:
-                assert versions.call_args.kwargs["time_budget"] == expected
-                assert versions.call_args.kwargs["max_requests"] == 80
+            worker._collect(Path(), None, 80, 70, "quality-authorship")
+        assert starts == [110, 140, 147.5, 162.5]
+        assert clock.return_value == 170
+        assert [
+            step.call_args.kwargs["time_budget"]
+            for step in (versions, editors, ranges, cutoffs)
+        ] == [30, 7.5, 15, 7.5]
+
+    @staticmethod
+    def test_replay_overrun_stops_new_acquisition() -> None:
+        """Respect the shared deadline when a source returns late."""
+        clock = Mock(return_value=100)
+
+        def overrun(
+            *_args: object,
+            time_budget: float,
+            should_yield: Callable[[], bool],
+            **_options: object,
+        ) -> None:
+            clock.return_value += time_budget
+            assert should_yield()
+            clock.return_value += 31
+
+        with (
+            patch.object(worker, "monotonic", clock),
+            patch.object(worker, "unavailable_heads"),
+            patch.object(
+                worker, "refresh_current_versions", side_effect=overrun
+            ),
+            patch.object(
+                worker, "refresh_article_editor_histories"
+            ) as editors,
+            patch.object(worker, "refresh_rating_history") as ranges,
+            patch.object(worker, "refresh_rating_cutoffs") as cutoffs,
+        ):
+            worker._collect_authorship(
+                Mock(),
+                Mock(),
+                Path(),
+                max_pages=80,
+                time_budget=60,
+                should_yield=Event().is_set,
+            )
+        editors.assert_not_called()
+        ranges.assert_not_called()
+        cutoffs.assert_not_called()
+
+    def test_failed_replay_keeps_late_rating_checkpoint(self) -> None:
+        """Save independent history without admitting a late lookup."""
+        clock = Mock(return_value=100)
+
+        def overrun(*_args: object, **_options: object) -> None:
+            clock.return_value += 61
+
+        with (
+            patch.object(worker, "monotonic", clock),
+            patch.object(worker, "unavailable_heads"),
+            patch.object(
+                worker,
+                "refresh_current_versions",
+                side_effect=OSError("replay"),
+            ),
+            patch.object(
+                worker, "refresh_article_editor_histories"
+            ) as editors,
+            patch.object(
+                worker, "refresh_rating_history", side_effect=overrun
+            ),
+            patch.object(worker, "refresh_rating_cutoffs") as cutoffs,
+            self.assertRaisesRegex(OSError, "replay"),
+        ):
+            worker._collect_authorship(
+                Mock(),
+                Mock(),
+                Path(),
+                max_pages=80,
+                time_budget=60,
+                should_yield=Event().is_set,
+            )
+        editors.assert_called_once()
+        assert cutoffs.call_args.kwargs["time_budget"] == 0
 
     @staticmethod
     def test_authorship_lease_precedes_any_source_client() -> None:

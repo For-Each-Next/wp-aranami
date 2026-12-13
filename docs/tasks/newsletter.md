@@ -51,8 +51,11 @@ the live project later in the day. A missing snapshot leaves the last
 successful draft available for the next retry.
 
 The [collector](../../src/tasks/zhwiki/newsletter/collection.py) records
-source revisions and cutoffs. `observation_end` is exclusive. The data date
-is the last completed UTC day before it. A complete period can still have
+source revisions and cutoffs. The report's `observed_at` and each active
+issue's `updated_at` retain the daily Replica completion time, including
+fractional seconds. The observation date determines the exclusive
+`observation_end` within each reporting period. The data date is the
+last completed UTC day before it. A complete period can still have
 missing evidence.
 
 - **Overview and quality.** Open counts use observed project grades.
@@ -71,7 +74,9 @@ missing evidence.
   `Module:ACGaward/list`. Fifth-place ties count. New recipients cross
   ten points.
 - **Annual review.** Check surviving promotions, contributor credits,
-  DYK classifications, edit counts and calendar-year traffic. The
+  DYK classifications, edit counts and calendar-year traffic. The current
+  cumulative DYK point uses the observation date capped at December 31,
+  even when the archive is saved on a later UTC day. The
   [traffic reader](../../src/tasks/zhwiki/newsletter/popularity.py)
   combines saved daily aggregates and retained historical periods. It
   consults older HOT reports for gaps. Check provisional dates before
@@ -91,9 +96,13 @@ missing evidence.
    [newsletter-daily](../../src/runtime/reporting/website.py). It reads
    the successful `data/parsed/newsletter.json` report, saves daily facts
    and prepares charts. The [archive](../../src/data/newsletter/archive.py)
-   keeps the first valid capture per day in separate quarterly and annual
-   calendars. Later corrections can change the current draft. Preserve
-   both calendars and their records when investigating a failed check.
+   keeps the first valid capture per data date in separate quarterly
+   and annual calendars. Scheduled publication uses the saved daily
+   observation as `generated_at` in both calendars with full UTC
+   precision. The private report retains the acquisition clock separately
+   in `attempted_at`. A capture before its source observation is invalid.
+   Later corrections can change the current draft. Preserve both
+   calendars and their records when investigating a failed check.
 4. If a section reads `來源資料暫未取得。`, check source coverage
    and the [layout](../../src/tasks/zhwiki/newsletter/layout.py). When
    the main, quality or announcement page lacks a parsed layout, the

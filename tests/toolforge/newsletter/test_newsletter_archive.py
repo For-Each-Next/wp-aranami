@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import datetime as dt
 import tempfile
+from contextlib import chdir
 from copy import deepcopy
 from html import unescape
 from pathlib import Path
@@ -19,6 +20,7 @@ from starlette.testclient import TestClient
 from data.newsletter.archive import DEFAULT_PATH, NewsletterDraftArchive
 from data.prepared import read_values, write_values
 from newsletter import test_newsletter_data
+from runtime.reporting import website
 from shared.newsletter import Issue
 from tasks.zhwiki.newsletter.collection import collect_source_facts
 from webservice.server import create_app
@@ -315,6 +317,27 @@ class NewsletterDraftArchiveTests(TestCase):
         assert not list(self.path.rglob("*.wikitext"))
         assert not list(self.path.rglob("manifest.json"))
 
+    def test_both_calendars_preserve_an_exact_fractional_capture(self) -> None:
+        """Reject a capture just one microsecond before observation."""
+        observed = self.clock.replace(microsecond=399236)
+        data = _data(observed)
+        facts = data["issues"][self.issue.value]
+        day = observed.date() - dt.timedelta(days=1)
+        with self.assertRaises(ValueError):
+            self.archive.save(
+                data,
+                generated_at=observed - dt.timedelta(microseconds=1),
+            )
+        self.archive.save(data, generated_at=observed)
+        later = observed + dt.timedelta(hours=1)
+        self.archive.save(_data(later, total=4), generated_at=later)
+        quarter = self.archive.read_entry(self.issue, day)
+        feature = self.archive.read_feature(self.issue, day)
+        assert quarter["generated_at"] == observed.isoformat()
+        assert feature["generated_at"] == observed.isoformat()
+        assert quarter["facts"] == facts
+        assert feature["year_review"] == facts["year_review"]
+
     def test_daily_files_are_complete_and_independent(self) -> None:
         """Read today's full facts after yesterday's file is removed."""
         self.archive.save(_data(self.clock), generated_at=self.clock)
@@ -340,6 +363,10 @@ class NewsletterDraftArchiveTests(TestCase):
         annual = data["issues"][self.issue.value]["year_review"]
         annual["dyk_projects_observed_at"] = self.clock.isoformat()
         annual["dyk"][0]["projects"] = ["虚构角色"]
+        annual["dyk_current"] = {
+            "date": self.clock.date().isoformat(),
+            "count": 1,
+        }
         captured = self.clock + dt.timedelta(days=1)
         self.archive.save(data, generated_at=captured)
         entry = self.archive.read_feature(
@@ -351,6 +378,12 @@ class NewsletterDraftArchiveTests(TestCase):
             self.clock.isoformat()
         )
         assert entry["year_review"]["dyk"][0]["projects"] == ["虚构角色"]
+        assert entry["year_review"]["dyk_current"] == annual["dyk_current"]
+        annual["dyk_current"]["date"] = captured.date().isoformat()
+        with self.assertRaises(ValueError):
+            self.archive.save_feature(
+                self.issue, annual, generated_at=captured
+            )
 
     def test_daily_calendar_identity_advances_only_for_new_dates(self) -> None:
         """Add observed dates without inventing earlier observations."""
@@ -454,6 +487,48 @@ class NewsletterDraftArchiveTests(TestCase):
 
 class NewsletterDraftCollectionTests(test_section_cache.DashboardFixture):
     """Archive successful observations before selecting latest facts."""
+
+    def test_delayed_capture_keeps_the_daily_observation(self) -> None:
+        """Publish saved facts with the daily SQL clock on retry."""
+        self.clock = dt.datetime(2026, 12, 13, 0, 0, 21, 399236, tzinfo=dt.UTC)
+        attempt = dt.datetime(2026, 12, 13, 20, 8, 3, 701040, tzinfo=dt.UTC)
+        self.newsletter.return_value = _data(self.clock)
+        with patch(
+            "tasks.website.collect.membership_observed_at",
+            return_value=self.clock,
+        ):
+            saved = self._collect(
+                attempt - self.clock,
+                only_reports=frozenset({"newsletter"}),
+                source_observed_at=self.clock,
+                draft_archive_path=None,
+            )
+        status = saved["reports"]["newsletter"]
+        assert status["failed"] is False
+        assert status["last_success_at"] == self.clock.isoformat()
+        assert status["last_attempt_at"] == attempt.isoformat()
+        with (
+            chdir(self.cache),
+            patch.object(
+                website, "DEFAULT_OUTPUT", self.cache / "dashboard.json"
+            ),
+            patch.object(website, "dt", wraps=dt) as clock,
+            patch.object(website, "prepare_newsletter_charts") as charts,
+        ):
+            clock.datetime.now.return_value = attempt + dt.timedelta(days=1)
+            website.publish_newsletter()
+        charts.assert_called_once()
+        archive = NewsletterDraftArchive(self.cache / DEFAULT_PATH)
+        issue = Issue.parse("2027-01")
+        day = dt.date(2026, 12, 12)
+        quarter = archive.read_entry(issue, day)
+        feature = archive.read_feature(issue, day)
+        assert quarter["generated_at"] == self.clock.isoformat()
+        assert feature["generated_at"] == self.clock.isoformat()
+        assert quarter["facts"]["updated_at"] == self.clock.isoformat()
+        assert feature["year_review"]["overview_observed_at"] == (
+            self.clock.isoformat()
+        )
 
     def test_archive_failure_retains_prior_facts_and_retries(self) -> None:
         """Preserve daily archives alongside new source evidence."""

@@ -76,6 +76,7 @@ _SCHEMA = {
 _CACHE = ParquetCache(
     schema=_SCHEMA,
     contract="review-sources:14:signed-board-closures",
+    observe=False,
     max_rows=_MAX_SOURCES,
     max_bytes=_MAX_BYTES,
 )
@@ -94,6 +95,7 @@ _LINK_SCHEMA = {
 _LINK_CACHE = ParquetCache(
     schema=_LINK_SCHEMA,
     contract="review-comment-links",
+    observe=False,
     max_rows=_MAX_SOURCES,
     max_bytes=_MAX_BYTES,
 )

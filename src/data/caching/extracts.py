@@ -47,6 +47,7 @@ _SCHEMA = {
 _CACHE = ParquetCache(
     schema=_SCHEMA,
     contract="article-extracts:4:zhwiki",
+    observe=False,
     max_rows=_MAX_ROWS,
     max_bytes=_MAX_BYTES,
 )

@@ -68,6 +68,7 @@ _CACHE = ParquetCache(
     contract="newsletter-revision-text:1",
     max_rows=_MAX_ROWS,
     max_bytes=_MAX_BYTES,
+    observe=False,
 )
 _CACHES: ContextVar[tuple[Path | None, dict, Callable | None] | None] = (
     ContextVar(

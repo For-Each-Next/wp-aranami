@@ -191,6 +191,7 @@ _SCHEMA = {
 _TABLE = ParquetCache(
     schema=_SCHEMA,
     contract="project-alert-metadata:2",
+    observe=False,
     max_rows=10_000,
     max_bytes=16 * 1024 * 1024,
 )

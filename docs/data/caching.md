@@ -23,6 +23,12 @@ category can require a query.
 | [Report membership](../../src/data/runtime/report_membership.py) | `cache/report-membership/<digest>/` binds destination wiki and full report title to one published revision. Rows carry `revision_id`, `title` and optional source `page_id`. One null member denotes an empty report. Mismatched revisions miss. Stable IDs recognize moves. A preview can seed the original revision's membership. |
 | [Report inputs](../../src/data/runtime/report_inputs.py) | `cache/.toolforge-inputs/` keeps one selected bundle per report. Schema 2 binds typed values and Parquet tables to a UTC cycle and revision restriction epoch. Missing or mismatched input requires another fetch. |
 
+Keep raw revision caches and intermediate evidence private. Revision
+bodies, anniversary sources, repair inputs, article extracts, alert evidence,
+review parses and reply anchors produce no public file events, preview
+links or dataset history copies. The source collector records its request
+counts independently. The website publishes the verified results.
+
 ### Pageviews
 
 [Daily observations](../../src/data/caching/pageviews.py) live under

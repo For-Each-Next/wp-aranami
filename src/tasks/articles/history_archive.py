@@ -48,6 +48,7 @@ _MAX_SUBJECTS = 1000
 _CACHE = ParquetCache(
     schema=SCHEMA,
     contract="today-in-history:1",
+    observe=False,
     max_rows=_MAX_ROWS,
     max_bytes=_MAX_BYTES,
 )

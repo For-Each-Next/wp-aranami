@@ -71,6 +71,7 @@ _RECORDS = (
 _CACHE = ParquetCache(
     schema=_SCHEMA,
     contract="consistency-projection:2",
+    observe=False,
     max_rows=_MAX_ROWS,
     max_bytes=MAX_CACHE_BYTES,
 )

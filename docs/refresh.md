@@ -157,6 +157,19 @@ A checked target can still lack a measurement. The completion flag
 requires a nonempty current cohort and zero pending counts across
 groups. Maintenance results become visible through later projections.
 
+In a [Chinese contributor pass](../src/runtime/backfills/quality_analysis.py),
+the worker checks visibility and gives current revision replay the first
+half of the available time. The regular article pass handles creator
+lookups. Public editor histories get up to a quarter of the remaining
+time, capped at 15 seconds. Rating history then gets up to two thirds
+of what remains, capped at three eighths of the original slice. The
+worker uses the rest to resolve article cutoffs from saved rating proofs.
+These stages run sequentially under the same lease. A request already
+in progress can overrun its share. If rating history exhausts the window,
+the worker still saves the matching cutoff cohort and defers the lookup.
+A later pass resumes unfinished work from saved evidence and replay
+checkpoints.
+
 For operational diagnostics and recovery, use the [runbook](administration.md).
 For regression cases see the [service tests](../tests/unit/services/test_toolforge_jobs.py)
 and [offline two-wiki pipeline](../tests/integration/test_refresh_pipeline.py).

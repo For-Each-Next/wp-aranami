@@ -9,7 +9,7 @@ import hashlib
 import tempfile
 from pathlib import Path
 from unittest import TestCase
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import polars as pl
 from pywikibot.exceptions import NoPageError
@@ -17,7 +17,9 @@ from wiki_fixtures import offline_site
 
 from shared.sources.revisions import RevisionTextCache, revision_text_cache
 from shared.sources.wiki import WikiReader
+from shared.support.activity import activity_observer
 from shared.support.cache import ParquetCache
+from shared.support.dataset_activity import dataset_observer
 
 _NOW = dt.datetime(2026, 10, 31, tzinfo=dt.UTC)
 
@@ -49,6 +51,25 @@ def _write(path: Path, frame: pl.DataFrame, contract: str) -> None:
 
 class TestRevisionTextCache(TestCase):
     """Exercise storage and freshly selected revision identities."""
+
+    @staticmethod
+    def test_revision_cache_is_private_during_collection() -> None:
+        """Keep reused revision text out of public dataset copies."""
+        sources, updates = Mock(), Mock()
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            activity_observer(sources),
+            dataset_observer(updates),
+        ):
+            path = Path(directory) / "cache" / "revision-contents"
+            cache = RevisionTextCache(path, _NOW)
+            cache.put(1, "body")
+            cache.save()
+            loaded = RevisionTextCache(path, _NOW)
+            assert loaded.get(1, _sha("body")) == "body"
+            loaded.save()
+        sources.assert_not_called()
+        updates.assert_not_called()
 
     @staticmethod
     def test_round_trip_expiry_corruption_and_hidden_hash() -> None:

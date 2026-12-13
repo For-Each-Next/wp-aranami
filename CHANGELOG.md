@@ -1,5 +1,15 @@
 # Aranami changelog
 
+## 2026.1213.14 · 13 December 2026
+
+- Reserve time for current Chinese article attribution before progressing
+  editor lists, rating histories and historical cutoffs in the same pass.
+- Preserve fractional seconds in quarterly and annual newsletter records.
+  Validate delayed annual captures against the original observation date.
+- Keep revision bodies, private histories and staging files out of dataset
+  previews and update links. Withdraw saved comparison links when revision
+  visibility changes.
+
 ## 2026.1213.13 · 13 December 2026
 
 - Treat missing or blank public editor names as unavailable across both

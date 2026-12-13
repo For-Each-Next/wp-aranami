@@ -101,6 +101,42 @@ null elements and empty collections.
   The [bounded dataset preview](../../src/data/parquet_preview.py) shows
   physical columns.
 
+### Public previews and update links
+
+The preview and [dataset activity](../../src/data/runtime/dataset_updates.py)
+share one public path check. Keep revision bodies, per-page revision histories,
+`cache/current-article-revisions/`, `cache/revision-contents/`, legacy
+`newsletter-revisions` files and `cache/report-staging/` private. The
+[consistency projections](../../src/data/caching/consistency.py) in
+`consistency.parquet` and `consistency-repairs.parquet` can include original
+talk text and proposed edits in the header. Use the
+[repair review](../../src/webservice/consistency_review.py) to check current
+ownership and visibility before showing these excerpts.
+
+The same exclusion covers retained `today-in-history` text and redirects,
+report input payloads, project alert histories and the
+[parser checkpoints](caching.md#dashboard-and-parser-checkpoints) for
+introductions, review and discussion excerpts and comment links. This
+includes their physical child tables. Check for private contracts or column
+sets on copies before reading rows, linking a preview or preserving a
+baseline. Link checks can reuse a bounded eligibility decision for the same
+open file identity. They recheck generation selection independently.
+For `data/parsed/article-query/`, only the selected generation and its valid
+predecessor are eligible. A staging directory or an abandoned generation
+cannot supply a preview.
+
+Mutable public tables can have a baseline under
+`cache/dataset-updates/<run>/<restriction-digest>/<filename-digest>.parquet`.
+The digests use SHA-256 over the current restriction identity and original
+relative path respectively. A changed restriction marker withdraws these
+links, including direct requests. Unscoped legacy copies stay private.
+Readers omit observations under private paths and withdrawn baselines
+without modifying files. Status reads check paths and file identities only.
+An old record can still name a public path containing a private table.
+The viewer checks its footer and withholds links and previews. The next
+collector write persists the filtered history. Existing run-based retention
+still retires expired copies.
+
 ## Follow a report generation
 
 [ReportStore](../../src/data/reports.py) keeps the escaped logical key in the

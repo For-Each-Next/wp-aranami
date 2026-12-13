@@ -11,10 +11,14 @@ Metadata and lazy slices share one open file generation.
 from __future__ import annotations
 
 import datetime as dt
+import hashlib
 import json
 import os
+import re
 import stat
 import sys
+from dataclasses import dataclass, field
+from functools import lru_cache
 from pathlib import Path, PurePosixPath
 
 import polars as pl
@@ -22,9 +26,12 @@ import polars as pl
 from data.paths import read_storage_path, storage_key
 from data.project_data import snapshot_path
 from shared.support.assessment_encoding import restore_assessment_schema
+from shared.support.files import stat_identity
 from shared.support.parquet import validate_parquet_metadata
 from shared.support.parquet_tables import RELATIONS, TASKFORCE_FLAGS
 from shared.support.timestamps import parse_utc_timestamp
+lazy from data.articles.query_index import load as load_query_index
+lazy from data.revision_invalidations import restriction_identity
 
 PAGE_SIZE = 10
 PAGE_SIZES = (PAGE_SIZE, 20, 50, 100)
@@ -36,6 +43,85 @@ _MAX_SELECTOR = 1500
 _FIRST_PRINTABLE = 32
 _MAX_METADATA_BYTES = 1024 * 1024
 _MIN_PARQUET_BYTES = 12
+_BASELINES = ("cache", "dataset-updates")
+_QUERY = ("data", "parsed", "article-query")
+_PRIVATE = {
+    "article-extracts",
+    "consistency",
+    "consistency-repairs",
+    "current-article-revisions",
+    "discussion-sources-30d-v4",
+    "newsletter-revisions",
+    "pageview-extracts",
+    "project-alerts",
+    "report-staging",
+    "review-comment-links",
+    "review-sources-anchors",
+    "revision-contents",
+    "today-in-history",
+}
+# Flat parents have no directory to protect their child generations.
+_PRIVATE_CHILDREN = tuple(
+    hashlib.sha256(f"{name}.parquet".encode()).hexdigest()[:24] + "-"
+    for name in _PRIVATE
+)
+_PRIVATE_CONTRACTS = {
+    "article-extracts",
+    "consistency-projection",
+    "newsletter-revision-text",
+    "project-alert-metadata",
+    "public-article-history",
+    "review-comment-links",
+    "review-sources",
+    "today-in-history",
+}
+_PRIVATE_COLUMNS = (
+    {"revision", "text"},
+    {"revision_id", "text"},
+    {"revision_id", "parent_id", "text_visible"},
+    {"record_type", "ordinal", "extensions"},
+    {"page_revision", "variant", "extract"},
+    {"review_url", "extract"},
+    {"author", "timestamp", "anchors__length"},
+)
+_DESCRIPTORS = Path("/proc/self/fd" if sys.platform == "linux" else "/dev/fd")
+
+
+def _public_namespace(path: PurePosixPath) -> bool:
+    """Return whether the physical storage owner permits a preview."""
+    parts = path.parts
+    if parts[0] == "cache":
+        owner = parts[1].casefold()
+        if owner == "dataset-updates":
+            return bool(
+                re.fullmatch(
+                    r"cache/dataset-updates/[0-9a-f]{32}/[0-9a-f]{64}/"
+                    r"[0-9a-f]{64}\.parquet",
+                    str(path),
+                )
+            )
+    elif parts[:2] in {
+        ("data", "archive"),
+        ("data", "jobs"),
+        ("data", "parsed"),
+        ("data", "raw"),
+        ("data", "shared"),
+    }:
+        owner = parts[2].casefold()
+        if owner == "article-query":
+            return bool(
+                re.fullmatch(
+                    r"data/parsed/article-query/[0-9a-f]{32}/[^/]+\.parquet",
+                    str(path),
+                )
+            )
+    else:
+        return False
+    family = owner.removesuffix(".parquet").partition("--")[0]
+    return (
+        family not in _PRIVATE
+        and not path.parent.name.casefold().startswith(_PRIVATE_CHILDREN)
+    )
 
 
 def preview_path(filename: str) -> PurePosixPath:
@@ -64,21 +150,78 @@ def preview_path(filename: str) -> PurePosixPath:
         or str(path) != filename
         or path.suffix != ".parquet"
         or any(part.startswith(".") for part in path.parts)
-        or not (
-            path.parts[0] == "cache"
-            or path.parts[:2]
-            in {
-                ("data", "archive"),
-                ("data", "jobs"),
-                ("data", "parsed"),
-                ("data", "raw"),
-                ("data", "shared"),
-            }
-        )
+        or not _public_namespace(path)
     ):
         message = "Choose one canonical public Parquet file."
         raise ValueError(message)
     return path
+
+
+def baseline_epoch(runtime: Path) -> str:
+    """Return a public digest of the current restriction marker."""
+    return hashlib.sha256(
+        str(restriction_identity(runtime)).encode()
+    ).hexdigest()
+
+
+def selected_for_preview(
+    path: PurePosixPath, runtime: Path, *, epoch: str | None = None
+) -> bool:
+    """Check visibility after validating the path and its ancestors.
+
+    Returns:
+        Whether a baseline or index generation is still selected.
+    """
+    if path.parts[:2] == _BASELINES:
+        return path.parent.name == (epoch or baseline_epoch(runtime))
+    if path.parts[:3] == _QUERY:
+        try:
+            return load_query_index(runtime, path.parent.name) is not None
+        except LookupError:
+            return False
+    return True
+
+
+def _require_selection(path: PurePosixPath, runtime: Path) -> None:
+    """Check the selected generation before and after decoding rows.
+
+    Raises:
+        FileNotFoundError: The owner has withdrawn this generation.
+    """
+    if not selected_for_preview(path, runtime):
+        raise FileNotFoundError(path)
+
+
+def public_metadata(source: Path) -> dict[str, str]:
+    """Check copied source tables before exposing any rows or links.
+
+    Returns:
+        The original footer for an eligible public table.
+
+    Raises:
+        ValueError: A private contract or revision schema was found.
+    """
+    metadata = pl.read_parquet_metadata(source)
+    message = "Private source tables cannot be previewed."
+    for key in ("aranami.cache", "aranami.storage"):
+        encoded = metadata.get(key, "{}")
+        if len(encoded.encode()) > _MAX_METADATA_BYTES:
+            raise ValueError(message)
+        envelope = json.loads(encoded)
+        if not isinstance(envelope, dict):
+            raise ValueError(message)  # ruff: ignore[type-check-without-type-error]
+        contract = str(envelope.get("contract", ""))
+        if (
+            contract.partition(":")[0] in _PRIVATE_CONTRACTS
+            or contract == "report-table:inputs"
+        ):
+            raise ValueError(message)
+    columns = set(pl.read_parquet_schema(source))
+    if columns == {"payload"} or any(
+        private <= columns for private in _PRIVATE_COLUMNS
+    ):
+        raise ValueError(message)
+    return metadata
 
 
 def _open(filename: PurePosixPath, runtime: Path) -> int:
@@ -228,8 +371,30 @@ def preview_available(filename: str, runtime: Path) -> bool:
     """
     try:
         return _preview_has_frame(filename, runtime)
-    except OSError, ValueError:
+    except OSError, ValueError, RecursionError, pl.exceptions.PolarsError:
         return False
+
+
+@dataclass(frozen=True, slots=True)
+class _OpenedFile:
+    """Key by identity and use the descriptor only on a miss."""
+
+    identity: tuple[int, ...]
+    descriptor: int = field(compare=False)
+
+
+@lru_cache(maxsize=512)
+def _public_footer(source: _OpenedFile) -> bool:
+    """Reuse only a link decision for an unchanged open generation.
+
+    Returns:
+        Whether the open file generation passed inspection.
+    """
+    try:
+        public_metadata(_DESCRIPTORS / str(source.descriptor))
+    except ValueError, RecursionError, pl.exceptions.PolarsError:
+        return False
+    return True
 
 
 def _preview_has_frame(filename: str, runtime: Path) -> bool:
@@ -238,14 +403,18 @@ def _preview_has_frame(filename: str, runtime: Path) -> bool:
     Returns:
         Whether the file is regular, bounded and framed as Parquet.
     """
-    _, descriptor = _open_preview(filename, runtime)
+    path, descriptor = _open_preview(filename, runtime)
     try:
         details = os.fstat(descriptor)
-        return (
+        if not (
             stat.S_ISREG(details.st_mode)
             and _MIN_PARQUET_BYTES <= details.st_size <= _MAX_FILE_BYTES
             and os.pread(descriptor, 4, 0) == b"PAR1"
             and os.pread(descriptor, 4, details.st_size - 4) == b"PAR1"
+        ):
+            return False
+        return selected_for_preview(path, runtime) and _public_footer(
+            _OpenedFile(stat_identity(details), descriptor)
         )
     finally:
         os.close(descriptor)
@@ -289,11 +458,11 @@ def read_preview(  # ruff: ignore[too-many-locals]
         ):
             message = "Preview data must be a bounded regular file."
             raise ValueError(message)
+        _require_selection(path, runtime)
         # Python file-like inputs are copied with read(-1) by Polars.
         # Internal fd paths let Rust seek the already opened generation.
-        descriptors = "/proc/self/fd" if sys.platform == "linux" else "/dev/fd"
-        source = Path(descriptors) / str(stream.fileno())
-        metadata = pl.read_parquet_metadata(source)
+        source = _DESCRIPTORS / str(stream.fileno())
+        metadata = public_metadata(source)
         owner = json.loads(metadata.get("aranami", "{}"))
         project_file = owner.get("family") == "project-data"
         manifest = _project_manifest(metadata, path) if project_file else None
@@ -329,6 +498,7 @@ def read_preview(  # ruff: ignore[too-many-locals]
             allow_legacy=True,
             row_count=row_count,
         )
+    _require_selection(path, runtime)
     return {
         "file": path.as_posix(),
         "name": path.name,

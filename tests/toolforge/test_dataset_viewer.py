@@ -20,12 +20,20 @@ from urllib.parse import parse_qs, urlsplit
 import polars as pl
 from starlette.testclient import TestClient
 from status_fixtures import status_snapshot
+from test_consistency_presentation import consistency_snapshot
 
 from data import parquet_preview, project_data
+from data.caching import consistency as consistency_cache
 from data.paths import storage_key
+from data.runtime import dataset_updates
 from shared.support.cache import ParquetCache
+from shared.support.files import atomic_json
 from shared.support.parquet_tables import read_table
-from webservice.datasets import DatasetSelectionError, read_dataset
+from webservice.datasets import (
+    DatasetSelectionError,
+    dataset_available,
+    read_dataset,
+)
 from webservice.pages import render_dataset
 from webservice.presentation import Interface
 from webservice.server import create_app
@@ -692,3 +700,151 @@ class TestDatasetViewer(TestCase):
         ):
             with self.assertRaises(DatasetSelectionError):
                 read_dataset(unsafe, self.runtime)
+
+
+class TestPrivateDatasets(TestCase):
+    """Protect inputs and allow selected datasets."""
+
+    def setUp(self) -> None:
+        """Open a local viewer without acquiring project evidence."""
+        self.runtime = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.client = TestClient(create_app(self.runtime))
+        self.addCleanup(self.client.close)
+
+    def test_private_and_staged_files_have_no_public_selectors(self) -> None:
+        """Reject private paths before reading the footer."""
+        for filename in (
+            "cache/revision-contents/revision-text/key/20261103T000100.parquet",
+            "cache/current-article-revisions/zhwiki/1.parquet",
+            "cache/newsletter-revisions.parquet",
+            "cache/today-in-history/20261103T000100.parquet",
+            "data/parsed/consistency/20261103T000100.parquet",
+            "data/parsed/project-alerts.parquet",
+            "data/parsed/article-extracts/20261103T000100.parquet",
+            "data/parsed/review-comment-links/20261103T000100.parquet",
+            "data/parsed/discussion-sources-30d-v4/20261103T000100.parquet",
+            "data/parsed/newsletter-revisions/20261103T000100.parquet",
+            "data/parsed/newsletter-revisions--20261103T000100.parquet",
+            "data/revisions/history/zhwiki/01/1.parquet",
+            "cache/report-staging/generation-abc/pages.parquet",
+            f"data/parsed/article-query/stage-abc/{'1' * 32}/zh-plan.parquet",
+            f"cache/dataset-updates/{'a' * 32}/{'b' * 64}.parquet",
+        ):
+            with self.subTest(filename=filename):
+                path = self.runtime / filename
+                path.parent.mkdir(parents=True, exist_ok=True)
+                pl.DataFrame({"value": ["private"]}).write_parquet(path)
+                assert dataset_updates.public_path(path, self.runtime) is None
+                assert not dataset_available(filename, self.runtime)
+                response = self.client.get("/data/", params={"file": filename})
+                assert response.status_code == HTTPStatus.BAD_REQUEST
+                assert filename not in response.text
+
+    def test_repair_headers_stay_with_the_visibility_checked_reader(
+        self,
+    ) -> None:
+        """Block repair projections even after a path is reused."""
+        data = {**consistency_snapshot()["consistency"], "checks": []}
+        assert data["repair_inputs"]
+        assert data["section0_repairs"]
+        filename = "data/parsed/other.parquet"
+        path = self.runtime / filename
+        path.parent.mkdir(parents=True, exist_ok=True)
+        pl.DataFrame({"page_id": [1]}).write_parquet(path)
+        with patch.object(
+            pl, "read_parquet_metadata", wraps=pl.read_parquet_metadata
+        ) as footer:
+            for _ in range(200):
+                assert dataset_available(filename, self.runtime)
+            with path.open("rb"):
+                assert dataset_available(filename, self.runtime)
+            footer.assert_called_once()
+        for name in ("consistency", "consistency-repairs", "other"):
+            with self.subTest(name=name):
+                source = path.with_name(f"{name}.parquet")
+                consistency_cache.save(source, {"data": data})
+                assert consistency_cache.read(source)["data"] == data
+                selector = source.relative_to(self.runtime).as_posix()
+                assert not dataset_available(selector, self.runtime)
+                assert (
+                    dataset_updates.baseline_evidence(
+                        source, self.runtime, "a" * 32, preserve=True
+                    )
+                    is None
+                )
+                response = self.client.get("/data/", params={"file": selector})
+                assert response.status_code == (
+                    HTTPStatus.SERVICE_UNAVAILABLE
+                    if name == "other"
+                    else HTTPStatus.BAD_REQUEST
+                )
+                assert "original_text" not in response.text
+                assert "section0_repairs" not in response.text
+
+    def test_copied_revision_tables_never_expose_rows(self) -> None:
+        """Keep private contracts and legacy columns out of links."""
+        filename = "cache/example/copied.parquet"
+        path = self.runtime / filename
+        path.parent.mkdir(parents=True)
+        for contract, columns in (
+            ("newsletter-revision-text:1", {"text": ["private-body"]}),
+            ("public-article-history:1", {"user": ["private-actor"]}),
+            ("today-in-history:1", {"text": ["private-body"]}),
+            ("report-table:inputs", {"payload": ["private-body"]}),
+            ("project-alert-metadata:2", {"user": ["private-actor"]}),
+            (None, {"revision_id": [1], "text": ["private-body"]}),
+            (None, {"revision": [1], "sha1": ["x"], "text": ["private-body"]}),
+        ):
+            with self.subTest(contract=contract):
+                table = pl.DataFrame(columns)
+                if contract:
+                    ParquetCache(
+                        schema=table.schema,
+                        contract=contract,
+                        max_rows=1,
+                        max_bytes=1024 * 1024,
+                    ).write(path, table)
+                else:
+                    table.write_parquet(path)
+                assert not dataset_available(filename, self.runtime)
+                assert (
+                    dataset_updates.file_evidence(path, self.runtime) is None
+                )
+                with patch.object(
+                    pl, "scan_parquet", side_effect=AssertionError
+                ):
+                    response = self.client.get(
+                        "/data/", params={"file": filename}
+                    )
+                assert response.status_code == HTTPStatus.SERVICE_UNAVAILABLE
+                assert "private-body" not in response.text
+                assert "private-actor" not in response.text
+
+    def test_query_preview_requires_a_selected_generation(self) -> None:
+        """Wait for the selector to commit a renamed generation."""
+        generation = "a" * 32
+        root = self.runtime / "data/parsed/article-query"
+        path = root / generation / "zh-plan.parquet"
+        path.parent.mkdir(parents=True)
+        filename = path.relative_to(self.runtime).as_posix()
+        pl.DataFrame({"page_id": [1]}).write_parquet(path)
+        assert not dataset_available(filename, self.runtime)
+        assert dataset_updates.public_path(path, self.runtime) is None
+        with self.assertRaises(LookupError):
+            read_dataset(filename, self.runtime)
+        atomic_json(
+            root / "current.json",
+            {
+                "generation": generation,
+                "schema": 2,
+                "previous": None,
+                "observed_at": {
+                    "zh": _NOW.isoformat(),
+                    "en": _NOW.isoformat(),
+                },
+            },
+            max_bytes=4096,
+        )
+        assert dataset_available(filename, self.runtime)
+        assert dataset_updates.public_path(path, self.runtime) == filename
+        assert read_dataset(filename, self.runtime)["rows"] == [{"page_id": 1}]
