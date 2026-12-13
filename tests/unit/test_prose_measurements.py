@@ -84,6 +84,7 @@ class ProseMeasurementTests(TestCase):
                 },
             },
             require_availability=True,
+            deferred=None,
         )
         self.source.reset_mock()
         empty = FileReadCache(
