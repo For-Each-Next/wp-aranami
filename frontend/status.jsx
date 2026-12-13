@@ -2,6 +2,7 @@
 import { jsx, clockAttributes, display, format, hasContent } from "./rendering.js";
 import { Fragment } from "@vue/runtime-dom";
 import { TablePager, Time } from "./shared.jsx";
+import { groupedNumber } from "../src/webservice/public_html/number_format.js";
 
 function ExecutionDuration({ event }) {
     return (
@@ -24,6 +25,7 @@ function Notes({ notes }) {
 }
 
 function PublicationResults({ publications, t }) {
+    const paginated = publications.length > 10;
     return (
         <section class="section-flat" aria-labelledby="report-publications-heading">
             <h2 id="report-publications-heading">{t.observability.publications}</h2>
@@ -31,13 +33,14 @@ function PublicationResults({ publications, t }) {
                 <div class="ui-table">
                     <div class="ui-table__table-wrapper table-scroll" tabindex="0" role="region"
                          aria-label={t.observability.publications}>
-                        <table class="ui-table__table publication-table"
-                            data-no-pagination={publications.length <= 10 ? "" : undefined}>
+                        <table class={"ui-table__table publication-table" + (paginated ? " numbered-table" : "")}
+                            data-no-pagination={paginated ? undefined : ""}>
                             <caption class="visually-hidden">{t.observability.publications}</caption>
                             <thead>
                                 <tr>
-                                    <th scope="col">{t.observability.target}</th>
-                                    <th scope="col">{t.logs.status}</th>
+                                    {paginated ? <th scope="col" class="row-number">#</th> : null}
+                                    <th scope="col" class="publication-target">{t.observability.target}</th>
+                                    <th scope="col" class="publication-status">{t.logs.status}</th>
                                     <th scope="col">{t.logs.started_at}</th>
                                     <th scope="col">{t.observability.confirmed_save}</th>
                                     <th scope="col">{t.logs.duration_label}</th>
@@ -46,8 +49,9 @@ function PublicationResults({ publications, t }) {
                             <tbody>
                                 {publications.map((publication, index) => (
                                     <tr key={index}>
-                                        <th scope="row">{display(publication.target)}</th>
-                                        <td><span class="publication-result">{display(publication.result)}</span>
+                                        {paginated ? <td class="row-number">{groupedNumber(index + 1)}</td> : null}
+                                        <th scope="row" class="publication-target">{display(publication.target)}</th>
+                                        <td class="publication-status"><span class="publication-result">{display(publication.result)}</span>
                                             {publication.failure ? <span class="operation-note">{publication.failure}</span> : null}
                                         </td>
                                         <td>{Time(publication.started, { splitTime: true })}</td>
@@ -99,7 +103,7 @@ export function ReportDetails({ report_detail, t }) {
     );
 }
 
-export function ReportLog({ events, history_pagination, language_tag, t }) {
+export function ReportLog({ events, history_offset, history_pagination, language_tag, t }) {
     return (
         <section class="section-flat" aria-labelledby="recent-events">
             <h3 id="recent-events" data-heading-link="">{t.reports.log}</h3>
@@ -113,20 +117,22 @@ export function ReportLog({ events, history_pagination, language_tag, t }) {
                             title={t.reports.log} t={t} />
                 <div class="ui-table">
                     <div class="ui-table__table-wrapper table-scroll" tabindex="0" role="region" aria-label={t.reports.log}>
-                        <table class="ui-table__table operations-table history-table">
+                        <table class="ui-table__table operations-table history-table numbered-table">
                             <caption class="visually-hidden">{t.reports.log}</caption>
                             <thead>
                                 <tr>
+                                    <th scope="col" class="row-number">#</th>
                                     <th scope="col">{t.logs.started_at}</th>
                                     <th scope="col">{t.logs.task_label}</th>
                                     <th scope="col">{t.logs.status}</th>
                                 </tr>
                             </thead>
                             <tbody>
-                                {events.map(event => (
+                                {events.map((event, index) => (
                                     <tr key={event.run_id} data-key={event.popup_id}>
+                                        <td class="row-number">{groupedNumber(history_offset + index + 1)}</td>
                                         <td>{Time(event.time, { splitTime: true })}</td>
-                                        <td>{event.task}</td>
+                                        <th scope="row">{event.task}</th>
                                         <td><a id={event.popup_id} class="status-link" href={event.detail_url}>{event.result}</a>
                                             {event.edit_suffix ? <span class="operation-note">{event.edit_suffix}</span> : null}
                                             {event.notes.map((note, index) => (

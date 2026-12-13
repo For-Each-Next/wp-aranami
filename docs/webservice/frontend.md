@@ -121,6 +121,11 @@ and server-side sorting update the affected results in place. Keep the page
 frame and unrelated sections mounted. Update the rows, range, page links,
 and the empty state together after accepting a result.
 
+Paginated tables use a leading `#` column with bold row numbers and
+regular-weight row titles. The number is the row's one-based position in the
+filtered and sorted result, continuing across pages. Native HTML and browser
+updates use the same numbering. Keep the index outside the sort options.
+
 Show an indeterminate progress bar beside the affected results or on the
 active pager while the browser waits for data, and mark the affected region
 busy. Keep the previous rows and the committed URL visible during the request.
@@ -542,7 +547,8 @@ The **Selection rules** link beside the UTC observation time opens a dialog.
 It explains how the collector follows P31, P279, P921 and P360, shows the
 complete list of Wikidata classes directly, and identifies the badges on
 Wikipedia sitelinks.
-It also explains the Chinese project grade and the P424/P1098 edition order.
+It also explains the Chinese project grade and the edition order based on the
+[2015 games revenue ranking][badge-market-ranking].
 With JavaScript disabled, the link opens the same content inline.
 
 Each badge type has a checkbox. Count and link each foreign Wikipedia edition
@@ -554,13 +560,14 @@ filter, selecting fewer types shows topics with a matching foreign edition.
 Clearing every badge checkbox gives an empty result. The Filters accordion
 starts open, as on the Article List. The native checkbox groups appear in the
 order **Badge types**, **Project assessment**, and **Limit by language**. Show
-all available foreign edition choices directly and order the codes by saved
-speaker estimates, largest first, then by code. Codes without an estimate
-follow the known estimates. Leaving language and project assessment unchecked
-includes all editions and assessments. A topic qualifies when any chosen
-edition carries a checked badge. Each row links to every foreign edition with
-a checked badge. Project assessment choices match any selected grade and
-combine with the edition and badge filters before paging topics. Each ranked
+all available foreign edition choices directly. Languages from the ranking
+appear first in market order, then all other editions appear in alphabetical
+code order. Each row uses the same order for its foreign links. Leaving
+language and project assessment unchecked includes all editions and
+assessments. A topic qualifies when any chosen edition carries a checked
+badge. Each row links to every foreign edition with a checked badge. Project
+assessment choices match any selected grade and combine with the edition and
+badge filters before paging topics. Each ranked
 grade in the current Video games project profile has its own checkbox,
 including list grades. In Chinese, use the compact Article List grade labels
 with their full names in tooltips where they differ. Other assessment includes
@@ -570,6 +577,8 @@ Chinese article is absent or redirected.
 Links, filtering and pagination work with JavaScript disabled.
 Distinguish a missing observation from an empty selection, keep source titles
 unchanged, and show the saved UTC date.
+
+[badge-market-ranking]: https://gamingrespawn.com/featured/2466/top-100-countries-by-games-revenue-revealed/
 
 ## Localization and live status
 

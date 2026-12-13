@@ -105,26 +105,28 @@ class StatusPresentationTests(unittest.TestCase):  # ruff: ignore[too-many-publi
                 assert f'id="report-details-{identifier}"' in output
 
     def test_execution_columns_and_result_trigger(self) -> None:
-        """Link the three summary columns to the saved execution."""
+        """Index the history and link to the saved execution."""
         output = self.render("zh-hans")
         table = re.search(
-            r'<table class="[^\"]*history-table">(.*?)</table>',
+            r'<table class="[^"]*history-table numbered-table">(.*?)</table>',
             output,
             re.DOTALL,
         )[1]
         headings = re.findall(r'<th scope="col"[^>]*>(.*?)</th>', table)
-        assert headings == ["作业开始时间", "内容", "结果"]
+        assert headings == ["#", "作业开始时间", "内容", "结果"]
         cells = re.findall(
             r"<t[dh][^>]*>(.*?)</t[dh]>",
             table.split("<tbody>")[1],
             re.DOTALL,
         )
-        assert "aria-haspopup" not in cells[1]
-        assert cells[1] == Interface("zh-hans").text("routine.pageviews")
-        assert 'href="/monitor/?run_id=' in cells[2]
+        assert cells[0] == "1"
+        assert "aria-haspopup" not in cells[2]
+        assert cells[2] == Interface("zh-hans").text("routine.pageviews")
+        assert f'<th scope="row">{cells[2]}</th>' in table
+        assert 'href="/monitor/?run_id=' in cells[3]
         assert "job-stages" not in output
-        assert 'datetime="2026-10-18T11:59:47Z"' in cells[0]
-        assert "<span>2026-10-18</span> <span>11:59:47</span>" in cells[0]
+        assert 'datetime="2026-10-18T11:59:47Z"' in cells[1]
+        assert "<span>2026-10-18</span> <span>11:59:47</span>" in cells[1]
         assert "2026-10-17" not in table
         assert Interface("zh-hans").text("logs.activity") not in output
         assert (
@@ -242,11 +244,22 @@ class StatusPresentationTests(unittest.TestCase):  # ruff: ignore[too-many-publi
             }
             output = self.render(report="pageviews")
             table = re.search(
-                r'<table class="ui-table__table publication-table"([^>]*)>',
+                r'<table class="ui-table__table publication-table([^>]*)>'
+                r"(.*?)</table>",
                 output,
+                re.DOTALL,
             )
             assert table is not None
             assert ("data-no-pagination" in table[1]) is (count == 10)
+            assert ("numbered-table" in table[1]) is (count > 10)
+            row_heading = '<th scope="row" class="publication-target">'
+            assert table[2].count(row_heading) == count
+            numbers = re.findall(
+                r'<td class="row-number">(\d+)</td>', table[2]
+            )
+            assert numbers == (
+                list(map(str, range(1, count + 1))) if count > 10 else []
+            )
 
     def test_latest_attempt_preserves_last_confirmed_save(self) -> None:
         """Retain the last confirmed save across later attempts."""

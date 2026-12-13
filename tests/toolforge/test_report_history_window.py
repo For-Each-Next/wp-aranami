@@ -135,6 +135,9 @@ class TestWeeklyHistory(TestCase):
             stages.assert_called_once()
         assert 'data-page="2"' in output
         assert 'data-total="500"' in output
+        assert re.findall(r'<td class="row-number">(\d+)</td>', output) == [
+            str(number) for number in range(_PAGE_SIZE + 1, 2 * _PAGE_SIZE + 1)
+        ]
         assert "page=2&amp;lang=en#job-history-" in detail
 
     @staticmethod

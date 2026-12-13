@@ -164,6 +164,10 @@ class TestDatasetViewer(TestCase):
         assert "size=20" in response.text
         assert "Member 39" in response.text
         assert "Member 40" not in response.text
+        assert '<th scope="col" class="row-number">#</th>' in response.text
+        assert re.findall(
+            r'<td class="row-number">(\d+)</td>', response.text
+        ) == list(map(str, range(21, 41)))
 
     def test_data_help_and_preview_preserve_locale_and_original_facts(
         self,

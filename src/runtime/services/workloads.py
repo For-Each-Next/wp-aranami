@@ -21,7 +21,11 @@ from runtime.observability.execution import (
     execution_outcomes,
     execution_trigger,
 )
-from shared.config import PROJECT_DATA_SCOPES, TASK_DEFINITIONS
+from shared.config import (
+    ARTICLE_REFRESH_MINUTES,
+    PROJECT_DATA_SCOPES,
+    TASK_DEFINITIONS,
+)
 from shared.toolforge.jobs import (
     ARTICLE_DATA,
     ARTICLE_HISTORY,
@@ -91,7 +95,8 @@ ARTICLE_OUTPUT = "article-statistics-output"
 _HISTORY_WINDOW = dt.timedelta(seconds=55)
 _ARTICLE_CHECKPOINT = dt.timedelta(seconds=5)
 _LIVE_METADATA_WINDOW = dt.timedelta(seconds=100)
-_PROJECT_REVISION_SLICE = 20
+_PROJECT_REVISION_DEFAULT_SECONDS = 40
+_PROJECT_REVISION_CHECKPOINT_SECONDS = 10
 _LOGGER = logging.getLogger(__name__)
 _WORKLOADS = {
     "fetch": {
@@ -319,19 +324,31 @@ def _refresh_article_data(runtime: Path, cycle: dt.datetime) -> None:
 
 
 def _refresh_project_revisions(runtime: Path, cycle: dt.datetime) -> None:
-    """Advance the two project archives independently in one idle slice.
+    """Advance both project archives through consecutive saved batches.
 
     Raises:
         ExceptionGroup: One or more project scans failed and will retry.
     """
-    configure_pywikibot()
+    deadline = lifecycle.worker_deadline()
+    stop_at = (
+        deadline - _PROJECT_REVISION_CHECKPOINT_SECONDS
+        if deadline is not None
+        else monotonic() + _PROJECT_REVISION_DEFAULT_SECONDS
+    )
+    slot = _utc_now().minute // ARTICLE_REFRESH_MINUTES
+    scopes = PROJECT_DATA_SCOPES[::-1] if slot % 2 else PROJECT_DATA_SCOPES
     failures = []
+    configure_pywikibot()
 
     def should_yield(deadline: float) -> bool:
         """Return whether the collector should pause before a batch."""
         return monotonic() >= deadline or not lifecycle.enabled(runtime)
 
-    for language, project in PROJECT_DATA_SCOPES:
+    for index, (language, project) in enumerate(scopes):
+        if should_yield(stop_at):
+            break
+        started = monotonic()
+        wiki_deadline = started + (stop_at - started) / (len(scopes) - index)
         wiki = f"{language}wiki"
         archive = project_archive(runtime, wiki)
         if archive is None:
@@ -347,10 +364,7 @@ def _refresh_project_revisions(runtime: Path, cycle: dt.datetime) -> None:
                 pywikibot.Site(language, "wikipedia"),
                 snapshot.tables["members"],
                 runtime=runtime,
-                should_yield=partial(
-                    should_yield,
-                    monotonic() + _PROJECT_REVISION_SLICE,
-                ),
+                should_yield=partial(should_yield, wiki_deadline),
             )
             _LOGGER.info(
                 "%s revision history sweep complete: %s.", wiki, complete

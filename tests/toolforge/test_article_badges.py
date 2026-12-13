@@ -49,6 +49,22 @@ def badge_observation() -> badges.BadgeObservation:
     ]
     rows.extend([
         (
+            "Q105",
+            "ko",
+            "게임",
+            "https://ko.wikipedia.org/wiki/게임",
+            [_FEATURED],
+            None,
+        ),
+        (
+            "Q108",
+            "ar",
+            "لعبة",
+            "https://ar.wikipedia.org/wiki/لعبة",
+            [_FEATURED],
+            None,
+        ),
+        (
             "Q101",
             "zh",
             "第一款遊戲",
@@ -249,7 +265,7 @@ class ArticleBadgesPageTests(TestCase):
         assert index.status_code == HTTPStatus.OK
         assert "各語言版本徽章" in index.text
         assert f'href="{_ROUTE}" aria-current="page"' in index.text
-        assert '<th scope="col">#</th>' in index.text
+        assert '<th scope="col" class="row-number">#</th>' in index.text
         assert '<th scope="col">主題</th>' in index.text
         assert f'action="{_ROUTE}"' in index.text
         assert _BadgeControls(index.text).checked == set(_ALL_BADGES)
@@ -276,7 +292,9 @@ class ArticleBadgesPageTests(TestCase):
         assert "https://www.wikidata.org/wiki/Q101" in row
         assert "Good article · Recommended article" in row
         _assert_editions(full.text, "Q101", ["en", "ja"])
-        _assert_editions(full.text, "Q112", ["fa", "de"])
+        _assert_editions(full.text, "Q105", ["ja", "ko"])
+        _assert_editions(full.text, "Q108", ["ja", "ar"])
+        _assert_editions(full.text, "Q112", ["de", "fa"])
         _assert_editions(full.text, "Q200", [])
 
         subject = _topic_row(full.text, "Q200").split("</th>", 1)[0]
@@ -315,7 +333,12 @@ class ArticleBadgesPageTests(TestCase):
             assert Interface(locale).text("article_badges.rules") in rules
             assert '<ul class="badge-scope-classes">' in rules
             assert "<details" not in rules
-            for prop in ("P31", "P279", "P921", "P360", "P424", "P1098"):
+            assert Interface(locale).text("article_badges.ordering") in rules
+            assert (
+                'href="https://gamingrespawn.com/featured/2466/'
+                'top-100-countries-by-games-revenue-revealed/"' in rules
+            )
+            for prop in ("P31", "P279", "P921", "P360"):
                 assert (
                     f'href="https://www.wikidata.org/wiki/Property:{prop}"'
                     in rules
@@ -405,7 +428,7 @@ class ArticleBadgesPageTests(TestCase):
         )
         assert all_choices.status_code == HTTPStatus.OK
         _assert_editions(all_choices.text, "Q101", ["en", "ja"])
-        _assert_editions(all_choices.text, "Q112", ["fa", "de"])
+        _assert_editions(all_choices.text, "Q112", ["de", "fa"])
         assert "零徽章遊戲" not in all_choices.text
 
     def test_invalid_paths_and_filters_are_rejected(self) -> None:
@@ -480,7 +503,7 @@ class ArticleBadgesPageTests(TestCase):
         ]
         assert re.findall(
             r'type="checkbox" name="edition" value="([^"]+)"', response.text
-        ) == ["en", "ja", "fa", "de"]
+        ) == ["en", "ja", "ko", "de", "ar", "fa"]
         assert {
             "lang": {"en"},
             "edition": {"ja"},

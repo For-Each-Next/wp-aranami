@@ -107,15 +107,16 @@ selects at most 32 talks and admits source reads for 14 seconds. An
 attribution pass selects at most eight article heads and admits source reads
 for 25 seconds. Both article directories use the saved public revision
 archive and replay exact histories with the locked WikiWho library. The
-initial archive fill fetches at most two batches of up to 50 missing bodies
-per article per pass, serially. A download or a replay that has yet to start
-remains eligible when the pass yields. An interrupted replay keeps its usual
-retry delay so other histories can run. Author activity follows attribution
-so the pass can check newly credited accounts. The webservice validates the
-same directory selections and uses the same HTML and bounded response
-representations as the Chinese Article List, with each cohort scoped to
-its own wiki. After observing the
-Chinese project membership, the live pass uses a short independent replica
+[background archive](data/project-revision-mirror.md#acquisition-and-local-reads)
+downloads consecutive batches in the maintenance window. A replay can also
+fill up to two batches of 50 missing bodies per article per pass. Work that
+has yet to start remains eligible when the pass yields. An interrupted replay
+keeps its usual retry delay so other histories can run. Author activity follows
+attribution so the pass can check newly credited accounts. The webservice
+validates the same directory selections and uses the same HTML and bounded
+response representations as the Chinese Article List, with each cohort scoped
+to its own wiki. After observing the Chinese project membership, the live pass
+uses a short independent replica
 slice to checkpoint creators. It then checks exact revision visibility and
 checkpoints the current cohort before enrichment and the general talk revision
 scan. Live and idle collection read missing public editor histories in

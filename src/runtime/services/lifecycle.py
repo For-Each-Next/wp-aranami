@@ -25,6 +25,7 @@ if TYPE_CHECKING:
     from types import FrameType
 
 _LOGGER = logging.getLogger(__name__)
+_WORKER_DEADLINE = "ARANAMI_WORKER_MONOTONIC_DEADLINE"
 _SOURCE_CHECK_SECONDS = 5
 _DRAIN_SECONDS = 15
 
@@ -38,6 +39,12 @@ def enabled(runtime: Path) -> bool:
     return (runtime / ACTIVE_PATH).is_file() and (
         runtime / GROUPED_PATH
     ).is_file()
+
+
+def worker_deadline() -> float | None:
+    """Return the process supervisor's monotonic deadline if bounded."""
+    deadline = os.environ.get(_WORKER_DEADLINE)
+    return float(deadline) if deadline is not None else None
 
 
 def run_worker(
@@ -64,9 +71,19 @@ def run_worker(
         name,
         cycle.isoformat(),
     ]
-    with subprocess.Popen(command, start_new_session=True) as worker:  # ruff: ignore[subprocess-without-shell-equals-true]
+    environment = os.environ.copy()
+    deadline = None if seconds is None else monotonic() + seconds
+    if deadline is None:
+        environment.pop(_WORKER_DEADLINE, None)
+    else:
+        environment[_WORKER_DEADLINE] = str(deadline)
+    with subprocess.Popen(  # ruff: ignore[subprocess-without-shell-equals-true]
+        command,
+        start_new_session=True,
+        env=environment,
+    ) as worker:
         try:
-            result = _wait_worker(worker, seconds, stopped)
+            result = _wait_worker(worker, deadline, stopped)
         except subprocess.TimeoutExpired:
             with suppress(ProcessLookupError):
                 os.killpg(worker.pid, signal.SIGKILL)
@@ -77,7 +94,7 @@ def run_worker(
 
 def _wait_worker(
     worker: subprocess.Popen,
-    seconds: float | None,
+    deadline: float | None,
     stopped: Event | None,
 ) -> int:
     """Wait within the workload deadline and shutdown grace period.
@@ -89,8 +106,10 @@ def _wait_worker(
         subprocess.TimeoutExpired: The child exceeded either deadline.
     """
     if stopped is None:
-        return worker.wait(timeout=seconds)
-    deadline = None if seconds is None else monotonic() + seconds
+        remaining = (
+            None if deadline is None else max(0, deadline - monotonic())
+        )
+        return worker.wait(timeout=remaining)
     while not stopped.is_set():
         remaining = deadline - monotonic() if deadline is not None else None
         timeout = (

@@ -12,19 +12,19 @@
 </span></label>
 {% endfor %}
 {%- endmacro %}
-{% macro date_input(name, value, label=none, error_id=none) -%}
-{% if label %}<label><span class="visually-hidden">{{ label }}</span>{% endif %}
-<span class="cdx-text-input"><input class="cdx-text-input__input" type="date" name="{{ name }}" value="{{ value }}" max="9999-12-31"{% if error_id %} aria-describedby="{{ error_id }}"{% endif %}></span>
-{% if label %}</label>{% endif %}
+{% macro title_input(directory) -%}
+<span class="cdx-text-input{% if directory.error %} cdx-text-input--status-error{% endif %}"><input class="cdx-text-input__input" id="quality-history-title" type="search" name="title" maxlength="{{ directory.title_limit | default(200) }}" value="{{ directory.title }}"{% if directory.error %} aria-invalid="true" aria-describedby="quality-history-title-error"{% endif %}></span>
+{%- endmacro %}
+{% macro date_input(name, value, label, error_id=none) -%}
+<label><span class="visually-hidden">{{ label }}</span>
+  <span class="cdx-text-input"><input class="cdx-text-input__input" type="date" name="{{ name }}" value="{{ value }}" max="9999-12-31"{% if error_id %} aria-describedby="{{ error_id }}"{% endif %}></span>
+</label>
 {%- endmacro %}
 {% macro dates(start_name, end_name, from_date, to_date, error_id) -%}
-<div class="form-options quality-history-dates">
-  <label class="form-field"><span>{{ t.quality_history.date_from }}</span>
-    {{ date_input(start_name, from_date) }}
-  </label>
-  <label class="form-field"><span>{{ t.quality_history.date_to }}</span>
-    {{ date_input(end_name, to_date, error_id=error_id) }}
-  </label>
+<div class="quality-history-date-fields">
+  {{ date_input(start_name, from_date, t.quality_history.date_from) }}
+  <span aria-hidden="true">{{ t.quality_history.date_separator }}</span>
+  {{ date_input(end_name, to_date, t.quality_history.date_to, error_id) }}
 </div>
 {%- endmacro %}
 {% block assets %}
@@ -95,27 +95,23 @@
       {{ pager_fields(directory.filter_fields) }}
       <div class="quality-history-title">
         <div class="form-options quality-history-title-options">
+          {% if directory.english %}<div class="quality-history-title-field">{% endif %}
           <label class="form-label" for="quality-history-title">{{ t.quality_history.title }}</label>
+          {% if directory.english %}{{ title_input(directory) }}</div>{% endif %}
           {% for name in ['case_sensitive', 'script_sensitive', 'regex'] if name != 'script_sensitive' or not directory.english %}
           {{ checkboxes(name, {'1': t.quality_analysis[name]}, ('1',) if directory[name] else ()) }}
           {% endfor %}
         </div>
-        <div class="form-fields">
-          <span class="cdx-text-input{% if directory.error %} cdx-text-input--status-error{% endif %}"><input class="cdx-text-input__input" id="quality-history-title" type="search" name="title" maxlength="{{ directory.title_limit | default(200) }}" value="{{ directory.title }}"{% if directory.error %} aria-invalid="true" aria-describedby="quality-history-title-error"{% endif %}></span>
-          <p id="quality-history-title-error" class="quality-history-search-error" role="alert" data-paged-title-error>{{ directory.error }}</p>
-        </div>
+        {% if not directory.english %}<div class="form-fields">{{ title_input(directory) }}</div>{% endif %}
+        <p id="quality-history-title-error" class="quality-history-search-error" role="alert" data-paged-title-error>{{ directory.error }}</p>
       </div>
       <fieldset class="form-fieldset">
         <legend>{{ t.quality_authorship.grade }}</legend>
         <div class="form-options">{{ checkboxes('article_grade', directory.grades, directory.selected_grades) }}</div>
       </fieldset>
-      <fieldset class="form-fieldset quality-history-listing-range" data-history-date-range>
+      <fieldset class="form-fieldset quality-history-date-range" data-history-date-range>
         <legend>{{ t.quality_history.listed }}</legend>
-        <div class="quality-history-listing-dates">
-          {{ date_input('listed_from', directory.listed_from, t.quality_history.date_from) }}
-          <span aria-hidden="true">{{ t.quality_history.date_separator }}</span>
-          {{ date_input('listed_to', directory.listed_to, t.quality_history.date_to, 'quality-history-listing-error') }}
-        </div>
+        {{ dates('listed_from', 'listed_to', directory.listed_from, directory.listed_to, 'quality-history-listing-error') }}
         <p class="quality-history-search-error" id="quality-history-listing-error" role="status" data-history-date-error data-date-order="{{ t.quality_history.date_order }}"></p>
       </fieldset>
       {% if directory.workgroups %}
@@ -138,10 +134,10 @@
   <div data-paged-results{% if not directory.articles %} hidden{% endif %}>
   {{ pager(directory.pagination, directory.url, directory.pager_fields, t.quality_history.article_list, size_name='article_size') }}
   <div class="table-scroll" tabindex="0" role="region" aria-labelledby="quality-history-articles">
-    <table class="ui-table__table quality-history-article-table" data-no-pagination data-no-sort>
+    <table class="ui-table__table quality-history-article-table numbered-table" data-no-pagination data-no-sort>
       <caption class="visually-hidden">{{ t.quality_history.article_list }}</caption>
       <thead><tr>
-        <th scope="col">#</th>
+        <th scope="col" class="row-number">#</th>
         <th scope="col">{{ t.quality_authorship.article }}</th>
         <th scope="col">{{ t.quality_authorship.grade }}</th>
         <th scope="col">{{ t.quality_analysis.importance }}</th>
@@ -153,7 +149,7 @@
       <tbody>
         {% for article in directory.articles %}
         <tr>
-          <td class="ui-table__table__cell--align-number">{{ article.number | grouped_number }}</td>
+          <td class="row-number">{{ article.number | grouped_number }}</td>
           <th scope="row"{% if directory.english %} lang="en"{% endif %}><bdi>{{ article.article }}</bdi></th>
           <td>{{ assessment_label(article.grade_label, article.grade_color) if article.grade_color else article.grade_label }}</td>
           <td>{{ assessment_label(article.importance_label, article.importance_color) if article.importance_color else article.importance_label }}</td>
@@ -187,7 +183,7 @@
         <legend>{{ t.quality_history.filter_result }}</legend>
         <div class="form-options">{{ checkboxes('view', history.results, history.selected_results) }}</div>
       </fieldset>
-      <fieldset class="form-fieldset" data-history-date-range>
+      <fieldset class="form-fieldset quality-history-date-range" data-history-date-range>
         <legend>{{ t.quality_history.year }}</legend>
         {{ dates('date_from', 'date_to', history.date_from, history.date_to, 'quality-history-search-error') }}
         <p class="quality-history-search-error" id="quality-history-search-error" role="status" data-history-date-error data-paged-search-error data-date-order="{{ t.quality_history.date_order }}" data-failed="{{ t.reports.page_failed }}"></p>
@@ -205,14 +201,15 @@
   <div data-paged-results{% if not history.events %} hidden{% endif %}>
   {{ pager(history.pagination, history.event_url, history.pager_fields, t.quality_history.events) }}
   <div class="table-scroll" tabindex="0" role="region" aria-label="{{ t.quality_history.events }}">
-    <table class="ui-table__table quality-history-table" data-no-pagination>
+    <table class="ui-table__table quality-history-table numbered-table" data-no-pagination>
       <caption class="visually-hidden">{{ t.quality_authorship.sort_caption }}</caption>
-      <thead><tr>{% for column in history.columns %}
+      <thead><tr><th scope="col" class="row-number">#</th>{% for column in history.columns %}
         <th scope="col"{% if column.order %} aria-sort="{{ column.order }}"{% endif %}>{% if column.url %}<a class="ui-table__table__sort-button" href="{{ column.url }}">{{ column.label }}</a>{% else %}{{ column.label }}{% endif %}</th>
       {% endfor %}</tr></thead>
       <tbody>
         {% for event in history.events %}
         <tr>
+          <td class="row-number">{{ event.number | grouped_number }}</td>
           <th scope="row">{{ event.article }}</th>
           <td>{{ assessment_label(event.grade, event.grade_color) }}</td>
           <td><a href="{{ event.source }}">{{ event.action }}</a></td>

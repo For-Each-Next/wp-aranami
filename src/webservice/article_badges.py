@@ -31,6 +31,24 @@ if TYPE_CHECKING:
 
 ROUTE = "/badges/"
 _ALL_BADGES = tuple(ARTICLE_BADGES)
+_MARKET_EDITION_RANK = {
+    code: rank
+    for rank, code in enumerate((
+        "en",
+        "ja",
+        "ko",
+        "de",
+        "fr",
+        "es",
+        "it",
+        "pt",
+        "ru",
+        "tr",
+        "nl",
+        "hi",
+        "pl",
+    ))
+}
 _PROFILE = assessment_profile("zhwiki", "电子游戏")
 _GRADE_CODES = {
     label.raw_value: label.code
@@ -180,6 +198,15 @@ def _paging(
     }
 
 
+def _edition_order(code: str) -> tuple[int, str]:
+    """Sort the ranked game-market editions first.
+
+    Returns:
+        The market position followed by the edition code for ties.
+    """
+    return _MARKET_EDITION_RANK.get(code, len(_MARKET_EDITION_RANK)), code
+
+
 def _add_sitelinks(
     topics: list[Record],
     sitelinks: pl.DataFrame,
@@ -217,7 +244,9 @@ def _add_sitelinks(
                 assessment_color(grade.code, "class") if grade else None
             ) or assessment_color("Unassessed", "class")
         row["foreign"] = [
-            link for link in versions.values() if link["matching_foreign"]
+            versions[code]
+            for code in sorted(versions, key=_edition_order)
+            if versions[code]["matching_foreign"]
         ]
 
 
@@ -270,7 +299,6 @@ def badge_context(
     recognized = frame.filter(pl.col("badges").list.len() > 0)[
         "edition"
     ].unique()
-    speakers = dict(observation.languages.iter_rows())
     status_titles = {
         code: interface.text(message)
         for code, message in _STATUS_MESSAGES.items()
@@ -283,7 +311,7 @@ def badge_context(
         "selected_editions": filters.editions,
         "editions": sorted(
             (set(recognized) | set(filters.editions)) - {"zh"},
-            key=lambda code: (-speakers.get(code, -1), code),
+            key=_edition_order,
         ),
         "zh_status_labels": {
             code: grade_label(code, interface)

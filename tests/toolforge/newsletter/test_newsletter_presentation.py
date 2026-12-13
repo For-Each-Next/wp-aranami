@@ -507,18 +507,20 @@ class NewsletterPresentationTests(unittest.TestCase):
 
     @staticmethod
     def test_chart_previews_are_deferred_with_a_native_fallback() -> None:
-        """Keep deferred previews and native figure and source links."""
+        """Keep lazy previews and show file links before the date."""
         value = _issue()
         chart = {
             "url": "/newsletter/charts/annual.png",
             "source_url": "/newsletter/charts/annual.py",
+            "file_page_url": "/newsletter/charts/annual.wikitext",
             "filename": "Annual chart.png",
-            "title": "Annual chart",
-            "label": "English",
-            "language": "en",
+            "title": "各年新增、晋级高品质条目数量",
+            "caption": "Chart 1 (zh-CN)",
+            "language": "zh-cn",
+            "data_through": "2026-12-12",
         }
         value["pages"][0]["charts"] = [chart]
-        output = render_newsletter(value, "en")
+        output = render_newsletter(value, "zh-hans")
 
         assert (
             '<span class="cdx-accordion__header__title">'
@@ -528,16 +530,24 @@ class NewsletterPresentationTests(unittest.TestCase):
         assert 'href="#newsletter-figures-1" data-newsletter-figures' in output
         assert (
             '<img data-newsletter-chart-src="/newsletter/charts/annual.png" '
-            'alt="Annual chart" loading="lazy">'
+            'lang="zh-cn" alt="各年新增、晋级高品质条目数量" loading="lazy">'
         ) in output
         assert (
             '<noscript><img src="/newsletter/charts/annual.png" '
-            'alt="Annual chart" loading="lazy"></noscript>'
+            'lang="zh-cn" alt="各年新增、晋级高品质条目数量" '
+            'loading="lazy"></noscript>'
         ) in output
-        assert (
-            'href="/newsletter/charts/annual.png" download="Annual chart.png"'
-        ) in output
-        assert 'href="/newsletter/charts/annual.py"' in output
+        caption_parts = (
+            (
+                'href="/newsletter/charts/annual.png" '
+                'download="Annual chart.png" lang="en">Chart 1 (zh-CN)</a>'
+            ),
+            'href="/newsletter/charts/annual.py">制图源代码</a>',
+            'href="/newsletter/charts/annual.wikitext">文件描述页</a>',
+            '数据截至 <time datetime="2026-12-12">2026-12-12</time>',
+        )
+        positions = [output.index(part) for part in caption_parts]
+        assert positions == sorted(positions)
 
     @staticmethod
     def test_legacy_issue_does_not_claim_a_daily_archive() -> None:

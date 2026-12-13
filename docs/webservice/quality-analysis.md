@@ -167,18 +167,20 @@ newest first, with titles breaking ties and undated entries at the end.
 
 The English article list uses the latest complete saved English Video games
 project cohort. The title search offers case-sensitive and regular expression
-options. The last column links to a saved Chinese Wikipedia counterpart when
-available. It uses the English project's workgroups and maintenance labels.
+options. The label, search field and options appear in that order on one row
+when space allows. The last column links to a saved Chinese Wikipedia
+counterpart when available. It uses the English project's workgroups and
+maintenance labels.
 
 Title search matches part of the title. `|` separates alternatives in a
 literal search and follows regular expression syntax in regular expression
-mode. The title label and its matching options share a row above the search
-field where space allows. The title controls can match case and distinguish
-Simplified and Traditional characters. Selected grades match any checked
-grade, and selected workgroups match any checked workgroup. The listing date
-label and its two date fields form one range, with a localized separator and
-accessible start and end labels. Both bounds are inclusive. An undated entry
-can appear when both date fields are empty.
+mode. In the Chinese directory, the title label and its matching options
+appear above the search field. The title controls can match case and
+distinguish Simplified and Traditional characters. Selected grades match any
+checked grade, and selected workgroups match any checked workgroup. The listing
+date label and its two date fields form one range, with a localized separator
+and accessible start and end labels. Both bounds are inclusive. An undated
+entry can appear when both date fields are empty.
 
 The quality-history view validates the title and its checkbox options
 (`title`, `case_sensitive`, `script_sensitive`, `regex`), repeated
@@ -191,10 +193,12 @@ event filters. Search and **Clear filters** return the article list to page one.
 ### Event records
 
 Event records have a Codex Accordion with grade and result checkboxes and
-optional start and end date pickers. A group with no checks includes every
-option. Checked values within a group match any of the selected values. The
-date range includes both endpoints and accepts either bound on its own. A
-date bound requires a dated event. Clear filters returns to all event records.
+an optional date range. The Year label, start field, localized separator and
+end field share one row on both history pages. Each date field keeps its own
+accessible name. A group with no checks includes every option. Checked values
+within a group match any of the selected values. The date range includes both
+endpoints and accepts either bound on its own. A date bound requires a dated
+event. Clear filters returns to all event records.
 
 The `/quality-history/` webservice validates repeated `grade` and `view`
 values and the `date_from` and `date_to` calendar dates. Existing single-grade,
@@ -206,11 +210,12 @@ keeps the displayed results and the filter inputs so readers can retry. The GET
 form also works without scripts.
 
 Readers can sort by article, grade, action or date in both directions. The
-initial order shows newest dates first, and unknown dates sort last in either
-date order. Notes
-name the lower grade held before a dated promotion when the saved records
-establish it, even when filters hide that earlier event. Where multiple
-events share one date, that date's recognition uses the prior day's standing.
+index starts at one in the current filtered order and continues across pages.
+The initial order shows newest dates first, and unknown dates sort last in
+either date order. Notes name the lower grade held before a dated promotion
+when the saved records establish it, even when filters hide that earlier event.
+Where multiple events share one date, that date's recognition uses the prior
+day's standing.
 The shared Project articles pager offers 10, 20, 50 or 100 records per page and
 keeps the selected filters and order. Article titles link to Wikipedia and event
 names link to the exact saved talk revision. Article-specific URLs accept the

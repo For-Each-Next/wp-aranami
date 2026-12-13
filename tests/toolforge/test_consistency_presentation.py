@@ -17,10 +17,10 @@ from webservice.pages import (
 )
 from webservice.presentation import Interface
 
-_TABLE = '<table class="ui-table__table consistency-table"'
+_TABLE = '<table class="ui-table__table consistency-table numbered-table"'
 _ORDINAL = (
     '<td class="ui-table__table__cell--align-number'
-    ' consistency-ordinal">{}</td>'
+    ' consistency-ordinal row-number">{}</td>'
 )
 
 

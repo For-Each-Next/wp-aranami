@@ -60,10 +60,10 @@
   <div data-paged-results{% if not badges.paging.total %} hidden{% endif %}>
   {{ pager(badges.paging, badges.url, badges.fields, t.article_badges.topics) }}
   <div class="ui-table__table-wrapper" tabindex="0" role="region" aria-labelledby="badge-results">
-    <table class="ui-table__table article-badges-table" data-no-pagination data-no-sort>
+    <table class="ui-table__table article-badges-table numbered-table" data-no-pagination data-no-sort>
       <caption class="visually-hidden">{{ t.article_badges.ordering }}</caption>
       <thead><tr>
-        <th scope="col">#</th>
+        <th scope="col" class="row-number">#</th>
         <th scope="col">{{ t.article_badges.subject }}</th>
         <th scope="col">QID</th>
         <th scope="col" class="ui-table__table__cell--align-number">{{ t.article_badges.edition_count }}</th>
@@ -72,7 +72,7 @@
       <tbody>
       {% for row in badges.paging['items'] %}
       <tr>
-        <td class="ui-table__table__cell--align-number">{{ badges.paging.offset + loop.index }}</td>
+        <td class="row-number">{{ (badges.paging.offset + loop.index) | grouped_number }}</td>
         <th scope="row">
           {% if row.zh_status == 'Missing' %}
             <bdi lang="{{ row.subject.lang }}">{{ row.subject.title }}</bdi>
@@ -109,7 +109,7 @@
   <p>{% for qid, label in badges.labels.items() %}<a href="https://www.wikidata.org/wiki/{{ qid }}">{{ label }}</a>{% if not loop.last %} · {% endif %}{% endfor %}</p>
   <p>{{ t.article_badges.grade_source }}</p>
   <h4>{{ t.article_badges.edition_order }}</h4>
-  <p>{{ (t.article_badges.speaker_rule | e).format(code=property_link('P424'), users=property_link('P1098')) }}</p>
+  <p>{{ t.article_badges.ordering }} <a href="https://gamingrespawn.com/featured/2466/top-100-countries-by-games-revenue-revealed/">{{ t.article_badges.ranking_source }}</a></p>
 {% endcall %}
 {% endif %}
 {% endblock %}

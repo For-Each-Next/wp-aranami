@@ -3890,6 +3890,7 @@ def render_dataset(
                 end=grouped_number(offset + len(data["rows"])),
                 total=grouped_number(data["row_count"]),
             ),
+            "offset": offset,
             "page": current,
             "page_count": page_count,
             "size": size,

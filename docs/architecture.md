@@ -673,9 +673,16 @@ the project has no banner in this snapshot.
 [Badge semantics][wikidata-badges] · [Wikibase badge configuration][badge-config]
 
 The Wikidata speaker estimate takes the largest best-ranked P1098 quantity
-for each P424 Wikimedia language code. Foreign sitelinks sort by that
-estimate descending, then by edition code. Editions without an estimate
-follow the known values. [Wikidata language use][wikidata-speakers]
+for each P424 Wikimedia language code. When a topic has no Chinese or
+English title, its fallback title uses the edition with the largest speaker
+estimate, with ties broken by edition code. [Wikidata language use][wikidata-speakers]
+
+The web report orders its language choices and foreign sitelinks by the
+principal language editions of the top 20 markets in the published 2015
+games revenue ranking. Shared languages take their first market's position.
+The order is `en`, `ja`, `ko`, `de`, `fr`, `es`, `it`, `pt`, `ru`, `tr`, `nl`,
+`hi`, `pl`, then the remaining codes in alphabetical order. The topic column
+shows the Chinese edition when available. [2015 games revenue ranking][games-revenue]
 
 The saved Parquet generation retains the assessment date separately from the
 actual collection time. Sitelinks use item ID and edition as their key.
@@ -687,6 +694,7 @@ use only saved observations.
 [wikidata-games]: https://www.wikidata.org/wiki/Wikidata:WikiProject_Video_games#Data_model
 [wikidata-game-platform]: https://www.wikidata.org/wiki/Q27666158
 [wikidata-speakers]: https://www.wikidata.org/wiki/Property:P1098
+[games-revenue]: https://gamingrespawn.com/featured/2466/top-100-countries-by-games-revenue-revealed/
 [wikidata-badges]: https://www.wikidata.org/wiki/Help:Badges
 [badge-config]: https://noc.wikimedia.org/conf/highlight.php?file=InitialiseSettings.php#l10452
 

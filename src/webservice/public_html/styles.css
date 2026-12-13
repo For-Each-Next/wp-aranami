@@ -342,15 +342,8 @@ thead th a:any-link {
     overflow-wrap: anywhere;
 }
 
-.article-badges-table tbody th {
-    font-weight: normal;
-}
-
-.article-badges-table :is(th, td):first-child {
-    inline-size: 1px;
+.article-badges-table .row-number {
     min-inline-size: calc(6ch + .8rem);
-    font-weight: 700;
-    text-align: center;
 }
 
 .article-badges-table :is(th, td):nth-child(3),
@@ -1623,11 +1616,6 @@ caption {
     font-size: .875rem;
 }
 
-.consistency-ordinal {
-    color: var(--color-subtle);
-    font-variant-numeric: tabular-nums;
-}
-
 .consistency-card p {
     margin-block: .25rem;
     max-inline-size: var(--size-4000);
@@ -1825,9 +1813,16 @@ caption {
     font-size: .875rem;
 }
 
-.row-number {
-    color: var(--color-subtle);
+.numbered-table .row-number {
+    inline-size: 1%;
+    font-weight: 700;
     font-variant-numeric: tabular-nums;
+    text-align: center;
+    white-space: nowrap;
+}
+
+.numbered-table tbody th[scope="row"] {
+    font-weight: 400;
 }
 
 .prose section {
@@ -2243,16 +2238,16 @@ footer nav {
     min-inline-size: 42rem;
 }
 
-.report-detail .publication-table th:first-child {
+.report-detail .publication-table .publication-target {
     inline-size: clamp(10rem, 25%, 18rem);
     overflow-wrap: anywhere;
 }
 
-.publication-table :is(th, td):nth-child(2) {
+.publication-table .publication-status {
     min-inline-size: 5rem;
 }
 
-.publication-table th:nth-child(2),
+.publication-table th.publication-status,
 .history-table thead th:last-child,
 .history-table .status-link,
 .activity-table thead th:first-child,
@@ -2275,7 +2270,11 @@ footer nav {
     vertical-align: top;
 }
 
-.history-table thead th:first-child {
+:is(.history-table, .publication-table) thead .row-number {
+    inline-size: 2.5rem;
+}
+
+.history-table thead th:nth-child(2) {
     inline-size: 11rem;
 }
 
@@ -2283,7 +2282,7 @@ footer nav {
     display: inline;
 }
 
-.history-table :is(th, td):nth-child(2),
+.history-table tbody th[scope="row"],
 .activity-table :is(th, td):nth-child(n + 2) {
     overflow-wrap: break-word;
 }
@@ -2309,7 +2308,7 @@ footer nav {
         white-space: normal;
     }
 
-    .history-table thead th:first-child {
+    .history-table thead th:nth-child(2) {
         inline-size: 6.5rem;
         overflow-wrap: normal;
         word-break: keep-all;
@@ -2323,11 +2322,11 @@ footer nav {
         table-layout: fixed;
     }
 
-    .report-detail .publication-table th:first-child {
+    .report-detail .publication-table .publication-target {
         inline-size: 10rem;
     }
 
-    .publication-table th:nth-child(2) {
+    .publication-table th.publication-status {
         inline-size: 5rem;
     }
 }

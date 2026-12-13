@@ -237,7 +237,7 @@ def _run_due(stopped: Event) -> None:
 
 
 def _run_backfill(stopped: Event) -> None:
-    """Admit at most one backfill slice in a free maintenance slot."""
+    """Advance revision batches and statistics in a free window."""
     if not _WORKER_LOCK.acquire(blocking=False):
         return
     try:
@@ -265,12 +265,16 @@ def _run_backfill(stopped: Event) -> None:
             + (_BACKFILL_MIN_SECONDS if statistics_pending else 0)
             and database_name(runtime) is not None
         ):
+            revision_seconds = (
+                _REVISION_WORKER_SECONDS if statistics_pending else remaining
+            )
             try:
                 run_worker(
                     "fetch",
                     PROJECT_REVISIONS,
                     cycle,
-                    _REVISION_WORKER_SECONDS,
+                    revision_seconds,
+                    stopped=stopped,
                 )
             except OSError, subprocess.SubprocessError:
                 _LOGGER.exception("Project revision collection will retry.")

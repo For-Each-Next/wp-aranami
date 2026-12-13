@@ -41,7 +41,6 @@ _RETRY_LIMIT = 20_000
 _RETRY_ENTRY_FIELDS = 2
 _RETRY_DELAY_NS = 3600 * 10**9
 _SOURCE_BATCH_BYTES = 4 * 1024 * 1024
-_MAX_STEPS = 32
 _MAX_INTEGER = (1 << 63) - 1
 _PHASES = 4
 _FIELDS = frozenset({"comment", "text", "user"})
@@ -557,9 +556,7 @@ def _advance(path: Path, collector: _Collector, *, historical: bool) -> bool:
     )
     failures = []
     failed_phases = set()
-    for _ in range(_MAX_STEPS):
-        if collector.should_yield():
-            break
+    while not collector.should_yield():
         now = time_ns()
         due = (
             progress.heads is not None,

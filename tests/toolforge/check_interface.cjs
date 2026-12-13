@@ -918,15 +918,17 @@ async function checkInterface(assetRoot) {
             assert.equal(ready, true, `template correspondence must finish displaying page ${page}`);
         };
         const checkMaintenanceCorrespondence = async paged => {
+            const expected = maintenanceCategories.map((row, index) => [String(index + 1), ...row]);
             const readVisible = `(() => {
                 const visible = node => node.checkVisibility({visibilityProperty: true});
                 return [...document.querySelectorAll('${maintenanceSection} table tbody tr')].filter(visible).map(row => [
                     row.cells[0].textContent.trim(),
-                    [...row.cells[1].querySelectorAll('a')].filter(visible).map(link => [link.textContent.trim(), link.href]),
+                    row.cells[1].textContent.trim(),
+                    [...row.cells[2].querySelectorAll('a')].filter(visible).map(link => [link.textContent.trim(), link.href]),
                 ]);
             })()`;
             if (!paged) {
-                assert.deepEqual(await evaluate(readVisible), maintenanceCategories,
+                assert.deepEqual(await evaluate(readVisible), expected,
                     'the full task and category correspondence is readable without JavaScript');
                 return;
             }
@@ -936,7 +938,7 @@ async function checkInterface(assetRoot) {
             while (offset < maintenanceCategories.length) {
                 const rows = await evaluate(readVisible);
                 assert.ok(rows.length, `template correspondence must show rows after row ${offset}`);
-                assert.deepEqual(rows, maintenanceCategories.slice(offset, offset + rows.length),
+                assert.deepEqual(rows, expected.slice(offset, offset + rows.length),
                     `template correspondence must link the configured categories after row ${offset}`);
                 offset += rows.length;
                 if (offset < maintenanceCategories.length) {
@@ -1018,6 +1020,33 @@ async function checkInterface(assetRoot) {
             assert.deepEqual(document.brokenContents, [], "contents links missing sections");
             assert.deepEqual(document.unlabelledControls, [], "form controls lack accessible labels");
             assert.deepEqual(await evaluate(`(${formSpacingProblems})()`), [], "form layout must follow Codex spacing");
+            const numberProblems = await evaluate(`(() => {
+                const problems = [];
+                for (const table of document.querySelectorAll('table.numbered-table')) {
+                    if (!table.checkVisibility()) continue;
+                    const header = table.tHead?.rows[0]?.cells[0];
+                    const name = table.caption?.textContent.trim() || table.className;
+                    if (!header?.classList.contains('row-number') || header.textContent.trim() !== '#') {
+                        problems.push(name + ' is missing its index heading');
+                    }
+                    let previous = null;
+                    for (const body of table.tBodies) for (const row of body.rows) {
+                        if (row.hidden || row.cells.length <= 1) continue;
+                        const index = row.cells[0];
+                        const number = Number(index.textContent.replace(/\\s/g, ''));
+                        const title = row.querySelector('th[scope="row"]');
+                        if (!index.classList.contains('row-number') || getComputedStyle(index).fontWeight !== '700' ||
+                            number < 1 || !Number.isInteger(number) || (previous !== null && number !== previous + 1) ||
+                            (title && getComputedStyle(title).fontWeight !== '400')) {
+                            problems.push(name + ' has an invalid index or row title');
+                            break;
+                        }
+                        previous = number;
+                    }
+                }
+                return problems;
+            })()`);
+            assert.deepEqual(numberProblems, [], 'Paginated row indexes are bold and sequential and row titles use regular weight');
             for (const form of document.forms) {
                 assert.equal(form.method, "get", "read-only controls require native GET forms");
                 assert.ok(form.action?.startsWith("/"), "form needs a local action");
@@ -1605,7 +1634,7 @@ async function checkInterface(assetRoot) {
                     allLink: Boolean(form.querySelector('.form-options a')),
                 };
             })()`);
-            assert.deepEqual(choices, {visible: true, codes: ['en', 'ja', 'fa', 'de'], allLink: false,
+            assert.deepEqual(choices, {visible: true, codes: ['en', 'ja', 'ko', 'de', 'ar', 'fa'], allLink: false,
                 assessments: ['FA', 'FL', 'A', 'AL', 'GA', 'Bplus', 'B', 'BL', 'C', 'CL', 'Start', 'List', 'Stub', 'SL', 'Other', 'NoBanner', 'Missing'],
                 legends: ['badge', 'project_assessment', 'limit_language'].map(key => interfaceMessages['article_badges.' + key][locale])});
             for (const [name, value] of [['edition', 'en'], ['edition', 'ja'], ['zh_status', 'FL']]) {
@@ -1627,6 +1656,21 @@ async function checkInterface(assetRoot) {
                 const form = section.querySelector('form.quality-history-article-controls');
                 const table = section.querySelector('table');
                 const row = table.tBodies[0].rows[0];
+                const center = element => {
+                    const box = element.getBoundingClientRect();
+                    return [box.left, (box.top + box.bottom) / 2];
+                };
+                const dateFields = range => [...range.querySelectorAll('legend, .quality-history-date-fields > span, input')];
+                const events = document.querySelector('details.quality-history-filter');
+                const wasOpen = events.open;
+                events.open = true;
+                const eventRange = events.querySelector('[data-history-date-range]');
+                const eventDates = dateFields(eventRange).map(center);
+                const eventLabels = [...eventRange.querySelectorAll('input')].map(input => [
+                    input.labels[0].textContent.trim(), input.labels[0].firstElementChild.getBoundingClientRect().width,
+                ]);
+                const eventSeparator = eventRange.querySelector('.quality-history-date-fields > span').textContent.trim();
+                events.open = wasOpen;
                 const sizes = table => {
                     const scroll = table.closest('.table-scroll');
                     return {
@@ -1649,14 +1693,9 @@ async function checkInterface(assetRoot) {
                     geometry: {
                         viewport: innerWidth,
                         documentFits: document.documentElement.scrollWidth <= innerWidth + 1,
-                        titleOptions: [...form.querySelector('.quality-history-title-options').children].map(element => {
-                            const box = element.getBoundingClientRect();
-                            return (box.top + box.bottom) / 2;
-                        }),
-                        listingDates: [...form.querySelectorAll('.quality-history-listing-range legend, .quality-history-listing-dates > span, input[name=listed_from], input[name=listed_to]')].map(element => {
-                            const box = element.getBoundingClientRect();
-                            return (box.top + box.bottom) / 2;
-                        }),
+                        titleOptions: [...form.querySelectorAll('.quality-history-title-options :is(.form-label, input[name=title], .cdx-checkbox--inline)')].map(center),
+                        listingDates: dateFields(form.querySelector('[data-history-date-range]')).map(center),
+                        eventDates, eventLabels, eventSeparator,
                         tables: {
                             'Article list': sizes(table),
                             'Event records': sizes(document.querySelector('.quality-history-table')),
@@ -1675,10 +1714,20 @@ async function checkInterface(assetRoot) {
                 columns: english ? 8 : 7, title: english ? 'en.wikipedia.org' : 'zh.wikipedia.org',
                 date: english ? '2026-02-14' : '2026-09-04', fits: true,
             }, `${locale} ${surface} has localized controls and a bounded results table`);
-            const spread = values => Math.max(...values) - Math.min(...values);
-            assert.ok(spread(geometry.listingDates) < 4, `${locale} ${surface} puts both date fields and the separator beside the range label`);
-            if (geometry.viewport >= (locale === 'en' && !english ? 1440 : 640)) {
-                assert.ok(spread(geometry.titleOptions) < 4, `${locale} ${surface} aligns the title and matching options`);
+            const inOneRow = positions => {
+                const heights = positions.map(([, top]) => top);
+                return Math.max(...heights) - Math.min(...heights) < 4 &&
+                    positions.every(([left], index) => index === 0 || left > positions[index - 1][0]);
+            };
+            assert.ok(inOneRow(geometry.listingDates), `${locale} ${surface} puts the listing range on one line`);
+            assert.ok(inOneRow(geometry.eventDates), `${locale} ${surface} puts the event date range on one line`);
+            assert.equal(geometry.eventSeparator, interfaceMessages['quality_history.date_separator'][locale]);
+            assert.deepEqual(geometry.eventLabels.map(([name]) => name),
+                ['date_from', 'date_to'].map(name => interfaceMessages['quality_history.' + name][locale]));
+            assert.ok(geometry.eventLabels.every(([, width]) => width <= 1), 'only assistive technology reads the individual date labels');
+            const titleRowWidth = english ? (locale === 'en' ? 640 : 390) : (locale === 'en' ? 1440 : 640);
+            if (geometry.viewport >= titleRowWidth) {
+                assert.ok(inOneRow(geometry.titleOptions), `${locale} ${surface} aligns the title controls in order`);
             }
             if (geometry.viewport === 320) {
                 assert.ok(geometry.documentFits, `${locale} ${surface} fits the page at 320px`);
@@ -1704,7 +1753,7 @@ async function checkInterface(assetRoot) {
                     noCounterpart: !directory.tBodies[0].rows[1].lastElementChild.textContent.trim(),
                     charts: [...document.querySelectorAll('[data-quality-recognition-chart], [data-quality-history-chart]')].length,
                     eventGrades: [...events.querySelectorAll('input[name=grade]')].map(input => input.value),
-                    eventSources: [...new Set([...events.querySelectorAll('tbody td:nth-child(3) a')].map(link => link.hostname))],
+                    eventSources: [...new Set([...events.querySelectorAll('tbody td:nth-child(4) a')].map(link => link.hostname))],
                     catalog: document.querySelector('main a[href^="/article-list-enwiki/"]').pathname,
                 };
             })()`);
@@ -1719,6 +1768,18 @@ async function checkInterface(assetRoot) {
                 await evaluate('document.querySelector(".quality-history-article-table").scrollIntoView({block: "start", behavior: "instant"})');
                 const shot = await call('Page.captureScreenshot', {format: 'png', captureBeyondViewport: false}, sessionId);
                 fs.writeFileSync(path.join(outputRoot, `${locale}-quality-history-enwiki-articles-${width}.png`), Buffer.from(shot.data, 'base64'));
+            }
+            if (scripting && locale === 'zh-hans' && [390, 1440].includes(width)) {
+                for (const name of ['quality-history-article-filter', 'quality-history-filter']) {
+                    await evaluate(`(() => {
+                        const panel = document.querySelector('details.${name}');
+                        panel.open = true;
+                        panel.scrollIntoView({block: 'start', behavior: 'instant'});
+                    })()`);
+                    const shot = await call('Page.captureScreenshot', {format: 'png', captureBeyondViewport: false}, sessionId);
+                    fs.writeFileSync(path.join(outputRoot, `${locale}-enwiki-${name}-${width}.png`), Buffer.from(shot.data, 'base64'));
+                    await evaluate('document.querySelector("details.quality-history-filter").open = false');
+                }
             }
         };
         const checkQualityHistory = async (locale, width, scripting = true) => {
@@ -1760,7 +1821,7 @@ async function checkInterface(assetRoot) {
                 const events = document.querySelector('[aria-labelledby="quality-history-events"]');
                 const date = events.querySelector('tbody time[datetime="2026-08-13"]');
                 const row = date?.closest('tr');
-                const source = row.cells[2].querySelector('a');
+                const source = row.cells[3].querySelector('a');
                 const form = events.querySelector('form[data-paged-search]');
                 const disclosure = form.closest('details.cdx-accordion');
                 const checkboxes = name => [...form.querySelectorAll('input[type=checkbox][name=' + name + ']')]
@@ -1776,7 +1837,7 @@ async function checkInterface(assetRoot) {
                     headingEvents: events.querySelector('h2').getAttribute('aria-label') ?? events.querySelector('h2').textContent,
                     columnCount: row.cells.length,
                     note: events.querySelector('tbody time[datetime="2026-01-03"]').closest('tr').lastElementChild.textContent,
-                    articleLinks: row.cells[0].querySelectorAll('a').length,
+                    articleLinks: row.querySelectorAll('th[scope="row"] a').length,
                     catalog: document.querySelector('main a[href^="/article-list/"]').pathname,
                     article: row?.querySelector('th a')?.textContent,
                     source: decodeURIComponent(source.pathname).endsWith('/Special:PermanentLink/95405188'),
@@ -1797,7 +1858,7 @@ async function checkInterface(assetRoot) {
                     ['FA', 'rgb(156, 189, 255)', true], ['FL', 'rgb(156, 189, 255)', true],
                     ['AL', 'rgb(102, 255, 255)', true], ['GA', 'rgb(102, 255, 102)', true],
                 ], stacked: true, tooltips: [gaTooltip, gaTooltip],
-                headingEvents: interfaceMessages['quality_history.events'][locale], tables: 2, eventCount: 3, columnCount: 5, articleLinks: 1,
+                headingEvents: interfaceMessages['quality_history.events'][locale], tables: 2, eventCount: 3, columnCount: 6, articleLinks: 1,
                 note: {en: 'Promoted from good article status', 'zh-hans': '从优良条目晋级', 'zh-hant': '從優良條目升格'}[locale],
                 catalog: '/article-list/', article: 'Withdrawn game', source: true,
                 disclosure: [false, interfaceMessages['quality_analysis.filters'][locale], 'get', '#quality-history-events'],
@@ -1959,16 +2020,19 @@ async function checkInterface(assetRoot) {
         const checkNewsletterChart = async () => {
             const preview = await evaluate(`(() => {
                 const image = document.querySelector('.newsletter-charts img');
+                const caption = image.parentElement.querySelector('figcaption');
                 return {
                     closed: !image.closest('details').open,
                     pending: image.dataset.newsletterChartSrc,
                     src: image.getAttribute('src'),
-                    sourceLink: image.parentElement.querySelector('figcaption a:last-child').getAttribute('href'),
-                    download: image.parentElement.querySelector('a[download]').download,
-                    cutoff: image.parentElement.querySelector('time').dateTime,
+                    links: [...caption.querySelectorAll('a')].map(link => link.getAttribute('href')),
+                    title: caption.querySelector('a[download]').textContent.trim(),
+                    download: caption.querySelector('a[download]').download,
+                    cutoff: caption.querySelector('time').dateTime,
                 };
             })()`);
-            assert.equal(preview.sourceLink, "/newsletter/charts/fixture.py", "chart captions must include the source link");
+            assert.deepEqual(preview.links, ["/newsletter/charts/fixture.png", "/newsletter/charts/fixture.py", "/newsletter/charts/fixture.wikitext"], "chart captions must link to the image, source, and file description in order");
+            assert.equal(preview.title, "Chart 1 (zh-CN)");
             assert.ok(preview.closed && preview.pending === '/newsletter/charts/fixture.png' && preview.src === null, 'closed figures stay deferred');
             assert.equal(preview.download, 'fixture 2026-11-22.png');
             assert.equal(preview.cutoff, '2026-11-22');
@@ -3921,15 +3985,18 @@ async function checkInterface(assetRoot) {
                     const execution = await evaluate(`(() => {
                         const table = document.querySelector('#recent-events').parentElement.querySelector('table');
                         const row = table.querySelector('tbody tr:not([hidden])');
+                        const [number, start, task, result] = row.cells;
                         return {columns: table.querySelectorAll('thead th').length,
-                            resultLinked: Boolean(row.children[2].querySelector('a[href*="run_id="]')),
-                            contentLinked: Boolean(row.children[1].querySelector('a')),
-                            contentIsPlain: row.children[1].textContent === row.children[1].textContent.trim(),
-                            contentWeight: getComputedStyle(row.children[1]).fontWeight,
-                            started: row.children[0].querySelector('time')?.textContent,
+                            index: Number(number.textContent),
+                            resultLinked: Boolean(result.querySelector('a[href*="run_id="]')),
+                            contentLinked: Boolean(task.querySelector('a')),
+                            contentIsPlain: task.textContent === task.textContent.trim(),
+                            contentWeight: getComputedStyle(task).fontWeight,
+                            started: start.querySelector('time')?.textContent,
                             stages: document.querySelectorAll('.job-stages, dialog[id^=report-details-], dialog[id^=job-history-]').length};
                     })()`);
-                    assert.equal(execution.columns, 3, "execution table needs start datetime, content and result");
+                    assert.equal(execution.columns, 4, "execution table needs an index, start time, task and result");
+                    assert.equal(execution.index, surface === 'monitor2' ? 11 : 1, 'the index follows the selected page');
                     const pager = await evaluate(`(() => {
                         const host = document.querySelector('[data-execution-history]');
                         const status = host.querySelector('.history-pagination .ui-table-pager__center');

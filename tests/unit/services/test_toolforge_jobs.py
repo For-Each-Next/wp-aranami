@@ -957,6 +957,22 @@ class TestWorkerAdmission(_ServiceRuntime):
         ]
         kill_group.assert_called_once_with(101, signal.SIGKILL)
 
+    def test_bounded_worker_includes_launch_time(self) -> None:
+        """Wait only until the same deadline passed to the child."""
+        worker = mock.MagicMock()
+        worker.__enter__.return_value = worker
+        worker.wait.return_value = 0
+        with (
+            mock.patch.object(
+                subprocess, "Popen", return_value=worker
+            ) as popen,
+            mock.patch.object(lifecycle, "monotonic", side_effect=[100, 110]),
+        ):
+            lifecycle.run_worker("fetch", PROJECT_REVISIONS, self.cycle, 55)
+        environment = popen.call_args.kwargs["env"]
+        assert environment["ARANAMI_WORKER_MONOTONIC_DEADLINE"] == "155"
+        worker.wait.assert_called_once_with(timeout=45)
+
 
 class TestReportEligibility(_ServiceRuntime):
     """Compare dispatch with the published Toolforge report schedule."""
@@ -1206,8 +1222,9 @@ class TestMaintenance(_ServiceRuntime):
         )
 
     def test_revision_backfill_can_use_the_saved_daily_snapshot(self) -> None:
-        """Let the archive advance before the hourly reports."""
+        """Use the idle window when statistics has no work ready."""
         self.enable()
+        stop = Event()
         with (
             mock.patch.object(maintenance, "run_worker") as worker,
             mock.patch.object(
@@ -1216,13 +1233,73 @@ class TestMaintenance(_ServiceRuntime):
                 return_value="s12345__aranami_project_revisions",
             ),
         ):
-            _run_backfill(Event())
+            _run_backfill(stop)
         worker.assert_called_once_with(
             "fetch",
             PROJECT_REVISIONS,
             self.cycle,
-            55,
+            175,
+            stopped=stop,
         )
+
+    def test_revision_backfill_preserves_the_statistics_window(self) -> None:
+        """Keep both workers eligible when statistics is also due."""
+        self.enable()
+        stop = Event()
+        record_completion(self.runtime, f"fetch-{PROJECT_HOURLY}", self.cycle)
+        record_fetch(self.runtime, self.cycle, "succeeded")
+        with (
+            mock.patch.object(maintenance, "run_worker") as worker,
+            mock.patch.object(maintenance, "database_name", return_value="db"),
+        ):
+            self.clock.datetime.now.side_effect = [
+                self.now,
+                self.now + dt.timedelta(seconds=55),
+            ]
+            _run_backfill(stop)
+        assert worker.call_args_list == [
+            mock.call(
+                "fetch", PROJECT_REVISIONS, self.cycle, 55, stopped=stop
+            ),
+            mock.call("fetch", ARTICLE_STATISTICS, self.cycle, 120),
+        ]
+
+    def test_revision_worker_shares_its_deadline_between_wikis(self) -> None:
+        """Share the window and alternate the first wiki."""
+        self.enable()
+        self.clock.datetime.now.side_effect = None
+        with (
+            mock.patch.object(workloads, "dt", self.clock),
+            mock.patch.object(workloads, "configure_pywikibot"),
+            mock.patch.object(workloads.pywikibot, "Site"),
+            mock.patch.object(workloads, "project_archive") as archive,
+            mock.patch.object(workloads, "latest_snapshot"),
+            mock.patch.object(workloads, "monotonic") as now,
+            mock.patch.object(lifecycle, "worker_deadline", return_value=170),
+            mock.patch.object(workloads.project_revisions, "refresh") as fill,
+        ):
+            for minute, order in (
+                (12, ["zhwiki", "enwiki"]),
+                (17, ["enwiki", "zhwiki"]),
+            ):
+                self.clock.datetime.now.return_value = self.now.replace(
+                    minute=minute
+                )
+                now.return_value = 100
+                workloads.run_workload("fetch", PROJECT_REVISIONS, self.cycle)
+                assert [
+                    call.args[1] for call in archive.call_args_list
+                ] == order
+                for call, deadline in zip(
+                    fill.call_args_list, [130, 160], strict=True
+                ):
+                    should_yield = call.kwargs["should_yield"]
+                    now.return_value = deadline - 1
+                    assert not should_yield()
+                    now.return_value = deadline
+                    assert should_yield()
+                fill.reset_mock()
+                archive.reset_mock()
 
     def test_backfill_uses_free_slots_until_complete(self) -> None:
         """Keep incomplete work due in each eligible window."""

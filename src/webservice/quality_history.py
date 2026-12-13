@@ -536,6 +536,7 @@ def _event_table(
         ),
         "events": [
             {
+                "number": number,
                 "article": wiki_link(
                     f"https://{language}.wikipedia.org/w/index.php?curid={row['page_id']}",
                     article_title(row["title"], interface),
@@ -566,7 +567,7 @@ def _event_table(
                 )
                 else "",
             }
-            for row in page["items"]
+            for number, row in enumerate(page["items"], page["offset"] + 1)
         ],
     }
 

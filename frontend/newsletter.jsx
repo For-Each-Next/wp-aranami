@@ -10,20 +10,23 @@ function FigureFiles({ charts, draftNumber, t }) {
         <Accordion class="newsletter-figures" label={label}>
             <div class="newsletter-charts" id={`newsletter-figures-${draftNumber}`}>
                 {charts.map((chart) => (
-                    <figure key={chart.filename} lang={attribute(chart.language)}>
-                        <img data-newsletter-chart-src={attribute(chart.url)} alt={attribute(chart.title)} loading="lazy" />
+                    <figure key={chart.filename}>
+                        <img data-newsletter-chart-src={attribute(chart.url)} lang={attribute(chart.language)} alt={attribute(chart.title)} loading="lazy" />
                         <figcaption>
-                            <a href={attribute(chart.url)} download={attribute(chart.filename)}>
-                                {display(chart.title)} · {display(chart.label)}
+                            <a href={attribute(chart.url)} download={attribute(chart.filename)} lang={chart.caption ? "en" : attribute(chart.language)}>
+                                {display(chart.caption ?? `${chart.title} · ${chart.label}`)}
                             </a>
+                            {chart.source_url || chart.file_page_url ? (
+                                <div class="newsletter-chart-links">
+                                    {chart.source_url ? <a href={attribute(chart.source_url)}>{t.newsletter.chart_source}</a> : null}
+                                    {chart.file_page_url ? <a href={attribute(chart.file_page_url)}>{t.newsletter.chart_file_page}</a> : null}
+                                </div>
+                            ) : null}
                             {chart.data_through ? (
                                 <div class="context">
                                     {t.newsletter.history.through}{" "}
                                     <time datetime={chart.data_through}>{chart.data_through}</time>
                                 </div>
-                            ) : null}
-                            {chart.source_url ? (
-                                <div><a href={attribute(chart.source_url)}>{t.newsletter.chart_source}</a></div>
                             ) : null}
                         </figcaption>
                     </figure>

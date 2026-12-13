@@ -195,6 +195,8 @@ class HistoricalNewsletterRequests(TestCase):
         for chart in previews:
             assert chart["filename"] in text
             assert chart["url"] in text
+            assert chart["caption"] in text
+            assert chart["file_page_url"] in text
             response = self.client.get(chart["url"])
             assert response.status_code == HTTPStatus.OK
             assert response.headers["Content-Type"] == "image/png"
@@ -275,11 +277,20 @@ class HistoricalNewsletterRequests(TestCase):
         assert source.status_code == HTTPStatus.OK
         assert source.headers["Content-Type"] == "text/plain; charset=utf-8"
         assert "Content-Disposition" not in source.headers
+        assert "SourceHanSansHC-Regular.otf" in source.text
+        assert "SourceHanSans.LICENSE" in source.text
+        assert '"title": "首頁「新條目推薦」數量"' in source.text
+        assert chart["file_page_url"] == (
+            chart["url"].removesuffix(".png") + ".wikitext"
+        )
+        file_page = self.client.get(chart["file_page_url"])
+        assert file_page.status_code == HTTPStatus.OK
+        assert file_page.headers["Content-Type"] == "text/plain; charset=utf-8"
+        assert "Content-Disposition" not in file_page.headers
+        assert file_page.text.startswith("{{Esoteric file}}\n\n== 摘要 ==\n")
+        assert file_page.text.endswith("[[Category:電子遊戲專題簡訊檔案]]\n")
         for expected in (
-            "SourceHanSansHC-Regular.otf",
-            "SourceHanSans.LICENSE",
-            "FILE_PAGE_WIKITEXT",
-            "{{Esoteric file}}",
+            "{{Information\n",
             (
                 "{{self|GFDL|cc-by-sa-4.0|migration=redundant\n"
                 "|author=[[User:SuperGrey|SuperGrey]], et al.}}"
@@ -287,11 +298,16 @@ class HistoricalNewsletterRequests(TestCase):
             "90959511#製圖代碼|改編自原圖]]、[[#製圖代碼]]",
             "File:WPVG Newsletter 202701 Feature Graph 2 (zh-cn).png",
             "File:WPVG Newsletter 202701 Feature Graph 2 (zh-tw).png",
-            '<syntaxhighlight lang="python" line>',
-            '"title": "首頁「新條目推薦」數量"',
+            (
+                '<syntaxhighlight lang="python" line>\n'
+                f"{source.text}</syntaxhighlight>"
+            ),
         ):
-            assert expected in source.text
+            assert expected in file_page.text
         for unexpected in (
+            "FILE_PAGE_WIKITEXT",
+            "{{Esoteric file}}",
+            "<syntaxhighlight",
             "pip install",
             "opencc",
             "OpenCC",

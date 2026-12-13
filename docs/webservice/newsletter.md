@@ -53,17 +53,19 @@ Archived drafts render those observations with the current formatting rules.
 
 From issue 2027-01, the annual figures have PNG downloads in Mainland, Hong
 Kong and Taiwan Chinese. Select **Download figures** in the feature's controls
-to reveal the files and their Matplotlib sources. Each script contains the
-selected figure and Chinese edition, with its original attribution and font
-license. Copy the contents of `FILE_PAGE_WIKITEXT` into the file description
-page. It includes the corresponding drawing code and the other editions.
+to reveal the files. **Chart 1 (zh-CN)**, for example, downloads the first
+figure in Mainland Chinese. **Plotting source code** opens its standalone
+Matplotlib script with the original attribution and font license. **File
+description page** opens the complete `File:` page wikitext as plain text,
+including the drawing code, license, and other editions. Copy that text to
+the Wikipedia file description page.
 
-The caption shows each figure's data cutoff. Preview PNGs and Python sources
-have a `_YYYYMMDD` suffix, and final downloads use the undated name. A digest
-in each download URL identifies the saved inputs, renderer and font. The
-draft's File2 calls continue to use the publication names. The comparison
-pairs the current distribution with the previous January issue's published
-picture.
+Each caption shows the data cutoff when the figure has one. Its PNG, Python
+script, and `.wikitext` use the same basename, with a `_YYYYMMDD` suffix for
+previews. A digest in each URL identifies the saved inputs, renderer and
+font. The draft's File2 calls use the undated publication names. The
+comparison pairs the current distribution with the previous January issue's
+published picture.
 
 The four data sections remain `內容評審`, `新章推薦`, `条目报告` and
 `榮譽表彰`, in that order. Quality lists follow actual recorded promotions and

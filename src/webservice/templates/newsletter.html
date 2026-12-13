@@ -65,10 +65,19 @@
   {% call accordion(figures_label, "newsletter-figures") %}
   <div class="newsletter-charts" id="newsletter-figures-{{ loop.index }}">
     {% for chart in draft.charts %}
-    <figure lang="{{ chart.language }}">
-      <noscript><img src="{{ chart.url }}" alt="{{ chart.title }}" loading="lazy"></noscript>
-      <img data-newsletter-chart-src="{{ chart.url }}" alt="{{ chart.title }}" loading="lazy">
-      <figcaption><a href="{{ chart.url }}" download="{{ chart.filename }}">{{ chart.title }} · {{ chart.label }}</a>{% if chart.data_through %}<div class="context">{{ t.newsletter.history.through }} <time datetime="{{ chart.data_through }}">{{ chart.data_through }}</time></div>{% endif %}{% if chart.source_url %}<div><a href="{{ chart.source_url }}">{{ t.newsletter.chart_source }}</a></div>{% endif %}</figcaption>
+    <figure>
+      <noscript><img src="{{ chart.url }}" lang="{{ chart.language }}" alt="{{ chart.title }}" loading="lazy"></noscript>
+      <img data-newsletter-chart-src="{{ chart.url }}" lang="{{ chart.language }}" alt="{{ chart.title }}" loading="lazy">
+      <figcaption>
+        <a href="{{ chart.url }}" download="{{ chart.filename }}" lang="en">{{ chart.caption }}</a>
+        {% if chart.source_url or chart.file_page_url %}
+        <div class="newsletter-chart-links">
+          {% if chart.source_url %}<a href="{{ chart.source_url }}">{{ t.newsletter.chart_source }}</a>{% endif %}
+          {% if chart.file_page_url %}<a href="{{ chart.file_page_url }}">{{ t.newsletter.chart_file_page }}</a>{% endif %}
+        </div>
+        {% endif %}
+        {% if chart.data_through %}<div class="context">{{ t.newsletter.history.through }} <time datetime="{{ chart.data_through }}">{{ chart.data_through }}</time></div>{% endif %}
+      </figcaption>
     </figure>
     {% endfor %}
   </div>

@@ -19,15 +19,17 @@
   <section class="section-flat" aria-labelledby="report-publications-heading">
     <h2 id="report-publications-heading">{{ t.observability.publications }}</h2>
     {% if report_detail.publications %}
+    {% set paginated = report_detail.publications | length > 10 %}
     <div class="ui-table"><div class="ui-table__table-wrapper table-scroll" tabindex="0" role="region" aria-label="{{ t.observability.publications }}">
-      <table class="ui-table__table publication-table"{% if report_detail.publications | length <= 10 %} data-no-pagination{% endif %}>
+      <table class="ui-table__table publication-table{% if paginated %} numbered-table{% endif %}"{% if not paginated %} data-no-pagination{% endif %}>
         <caption class="visually-hidden">{{ t.observability.publications }}</caption>
-        <thead><tr><th scope="col">{{ t.observability.target }}</th><th scope="col">{{ t.logs.status }}</th><th scope="col">{{ t.logs.started_at }}</th><th scope="col">{{ t.observability.confirmed_save }}</th><th scope="col">{{ t.logs.duration_label }}</th></tr></thead>
+        <thead><tr>{% if paginated %}<th scope="col" class="row-number">#</th>{% endif %}<th scope="col" class="publication-target">{{ t.observability.target }}</th><th scope="col" class="publication-status">{{ t.logs.status }}</th><th scope="col">{{ t.logs.started_at }}</th><th scope="col">{{ t.observability.confirmed_save }}</th><th scope="col">{{ t.logs.duration_label }}</th></tr></thead>
         <tbody>
         {% for publication in report_detail.publications %}
           <tr>
-            <th scope="row">{{ publication.target }}</th>
-            <td><span class="publication-result">{{ publication.result }}</span>{% if publication.failure %}<span class="operation-note">{{ publication.failure }}</span>{% endif %}</td>
+            {% if paginated %}<td class="row-number">{{ loop.index | grouped_number }}</td>{% endif %}
+            <th scope="row" class="publication-target">{{ publication.target }}</th>
+            <td class="publication-status"><span class="publication-result">{{ publication.result }}</span>{% if publication.failure %}<span class="operation-note">{{ publication.failure }}</span>{% endif %}</td>
             <td>{% with time=publication.started, split_time=true %}{% include "includes/time.html" %}{% endwith %}</td>
             <td>{% with time=publication.saved, split_time=true %}{% include "includes/time.html" %}{% endwith %}</td>
             <td>{{ publication.duration }}</td>

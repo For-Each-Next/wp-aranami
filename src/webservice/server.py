@@ -3189,7 +3189,7 @@ class _PublicViews:
         return self._quality_directory_response(match, encoded, html=True)
 
     def newsletter_chart(self, request: Request) -> Response:
-        """Serve annual charts, their Python sources and their fonts.
+        """Serve annual charts, their sources, file pages, and fonts.
 
         Returns:
             A publication asset or a missing-file response.
@@ -3204,6 +3204,7 @@ class _PublicViews:
             media_type = {
                 ".png": "image/png",
                 ".py": "text/plain; charset=utf-8",
+                ".wikitext": "text/plain; charset=utf-8",
                 ".svg": "image/svg+xml",
             }[location.suffix]
             cache_control = "public, max-age=31536000, immutable"

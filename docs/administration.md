@@ -94,6 +94,12 @@ keep the preceding generation's receipt and the source it identifies for
 [versioned asset delivery](workflows.md#browse-saved-observations).
 [Promotion and rollout procedure](../.agents/skills/aranami-toolforge-deployment/SKILL.md#promote-and-verify-the-rollout)
 
+After changing the annual figure renderer or its file generator, run
+`webservice.newsletter_charts` as a bounded Toolforge job using the selected
+runtime from the tool home. The backfill prepares missing figure downloads
+for retained draft dates from saved observations. Verify the PNG, Python,
+and file description links on a dated draft after the job exits.
+
 ## Migrate retained task-force membership
 
 Pause job admission and save the CronJob suspension settings in
@@ -114,7 +120,9 @@ Provision a private ToolsDB database named
 the deployed source first. The activation command initializes its tables and
 then saves the database name to `state/project-revision-database.json`.
 The existing `.my.cnf` supplies credentials. The maintenance service admits
-history slices in its existing idle windows.
+history slices in its existing idle windows. Batches run serially for both
+wiki scopes while the window permits. When Article Statistics needs time,
+the archive uses its shorter slot before handing off to that worker.
 [ToolsDB](https://wikitech.wikimedia.org/wiki/Help:Toolforge/ToolsDB)
 
 ```shell

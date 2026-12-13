@@ -2227,9 +2227,14 @@
     "zh-hant": "複製"
   },
   "newsletter.chart_source": {
-    "en": "Source code",
-    "zh-hans": "源代码",
-    "zh-hant": "原始碼"
+    "en": "Plotting source code",
+    "zh-hans": "制图源代码",
+    "zh-hant": "製圖原始碼"
+  },
+  "newsletter.chart_file_page": {
+    "en": "File description page",
+    "zh-hans": "文件描述页",
+    "zh-hant": "檔案描述頁"
   },
   "newsletter.figure_files": {
     "en": "Figure files",
@@ -4605,9 +4610,9 @@
     "zh-hant": "外語條目"
   },
   "article_badges.ordering": {
-    "en": "Foreign articles are ordered by the estimated number of people who use each language.",
-    "zh-hans": "外语条目按各语言的估计使用人数排列。",
-    "zh-hant": "外語條目按各語言的估計使用人數排列。"
+    "en": "Foreign editions follow the 2015 games revenue ranking by market. Other editions follow in alphabetical order by code.",
+    "zh-hans": "外语版本按 2015 年各市场的游戏收入排名排列，其余版本按语言代码的字母顺序排列。",
+    "zh-hant": "外語版本按 2015 年各市場的遊戲收入排名排列，其餘版本按語言代碼的字母順序排列。"
   },
   "article_badges.project_assessment": {"en": "Project assessment", "zh-hans": "专题评级", "zh-hant": "專題評級"},
   "article_badges.limit_language": {"en": "Limit by language", "zh-hans": "限定语言", "zh-hant": "限定語言"},
@@ -4647,10 +4652,10 @@
     "zh-hant": "中文標題旁的色塊顯示中文維基百科電子遊戲專題記錄的評級。"
   },
   "article_badges.edition_order": {"en": "Edition order", "zh-hans": "语言版本排序", "zh-hant": "語言版本排序"},
-  "article_badges.speaker_rule": {
-    "en": "For each Wikimedia language code ({code}), the collector takes the largest best-ranked estimate of language users ({users}). Editions are listed from most to fewest users, with ties sorted by code. Editions without an estimate come last.",
-    "zh-hans": "对每个维基媒体语言代码（{code}），从使用人数（{users}）的最高等级声明中取最大值。版本按人数从多到少排列，人数相同时按代码排列，缺少估计值的版本排在最后。",
-    "zh-hant": "對每個維基媒體語言代碼（{code}），從使用人數（{users}）的最高等級陳述中取最大值。版本按人數由多到少排列，人數相同時按代碼排列，缺少估計值的版本排在最後。"
+  "article_badges.ranking_source": {
+    "en": "2015 ranking on Gaming Respawn",
+    "zh-hans": "Gaming Respawn 的 2015 年排名",
+    "zh-hant": "Gaming Respawn 的 2015 年排名"
   },
   "article_badges.observed": {
     "en": "Data as of {date} UTC",

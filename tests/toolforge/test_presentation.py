@@ -1141,10 +1141,12 @@ def write_interface_fixtures(
     newsletter_chart = {
         "url": "/newsletter/charts/fixture.png",
         "source_url": "/newsletter/charts/fixture.py",
+        "file_page_url": "/newsletter/charts/fixture.wikitext",
         "filename": "fixture 2026-11-22.png",
         "data_through": "2026-11-22",
         "language": "zh-cn",
         "label": "简体中文",
+        "caption": "Chart 1 (zh-CN)",
         "title": "Annual chart preview",
     }
     native_articles = (

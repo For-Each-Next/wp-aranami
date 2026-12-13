@@ -2,6 +2,7 @@
 import { jsx, attribute, display, hasContent } from "./rendering.js";
 import { Fragment } from "@vue/runtime-dom";
 import { TablePager } from "./shared.jsx";
+import { groupedNumber } from "../src/webservice/public_html/number_format.js";
 
 export function DatasetContents(context) {
     const { dataset, t } = context;
@@ -103,10 +104,11 @@ export function Dataset(context) {
                             role="region"
                             aria-label={t.data.preview}
                         >
-                            <table class="ui-table__table">
+                            <table class="ui-table__table numbered-table">
                                 <caption class="visually-hidden">{display(dataset?.name)}</caption>
                                 <thead>
                                     <tr>
+                                        <th scope="col" class="row-number">#</th>
                                         {(dataset?.columns ?? []).map((name, nameIndex) => (
                                             <th key={nameIndex} scope="col">
                                                 <code>{display(name)}</code>
@@ -117,6 +119,7 @@ export function Dataset(context) {
                                 <tbody>
                                     {(dataset?.cells ?? []).map((row, rowIndex) => (
                                         <tr key={rowIndex}>
+                                            <td class="row-number">{groupedNumber(dataset.offset + rowIndex + 1)}</td>
                                             {(row ?? []).map((cell, cellIndex) => (
                                                 <td key={cellIndex}>
                                                     {cell?.value == null ? (

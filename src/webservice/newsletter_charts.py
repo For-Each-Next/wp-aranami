@@ -1,4 +1,4 @@
-"""Retain annual newsletter PNGs and reproducible Python sources."""
+"""Retain newsletter PNGs, Python sources, and wikitext file pages."""
 
 from __future__ import annotations
 
@@ -10,7 +10,6 @@ from contextlib import suppress
 from functools import cache
 from hashlib import sha256
 from pathlib import Path
-from tempfile import NamedTemporaryFile
 from typing import TYPE_CHECKING
 
 from data.newsletter.archive import DEFAULT_PATH, NewsletterDraftArchive
@@ -24,7 +23,7 @@ from data.newsletter.historical import with_canonical_dyk_series
 from data.newsletter.observations import OBSERVATIONS_PATH
 from data.newsletter.schema import read_newsletter_data
 from shared.newsletter import Issue
-from shared.support.files import encode_json, file_sha256
+from shared.support.files import atomic_writer, encode_json, file_sha256
 lazy from webservice.newsletter_png import (
     ORIGINAL_REVISIONS,
     figure_source,
@@ -52,7 +51,7 @@ FONT_ASSETS = {
 CHART_GENERATION = re.compile(r"[0-9a-f]{16}", re.ASCII)
 CHART_BASENAME = re.compile(
     r"WPVG_Newsletter_\d{4}01_Feature_Graph_[1-3]_\(zh-(?:cn|hk|tw)\)"
-    r"(?:_\d{8})?\.(?:png|py)",
+    r"(?:_\d{8})?\.(?:png|py|wikitext)",
     re.ASCII,
 )
 CHART_NAME = re.compile(
@@ -67,7 +66,7 @@ def _chart_generation(issue: Issue, chart: AnnualFigure, variant: str) -> str:
     """Identify a chart by its facts, rendering code and font bytes.
 
     Returns:
-        The digest directory used for this image and Python source.
+        The digest directory shared by this figure's files.
     """
     return sha256(
         encode_json([
@@ -120,35 +119,6 @@ def _download_filename(issue: Issue, chart: AnnualFigure, variant: str) -> str:
     date = chart.data_through
     suffix = f"_{date.replace('-', '')}" if date else ""
     return f"{base}{suffix}.png"
-
-
-def _save_chart_source(
-    issue: Issue,
-    chart: AnnualFigure,
-    variant: str,
-    path: Path,
-) -> None:
-    """Save the plot code with the exact inputs."""
-    drawing = figure_source(chart, variant, path.with_suffix(".png").name)
-    wikitext = _file_page(issue, chart, variant, drawing)
-    source = (
-        drawing
-        + "\n\n# Copy the text inside the quotes to the Wikipedia file page.\n"
-        + "FILE_PAGE_WIKITEXT = r'''\n"
-        + wikitext
-        + "\n'''\n"
-    )
-    temporary = None
-    try:
-        with NamedTemporaryFile(dir=path.parent, delete=False) as stream:
-            temporary = Path(stream.name)
-            stream.write(source.encode())
-            stream.flush()
-            os.fsync(stream.fileno())
-        temporary.replace(path)
-    finally:
-        if temporary is not None:
-            temporary.unlink(missing_ok=True)
 
 
 def _file_page(
@@ -214,6 +184,7 @@ def _file_page(
         "{{hidden end}}",
         "",
         "[[Category:電子遊戲專題簡訊檔案]]",
+        "",
     ))
 
 
@@ -244,14 +215,29 @@ def _prepare_chart(
     generation.mkdir(parents=True, exist_ok=True)
     path = generation / _download_filename(issue, chart, variant)
     source = path.with_suffix(".py")
-    if not path.is_file() and not path.is_symlink():
+    file_page = path.with_suffix(".wikitext")
+    write_image = not path.is_symlink() and not path.is_file()
+    write_source = not source.is_symlink() and not source.is_file()
+    write_page = not file_page.is_symlink() and not file_page.is_file()
+    if not (write_image or write_source or write_page):
+        return
+    if write_image:
         save_feature_png(chart, variant, path)
-    if not source.is_file() and not source.is_symlink():
-        _save_chart_source(issue, chart, variant, source)
+    if write_source or write_page:
+        drawing = figure_source(chart, variant, path.name)
+        if write_source:
+            with atomic_writer(source) as stream:
+                stream.write(drawing.encode())
+        if write_page:
+            wikitext = _file_page(issue, chart, variant, drawing)
+            with atomic_writer(file_page) as stream:
+                stream.write(wikitext.encode())
+    # Cached newsletter pages watch the chart directory's timestamp.
+    os.utime(directory)
 
 
 def prepare_newsletter_charts(runtime: Path, data: Mapping) -> None:
-    """Prepare images and sources from saved annual facts."""
+    """Prepare figure downloads from saved annual facts."""
     directory = runtime / CHART_DIRECTORY
     if directory.is_symlink() or directory.parent.is_symlink():
         _LOG.warning("Annual chart directory must be a regular path.")
@@ -282,7 +268,7 @@ def available_charts(
     issue: Issue,
     review: Mapping,
 ) -> list[dict]:
-    """List saved PNGs and Python sources for the WikiProject.
+    """List saved figure files for the WikiProject.
 
     Returns:
         Immutable asset URLs, captions and dated preview filenames.
@@ -309,14 +295,21 @@ def available_charts(
             path = generation / name
             if path.is_file() and not path.is_symlink():
                 source = path.with_suffix(".py")
+                file_page = path.with_suffix(".wikitext")
                 route = f"{CHART_ROUTE}{digest}/"
+                language, region = variant.split("-")
+                caption = f"Chart {chart.number} ({language}-{region.upper()})"
                 charts.append({
                     "url": route + name,
                     "language": variant,
                     "label": label,
+                    "caption": caption,
                     "title": localized_title(chart, variant),
                     "source_url": route + source.name
                     if source.is_file() and not source.is_symlink()
+                    else None,
+                    "file_page_url": route + file_page.name
+                    if file_page.is_file() and not file_page.is_symlink()
                     else None,
                     "filename": name,
                     "data_through": chart.data_through,

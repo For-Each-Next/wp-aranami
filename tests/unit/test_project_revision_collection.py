@@ -273,6 +273,53 @@ class ProjectRevisionCollectionTests(TestCase):
             self.archive.read(22)["slots"]["main"]["text"] == "source for 22"
         )
 
+    def test_chinese_backfill_keeps_batching_until_due_work_finishes(
+        self,
+    ) -> None:
+        """Resume a busy Chinese article in the next window."""
+        history = range(100, 140)
+        with self.engine.begin() as connection:
+            connection.execute(
+                insert(self.revisions),
+                [
+                    {
+                        "rev_id": identifier,
+                        "rev_page": 1,
+                        "rev_timestamp": _OLDER.encode(),
+                        "rev_parent_id": 0,
+                        "rev_deleted": 0,
+                    }
+                    for identifier in history
+                ],
+            )
+        with (
+            patch.object(revisions, "PROJECT_REVISION_BATCH_SIZE", 1),
+            patch.object(project_revisions, "PROJECT_REVISION_BATCH_SIZE", 1),
+        ):
+            assert not project_revisions.refresh(
+                self.archive,
+                self.site,
+                self.members,
+                runtime=self.runtime,
+                should_yield=lambda: self.fetch.call_count >= 5,
+            )
+            saved = self.archive.known_revisions()
+            assert saved
+            self.fetch.reset_mock()
+            assert self._refresh()
+        assert not any(
+            saved.keys() & call.args[1].keys()
+            for call in self.fetch.call_args_list
+        )
+        assert list(self.archive.known_revisions()) == [
+            11,
+            12,
+            13,
+            21,
+            22,
+            *history,
+        ]
+
     def test_backfill_reuses_heads_and_retires_restricted_or_deleted_bodies(
         self,
     ) -> None:

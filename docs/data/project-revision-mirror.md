@@ -52,10 +52,13 @@ commit replacement references before retiring the old compressed bytes.
 1. Pin a project inventory and enumerate its histories from the Wiki Replicas
    in bounded page and revision ranges. Use the page history index and a
    stable `(page_id, timestamp, revid)` cursor. Start with recent heads and
-   run the history fill in separate resumable maintenance slices. Accept the
-   snapshot reader's `rev_id` and `talk_page_rev` aliases alongside live
-   membership fields. Each slice reports progress through its own checkpoint
-   and diagnostic log.
+   run the history fill in resumable maintenance slices. The Chinese and
+   English scopes take turns starting first. Each scope advances consecutive
+   batches until its share of the idle window ends or its sweep runs out of
+   due work. The archive worker shares its supervisor's monotonic deadline
+   and leaves time to save the last checkpoint. Accept the snapshot reader's
+   `rev_id` and `talk_page_rev` aliases alongside live membership fields.
+   Each slice reports progress through its checkpoint and diagnostic log.
 2. Acquire missing complete records by exact revision ID with `rvslots=*`
    in bounded public API batches. Existing verified file bodies can satisfy
    source reads during the transition. Complete coverage requires slot

@@ -54,6 +54,16 @@ class TestAttributionPresentation(TestCase):
             assert 'class="credit-table"' not in output
 
     @staticmethod
+    def test_maintenance_correspondence_indexes_all_tasks() -> None:
+        """Number the native table before browser pagination."""
+        output = render_attribution(_PATHS["maintenance"], "en")
+        assert '<table class="numbered-table">' in output
+        assert '<th scope="col" class="row-number">#</th>' in output
+        assert re.findall(
+            r'<td class="row-number">(\d+)</td><th scope="row">', output
+        ) == list(map(str, range(1, 41)))
+
+    @staticmethod
     def test_original_license_bodies_remain_unchanged() -> None:
         """Preserve the GNU and MIT license text exactly."""
         digests = {

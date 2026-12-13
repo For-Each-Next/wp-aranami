@@ -771,6 +771,16 @@ class QualityHistoryTests(TestCase):
             assert 'datetime="1999-01-01"' in first
             assert 'datetime="2026-04-01"' not in first
             assert 'datetime="2026-04-01"' in second
+            indexes = r'<td class="row-number">(\d+)</td>'
+            assert re.findall(
+                indexes, _section(first, "quality-history-events")
+            ) == list(map(str, range(1, 11)))
+            assert (
+                re.search(indexes, _section(second, "quality-history-events"))[
+                    1
+                ]
+                == "11"
+            )
             assert second.index('datetime="2026-04-01"') < second.index(
                 "Date unknown"
             )
@@ -779,6 +789,9 @@ class QualityHistoryTests(TestCase):
             assert narrowed.status_code == HTTPStatus.OK
             assert 'datetime="2026-04-01"' in narrowed.text
             assert 'datetime="2020-02-01"' not in narrowed.text
+            assert re.findall(
+                indexes, _section(narrowed.text, "quality-history-events")
+            ) == ["1"]
 
 
 class QualityHistoryDirectoryTests(TestCase):

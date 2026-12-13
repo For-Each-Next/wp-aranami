@@ -136,3 +136,10 @@
     padding-block-start: .25rem;
     text-align: center;
 }
+
+.newsletter-chart-links {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    column-gap: var(--spacing-75);
+}
