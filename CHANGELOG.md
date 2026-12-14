@@ -1,5 +1,16 @@
 # Aranami changelog
 
+## 2026.1214.2 · 14 December 2026
+
+- Check every 15 seconds for pages blocked by a revision visibility
+  change. When time permits, rebuild article statistics and pages from
+  local data before the next scheduled refresh.
+- Withhold affected introductions, discussions and review details until
+  their sources are verified. Keep public article links, dates and
+  traffic counts available on the dashboard.
+- Give recovery priority over background collection and run the two
+  rebuild steps in separate processes to limit peak memory use.
+
 ## 2026.1214.1 · 14 December 2026
 
 - Group recent discussions by week or page type. Show mentions and

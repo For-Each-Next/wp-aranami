@@ -229,7 +229,13 @@ The [invalidation queue](../../src/data/revision_queue.py) journals affected
 identities before publishing changed source records. Each locked
 `data/revisions/invalidations/<wiki>/<uuid>.json` receipt carries schema 1,
 wiki, SHA-256, page IDs to reset and revision-owner pairs for bodies and talks.
-It contains no source text. A crash can cause conservative replay.
+Direct withdrawals use the same journal. An optional `direct` list records
+the exact article page IDs so that a retry retires the same dependent
+results without discarding an already reconciled history. Talk withdrawals
+use their existing revision-owner pairs. Large direct withdrawals split
+into receipts with up to 4,096 revision-owner pairs and 4,096 other
+affected pages each, keeping the 512 KiB limit per receipt. Receipts
+contain no source text. An interruption can cause conservative replay.
 
 [Reconciliation](../../src/runtime/fetch/history_reconciliation.py) and
 [mirror collection](../../src/runtime/fetch/project_revisions.py) drain up to
@@ -240,7 +246,16 @@ histories, attribution, prose, milestones, assessment facts and projections.
 Body restrictions can preserve an intact attribution prefix. Author or
 ownership changes can require a full reset. Replacing
 `data/revisions/restricted-epoch` invalidates dependent inputs and prepared
-pages across workers. Receipts are removed only after successful replay.
+pages across workers. A new transaction puts its receipt on disk before
+making a restriction visible. A successful direct withdrawal removes its
+receipt. Otherwise a later worker retries it with the original scope.
+Replay skips active writers and never journals the same withdrawal twice.
+Receipts are removed only after successful processing.
+
+Before rebuilding the public projections, the worker also drains up to
+32 receipts per wiki. A busy, damaged or nonempty queue or a change to
+the restriction marker during the final check defers publication. A later
+pass resumes from the remaining receipts.
 
 ## Recovery checks
 

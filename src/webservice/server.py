@@ -38,7 +38,7 @@ from data.articles import (
     revision_timeline,
 )
 from data.articles.article_query import ArticleQuery, QueryOptions
-from data.caching import consistency as consistency_cache
+from data.caching import consistency as consistency_cache, dashboard_visibility
 from data.caching.game_titles import (
     DEFAULT_PATH as GAME_TITLES_PATH,
     read_game_title_labels,
@@ -53,6 +53,7 @@ from data.newsletter.publication import (
 )
 from data.parquet_preview import PAGE_SIZE, PAGE_SIZES
 from data.paths import flat_path
+from data.revision_queue import settled_epoch
 from data.revisions import RevisionStore
 from data.runtime.completion import new_pages_completion_path
 from data.runtime.events import event_extra
@@ -1155,15 +1156,15 @@ class _PublicViews:
         Returns:
             Prepared bytes, or a local read for a custom or cold view.
         """
-        if (
-            "lang" in request.query_params
-            and _explicit_language(request) is None
-        ):
-            return self._render_page(request)
-        saved = prepared_pages.lookup(
-            self.prepared, request, _request_locale(request)
+        if "lang" not in request.query_params or _explicit_language(request):
+            saved = prepared_pages.lookup(
+                self.prepared, request, _request_locale(request)
+            )
+            if saved is not None:
+                return saved
+        return prepared_pages.render_current(
+            self.prepared, request, lambda: self._render_page(request)
         )
-        return saved if saved is not None else self._render_page(request)
 
     def _render_page(self, request: Request) -> Response:
         """Render using saved conversion labels without external reads.
@@ -1203,12 +1204,22 @@ class _PublicViews:
                 now=now,
             )
 
-    def prepare(self, cycle: dt.datetime) -> None:
+    def prepare(
+        self,
+        cycle: dt.datetime,
+        *,
+        expected_epoch: tuple[int, ...] | None = None,
+    ) -> None:
         """Render the selected catalog once for all public readers.
 
         Raises:
-            ValueError: A required dashboard or public view is invalid.
+            ValueError: The restriction epoch changed or a required
+                dashboard or public view is invalid.
         """
+        epoch = settled_epoch(self.runtime)
+        if expected_epoch is not None and expected_epoch != epoch:
+            message = "Visibility changed before HTTP preparation."
+            raise ValueError(message)
         self.preparing = True
         variants = {item.key: item for item in prepared_pages.variants()}
         selected_dashboard = self.runtime / "data/parsed/dashboard.json"
@@ -1217,6 +1228,13 @@ class _PublicViews:
         if snapshot is None:
             message = "HTTP preparation needs a valid saved dashboard."
             raise ValueError(message)
+        snapshot = dashboard_visibility.prepare(
+            self.runtime,
+            snapshot,
+            cycle=cycle,
+            expected_epoch=epoch,
+            dashboard_identity=identity,
+        )
         self._warm_snapshot = snapshot
         repair_metadata.prepare(
             self.runtime, self._with_consistency_repairs(snapshot)
@@ -1257,7 +1275,7 @@ class _PublicViews:
                 raise ValueError(message)
             return Document(bytes(response.body), response.headers.get("ETag"))
 
-        self.prepared.publish(cycle, inputs, render)
+        self.prepared.publish(cycle, inputs, render, expected_epoch=epoch)
 
     def _default_identity(
         self, path: str, locale: str, cohort: str, now: dt.datetime
@@ -2091,8 +2109,10 @@ class _PublicViews:
                 build,
                 is_current=is_current,
             )
-        except OSError, ValueError, TypeError, KeyError, PolarsError:
-            pass
+        except (OSError, ValueError, TypeError, KeyError, PolarsError) as exc:
+            if self.preparing and generation != (None,):
+                message = f"Cannot render the prepared preset {preset.name}."
+                raise ValueError(message) from exc
         else:
             if document.status == HTTPStatus.OK:
                 return (
@@ -2100,10 +2120,7 @@ class _PublicViews:
                     if fallback is None
                     else _html(document.content, locale)
                 )
-        if self.preparing and generation != (None,):
-            message = f"Failed to render the prepared preset {preset.name}."
-            raise ValueError(message)
-        # Missing preparation remains explicitly unavailable.
+        # Missing and withdrawn presets remain explicitly unavailable.
         # Requests never render a cohort from underlying facts.
         return _html(
             pages.render_quality_analysis(
@@ -2515,6 +2532,7 @@ class _PublicViews:
         observations = _saved_identities((
             parsed / "dashboard.json",
             parsed / "consistency-repairs.parquet",
+            *dashboard_visibility.dependencies(self.runtime),
         ))
         heads = _saved_identities(repair_metadata.dependencies(self.runtime))
         labels = (
@@ -2778,6 +2796,7 @@ class _PublicViews:
         if path in {"", "/", "/discussions/", "/newsletter/"}:
             directories.extend(("data", "data/parsed"))
             paths.append(self.runtime / "data/parsed/dashboard.json")
+            paths.extend(dashboard_visibility.dependencies(self.runtime))
         if not path:
             directories.extend(("cache", "data/revisions"))
             paths.extend((
@@ -2837,9 +2856,18 @@ class _PublicViews:
         ):
             return None
         try:
-            value: dict = read_snapshot(root / "dashboard.json")
+            return self._read_dashboard(root / "dashboard.json")
         except OSError, ValueError, TypeError, RecursionError, OverflowError:
             return None
+
+    def _read_dashboard(self, path: Path) -> dict | None:
+        """Validate the selected snapshot before applying row decisions.
+
+        Returns:
+            The worker input or a verified dynamic view for HTTP.
+        """
+        identity = file_identity(path)
+        value: dict = read_snapshot(path)
         if not validate_dashboard_snapshot(value):
             # Isolate a malformed newsletter during a cold start.
             reports = value.get("reports")
@@ -2858,7 +2886,11 @@ class _PublicViews:
             if not validate_dashboard_snapshot(value):
                 return None
         value["homepage"] = homepage_observations(value["homepage"])
-        return value
+        if self.preparing:
+            return value
+        return dashboard_visibility.apply(
+            self.runtime, value, dashboard_identity=identity
+        )
 
     def _with_consistency_repairs(
         self,
@@ -2904,7 +2936,11 @@ class _PublicViews:
         if kind == "consistency-repair":
             return self._consistency_repair_api(request)
         saved = prepared_pages.lookup(self.prepared, request, "en")
-        return saved if saved is not None else self._dashboard_api()
+        if saved is not None:
+            return saved
+        return prepared_pages.render_current(
+            self.prepared, request, self._dashboard_api
+        )
 
     def _dashboard_api(self) -> Response:
         """Return the public portion of the current dashboard."""
@@ -3956,9 +3992,16 @@ def _health(_request: Request) -> Response:
     return _json({"ready": True})
 
 
-def prepare_pages(runtime: Path, cycle: dt.datetime) -> None:
-    """Prepare all public default variants from the saved generation."""
-    _PublicViews(runtime, _ASSETS).prepare(cycle)
+def prepare_pages(
+    runtime: Path,
+    cycle: dt.datetime,
+    *,
+    expected_epoch: tuple[int, ...] | None = None,
+) -> None:
+    """Prepare all public variants from one visible saved generation."""
+    _PublicViews(runtime, _ASSETS).prepare(
+        cycle, expected_epoch=expected_epoch
+    )
 
 
 def create_app(runtime: Path, assets: Path = _ASSETS) -> Website:

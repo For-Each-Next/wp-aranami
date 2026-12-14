@@ -10,10 +10,13 @@ from tempfile import TemporaryDirectory
 from unittest import TestCase
 from unittest.mock import Mock, patch
 
+from data import revision_invalidations, revision_queue
+from data.caching import http_views
 from data.caching.http_views import (
     Document,
     PreparedViews,
     RestrictedGenerationError,
+    needs_visibility_refresh,
     prepared_for,
 )
 from data.collection_leases import collection_lease
@@ -170,4 +173,120 @@ class PreparedViewsTests(TestCase):
             self.publish(_NOW + _STEP)
         with self.assertRaises(ValueError):  # ruff: ignore[pytest-unittest-raises-assertion]
             self.publish(_NOW - _STEP)
+        assert prepared_for(self.root, _NOW)
+
+    def test_same_cycle_visibility_refresh_is_specific_to_its_build(
+        self,
+    ) -> None:
+        """Allow safe recovery without replacing a newer selection."""
+        assert not needs_visibility_refresh(self.root, _NOW)
+        revision_invalidations.notify(self.root)
+        assert not needs_visibility_refresh(self.root, _NOW - _STEP)
+        assert needs_visibility_refresh(self.root, _NOW)
+        assert needs_visibility_refresh(self.root, _NOW + _STEP)
+        with patch(
+            "data.caching.http_views.project_revision", return_value="d" * 40
+        ):
+            assert not needs_visibility_refresh(self.root, _NOW)
+        epoch = revision_queue.drain_pending(self.root)
+        self.inputs["news"] = (4,)
+        self.build.reset_mock()
+        self.cache.publish(
+            _NOW, self.inputs.copy, self.build, expected_epoch=epoch
+        )
+        assert self.build.call_count == len(self.inputs)
+        assert prepared_for(self.root, _NOW)
+        assert not needs_visibility_refresh(self.root, _NOW)
+        assert not self.cache.previous.exists()
+        assert self.cache.read("news", compressed=False) == Document(b"news:4")
+
+    def test_visibility_change_before_and_during_recovery(self) -> None:
+        """Refuse stale projection inputs and racing withdrawals."""
+        previous = self.cache.current.read_bytes()
+        old_epoch = revision_queue.drain_pending(self.root)
+        revision_invalidations.notify(self.root)
+        self.build.reset_mock()
+        with self.assertRaises(RestrictedGenerationError):  # ruff: ignore[pytest-unittest-raises-assertion]
+            self.cache.publish(
+                _NOW, self.inputs.copy, self.build, expected_epoch=old_epoch
+            )
+        self.build.assert_not_called()
+        epoch = revision_queue.drain_pending(self.root)
+
+        def withdraw(route: str) -> Document:
+            revision_invalidations.notify(self.root)
+            return self.render(route)
+
+        with self.assertRaises(ValueError):  # ruff: ignore[pytest-unittest-raises-assertion]
+            self.cache.publish(
+                _NOW, self.inputs.copy, withdraw, expected_epoch=epoch
+            )
+        assert previous == self.cache.current.read_bytes()
+        assert needs_visibility_refresh(self.root, _NOW)
+        with self.assertRaises(RestrictedGenerationError):  # ruff: ignore[pytest-unittest-raises-assertion]
+            self.cache.read("news", compressed=True)
+
+    def test_dynamic_visibility_survives_switches_and_cold_start(self) -> None:
+        """Check the last selected visibility across builds and keys."""
+        epoch = self.cache.check_visibility()
+        self.publish(_NOW + _STEP)
+        revision_invalidations.notify(self.root)
+        with patch(
+            "data.caching.http_views.project_revision", return_value="d" * 40
+        ):
+            other = PreparedViews(self.root)
+            with self.assertRaises(RestrictedGenerationError):  # ruff: ignore[pytest-unittest-raises-assertion]
+                other.check_visibility()
+            self.cache.current.write_text("{")
+            with self.assertRaises(RestrictedGenerationError):  # ruff: ignore[pytest-unittest-raises-assertion]
+                other.check_visibility()
+            self.cache.previous.unlink()
+            current = other.check_visibility()
+            assert current != epoch
+            assert current == revision_invalidations.restriction_identity(
+                self.root
+            )
+
+    def test_install_race_keeps_restriction_in_effect(self) -> None:
+        """Refuse success if a new marker lands during selection."""
+        install = http_views._install  # ruff: ignore[private-member-access]
+
+        def race(path: Path, index: dict) -> None:
+            if path == self.cache.current:
+                revision_invalidations.notify(self.root)
+            install(path, index)
+
+        with (
+            patch.object(http_views, "_install", side_effect=race),
+            self.assertRaises(RestrictedGenerationError),  # ruff: ignore[pytest-unittest-raises-assertion]
+        ):
+            self.publish(_NOW + _STEP)
+        assert needs_visibility_refresh(self.root, _NOW + _STEP)
+        assert not prepared_for(self.root, _NOW + _STEP)
+        with self.assertRaises(RestrictedGenerationError):  # ruff: ignore[pytest-unittest-raises-assertion]
+            self.cache.read("news", compressed=True)
+
+    def test_pending_withdrawal_rejects_even_a_matching_marker(self) -> None:
+        """Never publish an active or unprocessed source transaction."""
+        old = {
+            "namespace": 1,
+            "status": "available",
+            "revision_id": 5,
+            "page_id": 3,
+        }
+        self.build.reset_mock()
+        with revision_queue.capture(self.root, "enwiki") as record:
+            assert record is not None
+            record([(old, old | {"status": "hidden"})])
+            epoch = revision_invalidations.restriction_identity(self.root)
+            with self.assertRaises(ValueError):  # ruff: ignore[pytest-unittest-raises-assertion]
+                self.cache.publish(
+                    _NOW, self.inputs.copy, self.build, expected_epoch=epoch
+                )
+        with self.assertRaises(ValueError):  # ruff: ignore[pytest-unittest-raises-assertion]
+            self.publish(_NOW)
+        self.build.assert_not_called()
+        assert needs_visibility_refresh(self.root, _NOW)
+        revision_queue.drain_pending(self.root)
+        self.publish(_NOW)
         assert prepared_for(self.root, _NOW)

@@ -24,7 +24,7 @@ from webservice.presentation import Interface
 from webservice.quality_history import ENGLISH_ROUTE, ROUTE
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Callable, Iterator
 
     from data.caching.http_views import PreparedViews
 
@@ -168,6 +168,48 @@ def _variant(request: Request, locale: str) -> Variant | None:
     )
 
 
+def _information_only(request: Request) -> bool:
+    """Return whether the page needs no saved wiki observations."""
+    path = request.scope["path"]
+    return path == "/about/" or (
+        path == "/data/" and "file" not in request.query_params
+    )
+
+
+def _withdrawn() -> Response:
+    """Return a retryable response without withdrawn content."""
+    return Response(
+        status_code=HTTPStatus.SERVICE_UNAVAILABLE,
+        headers={"Retry-After": "30"},
+    )
+
+
+def render_current(
+    cache: PreparedViews, request: Request, render: Callable[[], Response]
+) -> Response:
+    """Check custom and cold views before and after rendering.
+
+    Returns:
+        A dynamic response or a retry when visibility has changed.
+    """
+    path = request.scope["path"]
+    if path not in _PATHS and path != DASHBOARD_API:
+        return render()
+    if _information_only(request):
+        return render()
+    try:
+        epoch = cache.check_visibility()
+    except RestrictedGenerationError, OSError:
+        return _withdrawn()
+    response = render()
+    try:
+        if cache.check_visibility() == epoch:
+            return response
+    except RestrictedGenerationError, OSError:
+        pass
+    return _withdrawn()
+
+
 def lookup(
     cache: PreparedViews, request: Request, locale: str
 ) -> Response | None:
@@ -188,10 +230,8 @@ def lookup(
             if_none_match=request.headers.get("If-None-Match"),
         )
     except RestrictedGenerationError, OSError:
-        return Response(
-            status_code=HTTPStatus.SERVICE_UNAVAILABLE,
-            headers={"Retry-After": "30"},
-        )
+        # Only these help views can render without any wiki evidence.
+        return None if _information_only(request) else _withdrawn()
     if result is None:
         return None
     headers = {

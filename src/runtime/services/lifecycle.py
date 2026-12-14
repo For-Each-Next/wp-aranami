@@ -26,6 +26,7 @@ if TYPE_CHECKING:
 
 _LOGGER = logging.getLogger(__name__)
 _WORKER_DEADLINE = "ARANAMI_WORKER_MONOTONIC_DEADLINE"
+_EXPECTED_VISIBILITY = "ARANAMI_WORKER_EXPECTED_VISIBILITY"
 _SOURCE_CHECK_SECONDS = 5
 _DRAIN_SECONDS = 15
 
@@ -47,13 +48,19 @@ def worker_deadline() -> float | None:
     return float(deadline) if deadline is not None else None
 
 
-def run_worker(
+def expected_visibility() -> str | None:
+    """Return the article visibility pinned for a recovery render."""
+    return os.environ.get(_EXPECTED_VISIBILITY)
+
+
+def run_worker(  # ruff: ignore[too-many-arguments] - The deadline and visibility guard are independent.
     phase: str,
     name: str,
     cycle: dt.datetime,
     seconds: float | None,
     *,
     stopped: Event | None = None,
+    expected_epoch: tuple[int, ...] | None = None,
 ) -> None:
     """Run an isolated workload and reap its descendants.
 
@@ -72,6 +79,10 @@ def run_worker(
         cycle.isoformat(),
     ]
     environment = os.environ.copy()
+    if expected_epoch is None:
+        environment.pop(_EXPECTED_VISIBILITY, None)
+    else:
+        environment[_EXPECTED_VISIBILITY] = str(expected_epoch)
     deadline = None if seconds is None else monotonic() + seconds
     if deadline is None:
         environment.pop(_WORKER_DEADLINE, None)

@@ -28,6 +28,7 @@ from sqlalchemy import (
 from wiki_fixtures import OfflineSite
 
 from data.project_revision_archive import ProjectRevisionArchive
+from data.revision_invalidations import restriction_identity
 from runtime.fetch import project_revisions
 from shared.sources.quarry import Replica, revisions
 from shared.support.files import read_json_object
@@ -354,6 +355,37 @@ class ProjectRevisionCollectionTests(TestCase):
         assert retired[12]["user"] is None
         assert retired[12]["status"] == "available"
         assert retired[13]["status"] == retired[81]["status"] == "missing"
+
+    def test_maintenance_yields_only_after_committing_restrictions(
+        self,
+    ) -> None:
+        """Redact the head and checkpoint it before yielding to HTTP."""
+        assert self._refresh()
+        epoch = restriction_identity(self.runtime)
+        with self.engine.begin() as connection:
+            connection.execute(
+                update(self.revisions)
+                .where(self.revisions.c.rev_id == 13)
+                .values(rev_deleted=4),
+            )
+        assert not project_revisions.refresh(
+            self.archive,
+            self.site,
+            self.members,
+            runtime=self.runtime,
+            should_yield=lambda: False,
+            publication_epoch=epoch,
+        )
+        assert restriction_identity(self.runtime) != epoch
+        assert self.archive.metadata(13)["user"] is None
+        progress = read_json_object(
+            self.runtime
+            / "state/toolforge-jobs/project-revisions-zhwiki.json",
+            4096,
+        )
+        assert progress["heads"] is None
+        assert progress["history"] == progress["visibility"] == 0
+        assert self._refresh()
 
     def test_explicit_pending_row_is_checkpointed_and_later_retried(
         self,

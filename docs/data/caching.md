@@ -98,6 +98,35 @@ no rewrite. The check preserves the ranking's traffic date, success and
 attempt timestamps. Assembly of a saved dashboard performs no source
 requests.
 
+After a revision restriction, the
+[page worker](../../src/data/caching/dashboard_visibility.py) checks
+Chinese dashboard evidence against the selected project capture and
+available revision headers. It can infer a head for a live section when
+its successful observation matches the dashboard and project times.
+Verified observations remain usable if the archive has no record.
+
+For hidden or transferred article heads, withhold introductions in every
+script and keep article links, traffic and dates. Daily rankings and
+retained review results can predate the capture, so older introductions
+must match the same public head, touched time and saved script text.
+Check the Pageviews cache first and accept the shared article cache for
+older rankings collected there. Withdraw affected discussions, reviews
+and maintenance alerts including closed cases. Check tag attribution
+separately from article text. Repair proposals retain their own
+ownership checks.
+
+The worker atomically replaces one checksummed projection in
+`cache/zhwiki-dashboard-visibility.json` (at most 1 MiB). It stores row
+decisions without source text, bound to the selected dashboard, revision
+archive configuration and restriction epoch. Dynamic reads apply the
+same decisions without opening the archive. Until the first restriction,
+the saved dashboard needs no projection. After a restriction an absent,
+damaged or stale projection withholds sensitive rows and introductions
+until the worker can verify them. A failed project or archive read
+prepares that same limited display. The next preparation retries. Workers
+read only referenced revision metadata in batches of at most 256.
+No read updates saved observations.
+
 The [discussion collector](../../src/tasks/zhwiki/discussions.py) retains
 the opening's rendered text up to 2,048 characters and converted labels
 privately with the source, kind and checked revision. A changed revision
@@ -180,10 +209,23 @@ verified documents with unchanged build and input. Limits are 32 MiB decoded
 and 8 MiB compressed per document, 128 MiB compressed per generation and 128
 KiB per manifest.
 
+When a restriction retires the selected generation from this build, a
+worker can refresh it within the current UTC cycle. Only a selector for
+this or an earlier cycle is eligible. The worker must finish pending
+[withdrawals](storage.md#revision-invalidation) for both wikis before
+preparing the local inputs. Publication checks the same restriction
+identity and empty queues before rendering and again before selection.
+A change during the build keeps the restricted generation unavailable
+until a new attempt can complete. Documents from a different restriction
+identity cannot be reused.
+
 [Request selection](../../src/webservice/prepared_pages.py) matches path,
 locale, representation and cohort. Readers verify the build, manifest and body
 digest. A corrupt selector or body can fall back to `previous.json`. A missing
-key is a miss. An epoch mismatch returns HTTP 503 with `Retry-After: 30`. The
+key is a miss. Dynamic requests for protected pages check the selected
+restriction identity independently of the requested key and build. A cold
+start has no selector to invalidate. An epoch mismatch returns HTTP 503
+with `Retry-After: 30`. The
 [repair owner list](../../src/data/caching/repair_metadata.py) in
 `cache/zhwiki-repair-owners.json` ties confirmed talk revision owners to the
 mirror configuration and epoch. A missing or invalid list with the mirror

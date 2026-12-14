@@ -9,6 +9,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
+    from collections.abc import Iterator
     from pathlib import Path
 
 from data.articles import assessment_comparison, quality_history, quality_pages
@@ -25,23 +26,35 @@ from webservice.presentation import local_url
 _LANGUAGES = {"en": "English", "zh-hans": "简体中文", "zh-hant": "繁體中文"}
 
 
-def _missing_presets(
-    runtime: Path, source: tuple
-) -> dict[tuple[str, bool], Path]:
-    """Validate all grade and language presets against their inputs.
+def _preset_source(runtime: Path, build: str) -> tuple:
+    """Identify all inputs shared by the six Article List presets.
 
     Returns:
+        The quality report, comparison and frontend build identities.
+    """
+    return (
+        current_quality_identity(runtime),
+        assessment_comparison.identity(runtime, wiki="zhwiki"),
+        build,
+    )
+
+
+def _missing_presets(
+    runtime: Path, source: tuple
+) -> Iterator[tuple[tuple[str, bool], Path]]:
+    """Validate all grade and language presets against their inputs.
+
+    Yields:
         The path of each missing, stale or corrupt preset.
     """
-    missing = {}
-    for locale in _LANGUAGES:
+    # Check in reverse render order so the first views stay cached.
+    for locale in reversed(_LANGUAGES):
         for all_grades in (False, True):
             path = quality_pages.path_for(
                 runtime, locale, all_grades=all_grades
             )
             if not quality_pages.matches(path, source):
-                missing[locale, all_grades] = path
-    return missing
+                yield (locale, all_grades), path
 
 
 def _saved_counts(runtime: Path, source: tuple[int, ...]) -> dict | None:
@@ -80,6 +93,22 @@ def _navigation(locale: str, *, all_grades: bool) -> dict:
     }
 
 
+def quality_pages_ready(runtime: Path) -> bool:
+    """Check whether the saved Article List can be served unchanged.
+
+    Returns:
+        Whether all six presets match the same current inputs and
+        restriction epoch throughout validation.
+    """
+    build = project_revision() or project_version()
+    source = _preset_source(runtime, build)
+    return (
+        source[0] != (None,)
+        and next(_missing_presets(runtime, source), None) is None
+        and _preset_source(runtime, build) == source
+    )
+
+
 def prepare_quality_pages(runtime: Path) -> None:
     """Prepare all default presets from one complete saved generation.
 
@@ -90,17 +119,10 @@ def prepare_quality_pages(runtime: Path) -> None:
     build = project_revision() or version
     epoch = restriction_identity(runtime)
 
-    def inputs() -> tuple:
-        return (
-            current_quality_identity(runtime),
-            assessment_comparison.identity(runtime, wiki="zhwiki"),
-            build,
-        )
-
-    source = inputs()
+    source = _preset_source(runtime, build)
     if source[0] == (None,):
         return
-    missing = _missing_presets(runtime, source)
+    missing = dict(_missing_presets(runtime, source))
     counts = _saved_counts(runtime, source[0])
     if not missing and counts is not None:
         return
@@ -125,7 +147,7 @@ def prepare_quality_pages(runtime: Path) -> None:
                     f"/article-list/resources/{locale}/{cohort}/current/"
                 ),
             )
-            if inputs() != source:
+            if _preset_source(runtime, build) != source:
                 return
             quality_pages.save(
                 path, client, source, resources=resources, expected_epoch=epoch
@@ -137,7 +159,7 @@ def prepare_quality_pages(runtime: Path) -> None:
             or counts["total"] != totals[True]
             or counts["high_quality"] != totals[False]
         )
-        and inputs() == source
+        and _preset_source(runtime, build) == source
     ):
         quality_history.save_counts(
             runtime,

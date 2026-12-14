@@ -61,6 +61,28 @@ generation fails with 503 and `Retry-After: 30`. The
 [page cache](../../src/webservice/page_cache.py) shares concurrent renders
 and checks input identities before reuse.
 
+The normal page worker and visibility recovery both verify that the two
+withdrawal queues are empty and pin the revision restriction epoch before
+reading the dashboard or projecting repair owners. If an upstream worker
+supplies the epoch it observed after draining the queues, the page worker
+must see the same value.
+Preparation checks the epoch again when publishing the complete set.
+A change during the build discards the attempt. Recovery checks that
+all six Article List presets match the current quality report, assessment
+comparison, application build and visibility before reusing them.
+If a preset remains unavailable or belongs to a withdrawn epoch,
+the page shows its localized unavailable notice while other safe views
+can be published. A corrupt preset still fails the build.
+
+The preparation worker verifies affected dashboard entries against the
+selected snapshot and saved revision evidence. Custom page requests use
+the same saved decisions without opening a revision database. A changed
+decision or restriction invalidates the corresponding reader update.
+When a prepared generation has been withdrawn, changing query parameters,
+the rendering mode or the build cannot restore its contents. The About
+page and Data selection help without a file can still render directly
+from interface messages, configuration and service status.
+
 ### Request policy
 
 - Use **GET** or **HEAD** and the exact paths below. HEAD omits the body.

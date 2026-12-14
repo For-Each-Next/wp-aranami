@@ -414,7 +414,7 @@ class _Collector:
         writes = []
         for identifier, record in records.items():
             if record["status"] == "missing" and identifier in known:
-                _check(self.should_yield)
+                # Finish a confirmed withdrawal before yielding.
                 self.store.restrict(
                     identifier,
                     observed_ns=record["observed_ns"],
@@ -483,7 +483,7 @@ class _Collector:
                 hidden = _FIELDS.intersection(previous["hidden_fields"])
                 restrictions = source.hidden_fields - hidden
                 if restrictions:
-                    _check(self.should_yield)
+                    # The associated evidence was withdrawn above.
                     self.store.restrict(
                         identifier,
                         observed_ns=observed_ns,
@@ -627,6 +627,7 @@ def refresh(  # ruff: ignore[too-many-arguments] - Runtime, deadline and mode ar
     runtime: Path,
     should_yield: Callable[[], bool],
     historical: bool = True,
+    publication_epoch: tuple[int, ...] | None = None,
 ) -> bool:
     """Advance one resumable, bounded collection slice for a wiki.
 
@@ -637,6 +638,8 @@ def refresh(  # ruff: ignore[too-many-arguments] - Runtime, deadline and mode ar
         runtime: Toolforge runtime owning leases and checkpoints.
         should_yield: Whether to stop before starting another operation.
         historical: Include all-history and visibility reconciliation.
+        publication_epoch: Yield to page recovery between committed
+            batches if the maintenance worker observes a restriction.
 
     Returns:
         Whether the chosen scope and its queued work completed a sweep.
@@ -688,12 +691,23 @@ def refresh(  # ruff: ignore[too-many-arguments] - Runtime, deadline and mode ar
             ),
         ):
             try:
-                return _advance(path, collector, historical=historical)
+                return _advance(
+                    path,
+                    collector,
+                    historical=historical,
+                    publication_epoch=publication_epoch,
+                )
             finally:
                 archive.drain_invalidations()
 
 
-def _advance(path: Path, collector: _Collector, *, historical: bool) -> bool:
+def _advance(
+    path: Path,
+    collector: _Collector,
+    *,
+    historical: bool,
+    publication_epoch: tuple[int, ...] | None,
+) -> bool:
     """Checkpoint successful slices and retain independent failures.
 
     Returns:
@@ -712,6 +726,13 @@ def _advance(path: Path, collector: _Collector, *, historical: bool) -> bool:
     failures = []
     failed_phases = set()
     while not collector.should_yield():
+        # Finish withdrawal and the archive commit before yielding.
+        if (
+            publication_epoch is not None
+            and revision_invalidations.restriction_identity(collector.runtime)
+            != publication_epoch
+        ):
+            break
         now = time_ns()
         due = (
             progress.heads is not None,

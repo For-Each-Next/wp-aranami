@@ -14,7 +14,8 @@ from unittest import TestCase, mock
 
 import polars as pl
 
-from data import project_data
+from data import project_data, revision_invalidations
+from data.caching.http_views import Document, PreparedViews, prepared_for
 from data.collection_leases import collection_lease
 from data.runtime import completion as report_completion
 from data.runtime.status import read_status
@@ -444,6 +445,17 @@ class TestHubStartup(_ServiceRuntime):
             call.kwargs["id"]: call
             for call in scheduler.add_job.call_args_list
         }
+        probe = jobs.pop(PAGE_CACHE)
+        assert probe.args[0] is refresh.run_visibility_recovery
+        assert probe.kwargs["coalesce"]
+        previous = started
+        for second in (7, 22, 37, 52):
+            boundary = started.replace(second=second)
+            assert (
+                probe.args[1].get_next_fire_time(previous, previous)
+                == boundary
+            )
+            previous = boundary
         assert set(jobs) == {"refresh", PAGEVIEWS}
         for job in jobs.values():
             assert job.kwargs["next_run_time"] == started
@@ -622,11 +634,18 @@ class TestHandoff(_ServiceRuntime):
         with (
             mock.patch.object(workloads.project_data, "run") as capture,
             mock.patch.object(workloads, "prepare_pages") as prepare,
+            mock.patch.object(
+                workloads, "quality_pages_ready", return_value=True
+            ),
+            mock.patch.object(
+                workloads.quality_analysis, "publish_saved_quality"
+            ) as project,
         ):
             workloads.run_workload("fetch", PROJECT_REFRESH, cycle)
             workloads.run_workload("analyze", PAGE_CACHE, cycle)
         capture.assert_called_once_with(now=cycle, repair_invalid=True)
-        prepare.assert_called_once_with(self.runtime, cycle)
+        prepare.assert_called_once_with(self.runtime, cycle, expected_epoch=())
+        project.assert_not_called()
 
     def test_capture_and_publication_share_one_cycle(self) -> None:
         """Build the shared views before the report edits the wiki."""
@@ -1409,6 +1428,26 @@ class TestWorkerAdmission(_ServiceRuntime):
         assert environment["ARANAMI_WORKER_MONOTONIC_DEADLINE"] == "155"
         worker.wait.assert_called_once_with(timeout=45)
 
+    def test_recovery_epoch_is_isolated_to_one_worker(self) -> None:
+        """Pin a recovery render independently of foreground work."""
+        child = mock.MagicMock()
+        child.__enter__.return_value = child
+        child.wait.return_value = 0
+        key = "ARANAMI_WORKER_EXPECTED_VISIBILITY"
+        with (
+            mock.patch.dict(lifecycle.os.environ, {key: "old"}),
+            mock.patch.object(
+                subprocess, "Popen", return_value=child
+            ) as popen,
+        ):
+            lifecycle.run_worker(
+                "analyze", PAGE_CACHE, self.cycle, 90, expected_epoch=(1, 2)
+            )
+            assert popen.call_args.kwargs["env"][key] == "(1, 2)"
+            lifecycle.run_worker("analyze", PAGE_CACHE, self.cycle, 90)
+            assert key not in popen.call_args.kwargs["env"]
+            assert lifecycle.expected_visibility() == "old"
+
 
 class TestReportEligibility(_ServiceRuntime):
     """Compare dispatch with the published Toolforge report schedule."""
@@ -1560,6 +1599,288 @@ class TestReportEligibility(_ServiceRuntime):
             ]["next_run_at"]
             == (boundary + dt.timedelta(days=1)).isoformat()
         )
+
+
+class TestVisibilityRecovery(_ServiceRuntime):
+    """Restore invalidated HTTP variants between foreground passes."""
+
+    minute = 9
+
+    def setUp(self) -> None:
+        """Project one slot with an initially usable selector."""
+        super().setUp()
+        self.enable()
+        self.confirm_project(self.cycle)
+        for name in (
+            workloads.ARTICLE_OUTPUT,
+            "website",
+            f"fetch-{WEB_QUERY}",
+            PAGE_CACHE,
+        ):
+            record_completion(self.runtime, name, self.cycle)
+        record_fetch(self.runtime, self.cycle, "succeeded")
+        self.stop = Event()
+        self.pages = PreparedViews(self.runtime)
+        self.pages.publish(
+            self.cycle, lambda: {"page": (1,)}, lambda _: Document(b"first")
+        )
+        self.prepare = self.enterContext(
+            mock.patch.object(
+                workloads, "prepare_pages", side_effect=self._publish
+            )
+        )
+        self.project = self.enterContext(
+            mock.patch.object(
+                workloads.quality_analysis, "publish_saved_quality"
+            )
+        )
+        self.ready = self.enterContext(
+            mock.patch.object(
+                workloads, "quality_pages_ready", return_value=True
+            )
+        )
+        self.worker.side_effect = self._run
+        self.prepared.side_effect = prepared_for
+        self.archive = self.enterContext(
+            mock.patch.object(maintenance, "database_name", return_value="db")
+        )
+        self.dispatch = self.enterContext(
+            mock.patch.object(maintenance, "run_worker", side_effect=self._run)
+        )
+
+    def _publish(
+        self,
+        runtime: Path,
+        cycle: dt.datetime,
+        *,
+        expected_epoch: tuple[int, ...],
+    ) -> None:
+        """Use fixture bytes with the real cache selector."""
+        assert runtime == self.runtime
+        self.project.assert_called_once_with(runtime)
+        assert expected_epoch == revision_invalidations.restriction_identity(
+            runtime
+        )
+        self.pages.publish(
+            cycle,
+            lambda: {"page": (1,)},
+            lambda _: Document(b"recovered"),
+            expected_epoch=expected_epoch,
+        )
+
+    def _run(
+        self,
+        phase: str,
+        name: str,
+        cycle: dt.datetime,
+        _seconds: float,
+        *,
+        stopped: Event,
+        expected_epoch: tuple[int, ...] | None = None,
+    ) -> None:
+        """Withdraw a source and run the local output path.
+
+        Raises:
+            subprocess.CalledProcessError: The statistics worker failed.
+        """
+        assert stopped is self.stop
+        assert cycle == self.cycle
+        if phase == "analyze":
+            for lease in ("refresh-service", job_name(ARTICLE_STATISTICS)):
+                with collection_lease(self.runtime, lease) as acquired:
+                    assert not acquired
+            pin = None if expected_epoch is None else str(expected_epoch)
+            with mock.patch.object(
+                lifecycle, "expected_visibility", return_value=pin
+            ):
+                workloads.run_workload(phase, name, cycle)
+            if name == workloads.ARTICLE_OUTPUT:
+                self.clock.datetime.now.return_value += dt.timedelta(
+                    seconds=35
+                )
+            return
+        revision_invalidations.notify(self.runtime)
+        self.clock.datetime.now.return_value = self.now + dt.timedelta(
+            seconds=2
+        )
+        if name == ARTICLE_STATISTICS:
+            raise subprocess.CalledProcessError(1, name)
+
+    def test_revision_slice_restores_before_statistics(self) -> None:
+        """Restore within a slice and preserve unrelated receipts."""
+        _run_backfill(self.stop)
+        _run_backfill(self.stop)
+        self.dispatch.assert_called_once_with(
+            "fetch", PROJECT_REVISIONS, self.cycle, 55, stopped=self.stop
+        )
+        with mock.patch.object(refresh, "record_completion") as record:
+            refresh.run_visibility_recovery(self.stop)
+            refresh.run_visibility_recovery(self.stop)
+        assert self.worker.call_args_list == [
+            mock.call(
+                "analyze",
+                workloads.ARTICLE_OUTPUT,
+                self.cycle,
+                308,
+                stopped=self.stop,
+            ),
+            mock.call(
+                "analyze",
+                PAGE_CACHE,
+                self.cycle,
+                318,
+                stopped=self.stop,
+                expected_epoch=revision_invalidations.restriction_identity(
+                    self.runtime
+                ),
+            ),
+        ]
+        record.assert_called_once_with(self.runtime, PAGE_CACHE, self.cycle)
+        assert prepared_for(self.runtime, self.cycle)
+        assert self.pages.read("page", compressed=False) == Document(
+            b"recovered"
+        )
+        assert fetch_outcome(self.runtime, self.cycle) == "succeeded"
+        assert not completed(self.runtime, REPORT_UPDATE, self.cycle)
+
+    def test_statistics_error_still_restores_with_reserved_time(self) -> None:
+        """Reacquire the writer after a failed statistics child."""
+        self.archive.return_value = None
+        with self.assertLogs(maintenance.__name__, level="ERROR"):
+            _run_backfill(self.stop)
+        self.dispatch.assert_called_once_with(
+            "fetch", ARTICLE_STATISTICS, self.cycle, 250, stopped=self.stop
+        )
+        refresh.run_visibility_recovery(self.stop)
+        assert self.phases() == [
+            ("analyze", workloads.ARTICLE_OUTPUT),
+            ("analyze", PAGE_CACHE),
+        ]
+        assert prepared_for(self.runtime, self.cycle)
+
+    def test_mirror_failure_blocks_only_the_interrupted_quarter(self) -> None:
+        """Wait for normal reconciliation if a mirror write failed."""
+
+        def interrupt(*_args: object, **_options: object) -> None:
+            """Stop just after a withdrawal.
+
+            Raises:
+                OSError: The mirror could not finish the update.
+            """
+            revision_invalidations.notify(self.runtime)
+            raise OSError
+
+        self.dispatch.side_effect = interrupt
+        with self.assertLogs(maintenance.__name__, level="ERROR"):
+            _run_backfill(self.stop)
+        active = maintenance.PROJECT_REVISIONS_ACTIVE
+        assert completed(self.runtime, active, self.cycle)
+        refresh.run_visibility_recovery(self.stop)
+        self.worker.assert_not_called()
+        with (
+            self.assertLogs(workloads.__name__, level="ERROR"),
+            self.assertRaisesRegex(ValueError, "interrupted mirror"),
+        ):
+            workloads.run_workload("analyze", PAGE_CACHE, self.cycle)
+        record_completion(
+            self.runtime, active, self.cycle - dt.timedelta(minutes=15)
+        )
+        refresh.run_visibility_recovery(self.stop)
+        assert prepared_for(self.runtime, self.cycle)
+
+    def test_restart_retries_only_after_validating_publication(self) -> None:
+        """Retain restrictions and receipts during a failed repair."""
+        revision_invalidations.notify(self.runtime)
+        workload_receipt_path(self.runtime, PAGE_CACHE).unlink()
+        self.worker.side_effect = None
+        with self.assertLogs(refresh.__name__, level="ERROR"):
+            refresh.run_visibility_recovery(self.stop)
+        assert not completed(self.runtime, PAGE_CACHE, self.cycle)
+        assert not prepared_for(self.runtime, self.cycle)
+        self.worker.side_effect = self._run
+        refresh.run_visibility_recovery(self.stop)
+        assert completed(self.runtime, PAGE_CACHE, self.cycle)
+        assert prepared_for(self.runtime, self.cycle)
+        assert self.phases() == [
+            ("analyze", workloads.ARTICLE_OUTPUT),
+            ("analyze", PAGE_CACHE),
+            ("analyze", workloads.ARTICLE_OUTPUT),
+            ("analyze", PAGE_CACHE),
+        ]
+
+    def test_recovery_respects_leases_receipts_and_deadlines(self) -> None:
+        """Reject unsafe overlap, old web inputs and exhausted slots."""
+        revision_invalidations.notify(self.runtime)
+        for lease in ("refresh-service", job_name(ARTICLE_STATISTICS)):
+            with collection_lease(self.runtime, lease):
+                refresh.run_visibility_recovery(self.stop)
+        with refresh._SLOTS, refresh._SLOTS:  # ruff: ignore[private-member-access]
+            refresh.run_visibility_recovery(self.stop)
+        for minute in (0, 1, 14):
+            self.clock.datetime.now.return_value = self.now.replace(
+                minute=minute
+            )
+            refresh.run_visibility_recovery(self.stop)
+        self.clock.datetime.now.return_value = self.now
+        record_fetch(self.runtime, self.cycle, "running")
+        refresh.run_visibility_recovery(self.stop)
+        record_fetch(self.runtime, self.cycle, "failed")
+        workload_receipt_path(self.runtime, "website").unlink()
+        refresh.run_visibility_recovery(self.stop)
+        self.worker.assert_not_called()
+        assert not prepared_for(self.runtime, self.cycle)
+
+    def test_healthy_generation_needs_no_output_worker(self) -> None:
+        """Skip projection when visible evidence is unchanged."""
+        self.dispatch.side_effect = None
+        _run_backfill(self.stop)
+        assert [call.args[:2] for call in self.dispatch.call_args_list] == [
+            ("fetch", PROJECT_REVISIONS),
+            ("fetch", ARTICLE_STATISTICS),
+        ]
+        self.dispatch.reset_mock()
+        self.clock.datetime.now.return_value = self.now.replace(minute=13)
+        _run_backfill(self.stop)
+        self.dispatch.assert_not_called()
+        refresh.run_visibility_recovery(self.stop)
+        self.worker.assert_not_called()
+        self.project.assert_not_called()
+        assert prepared_for(self.runtime, self.cycle)
+
+    def test_unsettled_withdrawals_block_page_output(self) -> None:
+        """Refuse an unfinished queue or a racing visibility change."""
+        with (
+            mock.patch.object(
+                workloads, "drain_pending", side_effect=ValueError
+            ),
+            self.assertLogs(workloads.__name__, level="ERROR"),
+            self.assertRaises(ValueError),
+        ):
+            workloads.run_workload("analyze", PAGE_CACHE, self.cycle)
+        self.project.assert_not_called()
+        self.ready.return_value = False
+        self.project.side_effect = revision_invalidations.notify
+        with (
+            self.assertLogs(workloads.__name__, level="ERROR"),
+            self.assertRaisesRegex(ValueError, "visibility changed"),
+        ):
+            workloads.run_workload("analyze", PAGE_CACHE, self.cycle)
+        self.prepare.assert_not_called()
+
+    def test_recovery_refuses_changed_or_unavailable_presets(self) -> None:
+        """Keep article projection out of the recovery renderer."""
+        self.ready.return_value = False
+        for pin in ("(42,)", "()"):
+            with (
+                mock.patch.object(
+                    lifecycle, "expected_visibility", return_value=pin
+                ),
+                self.assertLogs(workloads.__name__, level="ERROR"),
+                self.assertRaisesRegex(ValueError, "before HTTP recovery"),
+            ):
+                workloads.run_workload("analyze", PAGE_CACHE, self.cycle)
+        self.project.assert_not_called()
+        self.prepare.assert_not_called()
 
 
 class TestMaintenance(_ServiceRuntime):
@@ -1791,6 +2112,7 @@ class TestMaintenance(_ServiceRuntime):
             mock.patch.object(maintenance, "database_name", return_value="db"),
         ):
             self.clock.datetime.now.side_effect = [
+                self.now,
                 self.now,
                 self.now + dt.timedelta(seconds=55),
             ]

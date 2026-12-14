@@ -25,11 +25,13 @@ from shared.toolforge.jobs import (
     DATA_FETCH,
     MAINTENANCE,
     MAINTENANCE_MEMORY,
+    PAGE_CACHE,
     PROJECT_REFRESH,
     PROJECT_REVISIONS,
     PROJECT_SNAPSHOT,
     REPORT_UPDATE,
     TALK_REVISIONS,
+    WEB_QUERY,
     job_name,
 )
 from shared.toolforge.state import (
@@ -43,13 +45,16 @@ from shared.toolforge.state import (
     hour,
     midnight,
     record_completion,
+    workload_receipt_path,
 )
 lazy from data.articles.quality_analysis import load_articles
+lazy from data.caching.http_views import needs_visibility_refresh
 lazy from data.project_data import (
     ACTIVATION_DATE,
     read_snapshot,
     snapshot_retention,
 )
+lazy from data.revision_invalidations import restriction_identity
 lazy from data.website import read_dashboard, read_timestamp
 lazy from runtime.backfills.article_statistics import (
     authorship_coverage,
@@ -58,6 +63,7 @@ lazy from runtime.backfills.article_statistics import (
 )
 lazy from runtime.fetch import talk_revisions
 lazy from runtime.fetch.website import DEFAULT_OUTPUT
+lazy from runtime.services.workloads import ARTICLE_OUTPUT
 
 if TYPE_CHECKING:
     from threading import Event
@@ -72,6 +78,10 @@ _FIRST_MINUTE = 2
 _AUDIT_SECONDS = 180
 _BACKFILL_MIN_SECONDS = 60
 _REVISION_WORKER_SECONDS = 55
+PROJECT_REVISIONS_ACTIVE = f"{PROJECT_REVISIONS}-active"
+PAGE_RECOVERY_SECONDS = 45
+RECOVERY_POLL_SECONDS = 15
+RECOVERY_SECONDS = 2 * PAGE_RECOVERY_SECONDS
 _WORKER_LOCK = Lock()
 
 
@@ -248,12 +258,12 @@ def _run_due(stopped: Event) -> None:
 def _revision_slice(
     runtime: Path,
     cycle: dt.datetime,
-    seconds: float,
+    deadline: dt.datetime,
     stopped: Event,
+    *,
+    statistics_due: bool,
 ) -> None:
     """Resume unfinished wiki sweeps within the shared writer lease."""
-    if seconds < _REVISION_WORKER_SECONDS:
-        return
     history = article_history_cycle(cycle)
     if all(
         completed(
@@ -262,18 +272,42 @@ def _revision_slice(
         for language, _project in PROJECT_DATA_SCOPES
     ):
         return
-    try:
-        if database_name(runtime) is None:
-            return
-        run_worker(
-            "fetch",
-            PROJECT_REVISIONS,
-            cycle,
-            seconds,
-            stopped=stopped,
+    if (
+        database_name(runtime) is None
+        or stopped.is_set()
+        or not enabled(runtime)
+    ):
+        return
+    seconds = (deadline - dt.datetime.now(dt.UTC)).total_seconds()
+    if statistics_due:
+        seconds = min(
+            _REVISION_WORKER_SECONDS, seconds - _BACKFILL_MIN_SECONDS
         )
-    except OSError, ValueError, subprocess.SubprocessError:
-        _LOGGER.exception("Project revision collection will retry.")
+    if seconds < _REVISION_WORKER_SECONDS:
+        return
+    epoch = restriction_identity(runtime)
+    record_completion(runtime, PROJECT_REVISIONS_ACTIVE, cycle)
+    finished = False
+    try:
+        run_worker("fetch", PROJECT_REVISIONS, cycle, seconds, stopped=stopped)
+        finished = True
+    finally:
+        if finished or epoch == restriction_identity(runtime):
+            active = workload_receipt_path(runtime, PROJECT_REVISIONS_ACTIVE)
+            active.unlink(missing_ok=True)
+
+
+def visibility_recovery_due(runtime: Path, cycle: dt.datetime) -> bool:
+    """Check whether maintenance should yield to a local page restore.
+
+    Returns:
+        Whether the active build lost visibility and this quarter's
+        website and article dependencies have committed.
+    """
+    return needs_visibility_refresh(runtime, cycle) and all(
+        completed(runtime, name, cycle)
+        for name in (ARTICLE_OUTPUT, "website", f"fetch-{WEB_QUERY}")
+    )
 
 
 def _advance(
@@ -283,19 +317,31 @@ def _advance(
     stopped: Event,
 ) -> None:
     """Share the remaining window between maintenance workers."""
-    deadline = article_backfill_deadline(now)
-    remaining = (deadline - now).total_seconds()
-    with collection_lease(runtime, job_name(ARTICLE_STATISTICS)) as available:
-        if not available:
+    cutoff = article_backfill_deadline(now)
+    if completed(runtime, PAGE_CACHE, cycle):
+        cutoff -= dt.timedelta(
+            seconds=RECOVERY_SECONDS + RECOVERY_POLL_SECONDS
+        )
+    writer = job_name(ARTICLE_STATISTICS)
+    with collection_lease(runtime, writer) as available:
+        if not available or visibility_recovery_due(runtime, cycle):
             return
-        if backfill_complete(runtime, cycle):
-            _revision_slice(runtime, cycle, remaining, stopped)
+        complete = backfill_complete(runtime, cycle)
+        try:
+            _revision_slice(
+                runtime, cycle, cutoff, stopped, statistics_due=not complete
+            )
+        except OSError, ValueError, subprocess.SubprocessError:
+            _LOGGER.exception("Project revision collection will retry.")
+        if complete or visibility_recovery_due(runtime, cycle):
             return
-        if remaining >= _REVISION_WORKER_SECONDS + _BACKFILL_MIN_SECONDS:
-            _revision_slice(runtime, cycle, _REVISION_WORKER_SECONDS, stopped)
     # The statistics worker takes this lease in its own process.
-    remaining = (deadline - dt.datetime.now(dt.UTC)).total_seconds()
-    if remaining >= _BACKFILL_MIN_SECONDS and not stopped.is_set():
+    remaining = (cutoff - dt.datetime.now(dt.UTC)).total_seconds()
+    if (
+        remaining >= _BACKFILL_MIN_SECONDS
+        and not stopped.is_set()
+        and enabled(runtime)
+    ):
         run_worker(
             "fetch", ARTICLE_STATISTICS, cycle, remaining, stopped=stopped
         )

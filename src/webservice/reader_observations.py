@@ -7,6 +7,7 @@ import stat
 from typing import TYPE_CHECKING
 
 from data.articles.quality_history import COUNTS_PATH
+from data.caching import dashboard_visibility
 from data.caching.game_titles import DEFAULT_PATH as GAME_TITLES_PATH
 from shared.support.files import file_identity
 
@@ -44,7 +45,10 @@ def _inputs(
         parents.append(info[:3] if info else None)
     files = [
         file_identity(root / "dashboard.json"),
-        file_identity(data / "revisions/restricted-epoch"),
+        *(
+            file_identity(item)
+            for item in dashboard_visibility.dependencies(runtime)
+        ),
     ]
     if path == "/":
         files.append(file_identity(runtime / COUNTS_PATH))

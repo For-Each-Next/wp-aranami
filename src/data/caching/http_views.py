@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING
 from data import project_base
 from data.collection_leases import collection_lease
 from data.revision_invalidations import restriction_identity
+from data.revision_queue import settled_epoch
 from shared.config import PROJECT_DATA_SCOPES
 from shared.deployment import project_revision, project_version
 from shared.support.files import (
@@ -221,6 +222,23 @@ class PreparedViews:
         self.previous = self.directory / "previous.json"
         self.build = project_revision() or project_version()
 
+    def check_visibility(self) -> tuple[int, ...]:
+        """Guard custom requests across build changes and missing keys.
+
+        Returns:
+            The current restriction identity, including at cold start.
+
+        Raises:
+            RestrictedGenerationError: Visibility has changed.
+        """
+        if self.directory.parent.is_symlink() or self.directory.is_symlink():
+            raise RestrictedGenerationError
+        index = _select(self.current) or _select(self.previous)
+        epoch = restriction_identity(self.runtime)
+        if index is not None and index.get("epoch") != str(epoch):
+            raise RestrictedGenerationError
+        return epoch
+
     def read(
         self,
         key: str,
@@ -266,6 +284,8 @@ class PreparedViews:
         cycle: dt.datetime,
         inputs: Callable[[], dict[str, tuple]],
         build: Callable[[str], Document],
+        *,
+        expected_epoch: tuple[int, ...] | None = None,
     ) -> None:
         """Prepare changed inputs and select all variants together.
 
@@ -273,6 +293,7 @@ class PreparedViews:
             cycle: Aware UTC schedule boundary used for writer ordering.
             inputs: Saved input identities by public representation.
             build: Render a complete validated document for one key.
+            expected_epoch: Visibility pinned before projection.
 
         Raises:
             ValueError: Unsafe storage or invalid cycle.
@@ -297,7 +318,7 @@ class PreparedViews:
                 message = "A newer HTTP generation is already selected."
                 raise ValueError(message)
             try:
-                self._publish(cycle, previous, inputs, build)
+                self._publish(cycle, previous, inputs, build, expected_epoch)
             finally:
                 with suppress(OSError):
                     self._cleanup()
@@ -318,14 +339,18 @@ class PreparedViews:
         previous: dict,
         inputs: Callable[[], dict[str, tuple]],
         build: Callable[[str], Document],
+        expected_epoch: tuple[int, ...] | None,
     ) -> None:
         """Recheck dependencies and advance the generation.
 
         Raises:
             ValueError: The storage limit or input checks failed.
+            RestrictedGenerationError: Visibility has changed.
         """
         start = monotonic()
-        epoch = str(restriction_identity(self.runtime))
+        epoch = str(settled_epoch(self.runtime))
+        if expected_epoch is not None and epoch != str(expected_epoch):
+            raise RestrictedGenerationError
         if previous.get("epoch") != epoch:
             previous = {}
         sources = _sources(self.runtime)
@@ -363,7 +388,7 @@ class PreparedViews:
             or size > _MAX_GENERATION
             or inputs() != selected
             or _sources(self.runtime) != sources
-            or str(restriction_identity(self.runtime)) != epoch
+            or str(settled_epoch(self.runtime)) != epoch
         ):
             message = "HTTP preparation lost its selected source generation."
             raise ValueError(message)
@@ -380,6 +405,8 @@ class PreparedViews:
         else:
             self.previous.unlink(missing_ok=True)
         _install(self.current, index)
+        if str(settled_epoch(self.runtime)) != epoch:
+            raise RestrictedGenerationError
         _LOGGER.info(
             "Published %d HTTP views in %.3fs (%d reused, %d gzip bytes).",
             len(documents),
@@ -387,6 +414,23 @@ class PreparedViews:
             reused,
             size,
         )
+
+
+def needs_visibility_refresh(runtime: Path, cycle: dt.datetime) -> bool:
+    """Identify a retired selector eligible for local recovery.
+
+    Returns:
+        Whether the current build selected an invalidated generation
+        for this or an earlier cycle. Missing views use normal startup.
+    """
+    cache = PreparedViews(runtime)
+    index = _select(cache.current)
+    return bool(
+        index
+        and index.get("build") == cache.build
+        and dt.datetime.fromisoformat(index["cycle"]) <= cycle
+        and index.get("epoch") != str(restriction_identity(runtime))
+    )
 
 
 def prepared_for(runtime: Path, cycle: dt.datetime) -> bool:

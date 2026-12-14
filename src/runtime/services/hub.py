@@ -8,9 +8,14 @@ from typing import TYPE_CHECKING
 from apscheduler.triggers.cron import CronTrigger
 
 from runtime.services.lifecycle import run_clock
-from runtime.services.refresh import run_pageviews, run_refresh
+from runtime.services.maintenance import RECOVERY_POLL_SECONDS
+from runtime.services.refresh import (
+    run_pageviews,
+    run_refresh,
+    run_visibility_recovery,
+)
 from shared.config import REFRESH_MINUTE
-from shared.toolforge.jobs import HUB, PAGEVIEWS
+from shared.toolforge.jobs import HUB, PAGE_CACHE, PAGEVIEWS
 
 if TYPE_CHECKING:
     from threading import Event
@@ -38,6 +43,16 @@ def _schedule(
             max_instances=1,
             misfire_grace_time=300,
         )
+    scheduler.add_job(
+        run_visibility_recovery,
+        CronTrigger(second=f"7-59/{RECOVERY_POLL_SECONDS}", timezone=dt.UTC),
+        id=PAGE_CACHE,
+        args=(stopped,),
+        coalesce=True,
+        # A probe can skip an occupied slot while a recovery is active.
+        max_instances=2,
+        misfire_grace_time=RECOVERY_POLL_SECONDS,
+    )
 
 
 def run() -> None:

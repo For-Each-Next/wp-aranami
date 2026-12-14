@@ -55,6 +55,7 @@ from shared.toolforge.state import (
     record_completion,
 )
 lazy from data import project_base
+lazy from data.caching.http_views import needs_visibility_refresh
 lazy from data.enwiki import current_snapshot
 lazy from data.observations import (
     PAGE_INPUT_SCHEMA,
@@ -64,6 +65,7 @@ lazy from data.observations import (
 )
 lazy from data.project_revision_database import for_wiki as project_archive
 lazy from data.revision_invalidations import restriction_identity
+lazy from data.revision_queue import drain_pending
 lazy from data.runtime.report_inputs import load_inputs, save_inputs
 lazy from runtime.backfills import article_statistics, quality_analysis
 lazy from runtime.fetch import (
@@ -85,6 +87,7 @@ lazy from runtime.services import lifecycle, maintenance
 lazy from shared.identity import configure_pywikibot
 lazy from shared.sources.quarry.projects import query_pages_by_wikiproject
 lazy from tasks.enwiki import directory as english_directory
+lazy from webservice.quality_pages import quality_pages_ready
 lazy from webservice.server import prepare_pages
 
 if TYPE_CHECKING:
@@ -418,8 +421,9 @@ def _refresh_project_revisions(runtime: Path, cycle: dt.datetime) -> None:
         """Return whether the collector should pause before a batch."""
         return monotonic() >= deadline or not lifecycle.enabled(runtime)
 
+    epoch = restriction_identity(runtime)
     for index, (language, project) in enumerate(scopes):
-        if should_yield(stop_at):
+        if should_yield(stop_at) or restriction_identity(runtime) != epoch:
             break
         started = monotonic()
         wiki_deadline = started + (stop_at - started) / (len(scopes) - index)
@@ -438,6 +442,7 @@ def _refresh_project_revisions(runtime: Path, cycle: dt.datetime) -> None:
                 members,
                 runtime=runtime,
                 should_yield=partial(should_yield, wiki_deadline),
+                publication_epoch=epoch,
             )
             if complete:
                 record_completion(runtime, sweep, boundary)
@@ -490,19 +495,69 @@ def _fetch(name: str, cycle: dt.datetime) -> None:
         collect_article_inputs(name)
 
 
+def _project_articles(runtime: Path, epoch: tuple[int, ...]) -> None:
+    """Rebuild saved article views from a single visibility generation.
+
+    Raises:
+        ValueError: A restriction invalidated the projection.
+    """
+    with collection_run(ARTICLE_OUTPUT, trigger="scheduled"):
+        quality_analysis.publish_saved_quality(runtime)
+        if restriction_identity(runtime) != epoch:
+            message = "Article visibility changed during projection."
+            raise ValueError(message)
+
+
+def _prepare_pages(runtime: Path, cycle: dt.datetime) -> None:
+    """Publish HTTP views only from settled saved article projections.
+
+    The shared article writer lease is held by the calling service.
+
+    Raises:
+        RuntimeError: A competing worker owns article projection.
+        ValueError: The recovery worker lost its saved projections.
+    """
+    epoch = drain_pending(runtime)
+    expected = lifecycle.expected_visibility()
+    if expected is not None and str(epoch) != expected:
+        message = "Article visibility changed before HTTP recovery."
+        raise ValueError(message)
+    if not quality_pages_ready(runtime):
+        if expected is not None:
+            message = "Article presets changed before HTTP recovery."
+            raise ValueError(message)
+        with collection_lease(runtime, job_name(ARTICLE_OUTPUT)) as acquired:
+            if not acquired:
+                message = "Article projection is already running."
+                raise RuntimeError(message)
+            _project_articles(runtime, epoch)
+    prepare_pages(runtime, cycle, expected_epoch=epoch)
+
+
 def _analyze(name: str, cycle: dt.datetime) -> None:
-    """Calculate and publish outputs from committed inputs."""
+    """Calculate and publish outputs from committed inputs.
+
+    Raises:
+        ValueError: An interrupted mirror write needs reconciliation.
+    """
+    runtime = Path.cwd()
+    if (
+        name in {ARTICLE_OUTPUT, PAGE_CACHE}
+        and completed(runtime, maintenance.PROJECT_REVISIONS_ACTIVE, cycle)
+        and needs_visibility_refresh(runtime, cycle)
+    ):
+        message = "An interrupted mirror update blocks early recovery."
+        raise ValueError(message)
     if name in TASK_DEFINITIONS:
-        _publish_report(Path.cwd(), name, cycle)
+        _publish_report(runtime, name, cycle)
     elif name == PAGE_CACHE:
-        prepare_pages(Path.cwd(), cycle)
+        _prepare_pages(runtime, cycle)
     elif name == NEWSLETTER:
         output.publish_newsletter()
     elif name == "website":
         output.publish(cycle)
     else:
-        with collection_run(ARTICLE_OUTPUT, trigger="scheduled"):
-            quality_analysis.publish_saved_quality(Path.cwd())
+        _project_articles(runtime, drain_pending(runtime))
 
 
 def _audit(_name: str, _cycle: dt.datetime) -> None:

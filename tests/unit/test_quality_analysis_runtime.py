@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import datetime as dt
 import io
+import math
 import subprocess
 from contextlib import nullcontext, redirect_stdout
 from pathlib import Path
@@ -21,6 +22,7 @@ from apscheduler.triggers.cron import CronTrigger
 from status_fixtures import execution_record
 
 from data.articles import current_authorship, current_quality, quality_analysis
+from data.revision_invalidations import notify
 from data.runtime import status
 from runtime.backfills import quality_analysis as worker
 from shared.config import COLLECTION_DEFINITIONS
@@ -35,6 +37,53 @@ _RUN = "b" * 32
 
 class AnalysisWorkerTests(TestCase):
     """Keep native allocation pools in the bounded worker process."""
+
+    @staticmethod
+    def test_saved_output_rebuilds_both_history_directories() -> None:
+        """Restore both histories after a restriction."""
+        root = Path("/runtime")
+        with (
+            patch.object(worker, "_refresh_saved_quality") as refresh,
+            patch.object(worker, "prepare_quality_pages") as pages,
+            patch.object(
+                worker.quality_history, "prepare_directory"
+            ) as history,
+        ):
+            worker.publish_saved_quality(root)
+        refresh.assert_called_once_with(root)
+        pages.assert_called_once_with(root)
+        assert history.call_args_list == [
+            call(root),
+            call(root, wiki="enwiki"),
+        ]
+
+    @staticmethod
+    def test_nested_worker_honors_reserved_recovery_time() -> None:
+        """Fit cleanup and coverage into the parent's deadline."""
+        child = Mock()
+        child.wait.return_value = child.poll.return_value = 0
+        with (
+            patch.object(worker, "worker_deadline", return_value=100),
+            patch.object(worker, "monotonic", return_value=20),
+            patch.object(
+                worker,
+                "article_backfill_deadline",
+                side_effect=lambda now: now + dt.timedelta(minutes=5),
+            ),
+            patch.object(
+                worker,
+                "collection_run",
+                return_value=nullcontext(Mock(run_id=_RUN)),
+            ),
+            patch.object(worker, "get_boot_id", return_value=_BOOT),
+            patch.object(
+                worker.subprocess, "Popen", return_value=child
+            ) as spawn,
+        ):
+            worker.refresh_quality_authorship(toolforge_job=True)
+        args = spawn.call_args.args[0]
+        assert math.isclose(float(args[args.index("--time-budget") + 1]), 40)
+        child.wait.assert_called_once_with(timeout=50)
 
     @staticmethod
     def test_live_cohort_precedes_slow_metadata() -> None:
@@ -713,6 +762,36 @@ class AuthorWorkerTests(TestCase):
 
 class AnalysisAdmissionTests(TestCase):
     """Yield to ordinary work and deployment."""
+
+    def test_visibility_change_releases_the_statistics_worker(self) -> None:
+        """Stop at the first poll after a withdrawal."""
+        root = Path(self.enterContext(TemporaryDirectory()))
+        elapsed = Mock(return_value=0)
+        with (
+            patch.dict(
+                worker.os.environ,
+                {
+                    "ARANAMI_TOOLFORGE_WORKER": "1",
+                    "ARANAMI_FETCH_ONLY": "1",
+                },
+            ),
+            patch.object(worker, "monotonic", elapsed),
+            patch.object(worker.signal, "signal"),
+            patch.object(worker.os, "chdir"),
+            patch.object(worker.project_base, "observed_at"),
+            patch.object(worker, "configure_pywikibot"),
+            patch.object(worker.pywikibot, "Site"),
+            patch.object(worker, "project_cycle", return_value=nullcontext()),
+            patch.object(worker, "query_pages_by_wikiproject"),
+            patch.object(worker, "_should_yield", return_value=False),
+            patch.object(worker, "_collect_group") as collect,
+        ):
+            worker._collect(root, _BOOT, 5, 60)
+            should_yield = collect.call_args.kwargs["should_yield"]
+            assert not should_yield()
+            notify(root)
+            elapsed.return_value += 1
+            assert should_yield()
 
     def test_slow_poll_reuses_one_generation_until_replacement(self) -> None:
         """Allow edits after a slow check and detect a new report."""

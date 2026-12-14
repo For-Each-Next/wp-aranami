@@ -43,6 +43,7 @@
     "src/data/assessment_log.py",
     "src/data/caching/__init__.py",
     "src/data/caching/consistency.py",
+    "src/data/caching/dashboard_visibility.py",
     "src/data/caching/extracts.py",
     "src/data/caching/game_titles.py",
     "src/data/caching/http_views.py",

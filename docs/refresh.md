@@ -16,11 +16,12 @@ when deciding whether data is late.
 | Each hour at minute 0 | Check eligible new-page dates and website traffic. The separate Pageviews report has a daily boundary at 19:00 and hourly retries. |
 | 11:00 and 23:00 | Advance the talk history sweep and establish a new sweep target for each configured private revision archive. Unfinished work resumes in later slices. |
 | Hourly at minute 38 | Maintenance audits coverage, also checking on startup during minutes 38 through 57. |
-| Minutes 2–37 and 39–57 | Maintenance probes for free backfill capacity, skipping quarter boundaries and occupied slots. |
+| Seconds 7, 22, 37 and 52 | The hub checks locally for a retired HTTP generation. Only an eligible visibility change can start recovery. |
+| Minutes 2–37 and 39–57 | Maintenance probes for free backfill capacity and yields to page recovery. It skips quarter boundaries and occupied slots. |
 
 The [hub clock](../src/runtime/services/hub.py) coalesces missed
-triggers, allows one instance per callback and accepts up to 300 seconds
-of trigger delay. A late start has only the time remaining in its
+triggers, allows one foreground instance per callback and accepts up to
+300 seconds of trigger delay. A late start has only the time remaining in its
 cycle. The [job definitions](../src/shared/toolforge/jobs.py) describe
 four continuous services. Times shown for their internal workloads are
 eligibility estimates.
@@ -54,7 +55,7 @@ enough time to finish any transition.
 | Article statistics output | Article data. Wait for the newsletter history attempt to finish. A failed history attempt still allows projection of saved evidence. |
 | Article List query indexes | Article statistics output, with both project bases for this cycle |
 | Website dashboard | Website fetch with successful reviews, project alerts, consistency, recognized content, DYK and news/history at the same Chinese project observation |
-| Prepared pages | Website dashboard and query indexes |
+| Prepared pages | Website dashboard and query indexes. Confirm withdrawals and the visibility of the saved article projections before selecting the HTTP generation. |
 | DYK report | Prepared pages, then a fresh report fetch |
 | Daily newsletter | Successful newsletter history, then the daily source fetch |
 | Other scheduled wiki reports | Each report's own input bundle. Pageviews waits for the current project capture and daily snapshot outside worker slots. |
@@ -152,6 +153,49 @@ repair. Missing or invalid dashboard data can request website repair.
 An unreadable file calls for investigation. The snapshot request expires
 at the end of the audited UTC day. The hub records the audit timestamp
 when it satisfies a request.
+
+### Restoring pages after a visibility change
+
+The normal article and page output workers first replay up to 32 pending
+withdrawals per wiki and require both queues to be clear. The page
+worker checks all six Chinese Article List presets against the saved
+inputs. When they no longer match, it projects the current statistics
+and presets again. This includes both language editions of the quality
+history directory. HTTP publication must still match the restriction
+epoch established after replay. An incomplete withdrawal, another change
+during projection or a failed render leaves the old generation blocked.
+
+The maintenance clock yields to recovery before admitting idle work
+and between workers. Revision collection finishes a withdrawal and
+checkpoints the batch before yielding. A statistics worker yields on its
+next status poll. Once this cycle has published its pages, idle collection
+reserves 90 seconds and one 15-second probe interval within the existing
+quarter, audit and midnight deadlines. The nested statistics worker
+honors its parent's shorter deadline, including shutdown and coverage.
+The same-cycle `project-revisions-active.json` receipt prevents early
+recovery if an interrupted mirror write also changed visibility. A
+successful worker clears the receipt. A failure with unchanged visibility
+can retry normally. The next quarter uses its own checks.
+
+The hub checks the active build's selected HTTP generation after a
+restriction. With current project, article output, website and query
+receipts and a settled foreground pass, it holds the refresh lease,
+shared article writer lease and one hub slot for two existing local
+workers. A second probe can skip a busy slot. Recovery starts with
+at least 90 seconds remaining and leaves 45 seconds for page preparation.
+The article output process exits and releases its memory before the page
+process starts. The hub passes the post-replay restriction identity
+to the page worker. A changed identity or invalid preset stops the pass
+before rendering. The recovery page worker never runs article
+projection in its own process. Both steps use local evidence and the
+quarter's existing directory index. They make no wiki reads or edits.
+Only successful installation and validation of the selected pages
+confirms the page receipt. Fetch, report and daily confirmations stay
+unchanged. A busy lease, interruption, failed worker or insufficient time
+defers recovery to another eligible hub probe or the ordinary quarter-hour
+refresh. The maintenance container never renders pages.
+
+### Idle collection
 
 Idle work requires a confirmed current project capture and a settled
 foreground fetch outcome, either success or failure. The maintenance

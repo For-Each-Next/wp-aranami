@@ -32,7 +32,7 @@ from webservice.pages import prepare_quality_view, render_quality_analysis
 from webservice.presentation import Interface
 from webservice.quality_analysis import quality_analysis_context
 from webservice.quality_directory import encode_directory_query
-from webservice.quality_pages import prepare_quality_pages
+from webservice.quality_pages import prepare_quality_pages, quality_pages_ready
 from webservice.server import create_app
 
 _NOW = dt.datetime(2026, 11, 13, 12, tzinfo=dt.UTC)
@@ -581,6 +581,7 @@ class QualityAnalysisHTTPTests(unittest.TestCase):
         """Serve an unpopulated report without triggering collection."""
         with TemporaryDirectory() as directory:
             root = Path(directory) / "absent"
+            assert not quality_pages_ready(root)
             client = TestClient(create_app(root))
             for locale in ("en", "zh-hans", "zh-hant"):
                 response = client.get(f"/article-list/?lang={locale}")
@@ -601,7 +602,9 @@ class QualityAnalysisHTTPTests(unittest.TestCase):
                 runtime, members=frame, updates=frame, observed_at=_NOW
             )
             assert current_quality.refresh_saved_quality(runtime)
+            assert not quality_pages_ready(runtime)
             prepare_quality_pages(runtime)
+            assert quality_pages_ready(runtime)
             counts = quality_history.read_counts(runtime)
             assert counts is not None
             preset = quality_pages.path_for(runtime, "zh-hant")
@@ -618,7 +621,9 @@ class QualityAnalysisHTTPTests(unittest.TestCase):
                 wraps=prepare_quality_view,
             ) as render:
                 preset.write_bytes(b"{}")
+                assert not quality_pages_ready(runtime)
                 prepare_quality_pages(runtime)
+                assert quality_pages_ready(runtime)
                 render.assert_called_once()
                 assert render.call_args.args[3] == "zh-hant"
                 assert quality_pages.read(preset) is not None
@@ -640,11 +645,18 @@ class QualityAnalysisHTTPTests(unittest.TestCase):
                     "webservice.quality_pages.assessment_comparison.identity",
                     return_value=(2,),
                 ):
+                    assert not quality_pages_ready(runtime)
                     prepare_quality_pages(runtime)
+                    assert quality_pages_ready(runtime)
                     assert render.call_count == 6
                 render.reset_mock()
 
                 notify(runtime)
+                with patch.object(
+                    quality_pages, "matches", wraps=quality_pages.matches
+                ) as matches:
+                    assert not quality_pages_ready(runtime)
+                    matches.assert_called_once()
                 prepare_quality_pages(runtime)
                 render.assert_not_called()
                 assert quality_pages.read(preset) is None

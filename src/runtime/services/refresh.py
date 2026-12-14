@@ -40,6 +40,7 @@ from shared.toolforge.jobs import (
 )
 from shared.toolforge.state import (
     REFRESH_ACTIVE,
+    article_backfill_deadline,
     article_data_cycle,
     article_data_deadline,
     article_source_deadline,
@@ -53,7 +54,15 @@ from shared.toolforge.state import (
     workload_receipt_path,
 )
 lazy from data.caching.http_views import prepared_for
-lazy from runtime.services.maintenance import pending_repairs
+lazy from data.revision_invalidations import restriction_identity
+lazy from runtime.backfills.article_statistics import inputs_ready
+lazy from runtime.services.maintenance import (
+    PAGE_RECOVERY_SECONDS,
+    PROJECT_REVISIONS_ACTIVE,
+    RECOVERY_SECONDS,
+    pending_repairs,
+    visibility_recovery_due,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -66,6 +75,7 @@ _SLOTS = BoundedSemaphore(_MAX_WORKERS)
 _PUBLICATION = Lock()
 _POLL_SECONDS = 1
 _MAX_ATTEMPTS = 2
+_MIDNIGHT_RESERVE_MINUTES = 2
 
 
 @dataclass(frozen=True, slots=True)
@@ -160,7 +170,7 @@ def _attempt(
         deadline = article_source_deadline(cycle)
     writer = (
         collection_lease(runtime, job_name(ARTICLE_STATISTICS))
-        if job.name in {ARTICLE_DATA, ARTICLE_OUTPUT}
+        if job.name in {ARTICLE_DATA, ARTICLE_OUTPUT, PAGE_CACHE}
         else nullcontext(enter_result=True)
     )
     publication = (
@@ -444,6 +454,79 @@ def run_refresh(stopped: Event | None = None) -> None:
                 elapsed,
                 outcome,
             )
+
+
+def _restore_pages(
+    runtime: Path, cycle: dt.datetime, deadline: dt.datetime, stopped: Event
+) -> None:
+    """Reproject local evidence and render it in separate workers.
+
+    Raises:
+        ValueError: The worker did not install a current selector.
+    """
+    remaining = (deadline - dt.datetime.now(dt.UTC)).total_seconds()
+    if remaining < RECOVERY_SECONDS or not _can_start(runtime, None, stopped):
+        return
+    _run_child(
+        "analyze",
+        ARTICLE_OUTPUT,
+        cycle,
+        remaining - PAGE_RECOVERY_SECONDS,
+        stopped=stopped,
+    )
+    epoch = restriction_identity(runtime)
+    remaining = (deadline - dt.datetime.now(dt.UTC)).total_seconds()
+    if remaining < PAGE_RECOVERY_SECONDS or not _can_start(
+        runtime, None, stopped
+    ):
+        return
+    _run_child(
+        "analyze",
+        PAGE_CACHE,
+        cycle,
+        remaining,
+        stopped=stopped,
+        expected_epoch=epoch,
+    )
+    if restriction_identity(runtime) != epoch or not prepared_for(
+        runtime, cycle
+    ):
+        message = "HTTP recovery did not install the expected generation."
+        raise ValueError(message)
+    record_completion(runtime, PAGE_CACHE, cycle)
+
+
+def run_visibility_recovery(stopped: Event) -> None:
+    """Restore retired HTTP pages from saved local evidence."""
+    runtime = Path.cwd()
+    now = dt.datetime.now(dt.UTC)
+    cycle = article_data_cycle(now)
+    deadline = article_backfill_deadline(now)
+    if (
+        (now.hour == 0 and now.minute < _MIDNIGHT_RESERVE_MINUTES)
+        or (deadline - now).total_seconds() < RECOVERY_SECONDS
+        or not _can_start(runtime, None, stopped)
+        or not visibility_recovery_due(runtime, cycle)
+    ):
+        return
+    with collection_lease(runtime, "refresh-service") as owned:
+        if not owned or not inputs_ready(runtime, cycle):
+            return
+        with collection_lease(runtime, job_name(ARTICLE_STATISTICS)) as writer:
+            if (
+                not writer
+                or completed(runtime, PROJECT_REVISIONS_ACTIVE, cycle)
+                or not visibility_recovery_due(runtime, cycle)
+                or not _SLOTS.acquire(blocking=False)
+            ):
+                return
+            try:
+                with open_run_log():
+                    _restore_pages(runtime, cycle, deadline, stopped)
+            except OSError, ValueError, subprocess.SubprocessError:
+                _LOGGER.exception("HTTP page recovery will retry.")
+            finally:
+                _SLOTS.release()
 
 
 def _await_snapshot(

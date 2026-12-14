@@ -43,7 +43,9 @@ lazy from data.articles.current_quality import (
     refresh_saved_quality as _refresh_saved_quality,
 )
 lazy from data.collection_leases import collection_lease
+lazy from data.revision_invalidations import restriction_identity
 lazy from runtime.fetch.project_observations import project_cycle
+lazy from runtime.services.lifecycle import worker_deadline
 lazy from shared.identity import configure_pywikibot
 lazy from shared.sources.quarry.projects import query_pages_by_wikiproject
 lazy from tasks.articles import assessment_history, revision_timeline
@@ -125,8 +127,9 @@ def refresh_saved_quality(runtime: Path) -> bool:
 def publish_saved_quality(runtime: Path) -> None:
     """Generate Article Statistics outputs from saved evidence."""
     _refresh_saved_quality(runtime)
-    prepare_quality_pages(runtime)
     quality_history.prepare_directory(runtime)
+    quality_history.prepare_directory(runtime, wiki="enwiki")
+    prepare_quality_pages(runtime)
 
 
 def _foreground_active(status: dict, now: dt.datetime) -> bool:
@@ -277,6 +280,8 @@ def _run_worker(
     if toolforge_job:
         now = dt.datetime.now(dt.UTC)
         remaining = (article_backfill_deadline(now) - now).total_seconds()
+        if (deadline := worker_deadline()) is not None:
+            remaining = min(remaining, deadline - monotonic())
         timeout = min(
             timeout,
             remaining - _COVERAGE_SECONDS - _TERMINATION_TIMEOUT,
@@ -339,6 +344,7 @@ def _collect(
     """Read a shared source cycle and checkpoint saved summaries."""
     stop = Event()
     toolforge_job = _toolforge_worker()
+    epoch = restriction_identity(runtime) if toolforge_job else None
     deadline = monotonic() + time_budget if toolforge_job else float("inf")
 
     def request_stop(_signal: int, _frame: FrameType | None) -> None:
@@ -363,9 +369,9 @@ def _collect(
             return True
         if now - last_check < 1:
             return paused
-        paused = _should_yield(
-            runtime, owner, stop, task_id, cache=status_cache
-        )
+        paused = (
+            epoch is not None and restriction_identity(runtime) != epoch
+        ) or _should_yield(runtime, owner, stop, task_id, cache=status_cache)
         # Validating a new generation can take longer than a poll.
         last_check = monotonic()
         return paused or stop.is_set() or last_check >= deadline

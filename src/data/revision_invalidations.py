@@ -8,6 +8,7 @@ from uuid import uuid4
 import polars as pl
 
 from shared.support.files import atomic_json, file_identity
+lazy from data import revision_queue
 lazy from data.articles import (
     assessment_facts,
     attribution_checkpoints,
@@ -73,45 +74,45 @@ def invalidate(
         raise ValueError(message)
     if not page_ids:
         return
-    if restricted or reset:
-        notify(runtime)
-        for page_id in page_ids:
-            edits = (
-                None
-                if reset
-                else {
-                    rev
-                    for rev, page in (restricted or {}).items()
-                    if page == page_id
-                }
-            )
-            attribution_checkpoints.invalidate(
-                runtime, wiki, page_id, restricted=edits
-            )
-    if restricted:
-        prose_measurements.invalidate(
-            runtime,
-            wiki,
-            pl.DataFrame(
-                list(restricted.items()),
-                schema={"revision_id": pl.Int64, "page_id": pl.Int64},
-                orient="row",
-            ),
-        )
-    if wiki == "zhwiki":
-        current_authorship.invalidate_history(runtime, page_ids)
+    with revision_queue.withdrawal(
+        runtime, wiki, restricted, pages=page_ids, reset=reset
+    ):
+        if restricted or reset:
+            for page_id in page_ids:
+                edits = (
+                    None
+                    if reset
+                    else {
+                        rev
+                        for rev, page in (restricted or {}).items()
+                        if page == page_id
+                    }
+                )
+                attribution_checkpoints.invalidate(
+                    runtime, wiki, page_id, restricted=edits
+                )
         if restricted:
-            milestone_store.invalidate(
-                runtime / storage.MILESTONES_PATH, restricted
+            prose_measurements.invalidate(
+                runtime,
+                wiki,
+                pl.DataFrame(
+                    list(restricted.items()),
+                    schema={"revision_id": pl.Int64, "page_id": pl.Int64},
+                    orient="row",
+                ),
             )
-        quality_analysis.invalidate_history(
-            runtime, page_ids, restricted=restricted
-        )
-    else:
-        enwiki_directory.invalidate_history(runtime, page_ids)
-    revision_timeline.invalidate_history(runtime, page_ids, wiki=wiki)
-    if restricted or reset:
-        notify(runtime)
+        if wiki == "zhwiki":
+            current_authorship.invalidate_history(runtime, page_ids)
+            if restricted:
+                milestone_store.invalidate(
+                    runtime / storage.MILESTONES_PATH, restricted
+                )
+            quality_analysis.invalidate_history(
+                runtime, page_ids, restricted=restricted
+            )
+        else:
+            enwiki_directory.invalidate_history(runtime, page_ids)
+        revision_timeline.invalidate_history(runtime, page_ids, wiki=wiki)
 
 
 def invalidate_talks(
@@ -122,34 +123,33 @@ def invalidate_talks(
     """Withdraw banner and event facts for affected talk revisions."""
     if not restricted:
         return
-    notify(runtime)
-    if wiki == "zhwiki":
-        milestone_store.invalidate(
-            runtime / storage.MILESTONES_PATH, restricted
+    with revision_queue.withdrawal(runtime, wiki, restricted):
+        if wiki == "zhwiki":
+            milestone_store.invalidate(
+                runtime / storage.MILESTONES_PATH, restricted
+            )
+            quality_analysis.invalidate_history(
+                runtime, set(), restricted=restricted
+            )
+        else:
+            enwiki_listing_dates.invalidate(runtime, restricted)
+            enwiki_assessment_dates.invalidate(runtime, restricted)
+        assessment_facts.invalidate(
+            runtime,
+            wiki,
+            restricted.values(),
+            revision_ids=restricted,
         )
-        quality_analysis.invalidate_history(
-            runtime, set(), restricted=restricted
+        path = (
+            storage.HISTORY_PATH
+            if wiki == "zhwiki"
+            else storage.ENGLISH_HISTORY_PATH
         )
-    else:
-        enwiki_listing_dates.invalidate(runtime, restricted)
-        enwiki_assessment_dates.invalidate(runtime, restricted)
-    assessment_facts.invalidate(
-        runtime,
-        wiki,
-        restricted.values(),
-        revision_ids=restricted,
-    )
-    path = (
-        storage.HISTORY_PATH
-        if wiki == "zhwiki"
-        else storage.ENGLISH_HISTORY_PATH
-    )
-    history_store.invalidate(
-        runtime / path,
-        pl.DataFrame(
-            list(restricted.items()),
-            schema={"revision_id": pl.Int64, "page_id": pl.Int64},
-            orient="row",
-        ),
-    )
-    notify(runtime)
+        history_store.invalidate(
+            runtime / path,
+            pl.DataFrame(
+                list(restricted.items()),
+                schema={"revision_id": pl.Int64, "page_id": pl.Int64},
+                orient="row",
+            ),
+        )
