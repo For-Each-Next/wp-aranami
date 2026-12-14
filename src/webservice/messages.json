@@ -25,14 +25,14 @@
     "zh-hant": "條目維護圖示授權"
   },
   "page.not_found": {
-    "en": "Page not found.",
-    "zh-hans": "未找到页面。",
-    "zh-hant": "找不到頁面。"
+    "en": "Page not found. Check the address.",
+    "zh-hans": "找不到这个页面。请检查网址。",
+    "zh-hant": "找不到這個頁面。請檢查網址。"
   },
   "page.invalid_request": {
-    "en": "Invalid request.",
-    "zh-hans": "请求无效。",
-    "zh-hant": "請求無效。"
+    "en": "Could not process this request. Check the address or your selections.",
+    "zh-hans": "无法处理这项请求。请检查网址或所选条件。",
+    "zh-hant": "無法處理這項請求。請檢查網址或所選條件。"
   },
   "page.loading": {
     "en": "Loading page…",
@@ -40,9 +40,9 @@
     "zh-hant": "正在載入頁面…"
   },
   "page.load_failed": {
-    "en": "Page failed to load. Reload to try again.",
-    "zh-hans": "加载失败，请刷新重试。",
-    "zh-hant": "載入失敗，請重新整理。"
+    "en": "Could not load this page. Refresh it to continue.",
+    "zh-hans": "无法加载此页。请刷新页面。",
+    "zh-hant": "無法載入此頁。請重新整理頁面。"
   },
   "page.heading": {
     "en": "Project dashboard",
@@ -50,14 +50,14 @@
     "zh-hant": "專題看板"
   },
   "page.welcome": {
-    "en": "Welcome to Aranami,",
-    "zh-hans": "欢迎莅临Aranami，",
-    "zh-hant": "歡迎蒞臨Aranami，"
+    "en": "Welcome to Aranami",
+    "zh-hans": "欢迎使用 Aranami",
+    "zh-hant": "歡迎使用 Aranami"
   },
   "page.tagline": {
-    "en": "a tool for {project} on the Chinese Wikipedia",
-    "zh-hans": "中文维基百科{project}之辅助工具",
-    "zh-hant": "中文維基百科{project}之輔助工具"
+    "en": "A tool for {project} on Chinese Wikipedia",
+    "zh-hans": "中文维基百科{project}的辅助工具",
+    "zh-hant": "中文維基百科{project}的輔助工具"
   },
   "page.project_name": {
     "en": "WikiProject Video games",
@@ -794,6 +794,11 @@
     "zh-hans": "跳至内容区",
     "zh-hant": "跳至內容區"
   },
+  "nav.opens_new_tab": {
+    "en": "Opens in a new tab",
+    "zh-hans": "在新标签页打开",
+    "zh-hant": "在新分頁開啟"
+  },
   "nav.project": {
     "en": "Video games WikiProject",
     "zh-hans": "电子游戏专题",
@@ -1090,9 +1095,9 @@
     "zh-hant": "資料準備中，請稍後再來。"
   },
   "notice.partial": {
-    "en": "Some data is still unavailable.",
-    "zh-hans": "暂未取得全部资料。",
-    "zh-hant": "暫未取得全部資料。"
+    "en": "Some data is unavailable. Check back later.",
+    "zh-hans": "部分数据暂时无法显示，请稍后再来查看。",
+    "zh-hant": "部分資料暫時無法顯示，請稍後再來查看。"
   },
   "column.article": {
     "en": "Article",
@@ -1285,9 +1290,9 @@
     "zh-hant": "歷史上的今天"
   },
   "backlog.empty": {
-    "en": "This category has no entries.",
-    "zh-hans": "此分类中无条目。",
-    "zh-hant": "此分類中無條目。"
+    "en": "No articles match this selection.",
+    "zh-hans": "没有符合条件的条目。",
+    "zh-hant": "沒有符合條件的條目。"
   },
   "backlog.unavailable": {
     "en": "The maintenance list is unavailable.",
@@ -1922,9 +1927,9 @@
     "zh-hant": "搜尋"
   },
   "backlog.clear": {
-    "en": "Clear settings",
-    "zh-hans": "清除设置",
-    "zh-hant": "清除設定"
+    "en": "Clear filters",
+    "zh-hans": "清除筛选",
+    "zh-hant": "清除篩選"
   },
   "backlog.range": {
     "en": "Articles {start}–{end} of {count}",
@@ -2770,9 +2775,9 @@
     "zh-hant": "{complete}項完成 · {unavailable}項暫不可用 · {unsupported}項不支援"
   },
   "consistency.empty": {
-    "en": "No discrepancies in completed checks.",
-    "zh-hans": "已完成检查无差异。",
-    "zh-hant": "已完成檢查無差異。"
+    "en": "The completed checks found no discrepancies.",
+    "zh-hans": "已完成的检查未发现差异。",
+    "zh-hant": "已完成的檢查未發現差異。"
   },
   "consistency.task.nomination": {
     "en": "Missing nomination banners",
@@ -3859,13 +3864,13 @@
     "zh-hans": "转移展示记录后，移除 {count} 个独立的 DYK 模板。",
     "zh-hant": "轉移展示紀錄後，移除 {count} 個獨立的 DYK 模板。"
   },
-  "quality_coverage.total": {"en": "Total articles", "zh-hans": "总条目", "zh-hant": "總條目"},
-  "quality_coverage.authorship": {"en": "Contributor information", "zh-hans": "获取贡献者信息", "zh-hant": "取得貢獻者資訊"},
-  "quality_coverage.dates": {"en": "Assessment dates", "zh-hans": "获取评级时间信息", "zh-hant": "取得評級時間資訊"},
-  "quality_coverage.length": {"en": "Prose lengths", "zh-hans": "获取篇幅信息", "zh-hant": "取得篇幅資訊"},
+  "quality_coverage.total": {"en": "Total articles", "zh-hans": "条目总数", "zh-hant": "條目總數"},
+  "quality_coverage.authorship": {"en": "Contributor data available", "zh-hans": "已有贡献者资料", "zh-hant": "已有貢獻者資料"},
+  "quality_coverage.dates": {"en": "Known assessment dates", "zh-hans": "已知评级时间", "zh-hant": "已知評級時間"},
+  "quality_coverage.length": {"en": "Prose measured", "zh-hans": "已测篇幅", "zh-hant": "已測篇幅"},
   "quality_coverage.updated": {"en": "Updated", "zh-hans": "更新于", "zh-hant": "更新於"},
   "quality_coverage.unknown_time": {"en": "Update time not recorded", "zh-hans": "更新时间未记录", "zh-hant": "更新時間未記錄"},
-  "quality_coverage.info": {"en": "{label}: details", "zh-hans": "{label}：查看详情", "zh-hant": "{label}：檢視詳情"},
+  "quality_coverage.info": {"en": "View details for “{label}”", "zh-hans": "查看「{label}」详情", "zh-hant": "檢視「{label}」詳細資料"},
   "quality_coverage.comparison": {"en": "Category and PageAssessments differences", "zh-hans": "分类与PageAssessments评级差异", "zh-hant": "分類與PageAssessments評級差異"},
   "quality_coverage.missing_authorship": {"en": "Pages without contributor information", "zh-hans": "尚未获取贡献者信息的页面", "zh-hant": "尚未取得貢獻者資訊的頁面"},
   "quality_coverage.missing_dates": {"en": "Pages without assessment dates", "zh-hans": "尚未获取评级时间的页面", "zh-hant": "尚未取得評級時間的頁面"},
@@ -4297,9 +4302,9 @@
     "zh-hant": "近7天有留言的一般討論。"
   },
   "discussions.archive_intro": {
-    "en": "Topics with comments in the past 28 days.",
-    "zh-hans": "近28天有留言的议题。",
-    "zh-hant": "近28天有留言的議題。"
+    "en": "Each section lists topics with comments in the past 28 days, most recent comment first.",
+    "zh-hans": "近28天有留言的议题。各节按最后留言时间由新到旧排列。",
+    "zh-hant": "近28天有留言的議題。各節按最後留言時間由新到舊排列。"
   },
   "discussions.all": {
     "en": "All discussions from the past 28 days",
@@ -4308,48 +4313,53 @@
   },
   "discussions.articles": {
     "en": "Article discussions",
-    "zh-hans": "条目讨论",
-    "zh-hant": "條目討論"
+    "zh-hans": "条目页讨论",
+    "zh-hant": "條目頁討論"
+  },
+  "discussions.nonarticles": {
+    "en": "Non-article discussions",
+    "zh-hans": "非条目页讨论",
+    "zh-hant": "非條目頁討論"
   },
   "discussions.week_1": {
-    "en": "Article discussions in the past week",
-    "zh-hans": "近1周内条目讨论",
-    "zh-hant": "近1週內條目討論"
+    "en": "Past week",
+    "zh-hans": "1周内",
+    "zh-hant": "1週內"
   },
   "discussions.week_2": {
-    "en": "Article discussions from 1–2 weeks ago",
-    "zh-hans": "1至2周前的条目讨论",
-    "zh-hant": "1至2週前的條目討論"
+    "en": "1–2 weeks ago",
+    "zh-hans": "1至2周前",
+    "zh-hant": "1至2週前"
   },
   "discussions.week_3": {
-    "en": "Article discussions from 2–3 weeks ago",
-    "zh-hans": "2至3周前的条目讨论",
-    "zh-hant": "2至3週前的條目討論"
+    "en": "2–3 weeks ago",
+    "zh-hans": "2至3周前",
+    "zh-hant": "2至3週前"
   },
   "discussions.week_4": {
-    "en": "Article discussions from 3–4 weeks ago",
-    "zh-hans": "3至4周前的条目讨论",
-    "zh-hant": "3至4週前的條目討論"
+    "en": "3–4 weeks ago",
+    "zh-hans": "3至4周前",
+    "zh-hant": "3至4週前"
   },
   "discussions.drafts": {
-    "en": "Draft discussions",
-    "zh-hans": "草稿讨论",
-    "zh-hant": "草稿討論"
+    "en": "Drafts",
+    "zh-hans": "草稿",
+    "zh-hant": "草稿"
   },
   "discussions.projects": {
-    "en": "Project and portal discussions",
-    "zh-hans": "专题与主题讨论",
-    "zh-hant": "專題與主題討論"
+    "en": "Projects and portals",
+    "zh-hans": "专题与主题",
+    "zh-hant": "專題與主題"
   },
   "discussions.categories_templates": {
-    "en": "Category and template discussions",
-    "zh-hans": "分类与模板讨论",
-    "zh-hant": "分類與模板討論"
+    "en": "Categories and templates",
+    "zh-hans": "分类与模板",
+    "zh-hant": "分類與模板"
   },
   "discussions.other": {
-    "en": "Other discussions",
-    "zh-hans": "其他讨论",
-    "zh-hant": "其他討論"
+    "en": "Other",
+    "zh-hans": "其他",
+    "zh-hant": "其他"
   },
   "quality_authorship.authors": {
     "en": "Authors",
@@ -4378,13 +4388,13 @@
   },
   "quality_authorship.articles": {
     "en": "{count} articles",
-    "zh-hans": "{count}条目",
-    "zh-hant": "{count}條目"
+    "zh-hans": "{count}篇条目",
+    "zh-hant": "{count}篇條目"
   },
   "quality_authorship.articles_one": {
     "en": "{count} article",
-    "zh-hans": "{count}条目",
-    "zh-hant": "{count}條目"
+    "zh-hans": "{count}篇条目",
+    "zh-hant": "{count}篇條目"
   },
   "quality_authorship.unavailable": {
     "en": "Contributor data unavailable.",
@@ -4546,17 +4556,18 @@
     "zh-hant": "英語維基百科電子遊戲專題收錄的條目與列表。"
   },
   "enwiki_articles.busy": {
-    "en": "The article list is busy. Reload in a moment.",
-    "zh-hans": "条目列表暂时繁忙，请稍后刷新。",
-    "zh-hant": "條目列表暫時忙碌，請稍後重新整理。"
+    "en": "Could not load the article list. Reload the page in a moment.",
+    "zh-hans": "暂时无法加载条目列表。请稍后刷新页面。",
+    "zh-hant": "暫時無法載入條目列表。請稍後重新整理頁面。"
   },
   "enwiki_articles.unavailable": {
-    "en": "The English Wikipedia project snapshot is currently unavailable.",
-    "zh-hans": "暂时无法读取英语维基百科专题快照。",
-    "zh-hant": "暫時無法讀取英語維基百科專題快照。"
+    "en": "English Wikipedia article data is unavailable. Check back later.",
+    "zh-hans": "暂时无法获取英语维基百科的条目数据。请稍后重试。",
+    "zh-hant": "暫時無法取得英語維基百科的條目資料。請稍後再試。"
   },
   "enwiki_articles.words": {"en": "k words", "zh-hans": "千词", "zh-hant": "千詞"},
   "enwiki_articles.prose": {"en": "Prose length", "zh-hans": "篇幅", "zh-hant": "篇幅"},
+  "enwiki_articles.prose_axis": {"en": "Word count", "zh-hans": "词数", "zh-hant": "詞數"},
   "enwiki_articles.prose_unit": {"en": "words", "zh-hans": "词", "zh-hant": "詞"},
   "enwiki_articles.editor_characters": {
     "en": "Prose length",
@@ -4564,14 +4575,14 @@
     "zh-hant": "篇幅"
   },
   "enwiki_articles.editor_characters_hint": {
-    "en": "Attributed English prose words using the article list’s counting rules",
-    "zh-hans": "归属版本的英文正文词数，采用条目列表计数规则",
-    "zh-hant": "歸屬版本的英文正文詞數，採用條目清單計數規則"
+    "en": "English words this editor contributed, counted the same way as in the article list",
+    "zh-hans": "这名编者贡献的英文正文词数，按条目清单的规则计算",
+    "zh-hant": "這名編者貢獻的英文正文詞數，依條目清單的規則計算"
   },
   "enwiki_articles.contribution_main_help": {
-    "en": "The contributor accounts for over 33% of attributed bytes and at least 250 words of English prose.",
-    "zh-hans": "该贡献者占已归属字节的比例超过33%，且归属英文正文至少250词。",
-    "zh-hant": "該貢獻者占已歸屬位元組的比例超過33%，且歸屬英文正文至少250詞。"
+    "en": "This editor contributed more than 33% of the attributed bytes and at least 250 words of English prose.",
+    "zh-hans": "按已归属字节数计算，这名编者的贡献占比超过33%，且至少贡献了250词英文正文。",
+    "zh-hant": "依已歸屬位元組數計算，這名編者的貢獻占比超過33%，且至少貢獻了250詞英文正文。"
   },
   "enwiki_articles.violin_summary": {
     "en": "Word counts for {measured} of {pages} articles. Min {minimum}, P25 {p25}, median {p50}, P75 {p75}, max {maximum}.",
@@ -4624,7 +4635,7 @@
   "article_badges.status_Other": {"en": "Other assessment", "zh-hans": "其他评级", "zh-hant": "其他評級"},
   "article_badges.status_NoBanner": {"en": "No project banner", "zh-hans": "无专题横幅", "zh-hant": "無專題橫幅"},
   "article_badges.status_Missing": {"en": "No article", "zh-hans": "无条目", "zh-hant": "無條目"},
-  "reports.page_failed": {"en": "Couldn’t load this page. Try again.", "zh-hans": "无法加载此页，请重试。", "zh-hant": "無法載入此頁，請重試。"},
+  "reports.page_failed": {"en": "Could not load this page of results. Try again.", "zh-hans": "无法加载这一页的结果。请重试。", "zh-hant": "無法載入這一頁的結果。請重試。"},
   "article_badges.rules": {"en": "Selection rules", "zh-hans": "收录规则", "zh-hant": "收錄規則"},
   "article_badges.scope": {
     "en": "The report includes the classes listed below, their subclasses at any depth ({subclass}), and instances of any of those classes ({instance}). An item also qualifies if its main subject ({subject}) or the subject of its list ({list_of}) is in that scope.",
@@ -4717,15 +4728,20 @@
     "zh-hans": "概要",
     "zh-hant": "概要"
   },
+  "quality_history.total": {
+    "en": "Total high-quality articles",
+    "zh-hans": "高品质条目总数",
+    "zh-hant": "高品質條目總數"
+  },
   "quality_history.enwiki_heading": {
     "en": "High-quality English Wikipedia articles",
     "zh-hans": "英语维基百科高品质条目",
     "zh-hant": "英語維基百科高品質條目"
   },
   "quality_history.enwiki_intro": {
-    "en": "The charts and event records show recognitions and withdrawals observed on talk pages in English Wikipedia's Video games WikiProject.",
-    "zh-hans": "图表和事件记录涵盖已收集的英语维基百科电子游戏专题条目讨论页中的入选与撤销。",
-    "zh-hant": "圖表和事件記錄涵蓋已收集的英語維基百科電子遊戲專題條目討論頁中的入選與撤銷。"
+    "en": "The totals show current grades. Recognitions and withdrawals come from English Wikipedia talk pages for WikiProject Video games.",
+    "zh-hans": "总数按当前评级统计。入选和撤销记录来自英语维基百科电子游戏专题的条目讨论页。",
+    "zh-hant": "總數依目前評級統計。入選和撤銷記錄來自英語維基百科電子遊戲專題的條目討論頁。"
   },
   "quality_history.article_list": {
     "en": "Article list",
@@ -4862,19 +4878,24 @@
     "zh-hans": "暂时无法显示条目列表。",
     "zh-hant": "暫時無法顯示條目列表。"
   },
+  "quality_history.history_unavailable": {
+    "en": "Annual charts and event records are currently unavailable.",
+    "zh-hans": "暂时无法显示历年图表和事件记录。",
+    "zh-hant": "暫時無法顯示歷年圖表和事件記錄。"
+  },
   "quality_history.directory_regex_error": {
-    "en": "The regular expression took too long. Try a simpler one.",
-    "zh-hans": "正则表达式匹配超时。请尝试简化表达式。",
-    "zh-hant": "正規表示式比對逾時。請嘗試簡化表示式。"
+    "en": "The search took too long. Use a simpler regular expression.",
+    "zh-hans": "搜索超时。请简化正则表达式后重试。",
+    "zh-hant": "搜尋逾時。請簡化正規表示式後重試。"
   },
   "quality_history.intro": {
-    "en": "Recognitions and withdrawals recorded in Article history on article talk pages.",
-    "zh-hans": "收录条目讨论页 Article history 已记载的入选和撤销。",
-    "zh-hant": "收錄條目討論頁 Article history 已記載的入選和撤銷。"
+    "en": "The totals show current grades. Recognitions and withdrawals come from the Article history template on article talk pages.",
+    "zh-hans": "总数按当前评级统计。入选和撤销记录来自条目讨论页的 Article history 模板。",
+    "zh-hant": "總數依目前評級統計。入選和撤銷記錄來自條目討論頁的 Article history 模板。"
   },
   "quality_history.annual": {
     "en": "Annual quality history",
-    "zh-hans": "历年质量记录",
+    "zh-hans": "历年品质记录",
     "zh-hant": "歷年品質記錄"
   },
   "quality_history.recognitions": {
@@ -4883,14 +4904,14 @@
     "zh-hant": "歷年新入選與晉級"
   },
   "quality_history.recognition_description": {
-    "en": "Each article counts under the latest grade it earned that year and still held at year end. The latest year uses the most recent saved observation.",
-    "zh-hans": "每篇条目计入当年获得且年底仍持有的最新级别。最近一年以最新保存记录为准。",
-    "zh-hant": "每篇條目計入當年獲得且年底仍持有的最新級別。最近一年以最新儲存記錄為準。"
+    "en": "Each article counts once under the last grade it earned that year and kept through year end. The latest year covers records through the last update.",
+    "zh-hans": "只统计当年入选或晋级、到年底仍保留该级别的条目。每篇按当年最后获得的级别计一次。最近一年统计至上次更新。",
+    "zh-hant": "只統計當年入選或晉級、到年底仍保留該級別的條目。每篇依當年最後取得的級別計一次。最近一年統計至上次更新。"
   },
   "quality_history.chart_description": {
-    "en": "Dated Article history records show the grades still held at year end. The latest year uses the most recent saved observation.",
-    "zh-hans": "按 Article history 的有日期记录统计各年年底仍持有的级别。最近一年以最新保存记录为准。",
-    "zh-hant": "按 Article history 的有日期記錄統計各年年底仍持有的級別。最近一年以最新儲存記錄為準。"
+    "en": "The chart uses dated Article history records to count articles by grade at year end. The latest year covers records through the last update.",
+    "zh-hans": "根据 Article history 中注明日期的记录，按每年年底的级别统计条目数。最近一年统计至上次更新。",
+    "zh-hant": "根據 Article history 中註明日期的記錄，依每年年底的級別統計條目數。最近一年統計至上次更新。"
   },
   "quality_history.grade_name.FA": {
     "en": "featured article",
@@ -4974,8 +4995,8 @@
   },
   "quality_history.date_order": {
     "en": "Choose an end date on or after the start date.",
-    "zh-hans": "结束日期须为起始日期当天或之后。",
-    "zh-hant": "結束日期須為起始日期當天或之後。"
+    "zh-hans": "结束日期不能早于起始日期。",
+    "zh-hant": "結束日期不能早於起始日期。"
   },
   "quality_history.loading": {
     "en": "Loading event records…",
@@ -5028,9 +5049,9 @@
     "zh-hant": "清除篩選"
   },
   "quality_analysis.intro": {
-    "en": "This page presents article information with a focus on assessments.",
-    "zh-hans": "本页以条目评级为中心列出条目信息。",
-    "zh-hant": "本頁以條目評級為中心列出條目資訊。"
+    "en": "Articles and lists covered by WikiProject Video games on Chinese Wikipedia.",
+    "zh-hans": "中文维基百科电子游戏专题收录的条目与列表。",
+    "zh-hant": "中文維基百科電子遊戲專題收錄的條目與列表。"
   },
   "quality_analysis.guide_quality": {
     "en": "High-quality articles",
@@ -5038,9 +5059,9 @@
     "zh-hant": "高品質條目"
   },
   "quality_analysis.background": {
-    "en": "The project data refreshes every 15 minutes. This page shows the latest successful results.",
-    "zh-hans": "专题数据每15分钟更新一次，本页显示最近一次成功更新的结果。",
-    "zh-hant": "專題資料每15分鐘更新一次，本頁顯示最近一次成功更新的結果。"
+    "en": "Aranami checks for updates every 15 minutes and shows the latest available project data.",
+    "zh-hans": "Aranami 每15分钟检查一次更新，这里显示最近一次成功更新的专题数据。",
+    "zh-hant": "Aranami 每15分鐘檢查一次更新，這裡顯示最近一次成功更新的專題資料。"
   },
   "quality_analysis.observed": {
     "en": "Analysis updated:",
@@ -5048,9 +5069,9 @@
     "zh-hant": "分析更新："
   },
   "quality_analysis.unavailable": {
-    "en": "Preparing the first analysis.",
-    "zh-hans": "首份分析数据准备中。",
-    "zh-hant": "首份分析資料準備中。"
+    "en": "Article data is unavailable. Check back later.",
+    "zh-hans": "暂时无法获取条目数据。请稍后重试。",
+    "zh-hant": "暫時無法取得條目資料。請稍後再試。"
   },
   "quality_analysis.overview": {
     "en": "Overview",
@@ -5068,14 +5089,14 @@
     "zh-hant": "入選年份"
   },
   "quality_analysis.years_intro": {
-    "en": "The year refers to the latest rating change in the WikiProject banner on the talk page, rather than the page creation date.",
-    "zh-hans": "年份代表讨论页专题横幅评级最后变更时间，并非页面创建时间。",
-    "zh-hant": "年份代表討論頁專題橫幅評級最後變更時間，並非頁面建立時間。"
+    "en": "The year shows when the grade last changed in the WikiProject banner on the talk page.",
+    "zh-hans": "按讨论页专题横幅中评级最后一次变更的年份统计。",
+    "zh-hant": "依討論頁專題橫幅中評級最後一次變更的年份統計。"
   },
   "quality_analysis.years_note": {
-    "en": "Assessment dates unknown for {count} other articles.",
-    "zh-hans": "另有{count}篇条目未获取评级时间。",
-    "zh-hant": "另有{count}篇條目未取得評級時間。"
+    "en": "Assessment dates are unknown for {count} other articles.",
+    "zh-hans": "另有{count}篇条目的评级时间不详。",
+    "zh-hant": "另有{count}篇條目的評級時間不詳。"
   },
   "quality_analysis.creation_year": {
     "en": "Creation year",
@@ -5083,7 +5104,7 @@
     "zh-hant": "建立年份"
   },
   "quality_analysis.creation_years_intro": {
-    "en": "Articles and lists are grouped by creation year and their current WikiProject assessment.",
+    "en": "The chart groups articles and lists by creation year and current WikiProject grade.",
     "zh-hans": "按创建年份和当前专题评级统计条目及列表。",
     "zh-hant": "依建立年份和目前專題評級統計條目及列表。"
   },
@@ -5333,7 +5354,7 @@
     "zh-hant": "頁面"
   },
   "article_query.main": {
-    "en": "Main page",
+    "en": "Article or list",
     "zh-hans": "条目或列表",
     "zh-hant": "條目或列表"
   },
@@ -5348,14 +5369,14 @@
     "zh-hant": "子分類深度"
   },
   "article_query.precheck": {
-    "en": "Pre-check",
-    "zh-hans": "预检",
-    "zh-hant": "預檢"
+    "en": "Check query",
+    "zh-hans": "检查查询",
+    "zh-hant": "檢查查詢"
   },
   "article_query.run": {
-    "en": "Set",
-    "zh-hans": "设置",
-    "zh-hant": "設定"
+    "en": "Set condition",
+    "zh-hans": "设置条件",
+    "zh-hant": "設定條件"
   },
   "article_query.clear": {
     "en": "Clear query",
@@ -5413,19 +5434,19 @@
     "zh-hant": "查詢語法正確。"
   },
   "article_query.failed": {
-    "en": "Query failed to load. Try again.",
-    "zh-hans": "查询加载失败，请重试。",
-    "zh-hant": "查詢載入失敗，請重試。"
+    "en": "Could not process the query. Try again.",
+    "zh-hans": "无法处理查询。请重试。",
+    "zh-hant": "無法處理查詢。請重試。"
   },
   "article_query.syntax": {
-    "en": "Invalid query at character {position}.",
-    "zh-hans": "查询第{position}个字符无效。",
-    "zh-hant": "查詢第{position}個字元無效。"
+    "en": "Check the query syntax near character {position}.",
+    "zh-hans": "请检查查询中第{position}个字符附近的语法。",
+    "zh-hant": "請檢查查詢中第{position}個字元附近的語法。"
   },
   "article_query.unavailable": {
-    "en": "Preparing query data.",
-    "zh-hans": "查询数据准备中。",
-    "zh-hant": "查詢資料準備中。"
+    "en": "The data for this query is unavailable.",
+    "zh-hans": "暂时无法获取这项查询所需的数据。",
+    "zh-hant": "暫時無法取得這項查詢所需的資料。"
   },
   "article_query.observed": {
     "en": "Sampled {time}.",
@@ -5513,9 +5534,9 @@
     "zh-hant": "重設"
   },
   "quality_analysis.no_matches": {
-    "en": "No matching articles.",
-    "zh-hans": "无匹配条目。",
-    "zh-hant": "無符合條目。"
+    "en": "No articles or lists match these filters.",
+    "zh-hans": "没有符合筛选条件的条目或列表。",
+    "zh-hant": "沒有符合篩選條件的條目或列表。"
   },
   "quality_analysis.prose": {
     "en": "Prose length",
@@ -5656,19 +5677,19 @@
     "zh-hant": "將 {source} 納入 {target}"
   },
   "consistency.repair.open_failed": {
-    "en": "Could not hand off the repair. Try again or open the summary to edit manually.",
-    "zh-hans": "无法传送修复内容。请重试，或打开修复概要并手动编辑。",
-    "zh-hant": "無法傳送修復內容。請重試，或開啟修復概要並手動編輯。"
+    "en": "Could not open the proposed edit. Try again or open the repair summary to edit manually.",
+    "zh-hans": "无法打开修复建议。请重试，或打开修复概要后手动编辑。",
+    "zh-hant": "無法開啟修復建議。請重試，或開啟修復概要後手動編輯。"
   },
   "consistency.repair.open_page": {
     "en": "Open repairs on this page",
-    "zh-hans": "修复本分页",
-    "zh-hant": "修復本分頁"
+    "zh-hans": "打开本页的修复建议",
+    "zh-hant": "開啟本頁的修復建議"
   },
   "consistency.repair.open_page_failed": {
-    "en": "Some repairs could not be opened. Retry from the affected rows.",
-    "zh-hans": "有修复未能打开。请在相应的行重试。",
-    "zh-hant": "有修復未能開啟。請在相應的列重試。"
+    "en": "Some proposed edits did not open. Select Repair in each affected row to try again.",
+    "zh-hans": "部分修复建议未能打开。请在对应的行选择「修复」重试。",
+    "zh-hant": "部分修復建議未能開啟。請在對應的列選取「修復」重試。"
   },
   "consistency.repair.ready": {
     "en": "Prepared edit",
@@ -5841,14 +5862,14 @@
     "zh-hant": "手動編輯"
   },
   "consistency.userscript_note": {
-    "en": "Repair requires the Aranami Tampermonkey script. Install or update it and reload this page. Repair opens the prepared change in a new Wikipedia tab for you to review and publish.",
-    "zh-hans": "「修复」需要 Aranami Tampermonkey 脚本。请安装或更新后刷新本页。点击「修复」会在维基百科新标签页打开已填好的修改，供你核对后发布。",
-    "zh-hant": "「修復」需要 Aranami Tampermonkey 指令碼。請安裝或更新後重新整理本頁。點擊「修復」會在維基百科新分頁開啟已填好的修改，供你核對後發佈。"
+    "en": "To use Repair, install or update the Aranami script in Tampermonkey and reload this page. Repair opens the proposed edit in a new Wikipedia tab. Review the changes before publishing.",
+    "zh-hans": "要使用「修复」，请在 Tampermonkey 中安装或更新 Aranami 脚本，然后刷新本页。选择「修复」会在新标签页打开维基百科编辑器。请核对预填的修改后再发布。",
+    "zh-hant": "要使用「修復」，請在 Tampermonkey 中安裝或更新 Aranami 指令碼，然後重新整理本頁。選取「修復」會在新分頁開啟維基百科編輯器。請核對預填的修改後再發佈。"
   },
   "consistency.userscript_install": {
-    "en": "Install / download script",
-    "zh-hans": "安装／下载脚本",
-    "zh-hant": "安裝／下載指令碼"
+    "en": "Get the Aranami script",
+    "zh-hans": "获取 Aranami 脚本",
+    "zh-hant": "取得 Aranami 指令碼"
   },
   "quality_analysis.contributors": {
     "en": "Main contributors",
@@ -5875,6 +5896,16 @@
     "zh-hans": "编辑次数",
     "zh-hant": "編輯次數"
   },
+  "quality_analysis.annual_values": {
+    "en": "Annual values",
+    "zh-hans": "各年数据",
+    "zh-hant": "各年資料"
+  },
+  "quality_analysis.year": {
+    "en": "Year",
+    "zh-hans": "年份",
+    "zh-hant": "年份"
+  },
   "quality_analysis.edit_tooltip": {
     "en": "Edits in {year} · {value}",
     "zh-hans": "{year}年 {value}次编辑",
@@ -5900,6 +5931,7 @@
     "zh-hans": "无专题横幅",
     "zh-hant": "無專題橫幅"
   },
+  "quality_analysis.prose_axis": {"en": "Character count", "zh-hans": "篇幅字数", "zh-hant": "篇幅字數"},
   "quality_analysis.prose_unit": {"en": "chars", "zh-hans": "字", "zh-hant": "字"},
   "quality_analysis.prose_tooltip": {
     "en": "{year} · {value}",
@@ -5918,13 +5950,13 @@
   },
   "quality_analysis.editors_other": {
     "en": "{count} other editors",
-    "zh-hans": "其他{count}编者",
-    "zh-hant": "其他{count}編者"
+    "zh-hans": "其他{count}名编者",
+    "zh-hant": "其他{count}名編者"
   },
   "quality_analysis.editors_other_one": {
     "en": "{count} other editor",
-    "zh-hans": "其他{count}编者",
-    "zh-hant": "其他{count}編者"
+    "zh-hans": "其他{count}名编者",
+    "zh-hant": "其他{count}名編者"
   },
   "quality_analysis.editor_total": {
     "en": "Total",
@@ -5933,13 +5965,13 @@
   },
   "quality_analysis.editors_total": {
     "en": "{count} editors",
-    "zh-hans": "{count}编者",
-    "zh-hant": "{count}編者"
+    "zh-hans": "{count}名编者",
+    "zh-hant": "{count}名編者"
   },
   "quality_analysis.editors_total_one": {
     "en": "{count} editor",
-    "zh-hans": "{count}编者",
-    "zh-hant": "{count}編者"
+    "zh-hans": "{count}名编者",
+    "zh-hant": "{count}名編者"
   },
   "quality_analysis.editor_bytes": {
     "en": "Attributed source",
@@ -5962,16 +5994,20 @@
     "zh-hans": "区分简繁体",
     "zh-hant": "區分簡繁體"
   },
-  "quality_analysis.regex_error": {"en": "Invalid regular expression", "zh-hans": "正则表达式无效", "zh-hant": "正規表示式無效"},
+  "quality_analysis.regex_error": {
+    "en": "Check your pattern or turn off “Use regular expressions”.",
+    "zh-hans": "请检查正则表达式，或取消勾选「使用正则表达式」。",
+    "zh-hant": "請檢查正規表示式，或取消勾選「使用正規表示式」。"
+  },
   "quality_analysis.editor_bytes_hint": {
     "en": "Attributed UTF-8 bytes, including references",
     "zh-hans": "归属源码字节（UTF-8，含参考资料）",
     "zh-hant": "歸屬原始碼位元組（UTF-8，含參考資料）"
   },
   "quality_analysis.editor_characters_hint": {
-    "en": "Attributed prose using the article list’s counting rules",
-    "zh-hans": "归属版本正文，采用条目列表计数规则",
-    "zh-hant": "歸屬版本正文，採用條目清單計數規則"
+    "en": "Prose this editor contributed, counted the same way as in the article list",
+    "zh-hans": "这名编者贡献的正文字数，按条目清单的规则计算",
+    "zh-hant": "這名編者貢獻的正文字數，依條目清單的規則計算"
   },
   "quality_analysis.authorship_unavailable": {
     "en": "Contributor data unavailable for this revision.",
@@ -5979,9 +6015,9 @@
     "zh-hant": "暫未取得此版本的貢獻者資料。"
   },
   "quality_analysis.no_top_editors": {
-    "en": "No editor accounts for at least 10%.",
-    "zh-hans": "无贡献占比达到10%的编者。",
-    "zh-hant": "無貢獻占比達10%的編者。"
+    "en": "No editor contributed 10% or more of the attributed bytes.",
+    "zh-hans": "没有编者的贡献占比达到10%。",
+    "zh-hant": "沒有編者的貢獻占比達到10%。"
   },
   "quality_analysis.review": {
     "en": "review",
@@ -6100,18 +6136,18 @@
   },
   "quality_analysis.apply_filters": {
     "en": "Search",
-    "zh-hans": "搜寻",
+    "zh-hans": "搜索",
     "zh-hant": "搜尋"
   },
   "quality_analysis.filters_pending": {
     "en": "Select Search to update the results.",
-    "zh-hans": "选择「搜寻」更新结果。",
+    "zh-hans": "选择「搜索」更新结果。",
     "zh-hant": "選取「搜尋」更新結果。"
   },
   "quality_analysis.filters_working": {
     "en": "Updating results…",
-    "zh-hans": "更新结果中…",
-    "zh-hant": "更新結果中…"
+    "zh-hans": "正在更新结果…",
+    "zh-hant": "正在更新結果…"
   },
   "quality_analysis.filters_applied": {
     "en": "Filters applied.",
@@ -6124,9 +6160,9 @@
     "zh-hant": "部分條目的公開編輯歷史暫缺，結果可能有遺漏。"
   },
   "quality_analysis.filters_failed": {
-    "en": "Update failed. Search again.",
-    "zh-hans": "更新失败，请重新搜寻。",
-    "zh-hant": "更新失敗，請重新搜尋。"
+    "en": "Could not update the results. Select Search again.",
+    "zh-hans": "无法更新结果。请选择「搜索」重试。",
+    "zh-hant": "無法更新結果。請選取「搜尋」重試。"
   },
   "quality_analysis.count_column": {
     "en": "Count",
@@ -6134,9 +6170,9 @@
     "zh-hant": "數量"
   },
   "quality_analysis.length_distribution": {
-    "en": "Length distribution",
-    "zh-hans": "长度分布",
-    "zh-hant": "長度分布"
+    "en": "Prose length distribution",
+    "zh-hans": "篇幅分布",
+    "zh-hant": "篇幅分布"
   },
   "quality_analysis.loading_catalog": {
     "en": "Loading article statistics…",
@@ -6144,9 +6180,9 @@
     "zh-hant": "正在載入條目統計…"
   },
   "quality_analysis.catalog_failed": {
-    "en": "Filters failed to load. Try again or reload.",
-    "zh-hans": "筛选加载失败，请重试或刷新。",
-    "zh-hant": "篩選載入失敗，請重試或重新整理。"
+    "en": "Could not load the filters. Select Retry or reload the page.",
+    "zh-hans": "无法加载筛选条件。请选择「重试」或刷新页面。",
+    "zh-hant": "無法載入篩選條件。請選取「重試」或重新整理頁面。"
   },
   "quality_analysis.loading_page": {
     "en": "Loading articles…",
@@ -6154,9 +6190,9 @@
     "zh-hant": "正在載入條目…"
   },
   "quality_analysis.page_failed": {
-    "en": "Articles failed to load. Try again or reload.",
-    "zh-hans": "条目加载失败，请重试或刷新。",
-    "zh-hant": "條目載入失敗，請重試或重新整理。"
+    "en": "Could not load the article list. Try again or reload the page.",
+    "zh-hans": "无法加载条目列表。请重试或刷新页面。",
+    "zh-hant": "無法載入條目列表。請重試或重新整理頁面。"
   },
   "quality_analysis.retry": {
     "en": "Retry",
@@ -6164,14 +6200,14 @@
     "zh-hant": "重試"
   },
   "quality_analysis.loading_details": {
-    "en": "Loading author details…",
-    "zh-hans": "正在加载作者详情…",
-    "zh-hant": "正在載入作者詳細資料…"
+    "en": "Loading details…",
+    "zh-hans": "正在加载详情…",
+    "zh-hant": "正在載入詳細資料…"
   },
   "quality_analysis.details_failed": {
-    "en": "Contributor details failed to load. Try again or reload.",
-    "zh-hans": "贡献者详情加载失败，请重试或刷新。",
-    "zh-hant": "貢獻者詳情載入失敗，請重試或重新整理。"
+    "en": "Could not load the details. Reload the article list and reopen the details.",
+    "zh-hans": "无法加载详情。请刷新条目列表后重试。",
+    "zh-hant": "無法載入詳細資料。請重新整理條目列表後再試。"
   },
   "quality_analysis.contribution_scope": {
     "en": "Contribution scope",
@@ -6184,9 +6220,9 @@
     "zh-hant": "主要貢獻條目"
   },
   "quality_analysis.contribution_main_help": {
-    "en": "The contributor accounts for over 33% of attributed bytes and at least 500 prose units.",
-    "zh-hans": "该贡献者占已归属字节的比例超过33%，且归属正文至少500字。",
-    "zh-hant": "該貢獻者占已歸屬位元組的比例超過33%，且歸屬正文至少500字。"
+    "en": "This editor contributed more than 33% of the attributed bytes and at least 500 units of Chinese prose.",
+    "zh-hans": "按已归属字节数计算，这名编者的贡献占比超过33%，且至少贡献了500字正文。",
+    "zh-hant": "依已歸屬位元組數計算，這名編者的貢獻占比超過33%，且至少貢獻了500字正文。"
   },
   "quality_analysis.contribution_significant": {
     "en": "Significant contributions",
@@ -6194,9 +6230,9 @@
     "zh-hant": "重大貢獻條目"
   },
   "quality_analysis.contribution_significant_help": {
-    "en": "The contributor accounts for at least 10% of attributed bytes.",
-    "zh-hans": "该贡献者占已归属字节的比例至少为10%。",
-    "zh-hant": "該貢獻者占已歸屬位元組的比例至少為10%。"
+    "en": "This editor contributed at least 10% of the attributed bytes.",
+    "zh-hans": "这名编者的贡献至少占已归属字节总数的10%。",
+    "zh-hant": "這名編者的貢獻至少占已歸屬位元組總數的10%。"
   },
   "quality_analysis.contribution_participated": {
     "en": "Articles edited",
@@ -6204,14 +6240,14 @@
     "zh-hant": "參與編輯條目"
   },
   "quality_analysis.contribution_participated_help": {
-    "en": "One public edit on a current project article qualifies, including minor edits and edits whose text was removed.",
-    "zh-hans": "当前专题条目只要有该贡献者的一笔公开编辑就会纳入，包括小编辑和内容后来被移除的编辑。",
-    "zh-hant": "目前專題條目只要有該貢獻者的一筆公開編輯就會納入，包括小編輯和內容後來被移除的編輯。"
+    "en": "One public edit to a current project article counts. This includes minor edits and edits to text later removed.",
+    "zh-hans": "只要这名编者公开编辑过当前专题收录的条目，就计入统计。小编辑和内容后来被移除的编辑也算在内。",
+    "zh-hant": "只要這名編者公開編輯過目前專題收錄的條目，就計入統計。小編輯和內容後來被移除的編輯也算在內。"
   },
   "quality_analysis.contribution_creator_only": {
-    "en": "Only created articles",
-    "zh-hans": "仅创建条目",
-    "zh-hant": "僅創建條目"
+    "en": "Only articles created by this contributor",
+    "zh-hans": "仅显示该贡献者创建的条目",
+    "zh-hant": "僅顯示該貢獻者建立的條目"
   },
   "quality_analysis.significant_contributors": {
     "en": "Significant contributors",

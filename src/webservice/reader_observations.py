@@ -16,7 +16,8 @@ if TYPE_CHECKING:
 
 
 ROUTES = frozenset({"/", "/discussions/"})
-LOCALES = frozenset({"en", "zh", "zh-hans", "zh-hant", "zh-hk", "zh-tw"})
+PAGE_LOCALES = frozenset({"en", "zh", "zh-hans", "zh-hant", "zh-hk", "zh-tw"})
+LOCALES = PAGE_LOCALES | {"zh-mo", "zh-sg", "zh-my"}
 MEDIA_TYPE = "application/vnd.aranami.observations+json"
 SCHEMA = 1
 MAX_RESPONSE_BYTES = 8 * 1024 * 1024

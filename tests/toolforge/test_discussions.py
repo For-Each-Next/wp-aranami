@@ -22,6 +22,7 @@ from data.caching.extracts import (
     _intro,  # ruff: ignore[import-private-name] - Pin the sentence-boundary regression.
 )
 from data.website import valid_report_data
+from shared.review_sources import DISCUSSION_VARIANTS
 from tasks.zhwiki.discussions import (
     _opening_summary,  # ruff: ignore[import-private-name] - Pin exact truncation rules.
     _ordered_topics,  # ruff: ignore[import-private-name] - Verify final source ordering.
@@ -233,7 +234,7 @@ class DiscussionParserTests(TestCase):
         assert 'data-assessment="class"' not in section
         assert 'data-assessment="importance"' not in section
         assert "討論區" not in section
-        assert "最後留言</a></time></li>" in section
+        assert "最後留言</a></time>" in section
 
     @staticmethod
     def test_images_are_removed_but_full_utf8_size_is_retained() -> None:
@@ -618,6 +619,8 @@ class DiscussionCollectionTests(TestCase):
                         ],
                     },
                 }
+            elif kwargs["action"] == "parse":
+                result = {"parse": {"text": kwargs["text"]}}
             elif kwargs["prop"] == "info":
                 result = {
                     "query": {
@@ -700,6 +703,9 @@ class DiscussionCollectionTests(TestCase):
                 "#c-Liminalto-20261029010300-MintCandy-20261028174700",
             )
             assert latest["extract"] == "Rendered prose。Second sentence。…"
+            assert latest["extract_variants"] == dict.fromkeys(
+                DISCUSSION_VARIANTS, latest["extract"]
+            )
             requests_before = sum(
                 call.kwargs["action"] == "discussiontoolspageinfo"
                 for call in site.simple_request.call_args_list
@@ -722,3 +728,15 @@ class DiscussionCollectionTests(TestCase):
                 for call in site.simple_request.call_args_list
             )
             assert requests_after == requests_before
+            conversions = [
+                call.kwargs
+                for call in site.simple_request.call_args_list
+                if call.kwargs["action"] == "parse"
+            ]
+            assert [call["variant"] for call in conversions] == list(
+                DISCUSSION_VARIANTS
+            )
+            for call in conversions:
+                assert call["text"].count("Rendered prose") == 1
+                assert call["text"].count("<span") == 4
+                assert "Later reply" not in call["text"]

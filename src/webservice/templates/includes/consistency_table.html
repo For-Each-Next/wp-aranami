@@ -1,4 +1,4 @@
-{% from "includes/consistency_action.html" import repair_button with context %}
+{% from "includes/consistency_action.html" import manual_edit_link, repair_button with context %}
 {% from "includes/popup_dialog.html" import popup with context %}
 {% if findings %}
 <div class="ui-table"><div class="ui-table__table-wrapper table-scroll" tabindex="0" role="region" aria-label="{{ table_label }}">
@@ -18,7 +18,7 @@
         {{ repair_button(preview.action) }}
         {% if preview.manual_url %}<noscript><a href="{{ preview.manual_url }}">{{ t.consistency.repair.edit_manually }}</a></noscript>{% endif %}
       {% elif preview and preview.manual_url %}
-        <a href="{{ preview.manual_url }}" target="_blank" rel="noopener">{{ t.consistency.repair.edit_manually }}</a>
+        {{ manual_edit_link(preview.manual_url) }}
       {% else %}<span aria-hidden="true">—</span>{% endif %}
       </td>
     </tr>

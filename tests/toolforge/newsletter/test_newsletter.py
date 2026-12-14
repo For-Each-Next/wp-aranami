@@ -34,6 +34,7 @@ from newsletter.fixtures import subpage_layouts
 from shared.newsletter import ROOT, SUFFIXES, Issue
 from tasks.zhwiki.newsletter.layout import prepare_main_layout
 from updater.services.newsletter import render_issue
+from webservice.presentation import catalog
 from webservice.server import create_app
 
 
@@ -379,12 +380,20 @@ class NewsletterRouteTests(unittest.TestCase):
             "issue=2027-01&issue=2027-04",
             "issue=2027-01&unexpected=value",
         ):
-            with self.subTest(query=query):
-                response = self.client.get(
-                    f"/newsletter/?{query}&lang=zh-hant",
-                )
-                assert response.status_code == HTTPStatus.BAD_REQUEST
-                assert "請求無效。" in response.text
+            for locale, tag in (
+                ("en", "en"),
+                ("zh-hans", "zh-Hans"),
+                ("zh-hant", "zh-Hant"),
+            ):
+                with self.subTest(query=query, locale=locale):
+                    response = self.client.get(
+                        f"/newsletter/?{query}&lang={locale}",
+                    )
+                    assert response.status_code == HTTPStatus.BAD_REQUEST
+                    assert response.headers["Content-Language"] == tag
+                    assert 'role="alert"' in response.text
+                    message = catalog()["page.invalid_request"][locale]
+                    assert message in unescape(response.text)
 
     def test_default_issue_shows_automatically_collected_statistics(
         self,

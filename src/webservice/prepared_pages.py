@@ -99,7 +99,12 @@ def variants() -> Iterator[Variant]:
     """
     yield Variant(DASHBOARD_API, "en", "api")
     for path in sorted(_PATHS):
-        for locale in sorted(reader_observations.LOCALES):
+        locales = (
+            reader_observations.LOCALES
+            if path in reader_observations.ROUTES
+            else reader_observations.PAGE_LOCALES
+        )
+        for locale in sorted(locales):
             for cohort in ("", "0") if path == _ARTICLE else ("",):
                 yield Variant(path, locale, "default", cohort)
                 if path in _DIRECTORIES:

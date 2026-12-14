@@ -8,6 +8,7 @@ import {formatPageRange, pageWindow} from "./table_pager.js";
 
 const sortFields = ["sort", "order"];
 const sortLink = "thead a.ui-table__table__sort-button";
+const titleFields = ["title", "regex", "case_sensitive", "script_sensitive"];
 
 function formURL(form) {
     const url = new URL(form.action, location.href);
@@ -99,6 +100,7 @@ function updateSearchControls(form, nextForm, reset, fields, restore) {
         input => [input.name, input.value]));
     updateHiddenFilters(form, hidden, fields);
     if (reset && !reset.hidden) form.closest("details").open = true;
+    form.dispatchEvent(new Event("paged-search-restored"));
 }
 
 /** Keep link destinations available to keyboard users, modified clicks and copying. */
@@ -348,7 +350,11 @@ export function initializePagedTables() {
             });
             const titleError = nextForms.map(form => form.querySelector("[data-paged-title-error]")?.textContent.trim()).find(Boolean);
             if (titleError && push && search) {
+                // Never flag a newer draft with an earlier response.
+                const draft = new FormData(search.form);
+                if (titleFields.some(name => draft.get(name) !== url.searchParams.get(name))) return;
                 updateTitleError(search.form, titleError);
+                if (document.activeElement === focused) search.form.elements.namedItem("title")?.focus();
                 return;
             }
             const results = await Promise.all(tables.map(entry => entry.read(url, request.signal,
@@ -416,6 +422,11 @@ export function initializePagedTables() {
         });
     }
     for (const search of searches) {
+        if (search.form.querySelector("[data-paged-title-error]")) {
+            search.form.addEventListener("input", event => {
+                if (titleFields.includes(event.target.name)) updateTitleError(search.form, "");
+            });
+        }
         search.form.addEventListener("submit", event => {
             if (event.defaultPrevented) return;
             event.preventDefault();

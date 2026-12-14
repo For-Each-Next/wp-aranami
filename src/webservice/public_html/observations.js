@@ -2,7 +2,7 @@
 
 const mediaType = "application/vnd.aranami.observations+json";
 const generationPattern = /^[a-f0-9]{64}$/;
-const localePattern = /^(?:en|zh|zh-hans|zh-hant|zh-hk|zh-tw)$/;
+const localePattern = /^(?:en|zh|zh-hans|zh-hant|zh-hk|zh-tw|zh-mo|zh-sg|zh-my)$/;
 const updateDelay = 30_000;
 const stableDelay = 60_000;
 const maxRetryDelay = 120_000;

@@ -545,10 +545,16 @@ class QualityResourcePresentationTests(unittest.TestCase):
         assert "小提琴图的高度按" not in output
         assert "资料观测时间" not in output
         assert '<svg class="analysis-more-authors"' in output
-        coverage_openers = output.split('data-coverage-open="')[1:]
-        assert coverage_openers
+        coverage_openers = findall(
+            r'<button type="button"[^>]*hidden\s+data-coverage-open="[^"]+"'
+            r"[^>]*>[\s\S]*?</button>",
+            output,
+        )
+        assert len(coverage_openers) == 4
         assert all(
-            '#circle-ellipsis"></use>' in opener.split("</a>", 1)[0]
+            'aria-controls="analysis-coverage-dialog"' in opener
+            and 'aria-label="' in opener
+            and '#circle-ellipsis"></use>' in opener
             for opener in coverage_openers
         )
         date_cell = output.split('<td data-sort="2024-02-03">', 1)[1].split(
@@ -574,8 +580,9 @@ class QualityResourcePresentationTests(unittest.TestCase):
         assert 'datetime="2024-06-01T09:10:11Z"' in info
         assert "高峰编辑年份" not in info
         assert 'class="analysis-activity" data-quality-edit-activity' in info
+        assert 'data-prose-label="篇幅字数"' in info
         assert 'class="analysis-article-contributors"' in info
-        assert '<th scope="row"><strong>95编者</strong></th>' in info
+        assert '<th scope="row"><strong>95名编者</strong></th>' in info
         proof = output.split('<dialog id="quality-article-1-authorship"', 1)[
             1
         ].split("</dialog>", 1)[0]
@@ -583,7 +590,7 @@ class QualityResourcePresentationTests(unittest.TestCase):
         assert '<th scope="col">贡献者</th>' in proof
         assert "重大贡献者的贡献占比" not in proof
         assert '<td class="analysis-number">合计</td>' in proof
-        assert '<th scope="row"><strong>95编者</strong></th>' in proof
+        assert '<th scope="row"><strong>95名编者</strong></th>' in proof
         assert "100.0%" in proof
         assert "未归属" not in proof
         author = resources["author-1.html"]
@@ -597,7 +604,7 @@ class QualityResourcePresentationTests(unittest.TestCase):
             {**analysis, "articles": [row]},
             Interface("zh-hans"),
         )["quality_analysis"]["articles"][0]["authorship"]["summary_rows"]
-        assert [entry["label"] for entry in rows] == ["95编者"]
+        assert [entry["label"] for entry in rows] == ["95名编者"]
 
     @staticmethod
     def test_length_scale_anchors_and_endpoints() -> None:

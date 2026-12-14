@@ -117,13 +117,22 @@ The same exclusion covers retained `today-in-history` text and redirects,
 report input payloads, project alert histories and the
 [parser checkpoints](caching.md#dashboard-and-parser-checkpoints) for
 introductions, review and discussion excerpts and comment links. This
-includes their physical child tables. Check for private contracts or column
+includes their physical child tables and Chinese variant columns.
+Check for private contracts or column
 sets on copies before reading rows, linking a preview or preserving a
 baseline. Link checks can reuse a bounded eligibility decision for the same
 open file identity. They recheck generation selection independently.
 For `data/parsed/article-query/`, only the selected generation and its valid
 predecessor are eligible. A staging directory or an abandoned generation
 cannot supply a preview.
+
+Saved discussion rows in `reviews.json` and `dashboard.json` can include
+paired `title_variants` and `extract_variants` maps of plain display text.
+Their keys match and include `zh` plus any completed regional conversions.
+An unidentified opening has null excerpts. The original heading identifies
+the topic and `extract` holds the default excerpt. Older rows without
+either map remain readable. HTML and intermediate opening text stay out
+of both reports.
 
 Mutable public tables can have a baseline under
 `cache/dataset-updates/<run>/<restriction-digest>/<filename-digest>.parquet`.

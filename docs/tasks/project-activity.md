@@ -22,6 +22,13 @@ late. Traffic has its own daily data date.
   [Alerts](../../src/tasks/zhwiki/project_alerts.py) combine tags, logs
   and discussions for cases such as deletions, moves, merges and splits.
   Separate requests can share a page or section.
+- [Review classification](../../src/tasks/zhwiki/reviews.py) also determines
+  which entries need a [nomination banner](../webservice/maintenance.md).
+  The FAC, FLC and GAN boards also carry FAR, FLRC and GAR discussions.
+  An explicit workflow in a board result takes precedence. Otherwise a
+  nomination banner identifies a nomination. In its absence, a reassessment
+  banner or the corresponding current FA, FL or GA grade indicates a
+  reassessment. Only nominations enter the missing-banner check.
 - Read the opening or tag date separately from the last check. A month
   or unknown date reflects limited evidence. Recent outcomes remain
   visible on the day of closure and the next six UTC dates. Where a
@@ -33,11 +40,27 @@ late. Traffic has its own daily data date.
   `WikiProject talk:电子游戏`. The dashboard prioritizes the last week
   and can include older topics. `/discussions/` groups four weeks by
   latest comment and subject type, excluding matching review threads.
+  Each opening comes from the uniquely matching author and UTC timestamp
+  in the same revision's rendered comments. A missing or ambiguous match
+  leaves the opening blank. The collector converts headings and opening
+  prose in batches for `zh`, `zh-cn`, `zh-tw`, `zh-hk`, `zh-mo`, `zh-sg`
+  and `zh-my`, preserving mentions and local conversion rules. Each
+  opening shows up to two sentences or 240 characters. The original
+  section and comment links stay the same across languages.
 - The [popular articles panel](../../src/tasks/website/pageviews.py)
   shows up to 12 project articles from the site's daily top 1,000.
   `website-pageviews` checks hourly. Missing lists permit a search back
   through seven completed UTC days. A valid list with no matches is an
-  observed empty result.
+  observed empty result. When the ranking is current, the hourly check
+  still verifies introductions against the latest project observation.
+  An edit can change a summary without changing the traffic date, ranks
+  or counts.
+- Article cards use the [saved introductions](../data/caching.md#dashboard-and-parser-checkpoints)
+  for the selected Chinese variant. When a script is missing, the page
+  can convert the original introduction for that revision locally. If
+  the text is unavailable, the card still shows its title and metadata.
+  A later collection can fill the gap. The website never requests text
+  during a page view.
 
 ## Locate an automatic report
 

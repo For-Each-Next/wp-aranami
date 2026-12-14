@@ -640,7 +640,8 @@ function annualFigure(years, grades, caption) {
     const height = count => 216 * count / ticks.at(-1);
     for (const count of ticks) {
         const y = base - height(count);
-        svg.append(svgNode("line", {x1: left, x2: width - 6, y1: y, y2: y, class: "analysis-year-grid"}),
+        svg.append(svgNode("line", {x1: left, x2: width - 6, y1: y, y2: y,
+                class: count ? "analysis-year-grid" : "analysis-year-axis"}),
             svgNode("text", {x: left - 6, y, "text-anchor": "end", "dominant-baseline": "middle",
                 class: "analysis-axis-label analysis-year-count-label"}, count));
     }
@@ -992,10 +993,12 @@ function renderArticleDetails(body, article, labels) {
         activity.qualityEditActivity = details.activity;
         activity.dataset.activityLabel = labels.edit_history;
         if (labels.edit_tooltip) activity.dataset.editTooltip = labels.edit_tooltip;
+        if (labels.annual_values) activity.dataset.annualValues = labels.annual_values;
+        if (labels.year) activity.dataset.yearLabel = labels.year;
         if (!english && article.page_id) activity.dataset.pageId = String(article.page_id);
         if (details.history) activity.dataset.qualityHistory = JSON.stringify(details.history);
         if (labels.assessment_history) activity.dataset.assessmentLabel = labels.assessment_history;
-        if (labels.prose) activity.dataset.proseLabel = labels.prose;
+        if (labels.prose_axis) activity.dataset.proseLabel = labels.prose_axis;
         if (labels.prose_unit) activity.dataset.proseUnit = labels.prose_unit;
         if (labels.prose_tooltip) activity.dataset.proseTooltip = labels.prose_tooltip;
         grid.append(activity);

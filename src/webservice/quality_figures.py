@@ -221,7 +221,7 @@ def annual_columns(
         _mark(
             svg,
             "line",
-            css="analysis-year-grid",
+            css="analysis-year-grid" if count else "analysis-year-axis",
             x1=48,
             x2=width - 6,
             y1=y,
@@ -306,12 +306,11 @@ def _history_axis(
         _mark(
             svg,
             "line",
-            css="analysis-year-grid" if count else "",
+            css="analysis-year-grid" if count else "analysis-year-axis",
             x1=48,
             x2=width - 6,
             y1=y,
             y2=y,
-            stroke="currentColor",
         )
         _mark(
             svg,

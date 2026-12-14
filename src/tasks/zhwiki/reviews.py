@@ -820,7 +820,7 @@ def talk_review(
     ]
 
 
-def _with_activity_kinds(
+def with_activity_kinds(
     site: BaseSite,
     rows: pl.DataFrame,
     membership: pl.DataFrame | None,
@@ -1035,7 +1035,7 @@ def collect_reviews(  # ruff: ignore[too-many-arguments]
     cache.save()
     if retain is not None:
         retain(ordered)
-    public = _with_activity_kinds(site, ordered, membership).select(
+    public = with_activity_kinds(site, ordered, membership).select(
         "title",
         "review_type",
         "activity_kind",

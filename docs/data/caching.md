@@ -76,10 +76,46 @@ six live sections to succeed against the same Chinese observation before
 replacing `dashboard.json`. Pageviews and newsletter have separate daily
 checks.
 
+The live collector checkpoints each section with introductions that still
+match the selected page, visible revision and touched time. It shares the
+remaining introduction work across sections and forecasts in rounds, one
+title per list at a time. A large list cannot take every request before the
+other lists get a turn. Missing variants precede failed attempts. Oldest
+attempts retry first. When one variant returned an empty lead and another
+has verified text for the same revision and touched time, recheck the
+empty variant at most once per 24 hours, within the same request, time
+and throttle limits. If all variants are empty, await an input change.
+A deadline stops new requests and keeps completed variants. If
+enrichment fails, the original checkpoints remain usable. A failed section
+write leaves the other sections eligible to save their new introductions.
+
+The hourly Pageviews collector also checks introductions for a saved,
+nonempty ranking when the project observation advances. Before requesting
+any new text it checkpoints the ranking with only verified introductions.
+A changed or hidden revision cannot inherit the previous text, even if
+later requests or the follow-up write fail. An unchanged ranking needs
+no rewrite. The check preserves the ranking's traffic date, success and
+attempt timestamps. Assembly of a saved dashboard performs no source
+requests.
+
+The [discussion collector](../../src/tasks/zhwiki/discussions.py) retains
+the opening's rendered text up to 2,048 characters and converted labels
+privately with the source, kind and checked revision. A changed revision
+or conversion contract requires a fresh parse. It batches up to 50
+distinct headings and opening texts per language request, with up to
+28 requests per pass. A malformed response splits that batch in half
+within the same budget. A failing topic then gets separate requests so
+that other topics can finish. Only active topics need conversions.
+Successful languages survive a deadline or a parser outage. Missing
+languages retry on a later collection and readers can use a plain `zh`
+fallback in the meantime. An unverified revision cannot supply an opening
+or a converted label. The separate Taiwan game label pass skips discussion
+headings that already have display labels.
+
 | Location | When the result can be reused |
 | --- | --- |
 | `data/parsed/article-extracts/`, `pageview-extracts/` | [Introductions](../../src/data/caching/extracts.py) match visible title, script variant, page ID, revision and touched time. Keep up to 10,000 rows used within 30 days. Retry unsuccessful variants in a later quarter subject to throttling. Checkpoint every ten attempts within a 120-request, 60-second budget. |
-| `data/parsed/review-sources-anchors/`, `discussion-sources-30d-v4/`, `review-comment-links/` | [Review parses](../../src/tasks/zhwiki/review_cache.py) match source, kind and verified head. Reply anchors match the exact revision, including confirmed empty lookups. Partial passes checkpoint successes. Complete passes prune inactive keys. |
+| `data/parsed/review-sources-anchors/`, `discussion-sources-30d-v4/`, `review-comment-links/` | [Review parses](../../src/tasks/zhwiki/review_cache.py) match source, kind and verified head. On reuse, nomination checks retain the board's explicit workflow and reclassify other entries using current talk banners and grades. Reply anchors match the exact revision, including confirmed empty lookups. Partial passes checkpoint successes. Complete passes prune inactive keys. |
 | `data/parsed/project-alerts.parquet` | [Alert facts](../../src/data/alert_metadata.py) bind wiki, page, revision, parser and source. Mutable dependencies rotate in staggered six-hour windows and expire on a restriction change. |
 | `data/parsed/game-title-conversions.parquet` | [Taiwan game labels](../../src/tasks/zhwiki/game_titles.py) carry dependency revisions. A fully covered quarter skips another lookup. Recheck dependencies around conversion batches and retain previous labels on failure. |
 | `data/parsed/zhwiki-homepage-subjects.parquet`, `cache/today-in-history/` | [Homepage parses](../../src/data/homepage_metadata.py) check the selected source, revision and input digest. [Anniversary rows](../../src/tasks/articles/history_archive.py) retain completed dates, redirects, target revisions and separately timed subject observations. |

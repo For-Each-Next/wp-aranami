@@ -55,6 +55,7 @@ from webservice.presentation import (
     Interface,
     article_extract,
     catalog,
+    discussion_text,
     display_title,
     grouped_number,
     homepage_sections,
@@ -362,13 +363,13 @@ _DISCUSSION_ARCHIVE_DAYS = 7 * len(_DISCUSSION_WEEKS)
 _DASHBOARD_DISCUSSION_DAYS = 7
 _DASHBOARD_HIGHLIGHT_MINIMUM = 4
 _DASHBOARD_SECTION_GAP = 24
-_DISCUSSION_GROUPS = (
-    *_DISCUSSION_WEEKS,
-    "drafts",
+_DISCUSSION_NONARTICLES = (
     "projects",
+    "drafts",
     "categories-templates",
     "other",
 )
+_DISCUSSION_GROUPS = (*_DISCUSSION_WEEKS, *_DISCUSSION_NONARTICLES)
 _DIRECTORY_ARTICLE_FIELDS = {
     "article_revision_id",
     "assessment_date",
@@ -814,7 +815,7 @@ class _Page:
         before, after = self.text("extracts.attribution").split("{license}")
         return {
             "language_tag": self.interface.language_tag,
-            "t": _messages(self.interface.locale),
+            "t": _messages(self.interface.message_locale),
             "extract_attribution": {"before": before, "after": after},
         }
 
@@ -916,6 +917,34 @@ class _Page:
             "extract": extract,
             "extract_language": Interface(language).language_tag,
         }
+
+    def _discussion_card(self, item: Record) -> Record:
+        """Localize a discussion and retain its link targets.
+
+        Returns:
+            A subject, topic and opening for either reader page.
+        """
+        locale = self.interface.locale
+        subject, url = _discussion_subject(item)
+        card = self.article(
+            {**item, "title": subject, "url": url} if subject else item
+        )
+        topic, language = discussion_text(
+            item.get("title_variants"), locale
+        ) or (display_title(item["title"], locale), card["title_language"])
+        opening = discussion_text(item.get("extract_variants"), locale)
+        if opening:
+            card["extract"], card["extract_language"] = opening
+        elif locale == "zh":
+            card["extract"] = item.get("extract")
+        card.update(
+            discussion_link=wiki_link(item["review_url"], topic, topic),
+            discussion_language=language,
+            long_title=any(
+                len(word) > _LONG_TITLE_WORD_LENGTH for word in topic.split()
+            ),
+        )
+        return card
 
     def article_card(
         self,
@@ -1215,29 +1244,11 @@ class _Page:
             return None
         cards = []
         for item in (data or {}).get("items", []):
-            subject, subject_url = (
-                _discussion_subject(item) if discussion else (None, None)
+            card = (
+                self._discussion_card(item)
+                if discussion
+                else self.article(item)
             )
-            card = self.article(
-                {
-                    **item,
-                    "title": subject,
-                    "url": subject_url,
-                }
-                if discussion and subject
-                else item,
-            )
-            if discussion:
-                topic = display_title(item["title"], self.interface.locale)
-                card.update(
-                    discussion_link=wiki_link(
-                        item["review_url"], topic, topic
-                    ),
-                    long_title=any(
-                        len(word) > _LONG_TITLE_WORD_LENGTH
-                        for word in topic.split()
-                    ),
-                )
             review_type = item["review_type"]
             review_label = self.text(f"reviews.{review_type}")
             status = _review_status_key(item, now)
@@ -2257,19 +2268,18 @@ def _discussion_content(
                 "key": f"discussion-{key}",
                 "is_discussion": True,
                 "is_review": True,
-                "is_week": key in _DISCUSSION_WEEKS,
                 "title": page.text(f"discussions.{key.replace('-', '_')}"),
             }
         groups = [
             {
-                "key": "discussion-articles",
-                "title": page.text("discussions.articles"),
-                "weeks": [sections[key] for key in _DISCUSSION_WEEKS],
-            },
-            sections["projects"],
-            sections["drafts"],
-            sections["categories-templates"],
-            sections["other"],
+                "key": f"discussion-{group}",
+                "title": page.text(f"discussions.{group}"),
+                "sections": [sections[key] for key in keys],
+            }
+            for group, keys in (
+                ("articles", _DISCUSSION_WEEKS),
+                ("nonarticles", _DISCUSSION_NONARTICLES),
+            )
         ]
     return {
         "groups": groups,

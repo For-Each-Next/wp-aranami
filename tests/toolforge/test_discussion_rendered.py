@@ -11,12 +11,17 @@ from functools import partial
 from pathlib import Path
 from unittest import TestCase
 from unittest.mock import Mock, patch
+from urllib.parse import unquote
 
+import polars as pl
 from wiki_fixtures import article_url, offline_site
 
+from data.website import valid_report_data
+from shared.review_sources import DISCUSSION_VARIANTS
 from shared.sources.discussions import RenderedComment
 from tasks.zhwiki.discussions import (
     _rendered_topics,  # ruff: ignore[import-private-name] - Verify revision matching.
+    collect_discussions,
     talk_topics,
 )
 from tasks.zhwiki.review_cache import ReviewCache
@@ -31,6 +36,20 @@ _SOURCE = (
     "2026年10月28日 (三) 17:47 (UTC)\n"
     ": Later raw reply [[User:Liminalto]] "
     "2026年10月29日 (四) 01:03 (UTC)"
+)
+_HEADING = "建議更名：“-{光聚晶電聯合}-”→“-{大宇資訊}-”"
+_RENAME = (
+    f"== {_HEADING} ==\n"
+    "“-{光聚晶電聯合}-”→“-{大宇資訊}-”：如{{ping|Nostalgiacn}}所說，"
+    "當前條目9成內容都在描述遊戲業務。"
+    "[[User:R0BB1NA1R]] 2026年12月13日 (日) 03:00 (UTC)"
+)
+_RENDERED = (
+    """<p>“<span typeof="mw:LanguageVariant" """
+    """data-mw-variant='{"disabled":{"t":"光聚晶電聯合"}}'></span>”→"""
+    """“<span data-mw-variant='{"disabled":{"t":"大宇資訊"}}'></span>”"""
+    """：如@<a href="./User:Nostalgiacn"></a>所說，"""
+    "當前條目9成內容都在描述遊戲業務。</p>"
 )
 
 
@@ -63,6 +82,7 @@ class TestRenderedTopicCache(TestCase):
             / "topics.parquet"
         )
         self.revision = 11
+        self.content = _SOURCE
         self.requests = {
             ("Talk:Game", "discussion"): partial(
                 talk_topics,
@@ -95,7 +115,7 @@ class TestRenderedTopicCache(TestCase):
                     "revisions": [
                         {
                             "revid": self.revision,
-                            "slots": {"main": {"content": _SOURCE}},
+                            "slots": {"main": {"content": self.content}},
                         },
                     ],
                 },
@@ -115,6 +135,247 @@ class TestRenderedTopicCache(TestCase):
             enrich=self.enrich,
         )
         return cache, rows
+
+    def test_converted_rename_keeps_ping_and_canonical_links(self) -> None:
+        """Join the pinned opening to seven converted heading labels."""
+        self.content = _RENAME
+        comment_id = "c-R0BB1NA1R-20261213030000-" + _HEADING
+        variants = []
+
+        def request(**parameters: object) -> Mock:
+            """Return the selected revision, its comment or labels."""
+            if parameters["action"] == "query":
+                assert parameters["revids"] == [self.revision]
+                return self.request(**parameters)
+            if parameters["action"] == "discussiontoolspageinfo":
+                assert parameters["oldid"] == self.revision
+                response = {
+                    "discussiontoolspageinfo": {
+                        "oldid": self.revision,
+                        "threaditemshtml": [
+                            {
+                                "id": comment_id,
+                                "author": "R0BB1NA1R",
+                                "timestamp": "2026-12-13T03:00:00Z",
+                                "html": _RENDERED,
+                            }
+                        ],
+                    },
+                }
+            else:
+                assert parameters["action"] == "parse"
+                variant = parameters["variant"]
+                variants.append(variant)
+                text = parameters["text"]
+                assert text.count("-{R|光聚晶電聯合}-") == 2
+                assert text.count("-{R|大宇資訊}-") == 2
+                assert "@Nostalgiacn" in text
+                assert "R0BB1NA1R" not in text
+                assert "{{ping" not in text
+                simple = variant in {"zh-cn", "zh-my", "zh-sg"}
+                label = "建议更名" if simple else "建議更名"
+                body = (
+                    "所说，当前条目9成内容都在描述游戏业务。"
+                    if simple
+                    else "所說，當前條目9成內容都在描述遊戲業務。"
+                )
+                names = "“光聚晶電聯合”→“大宇資訊”"
+                response = {
+                    "parse": {
+                        "text": (
+                            '<span id="aranami-discussion-0">'
+                            f"{label}：{names}</span>"
+                            f'<span id="aranami-discussion-1">{names}：'
+                            f"如@Nostalgiacn{body}</span>"
+                        )
+                    }
+                }
+            return Mock(submit=Mock(return_value=response))
+
+        self.site.simple_request.side_effect = request
+        (row,) = collect_discussions(
+            self.site,
+            pl.DataFrame({"full_title": ["大宇資訊"]}),
+            now=dt.datetime(2026, 12, 14, tzinfo=dt.UTC),
+            observed={"Talk:大宇資訊": self.revision},
+        )
+        assert tuple(variants) == DISCUSSION_VARIANTS
+        assert row["title"] == _HEADING
+        assert row["title_variants"]["zh-cn"] == (
+            "建议更名：“光聚晶電聯合”→“大宇資訊”"
+        )
+        assert row["extract_variants"]["zh-tw"] == (
+            "“光聚晶電聯合”→“大宇資訊”：如@Nostalgiacn所說，"
+            "當前條目9成內容都在描述遊戲業務。"
+        )
+        assert unquote(row["review_url"]).endswith("#" + _HEADING)
+        assert unquote(row["replied_url"]).endswith("#" + comment_id)
+        assert row["extract"] == row["extract_variants"]["zh"]
+        assert valid_report_data(
+            "reviews", {"items": [], "discussions": [row]}, 30
+        )
+
+    def collect(self, **options: object) -> list[dict]:
+        """Return a fresh collection from the same private directory."""
+        options.setdefault("observed", {"Talk:Game": self.revision})
+        return collect_discussions(
+            self.site,
+            pl.DataFrame({"full_title": ["Game"]}),
+            now=_NOW,
+            cache_directory=self.path.parent,
+            **options,
+        )
+
+    def test_partial_conversion_retries_only_missing_languages(self) -> None:
+        """Preserve complete languages through errors and a deadline."""
+        self.content = _SOURCE.replace("Topic", "圖片-{遊戲}-封面")
+        body = (
+            "@Nostalgiacn：你好，你的圖片的Steam版横圖片有點文字太小。"
+            "我覺得文字要大一點。其他。"
+        )
+        with (
+            patch(
+                "tasks.zhwiki.discussions.read_comments",
+                return_value=_comments(11, body),
+            ) as comments,
+            patch("tasks.zhwiki.discussions.convert_discussion_texts") as api,
+        ):
+            api.side_effect = [
+                ("incomplete",),
+                ("图片遊戲封面", "@Nostalgiacn：简体。"),
+                OSError("Back off"),
+            ]
+            (partial_row,) = self.collect()
+            assert partial_row["title_variants"] == {
+                "zh": "圖片遊戲封面",
+                "zh-cn": "图片遊戲封面",
+            }
+            assert partial_row["extract_variants"]["zh-cn"] == (
+                "@Nostalgiacn：简体。"
+            )
+            assert partial_row["extract"] == body.removesuffix("其他。") + "…"
+            api.reset_mock()
+            api.side_effect = None
+            api.return_value = ("圖片遊戲封面", body)
+            assert self.collect(should_yield=lambda: True) == [partial_row]
+            api.assert_not_called()
+            (complete,) = self.collect()
+            assert [call.kwargs["variant"] for call in api.call_args_list] == [
+                key for key in DISCUSSION_VARIANTS if key != "zh-cn"
+            ]
+            assert complete["extract_variants"]["zh-cn"] == (
+                "@Nostalgiacn：简体。"
+            )
+            assert tuple(complete["title_variants"]) == DISCUSSION_VARIANTS
+            api.reset_mock()
+            assert self.collect() == [complete]
+            api.assert_not_called()
+            comments.assert_called_once_with(self.site, self.revision)
+
+    def test_one_invalid_topic_cannot_block_its_batch(self) -> None:
+        """Isolate nested markup without accepting partial results."""
+        self.content = "\n".join(
+            _SOURCE.replace("Topic", f"Subject {number}")
+            for number in range(25)
+        )
+        calls = []
+        broken = True
+
+        def request(**parameters: object) -> Mock:
+            """Return one unexpected tag in an otherwise valid batch."""
+            if parameters["action"] == "query":
+                return self.request(**parameters)
+            assert parameters["action"] == "parse"
+            text = parameters["text"]
+            calls.append(text)
+            if broken:
+                text = text.replace("Subject 17", "<b>Unknown</b>")
+            return Mock(submit=Mock(return_value={"parse": {"text": text}}))
+
+        self.site.simple_request.side_effect = request
+        with (
+            patch("tasks.zhwiki.discussions.read_comments", return_value=()),
+            self.assertLogs("tasks.zhwiki.discussions", level="WARNING"),
+        ):
+            rows = self.collect()
+        assert len(rows) == 25
+        assert len(calls) <= 28
+        for row in rows:
+            if row["title"] == "Subject 17":
+                assert row["title_variants"] == {"zh": "Subject 17"}
+            else:
+                assert row["title_variants"] == dict.fromkeys(
+                    DISCUSSION_VARIANTS, row["title"]
+                )
+        broken = False
+        calls.clear()
+        recovered = self.collect()
+        assert len(calls) == len(DISCUSSION_VARIANTS)
+        assert all(
+            "Subject 17" in text and text.count("<span") == 1 for text in calls
+        )
+        assert all(
+            tuple(row["title_variants"]) == DISCUSSION_VARIANTS
+            for row in recovered
+        )
+
+    def test_changed_or_withdrawn_revision_cannot_reuse_variants(self) -> None:
+        """Replace legacy cache records and prune withdrawn sources."""
+        self.path = self.path.parent / "discussion-sources-30d-v4"
+        with (
+            patch(
+                "tasks.zhwiki.discussions.read_comments",
+                return_value=_comments(11, "Legacy."),
+            ) as comments,
+            patch(
+                "tasks.zhwiki.discussions.convert_discussion_texts",
+                return_value=("討論", "新內容。"),
+            ) as api,
+        ):
+            self.read()
+            comments.return_value = _comments(11, "New.")
+            (first,) = self.collect()
+            assert first["extract"] == "新內容。"
+            assert comments.call_count == 2
+            self.revision = 12
+            comments.return_value = ()
+            api.return_value = ("討論",)
+            (fresh,) = self.collect()
+            assert fresh["source_revision"] == 12
+            assert fresh["extract"] is None
+            assert fresh["extract_variants"] == dict.fromkeys(
+                DISCUSSION_VARIANTS
+            )
+            assert fresh["replied_url"] is None
+            assert self.collect(observed={}) == []
+            assert self.collect() == [fresh]
+            assert comments.call_count == 4
+
+    def test_malformed_variant_maps_fail_validation(self) -> None:
+        """Allow older rows but reject mixed keys or unusable labels."""
+        with (
+            patch("tasks.zhwiki.discussions.read_comments", return_value=()),
+            patch(
+                "tasks.zhwiki.discussions.convert_discussion_texts",
+                return_value=("Topic",),
+            ),
+        ):
+            (row,) = self.collect()
+        data = {"items": [], "discussions": [row]}
+        assert valid_report_data("reviews", data, 30)
+        for key, invalid in (
+            ("title_variants", None),
+            ("title_variants", {"zh": "Mismatch"}),
+            ("extract_variants", {"zh": "Unexpected."}),
+            ("extract_variants", dict.fromkeys(DISCUSSION_VARIANTS, "\n")),
+            ("title_variants", dict.fromkeys(DISCUSSION_VARIANTS, "X" * 4097)),
+        ):
+            original = row[key]
+            row[key] = invalid
+            assert not valid_report_data("reviews", data, 30)
+            row[key] = original
+        del row["title_variants"], row["extract_variants"]
+        assert valid_report_data("reviews", data, 30)
 
     def test_server_rendered_body_is_authoritative_and_reused(self) -> None:
         """Use rendered labels without replies or raw source syntax."""

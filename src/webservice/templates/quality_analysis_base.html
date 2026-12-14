@@ -75,7 +75,7 @@
 <div class="form-fields">
   <label class="form-field">
     <span class="form-label">{{ t.quality_analysis.search }}</span>
-    <span class="cdx-text-input"><input class="cdx-text-input__input" type="search" data-analysis-search aria-describedby="analysis-regex-error" autocomplete="off" maxlength="200"{% if article_directory.native_filters %} name="q" value="{{ initial_selection.search | default('') }}"{% endif %}></span>
+    <span class="cdx-text-input"><input class="cdx-text-input__input" type="search" data-analysis-search autocomplete="off" maxlength="200"{% if article_directory.native_filters %} name="q" value="{{ initial_selection.search | default('') }}"{% endif %}></span>
   </label>
   <div class="form-options">
     {% set toggles = [('case_sensitive', 'case-sensitive'), ('script_sensitive', 'script-sensitive'), ('regex', 'regex')] %}
@@ -85,7 +85,7 @@
     {{ checkbox(t.quality_analysis[key], attrs, initial_selection.get(key, false)) }}
     {% endfor %}
   </div>
-  <p id="analysis-regex-error" class="context" data-analysis-regex-error role="status" hidden>{{ t.quality_analysis.regex_error }}</p>
+  <p id="analysis-regex-error" class="table-filter-error" data-analysis-regex-error role="status" hidden>{{ t.quality_analysis.regex_error }}</p>
 </div>
 <div class="form-fields">
   <label class="form-field">
@@ -128,7 +128,7 @@
   <p class="context" role="status" data-matrix-status data-pending="{{ t.quality_analysis.filters_pending }}" data-working="{{ t.quality_analysis.filters_working }}" data-applied="{{ t.quality_analysis.filters_applied }}" data-participation-incomplete="{{ t.quality_analysis.participation_incomplete }}" data-failed="{{ t.quality_analysis.filters_failed }}"><span class="quality-detail-loading" data-matrix-spinner hidden aria-hidden="true"></span><span data-matrix-message></span></p>
   <div class="form-actions"{% if not article_directory.native_filters %} data-requires-script{% endif %}>
     <button type="submit" class="cdx-button cdx-button--action-progressive cdx-button--weight-primary" data-matrix-apply{% if not article_directory.native_filters %} disabled{% endif %}>{{ t.quality_analysis.apply_filters }}</button>
-    <button type="reset" class="cdx-button cdx-button--action-destructive" data-analysis-reset{% if article_directory.native_filters %} data-requires-script{% endif %} disabled>{{ t.quality_analysis.reset }}</button>
+    <button type="reset" class="cdx-button" data-analysis-reset{% if article_directory.native_filters %} data-requires-script{% endif %} disabled>{{ t.quality_analysis.reset }}</button>
     {% block native_filter_reset %}{% endblock %}
   </div>
 </div>
@@ -155,7 +155,19 @@
 <h2 id="analysis-overview-heading">{{ t.quality_analysis.overview }}</h2>
 {% if not quality_analysis.available %}<p class="notice">{{ t.quality_analysis.unavailable }}</p>{% else %}
 <dl class="analysis-summary analysis-coverage" data-quality-coverage data-coverage-labels='{{ quality_analysis.coverage_labels | tojson }}'{% if not quality_analysis.matrix %} data-coverage-comparison='{{ quality_analysis.assessment_comparison | tojson }}'{% endif %}>
-{% for card in quality_analysis.coverage_cards %}<div class="analysis-coverage-card"><dt>{{ card.label }} <a href="{{ article_link }}" class="analysis-authorship-info" data-coverage-open="{{ card.key }}" aria-haspopup="dialog" aria-controls="analysis-coverage-dialog" aria-label="{{ t.quality_coverage.info.format(label=card.label) }}"><svg width="16" height="16" viewBox="0 0 20 20" aria-hidden="true" focusable="false"><use href="{{ asset_url('assets/icons/report-icons.svg') }}#circle-ellipsis"></use></svg></a></dt><dd data-coverage-count="{{ card.key }}"{% if card.key == 'total' %} data-matrix-total{% endif %}>{{ card.count }}</dd><dd class="analysis-coverage-updated"><small>{% if card.updated_at %}{{ t.quality_coverage.updated }} <time datetime="{{ card.updated_at }}">{{ card.updated_label }} UTC</time>{% else %}{{ t.quality_coverage.unknown_time }}{% endif %}</small></dd></div>{% endfor %}
+{% for card in quality_analysis.coverage_cards %}
+  <div class="analysis-coverage-card">
+    <dt>{{ card.label }}
+      <button type="button" class="cdx-button cdx-button--icon-only cdx-button--weight-quiet" hidden
+              data-coverage-open="{{ card.key }}" aria-haspopup="dialog" aria-controls="analysis-coverage-dialog"
+              aria-label="{{ t.quality_coverage.info.format(label=card.label) }}">
+        <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true" focusable="false"><use href="{{ asset_url('assets/icons/report-icons.svg') }}#circle-ellipsis"></use></svg>
+      </button>
+    </dt>
+    <dd data-coverage-count="{{ card.key }}"{% if card.key == 'total' %} data-matrix-total{% endif %}>{{ card.count }}</dd>
+    <dd class="analysis-coverage-updated"><small>{% if card.updated_at %}{{ t.quality_coverage.updated }} <time datetime="{{ card.updated_at }}">{{ card.updated_label }} UTC</time>{% else %}{{ t.quality_coverage.unknown_time }}{% endif %}</small></dd>
+  </div>
+{% endfor %}
 </dl>
 {% call popup("analysis-coverage-dialog", t.quality_coverage.comparison, "#analysis-overview") %}
 <p data-coverage-empty hidden></p>
@@ -183,7 +195,6 @@
 </section>
 {% endif %}</section>
 <section id="{{ article_directory.anchor }}" aria-labelledby="analysis-articles-heading"><h2 id="analysis-articles-heading">{{ t.quality_analysis.articles }}</h2>
-{% if not article_directory.counterpart %}<p data-article-repair-link><a href="/checks/#consistency_history">{{ t.consistency.task.history }}</a></p>{% endif %}
 {% if quality_analysis.available %}
 <div class="analysis-directory" data-quality-analysis data-sort-caption="{{ t.quality_authorship.sort_caption }}">
 <p class="quality-page-status" role="status" data-analysis-page-status></p>

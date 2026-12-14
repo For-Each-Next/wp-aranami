@@ -817,9 +817,13 @@ img, svg {
     block-size: calc(.25rem + 1px);
 }
 
-.masthead nav a, .masthead nav a:hover, .masthead nav a:active {
+.masthead nav a {
     color: var(--color-base);
-    text-decoration: none;
+}
+
+.global-navigation > a:active {
+    color: var(--color-progressive--active);
+    text-decoration: underline;
 }
 
 .language-switcher {
@@ -1041,7 +1045,7 @@ main {
     margin-block-start: var(--spacing-50);
 }
 
-.dashboard-grid, .discussion-archive-grid {
+.dashboard-grid {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
     align-items: start;
@@ -1049,15 +1053,12 @@ main {
 }
 
 @media (min-width: 900px) {
-    .dashboard-grid:has(.dashboard-highlights), .discussion-archive-grid {
-        grid-template-columns: minmax(0, 1.65fr) minmax(17rem, 1fr);
-    }
-
     .dashboard-grid:has(.dashboard-highlights) {
+        grid-template-columns: minmax(0, 1.65fr) minmax(17rem, 1fr);
         align-items: stretch;
     }
 
-    .dashboard-grid:has(.dashboard-highlights) .article-extract, .discussion-archive-grid .article-extract {
+    .dashboard-grid:has(.dashboard-highlights) .article-extract, .discussion-archive .article-extract {
         max-inline-size: 72ch;
     }
 }
@@ -1118,7 +1119,7 @@ main {
     white-space: nowrap;
 }
 
-.project-activity-tooltip > button {
+.project-activity-tooltip > button, .review-date > button {
     display: inline-block;
     max-inline-size: 100%;
     min-block-size: 0;
@@ -1133,7 +1134,7 @@ main {
     cursor: help;
 }
 
-.project-activity-tooltip > [popover] {
+:is(.project-activity-tooltip, [data-review-event]) > [popover] {
     position: fixed;
     inset: auto 0 var(--spacing-100);
     box-sizing: border-box;
@@ -1150,10 +1151,11 @@ main {
     font-size: var(--font-size-small);
     line-height: var(--line-height-small);
     white-space: pre-line;
+    overflow-wrap: anywhere;
 }
 
 @supports (position-area: block-end span-all) {
-    .project-activity-tooltip > [popover] {
+    :is(.project-activity-tooltip, [data-review-event]) > [popover] {
         inset: auto;
         position-area: block-end span-all;
         position-try-fallbacks: flip-block;
@@ -1192,6 +1194,10 @@ main {
     margin-block-start: var(--spacing-150);
 }
 
+.discussion-archive .reader-section + .reader-section {
+    margin-block-start: var(--spacing-200);
+}
+
 .reader-section-header {
     margin: 0 0 var(--spacing-75);
     padding: var(--spacing-25) var(--spacing-75);
@@ -1221,10 +1227,6 @@ main {
     margin-block: var(--spacing-50) 0;
 }
 
-.discussion-archive > .reader-section-intro {
-    margin: 0 0 var(--spacing-150);
-}
-
 .reader-list {
     margin: var(--spacing-100) 0 0;
     padding: 0;
@@ -1246,7 +1248,11 @@ main {
     overflow-wrap: anywhere;
 }
 
-.reader-list > li + li {
+.discussion-archive .reader-list > li + li {
+    margin-block-start: var(--spacing-150);
+}
+
+.reader-panel .reader-list > li + li {
     margin-block-start: var(--spacing-75);
     padding-block-start: var(--spacing-75);
     border-block-start: 1px solid var(--reader-panel-divider);
@@ -1318,10 +1324,6 @@ main {
 .reader-metadata .review-date {
     text-decoration: underline dotted;
     text-underline-offset: .15em;
-}
-
-time.review-date {
-    cursor: help;
 }
 
 time.review-date > .review-timestamp {
@@ -1646,13 +1648,13 @@ caption {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: var(--spacing-25) var(--spacing-75);
+    gap: var(--spacing-75);
     margin-block: var(--spacing-75) var(--spacing-25);
 }
 
-.consistency-repair-actions .ui-button {
-    white-space: normal;
-    text-align: start;
+.consistency-manual-link svg {
+    margin-inline-start: var(--spacing-25);
+    vertical-align: text-bottom;
 }
 
 .consistency-repair-note {
@@ -2050,6 +2052,8 @@ footer nav {
 
     .page-layout {
         padding-block: 1.5rem 2rem;
+        /* Make room for heading links without narrowing mobile forms. */
+        padding-inline: 1.5rem .5rem;
     }
 
     .page-heading {
@@ -2064,7 +2068,7 @@ footer nav {
         margin-block: var(--spacing-200);
     }
 
-    .reader-list > li + li {
+    .reader-panel .reader-list > li + li {
         margin-block-start: var(--spacing-150);
     }
 
@@ -2342,52 +2346,46 @@ footer nav {
     [aria-labelledby="dataset-schema"] th:first-child { inline-size: 8rem; }
 }
 
-/* Reserve the trailing target before navigation.js enhances the heading. */
-:where(main .page-heading h1, main h2[id], main h3[id][data-heading-link]):not(:where(dialog *, .ui-card *, .article-card *)) {
+.has-heading-link {
     position: relative;
-    box-sizing: border-box;
-    inline-size: fit-content;
-    max-inline-size: 100%;
-    min-block-size: var(--size-200);
-    padding-inline-end: calc(var(--size-200) + var(--spacing-25));
+    scroll-margin-block-start: var(--spacing-150);
 }
 
+/* Align the glyph like Codex and keep the entire gap clickable. */
 .heading-copy {
     position: absolute;
-    inset-inline-end: 0;
+    inset-inline-end: 100%;
     inset-block-start: 0;
-    display: inline-grid;
-    place-items: center;
-    inline-size: var(--size-200);
-    block-size: var(--size-200);
-    padding: 0;
-    border: 0;
-    border-radius: var(--border-radius-base);
-    background: transparent;
-    color: var(--color-subtle);
-    font: 1rem var(--font-family-base);
-    cursor: pointer;
-    text-decoration: none;
+    box-sizing: border-box;
+    inline-size: max(1.5rem, .87em);
+    min-block-size: 1.5rem;
+    padding-inline-start: max(0px, 1.5rem - .87em);
+    font-weight: 500;
+    text-underline-offset: 2px;
     user-select: none;
-    pointer-events: auto;
     opacity: 0;
+    transition: color .25s, opacity .25s;
 }
 
 .has-heading-link:hover > .heading-copy,
-.has-heading-link:focus-within > .heading-copy {
+.heading-copy:focus,
+.heading-copy[data-copied] {
     opacity: 1;
 }
 
-.heading-copy:hover,
 .heading-copy:focus-visible {
-    background: var(--background-color-button-quiet--hover);
-    color: var(--color-progressive--hover);
-    text-decoration: none;
+    outline-offset: -2px;
 }
 
-.heading-copy:focus-visible {
-    outline: 2px solid var(--border-color-progressive--focus);
-    outline-offset: -2px;
+html:has(.heading-copy:focus) {
+    scroll-behavior: smooth;
+}
+
+@media (max-width: 1119px) {
+    .heading-copy {
+        inline-size: 1.5rem;
+        padding-inline-start: max(2px, 1.5rem - .87em);
+    }
 }
 
 @media (hover: none), (pointer: coarse) {

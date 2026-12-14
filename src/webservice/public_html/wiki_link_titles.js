@@ -68,8 +68,7 @@ export function initializeWikiLinkTitles() {
         }
         if (reference) {
             if (!originalTitles.has(link)) originalTitles.set(link, link.getAttribute("title"));
-            const time = link.dataset.wikiTime;
-            link.title = time ? reference + "\n" + time : reference;
+            link.title = reference;
         } else if (originalTitles.has(link)) {
             const title = originalTitles.get(link);
             if (title === null) link.removeAttribute("title");

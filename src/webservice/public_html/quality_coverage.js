@@ -218,19 +218,24 @@ export function initializeQualityCoverage() {
         }
         if (dialog.open) {chooseRows(); page = 1; render();}
     };
-    host.addEventListener("click", event => {
-        const control = event.target.closest("[data-coverage-open]");
-        if (!control || event.defaultPrevented || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || event.button > 0 || typeof dialog.showModal !== "function") return;
-        event.preventDefault();
-        kind = control.dataset.coverageOpen;
-        opener = control;
-        committed = undefined;
-        dialog.querySelector(".ui-dialog__header__title").textContent = labels[kind === "total" ? "comparison" : `missing_${kind}`];
-        chooseRows();
-        page = 1;
-        dialog.showModal();
-        void render();
-    });
+    if (typeof dialog.showModal === "function") {
+        for (const control of host.querySelectorAll("button[data-coverage-open]")) {
+            const key = control.dataset.coverageOpen;
+            const title = labels[key === "total" ? "comparison" : `missing_${key}`];
+            control.title = title;
+            control.addEventListener("click", () => {
+                kind = key;
+                opener = control;
+                committed = undefined;
+                dialog.querySelector(".ui-dialog__header__title").textContent = title;
+                chooseRows();
+                page = 1;
+                dialog.showModal();
+                void render();
+            });
+            control.hidden = false;
+        }
+    }
     dialog.addEventListener("close", () => {
         if (dialog.open) return;
         pending?.abort();

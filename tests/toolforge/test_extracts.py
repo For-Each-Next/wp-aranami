@@ -123,6 +123,43 @@ class TestArticleExtractCache(TestCase):
         assert self._cache(hours=40).enrich(self.records)[0]["extract"] is None
         assert self.fetch.call_count == 5
 
+    def test_only_partial_empty_variants_retry_after_a_day(self) -> None:
+        """Retry an empty script only when its own article has text."""
+        records = [*self.records, {"title": "Other"}]
+        self.fetch.side_effect = [
+            None,
+            None,
+            "原文。",
+            "臺灣。",
+            "香港。",
+            *([None] * 5),
+        ]
+        first = self._cache().enrich(records)
+        assert first[0]["extract"] is None
+        assert first[0]["extract_zh"] == "原文。"
+        self.fetch.reset_mock()
+        self.fetch.side_effect = None
+        self.fetch.return_value = None
+        assert self._cache(hours=23.75).enrich(records) == first
+        self.fetch.assert_not_called()
+        with patch("data.caching.extracts._MAX_REQUESTS", 1):
+            assert self._cache(hours=24).enrich(records) == first
+        self.fetch.assert_called_once_with("Game", "zh-hans", 1, 11)
+        self.fetch.return_value = "新介紹。"
+        refreshed = self._cache(hours=24.25).enrich(records)
+        assert refreshed[0]["extract_hant"] == "新介紹。"
+        assert refreshed[0]["extract"] is None
+        assert refreshed[1] == first[1]
+        assert self._cache(hours=47.75).enrich(records) == refreshed
+        self.fetch.return_value = "新介绍。"
+        assert (
+            self._cache(hours=48).enrich(records)[0]["extract"] == "新介绍。"
+        )
+        assert self.fetch.call_args_list == [
+            call("Game", variant, 1, 11)
+            for variant in ("zh-hans", "zh-hant", "zh-hans")
+        ]
+
     def test_original_variant_reuses_cached_scripts(self) -> None:
         """Fetch only original text from a two-script cache."""
         cache = self._cache()

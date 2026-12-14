@@ -8,8 +8,8 @@ is still needed. Obtain explicit maintainer authorization before making
 any live change.
 
 The coverage line distinguishes complete, unavailable and unsupported
-checks. “No discrepancies in completed checks” applies only to completed
-checks. A filter with no matches says nothing about other groups.
+checks. Only completed checks can confirm that there are no discrepancies.
+An empty search result applies only to the selected filters.
 
 ## Find a worklist
 
@@ -19,7 +19,7 @@ use `/checks/?task=` followed by one of these values.
 
 | Task | What to compare |
 | --- | --- |
-| `consistency_nomination` | Recorded nominations and their talk-page banners. |
+| `consistency_nomination` | Recorded nominations and their talk-page banners. Reassessments on shared nomination boards are excluded. |
 | `consistency_award` | Recognized featured articles, featured lists and good articles and their article markers. |
 | `consistency_history` | Main Page appearances in `Article history`, old notices and project banner names or parameters. |
 | `consistency_quality_history` | Current project grades and successful review actions recorded in the history template. |
@@ -87,7 +87,7 @@ A task with unavailable saved observations returns 503.
    available for complete suggestions. Check numbered replacements before
    removing obsolete fields or standalone `DYKtalk` and `ITNtalk` notices.
    Multiple active history templates need manual review.
-4. For **Prepared edit**, use **Install / download script** to install or
+4. For **Prepared edit**, use **Get the Aranami script** to install or
    update the Tampermonkey script from `/consistency-repair.user.js`, then
    reload checks. **Repair** opens one Chinese Wikipedia source editor.
    **Open repairs on this page** opens background tabs for eligible rows

@@ -101,7 +101,7 @@ initializeWikiLinkTitles();
 
 const enhancements = [];
 const page = document.body?.dataset;
-if (document.querySelector(".dashboard-grid")) {
+if (document.querySelector(".reader-layout")) {
     enhancements.push(import("./dashboard.js"));
 }
 if (page?.tablePageLabels && !page.tablePagersReady && typeof MutationObserver === "function" &&

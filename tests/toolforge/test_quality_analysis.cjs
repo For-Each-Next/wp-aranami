@@ -40,6 +40,15 @@ test("source sizes round up to whole kB while preserving zero and unknown", () =
     }
 });
 
+test("filter instructions name the matching control in each language", () => {
+    for (const locale of ["en", "zh-hans", "zh-hant"]) {
+        const message = name => interfaceMessages["quality_analysis." + name][locale];
+        assert.ok(message("regex_error").includes(message("regex")), locale);
+        assert.ok(message("filters_pending").includes(message("apply_filters")), locale);
+        assert.ok(message("filters_failed").includes(message("apply_filters")), locale);
+    }
+});
+
 test("query highlighting keeps literal input and colors syntax independently", () => {
     const queryEditor = {};
     vm.runInNewContext(querySource, queryEditor);
@@ -592,10 +601,10 @@ test("Escape cancels a pending detail opening without inserting its response", a
 
 test("pending details keep the article count unchanged and show a spinner with a hidden localized announcement", async () => {
     const view = detailFixture(), link = view.link("author-1");
-    link.textContent = "40条目";
-    link.dataset.loading = "正在加载作者详情…";
+    link.textContent = interfaceMessages["quality_authorship.articles"]["zh-hans"].replace("{count}", "40");
+    link.dataset.loading = interfaceMessages["quality_analysis.loading_details"]["zh-hans"];
     const pending = view.click(link);
-    assert.equal(link.textContent, "40条目");
+    assert.equal(link.textContent, "40篇条目");
     assert.equal(link.hasAttribute("aria-busy"), true);
     const [spinner, announcement] = link.qualityDetailStatus.childNodes;
     assert.equal(link.qualityDetailStatus.getAttribute("role"), "status");
@@ -603,10 +612,10 @@ test("pending details keep the article count unchanged and show a spinner with a
     assert.equal(spinner.getAttribute("aria-hidden"), "true");
     assert.equal(spinner.textContent, "");
     assert.equal(announcement.className, "visually-hidden");
-    assert.equal(announcement.textContent, "正在加载作者详情…");
+    assert.equal(announcement.textContent, "正在加载详情…");
     view.attempts[0].resolve(response(new view.Dialog("author-1"), "text/html"));
     await pending.complete;
-    assert.equal(link.textContent, "40条目");
+    assert.equal(link.textContent, "40篇条目");
     assert.equal(link.qualityDetailStatus.childNodes.length, 0);
 });
 
@@ -725,7 +734,7 @@ function queryFixture(parse, locale = "en") {
     return {code, checks, labels, reads, editor, click, nodes, run, summaryCode, summaryUnset};
 }
 
-test("Set reuses Pre-check validation and shows the code in the filter form", async () => {
+test("applying a checked condition reuses validation and shows the code in the filter form", async () => {
     const {code, checks, labels, reads, editor, click, run, summaryCode, summaryUnset} = queryFixture((expression, preview) => {
         const value = JSON.parse(expression.slice(5, -1));
         const start = 0, end = expression.length;

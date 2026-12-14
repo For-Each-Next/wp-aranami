@@ -18,7 +18,11 @@ from data.caching import consistency as consistency_cache
 from data.caching.extracts import MAX_EXTRACT_BYTES
 from data.newsletter import schema as newsletter
 from shared.config import HOMEPAGE_FORECAST_DAYS
-from shared.review_sources import FEATURED_SCHEDULE_DAYS
+from shared.review_sources import (
+    DISCUSSION_TEXT_LIMIT,
+    DISCUSSION_VARIANTS,
+    FEATURED_SCHEDULE_DAYS,
+)
 from shared.support.files import atomic_writer, read_json_object
 from shared.support.timestamps import parse_utc_timestamp
 
@@ -636,6 +640,35 @@ def _valid_discussion_metadata(row: dict[str, object]) -> bool:
     )
 
 
+def _valid_discussion_variants(row: dict[str, object]) -> bool:
+    """Check paired display labels while accepting pre-conversion rows.
+
+    Returns:
+        Whether each language has a title and a matching excerpt slot.
+    """
+    if "title_variants" not in row and "extract_variants" not in row:
+        return True
+    titles = row.get("title_variants")
+    extracts = row.get("extract_variants")
+    return (
+        isinstance(titles, dict)
+        and isinstance(extracts, dict)
+        and titles.keys() == extracts.keys()
+        and "zh" in titles
+        and titles.keys() <= set(DISCUSSION_VARIANTS)
+        and all(
+            _alert_text(title, 4 * DISCUSSION_TEXT_LIMIT)
+            and len(title) <= DISCUSSION_TEXT_LIMIT
+            for title in titles.values()
+        )
+        and all(
+            text is None or _alert_text(text, MAX_EXTRACT_BYTES)
+            for text in extracts.values()
+        )
+        and extracts["zh"] == row.get("extract")
+    )
+
+
 def _valid_discussions(items: object) -> bool:
     """Validate saved topics without requiring another participant.
 
@@ -653,6 +686,7 @@ def _valid_discussions(items: object) -> bool:
             and type(row.get("participant_count")) is int
             and 1 <= row["participant_count"] <= _SECTION_RECORD_LIMIT
             and _valid_discussion_metadata(row)
+            and _valid_discussion_variants(row)
             and (
                 (
                     row.get("subject_title") is None

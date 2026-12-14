@@ -26,6 +26,7 @@ from data import parquet_preview, project_data
 from data.caching import consistency as consistency_cache
 from data.paths import storage_key
 from data.runtime import dataset_updates
+from shared.review_sources import DISCUSSION_VARIANTS
 from shared.support.cache import ParquetCache
 from shared.support.files import atomic_json
 from shared.support.parquet_tables import read_table
@@ -792,6 +793,7 @@ class TestPrivateDatasets(TestCase):
             ("today-in-history:1", {"text": ["private-body"]}),
             ("report-table:inputs", {"payload": ["private-body"]}),
             ("project-alert-metadata:2", {"user": ["private-actor"]}),
+            (None, {key: ["private-body"] for key in DISCUSSION_VARIANTS}),
             (None, {"revision_id": [1], "text": ["private-body"]}),
             (None, {"revision": [1], "sha1": ["x"], "text": ["private-body"]}),
         ):

@@ -37,6 +37,11 @@ function yearTicks(svg) {
     return svg.children.find(node => node.getAttribute("class") === "analysis-activity-years").children;
 }
 
+function scaleTicks(svg, anchor) {
+    return svg.children.flatMap(node => node.children).filter(node => node.nodeName === "TEXT" &&
+        node.getAttribute("dominant-baseline") === "middle" && node.getAttribute("text-anchor") === anchor);
+}
+
 function headingGroup(svg, series) {
     return svg.children.find(node => node.nodeName === "G" &&
         node.firstChild.getAttribute("class")?.includes(`analysis-activity-${series}-label`));
@@ -46,7 +51,7 @@ function dialogWithActivity(chart, pageId, inline = false) {
     const dialog = new Node("dialog"), host = new Node("div");
     host.closest = () => dialog;
     host.dataset.activityLabel = "編輯次數";
-    host.dataset.proseLabel = "篇幅";
+    host.dataset.proseLabel = "篇幅字數";
     host.dataset.proseUnit = "字";
     host.dataset.editTooltip = "{year}年 {value}次編輯";
     host.dataset.proseTooltip = "{year}年 {value}";
@@ -143,15 +148,15 @@ test("article activity prepares prose, calendar grade labels, and annual totals 
     const [svg] = second.host.children;
     assert.equal(svg.getAttribute("data-yearly-edits-chart"), "");
     assert.equal(svg.getAttribute("data-revision-prose-chart"), "");
-    const line = svg.children.find(node => node.nodeName === "PATH");
+    const line = svg.children.find(node => node.getAttribute("class") === "analysis-prose-curve");
+    const underlay = svg.children.find(node => node.getAttribute("class") === "analysis-prose-underlay");
     assert.match(line.getAttribute("d"), /^M [\d.]+,\S+ C /);
+    assert.equal(underlay.getAttribute("d"), line.getAttribute("d"));
     const points = svg.children.filter(node => node.getAttribute("data-revision-prose"));
     assert.deepEqual(points.map(point => point.getAttribute("data-revision-prose")), ["28900", "110000"]);
-    const scaleTicks = anchor => svg.children.flatMap(node => node.children).filter(node => node.nodeName === "TEXT" &&
-        node.getAttribute("dominant-baseline") === "middle" && node.getAttribute("text-anchor") === anchor);
-    const editTicks = scaleTicks("end"), proseTicks = scaleTicks("start");
+    const editTicks = scaleTicks(svg, "end"), proseTicks = scaleTicks(svg, "start");
     assert.deepEqual(editTicks.map(tick => tick.textContent), ["60", "30", "0"]);
-    assert.deepEqual(proseTicks.map(tick => tick.textContent), ["120\u2009000 字", "60\u2009000 字", "0 字"]);
+    assert.deepEqual(proseTicks.map(tick => tick.textContent), ["120k", "60k", "0"]);
     const tickPositions = ticks => ticks.map(tick => Number(tick.getAttribute("y")));
     const [top, middle, baseline] = tickPositions(editTicks);
     assert.equal(middle, (top + baseline) / 2);
@@ -160,7 +165,8 @@ test("article activity prepares prose, calendar grade labels, and annual totals 
     const editsHeading = headingGroup(svg, "edits").firstChild;
     const proseHeading = headingGroup(svg, "prose").firstChild;
     assert.equal(editsHeading.textContent, "編輯次數");
-    assert.equal(proseHeading.textContent, "篇幅");
+    assert.equal(proseHeading.textContent, "篇幅字數");
+    assert.ok(svg.getAttribute("aria-label").includes("篇幅字數"));
     assert.ok(editsHeading.getAttribute("class").includes("analysis-activity-upright"));
     assert.ok(proseHeading.getAttribute("class").includes("analysis-activity-upright"));
     assert.equal(editsHeading.getAttribute("transform"), undefined);
@@ -211,7 +217,7 @@ test("article activity prepares prose, calendar grade labels, and annual totals 
     await flush();
     assert.equal(first.host.firstChild, assembled);
     assert.equal(editPosition(), "translate(53 0)");
-    assert.equal(prosePosition(), "translate(343 0)");
+    assert.equal(prosePosition(), "translate(313 0)");
     assert.equal(assembled.getAttribute("viewBox"), "38 32 299 151");
     const listedYears = () => yearTicks(assembled).map(node => node.textContent);
     assert.deepEqual(listedYears(), [2016, 2018, 2020, 2022, 2024, 2026]);
@@ -248,6 +254,61 @@ test("article activity prepares prose, calendar grade labels, and annual totals 
     assert.equal(requests.length, 3);
 });
 
+test("prose ticks abbreviate thousands without rounding away the midpoint", t => {
+    global.document = {
+        documentElement: {lang: "zh-Hant"},
+        createElementNS: (_namespace, name) => new Node(name),
+    };
+    t.after(() => {delete global.document;});
+    for (const [count, ticks] of [
+        [521, ["600", "300", "0"]],
+        [970, ["1k", "500", "0"]],
+        [2800, ["3k", "1.5k", "0"]],
+        [15000, ["16k", "8k", "0"]],
+    ]) {
+        const {dialog, host} = dialogWithActivity(null);
+        host.dataset.qualityHistory = JSON.stringify({spans: [], prose: [{at: "2026-09-08T00:00:00Z", count}]});
+        prepareQualityActivities(dialog);
+        assert.deepEqual(scaleTicks(host.firstChild, "start").map(tick => tick.textContent), ticks);
+    }
+});
+
+test("annual values distinguish missing observations, exact zeros and the final sample each year", t => {
+    global.document = {
+        documentElement: {lang: "zh-Hant"},
+        createElement: name => new Node(name),
+        createElementNS: (_namespace, name) => new Node(name),
+    };
+    t.after(() => {delete global.document;});
+    function readings(history) {
+        const {dialog, host} = dialogWithActivity(null);
+        host.dataset.annualValues = "各年資料";
+        host.dataset.yearLabel = "年份";
+        host.dataset.qualityHistory = JSON.stringify({spans: [], ...history});
+        prepareQualityActivities(dialog);
+        const [, details] = host.children;
+        if (!details) return null;
+        assert.equal(details.nodeName, "DETAILS");
+        const [summary, content] = details.children;
+        assert.equal(summary.firstChild.firstChild.textContent, "各年資料");
+        const table = content.firstChild;
+        assert.equal(table.getAttribute("aria-label"), "各年資料");
+        return table.children.flatMap(section => section.children.map(row => row.children.map(cell => cell.textContent)));
+    }
+    const years = [{year: 2024, edits: 7}, {year: 2025, edits: 0}];
+    const prose = [
+        {at: "2024-01-02T00:00:00Z", count: 890},
+        {at: "2024-11-30T00:00:00Z", count: 10845},
+        {at: "2026-05-06T00:00:00Z", count: 0},
+    ];
+    assert.deepEqual(readings({years, prose}), [
+        ["年份", "編輯次數", "篇幅字數"], [2024, "7", "10\u2009845"], [2025, "0", "—"], [2026, "—", "0"],
+    ]);
+    assert.deepEqual(readings({years})[0], ["年份", "編輯次數"]);
+    assert.deepEqual(readings({prose})[0], ["年份", "篇幅字數"]);
+    assert.equal(readings({spans: [{start: prose[0].at, end: prose[1].at, grade: "GA"}]}), null);
+});
+
 test("annual English prose markers use words and include the covered partial year", t => {
     global.document = {
         documentElement: {lang: "en"},
@@ -255,7 +316,7 @@ test("annual English prose markers use words and include the covered partial yea
     };
     t.after(() => {delete global.document;});
     const activity = dialogWithActivity(null);
-    activity.host.dataset.proseLabel = "Prose length";
+    activity.host.dataset.proseLabel = "Word count";
     activity.host.dataset.proseUnit = "words";
     activity.host.dataset.proseTooltip = "{year} · {value}";
     const created = "2003-05-10T00:00:00Z", latest = "2026-09-08T00:00:00Z";
@@ -272,6 +333,8 @@ test("annual English prose markers use words and include the covered partial yea
     });
     prepareQualityActivities(activity.dialog);
     const [svg] = activity.host.children;
+    assert.equal(headingGroup(svg, "prose").firstChild.textContent, "Word count");
+    assert.deepEqual(scaleTicks(svg, "start").map(tick => tick.textContent), ["10k", "5k", "0"]);
     assert.deepEqual(yearTicks(svg).map(node => node.textContent), [2003, 2026]);
     const from = Date.UTC(2003, 0, 1), until = Date.UTC(2027, 0, 1);
     const plotX = stamp => 84 + 186 * (Date.parse(stamp) - from) / (until - from);

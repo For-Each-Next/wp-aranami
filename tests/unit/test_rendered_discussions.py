@@ -6,7 +6,12 @@
 from unittest import TestCase
 from unittest.mock import Mock, patch
 
-from shared.sources.discussions import read_comments
+from shared.review_sources import DISCUSSION_VARIANTS
+from shared.sources.discussions import (
+    convert_discussion_texts,
+    fallback_discussion_text,
+    read_comments,
+)
 from shared.support.activity import activity_observer
 
 
@@ -90,6 +95,122 @@ class TestRenderedComments(TestCase):
             ),
         )
         assert rows[0].text == "Visible text. Second paragraph."
+
+    def test_rename_request_recovers_empty_parsoid_language_blocks(
+        self,
+    ) -> None:
+        """Keep the two company names and a Ping in the opening text."""
+        rows = self.comments(
+            _comment(
+                '<p>“<span typeof="mw:LanguageVariant" '
+                'data-mw-variant=\'{"disabled":{"t":"光聚晶電聯合"}}\'>'
+                '</span>”→“<span typeof="mw:LanguageVariant" '
+                'data-mw-variant=\'{"disabled":{"t":"大宇&lt;b&gt;資訊'
+                "&lt;/b&gt;\"}}'></span>”：如@"
+                '<a href="./User:Nostalgiacn"></a>所说，当前条目…</p>',
+            )
+        )
+        assert rows[0].text == (
+            "“-{光聚晶電聯合}-”→“-{大宇資訊}-”：如@Nostalgiacn所说，当前条目…"
+        )
+        assert fallback_discussion_text(rows[0].text) == (
+            "“光聚晶電聯合”→“大宇資訊”：如@Nostalgiacn所说，当前条目…"
+        )
+
+    def test_ping_metadata_only_replaces_missing_visible_names(self) -> None:
+        """Preserve link labels and ignore arbitrary template text."""
+        template = (
+            '<span typeof="mw:Transclusion" data-mw=\'{"parts":['
+            '{"template":{"target":{"wt":"Ping"},"params":'
+            '{"1":{"wt":"Sim_Chi_Yun"},"label":{"wt":"NOT A USER"}}}}]}\'>'
+        )
+        rows = self.comments(
+            _comment(
+                template
+                + "@：</span>你好，你的圖片的Steam版横圖片有點文字太小。"
+                + template
+                + '@<a href="./User:Sim_Chi_Yun">阿雲</a>：</span>收到。'
+                + template.replace("Ping", "Other")
+                + "正文</span>"
+            ),
+        )
+        assert rows[0].text == (
+            "@Sim Chi Yun：你好，你的圖片的Steam版横圖片有點文字太小。"
+            "@阿雲：收到。正文"
+        )
+
+    def test_ping_recovers_empty_and_nested_placeholder_user_links(
+        self,
+    ) -> None:
+        """Keep one mention, punctuation and the untouched body."""
+        template = (
+            '<span typeof="mw:Transclusion" data-mw=\'{"parts":['
+            '{"template":{"target":{"wt":"ping"},"params":'
+            '{"1":{"wt":"Nostalgiacn"}}}}]}\'>'
+        )
+        for ping in (
+            '@<a href="./User:Nostalgiacn"></a>：',
+            (
+                '@<a href="./User:Nostalgiacn?action=edit&amp;redlink=1">'
+                '<span typeof="mw:LanguageVariant"></span></a>：'
+            ),
+            (
+                '@<a href="/w/index.php?title=User:Nostalgiacn" '
+                'title="User:Nostalgiacn"></a>：'
+            ),
+            '<a title="User:Nostalgiacn">@：</a>',
+            template + "@：</span>",
+            template + '@<a><span typeof="mw:Placeholder"/></a>：</span>',
+            template + '@<a href="./User:Nostalgiacn"></a>：</span>',
+            "@" + template + "</span>：",
+        ):
+            with self.subTest(ping=ping):
+                rows = self.comments(_comment(ping + "你好，你的圖片…"))
+                assert rows[0].text == "@Nostalgiacn：你好，你的圖片…"
+
+    def test_damaged_body_and_default_label_omit_controls(self) -> None:
+        """Keep malformed text printable even if conversion fails."""
+        raw = "甲\x00乙\x7f-{丙"
+        rows = self.comments(_comment("<p>" + raw + "</p>"))
+        assert rows[0].text == "甲 乙 -{丙"
+        assert fallback_discussion_text(raw) == "甲 乙 丙"
+
+    def test_regional_rules_and_chinese_usernames_retain_choices(
+        self,
+    ) -> None:
+        """Keep localized choices without leaking hidden content."""
+        for key in ("bidir", "twoway"):
+            with self.subTest(key=key):
+                rows = self.comments(
+                    _comment(
+                        '<p>@<a href="/wiki/使用者:齊天大聖">齊天大聖</a>：'
+                        f'<span data-mw-variant=\'{{"{key}":['
+                        '{"l":"zh-cn","t":"软件"},'
+                        '{"l":"zh-tw","t":{"_h":"軟體"}}]}\'>软件</span>'
+                        '<meta data-mw-variant=\'{"disabled":{"t":"hide"}}\'>'
+                        '<span hidden data-mw-variant=\'{"disabled":'
+                        '{"t":"hidden"}}\'></span>'
+                        '<span data-mw-variant="invalid">正文</span></p>'
+                    )
+                )
+                assert rows[0].text == (
+                    "@-{齊天大聖}-：-{zh-cn:软件;zh-tw:軟體;}-正文"
+                )
+                assert fallback_discussion_text(rows[0].text) == (
+                    "@齊天大聖：软件正文"
+                )
+
+    def test_filtered_choices_do_not_replace_short_user_labels(self) -> None:
+        """Keep filtered conversion and custom visible link text."""
+        rows = self.comments(
+            _comment(
+                '<p>@<a href="./User:abcde">c</a>：'
+                '<span data-mw-variant=\'{"filter":{"l":["zh","zh-hans",'
+                '"zh-hant"],"t":"電腦"}}\'></span></p>'
+            )
+        )
+        assert rows[0].text == "@c：-{zh;zh-hans;zh-hant|電腦}-"
+        assert fallback_discussion_text(rows[0].text) == "@c：電腦"
 
     def test_mathml_uses_visible_math_without_source_annotations(self) -> None:
         """Preserve visible formula text without raw TeX metadata."""
@@ -200,3 +321,118 @@ class TestRenderedComments(TestCase):
     def test_empty_rendered_thread_is_explicit_empty(self) -> None:
         """Keep valid empty coverage distinct from a failed read."""
         assert read_comments(self.site, 123) == ()
+
+
+class TestDiscussionConversion(TestCase):
+    """Test bounded parse batches independently of the source client."""
+
+    def setUp(self) -> None:
+        """Give every batch a fresh detached source client."""
+        self.site = Mock()
+        self.site.dbName.return_value = "zhwiki"
+        self.submit = self.site.simple_request.return_value.submit
+
+    def test_convert_paired_text_in_identity_order_for_seven_variants(
+        self,
+    ) -> None:
+        """Restore reversed labels by their original positions."""
+        title = "建議更名：“-{光聚晶電聯合}-”→“-{大宇資訊}-”"
+        body = "@Nostalgiacn：-{zh-cn:软件;zh-tw:軟體;}-"
+        assert set(DISCUSSION_VARIANTS) == {
+            "zh",
+            "zh-cn",
+            "zh-tw",
+            "zh-hk",
+            "zh-mo",
+            "zh-sg",
+            "zh-my",
+        }
+        for variant in DISCUSSION_VARIANTS:
+            expected = "軟體" if variant == "zh-tw" else "软件"
+            self.submit.return_value = {
+                "parse": {
+                    "text": (
+                        '<div><span id="aranami-discussion-1">'
+                        f"@Nostalgiacn：{expected} &amp; Steam</span>"
+                        '<span id="aranami-discussion-0">'
+                        "建議更名：“光聚晶電聯合”→“大宇資訊”</span></div>"
+                    )
+                }
+            }
+            result = convert_discussion_texts(
+                self.site, (title, body + " & Steam"), variant=variant
+            )
+            assert result == (
+                "建議更名：“光聚晶電聯合”→“大宇資訊”",
+                f"@Nostalgiacn：{expected} & Steam",
+            )
+            request = self.site.simple_request.call_args.kwargs
+            assert request["variant"] == variant
+            assert request["action"] == "parse"
+            assert request["parser"] == "legacy"
+            assert request["prop"] == "text"
+            assert "-{R|光聚晶電聯合}-" in request["text"]
+            assert "-{zh-cn:软件;zh-tw:軟體;}-" in request["text"]
+            assert request["text"].count('<span id="aranami-discussion-') == 2
+        assert self.submit.call_count == 7
+
+    def test_rendered_text_cannot_add_wiki_actions_or_page_rules(
+        self,
+    ) -> None:
+        """Keep templates, links and user-supplied HTML inert."""
+        self.submit.return_value = {
+            "parse": {"text": '<span id="aranami-discussion-0">纯文本</span>'}
+        }
+        body = (
+            '{{Ping|用户}}[[link]]<span id="aranami-discussion-2">~~~~'
+            "__NOEDITSECTION__"
+            "-{H|隐藏=>zh-cn:覆盖;}-"
+            "-{A|zh-cn:转换;zh-tw:轉換;}-"
+        )
+        convert_discussion_texts(self.site, (body,), variant="zh-cn")
+        text = self.site.simple_request.call_args.kwargs["text"]
+        assert "{{" not in text
+        assert "[[" not in text
+        assert "~~~~" not in text
+        assert "__NOEDITSECTION__" not in text
+        assert "&#95;&#95;NOEDITSECTION&#95;&#95;" in text
+        assert "-{H|" not in text
+        assert "-{A|" not in text
+        assert "-{zh-cn:转换;zh-tw:轉換;}-" in text
+        assert text.count("<span") == 1
+        assert "Ping&#124;用户" in text
+        assert not fallback_discussion_text("-{H|隐藏=>zh-cn:覆盖;}-")
+
+    def test_reject_invalid_or_partial_batches(self) -> None:
+        """Reject mismatched or incomplete labels before caching."""
+        for texts, variant in (
+            ((), "zh"),
+            (("x",) * 51, "zh"),
+            (("无效",), "en"),
+            ((" ",), "zh"),
+            (("x\n",), "zh"),
+            (("x" * 4097,), "zh"),
+        ):
+            with self.assertRaises(ValueError):
+                convert_discussion_texts(self.site, texts, variant=variant)
+        self.site.simple_request.assert_not_called()
+        marker = '<span id="aranami-discussion-0">'
+        for html in (
+            None,
+            "",
+            marker + "</span>",
+            marker + "control\x7f</span>",
+            marker + "label",
+            marker + "<b>bold</b></span>",
+            (marker + "A</span>") * 2,
+            marker.replace("0", "1") + "unexpected</span>",
+        ):
+            self.submit.return_value = {"parse": {"text": html}}
+            with self.subTest(html=html), self.assertRaises(ValueError):
+                convert_discussion_texts(self.site, ("text",), variant="zh")
+        with (
+            patch("shared.sources.language_conversion._MAX_HTML", 8),
+            self.assertRaises(ValueError),
+        ):
+            self.submit.return_value = {"parse": {"text": marker + "A</span>"}}
+            convert_discussion_texts(self.site, ("text",), variant="zh")

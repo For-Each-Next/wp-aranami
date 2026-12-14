@@ -43,6 +43,7 @@ _GAME_TITLE_LABELS: ContextVar[Mapping[str, str] | None] = ContextVar(
     "game_title_labels",
     default=None,
 )
+_ARTICLE_LOCALES = {"zh-mo": "zh-hk", "zh-sg": "zh-hans", "zh-my": "zh-hans"}
 _MINUTE = 60
 _HOUR_MINUTES = 60
 _DAY_MINUTES = 1440
@@ -199,19 +200,21 @@ def _range_locale(value: str) -> str | None:
     traditional = "hant" in parts or (
         "hans" not in parts and set(parts) & {"tw", "hk", "mo"}
     )
+    for region in ("tw", "hk", "mo") if traditional else ("sg", "my"):
+        if region in parts:
+            return f"zh-{region}"
     if traditional:
-        return (
-            "zh-tw"
-            if "tw" in parts
-            else "zh-hk"
-            if set(parts) & {"hk", "mo"}
-            else "zh-hant"
-        )
-    return (
-        "zh-hans"
-        if "hans" in parts or set(parts) & {"cn", "sg", "my"}
-        else "zh"
-    )
+        return "zh-hant"
+    return "zh-hans" if "hans" in parts or "cn" in parts else "zh"
+
+
+def _article_locale(locale: str) -> str:
+    """Retain the existing article dictionaries for discussion regions.
+
+    Returns:
+        The supported locale for saved article introductions and labels.
+    """
+    return _ARTICLE_LOCALES.get(locale, locale)
 
 
 def _language_weight(parameters: list[str]) -> float:
@@ -235,14 +238,20 @@ def _language_weight(parameters: list[str]) -> float:
     return float(match[1]) if match else 0.0
 
 
-def select_locale(header: str) -> str:
+def select_locale(
+    header: str,
+    *,
+    reader: bool = False,
+    preferred: str | None = None,
+) -> str:
     """Select a supported language by quality and header order.
 
     Generic Chinese remains distinct for original-script introductions.
-    Unsupported or malformed preferences fall back to English.
+    Reader pages retain regions for saved discussions and consider
+    only compatible preferences when a script has been selected.
 
     Returns:
-        English, generic Chinese, or an explicit Chinese script.
+        The selected locale or English if no choice is supported.
     """
     preferences = []
     for order, entry in enumerate(header[:8192].split(",")[:100]):
@@ -253,9 +262,23 @@ def select_locale(header: str) -> str:
             continue
         locale = _range_locale(value)
         weight = _language_weight(parameters)
-        if locale is not None and weight > 0:
-            preferences.append((-weight, order, locale))
-    return min(preferences)[2] if preferences else "en"
+        if locale is None or weight == 0:
+            continue
+        if (
+            reader
+            and preferred
+            and Interface(locale).message_locale != preferred
+        ):
+            continue
+        preferences.append((-weight, order, locale))
+    browser = min(preferences)[2] if preferences else "en"
+    if not reader:
+        browser = _article_locale(browser)
+    if preferred and (
+        browser == "zh" or Interface(browser).message_locale != preferred
+    ):
+        return preferred
+    return browser
 
 
 @dataclass(frozen=True)
@@ -267,9 +290,10 @@ class Interface:
     @property
     def message_locale(self) -> str:
         """Resolve a regional content preference to authored UI copy."""
-        if self.locale in {"zh-tw", "zh-hk"}:
+        locale = _article_locale(self.locale)
+        if locale in {"zh-tw", "zh-hk"}:
             return "zh-hant"
-        return "zh-hans" if self.locale == "zh" else self.locale
+        return "zh-hans" if locale == "zh" else locale
 
     @property
     def language_tag(self) -> str:
@@ -279,6 +303,9 @@ class Interface:
             "zh-hant": "zh-Hant",
             "zh-tw": "zh-Hant-TW",
             "zh-hk": "zh-Hant-HK",
+            "zh-mo": "zh-Hant-MO",
+            "zh-sg": "zh-Hans-SG",
+            "zh-my": "zh-Hans-MY",
         }.get(
             self.locale,
             self.locale,
@@ -1080,26 +1107,48 @@ def homepage_sections(
 
 
 def article_extract(item: Record, locale: str) -> tuple[str, str | None]:
-    """Select saved script text without filling unknown originals.
+    """Prefer the saved variant and convert a matching original.
 
     Returns:
-        The introduction language and saved text, possibly None.
+        The introduction language and display text, possibly None.
     """
-    language = "zh-hans" if locale == "en" else locale
-    field = "extract"
+    language = "zh-hans" if locale == "en" else _article_locale(locale)
     if language == "zh":
-        field = "extract_zh"
-    elif language in {"zh-hant", "zh-tw", "zh-hk"} and "extract_hant" in item:
-        field = "extract_hant"
+        return language, item.get("extract_zh")
     regional_field = {"zh-tw": "extract_tw", "zh-hk": "extract_hk"}.get(
         language,
     )
-    if regional_field in item:
-        return language, item[regional_field]
+    if regional_field and (regional := item.get(regional_field)):
+        return language, regional
+    field = "extract" if language == "zh-hans" else "extract_hant"
     text = item.get(field)
-    if text and language in {"zh-tw", "zh-hk"}:
+    if not text and (original := item.get("extract_zh")):
+        return language, _script_converter(language).convert(original)
+    if field not in item:
+        # Legacy cards predate separate script observations.
+        text = item.get("extract")
+    if text and regional_field:
         text = _regional_converter(language).convert(text)
     return language, text
+
+
+def discussion_text(variants: object, locale: str) -> tuple[str, str] | None:
+    """Choose one saved plain-text discussion title or opening.
+
+    Returns:
+        Text and its actual language tag, falling back to unconverted
+        Chinese. Legacy observations have no variants.
+    """
+    if not isinstance(variants, dict):
+        return None
+    variant = {"en": "zh", "zh-hans": "zh-cn", "zh-hant": "zh-tw"}.get(
+        locale, locale
+    )
+    for key in (variant, "zh"):
+        text = variants.get(key)
+        if isinstance(text, str) and text:
+            return text, "zh" if key == "zh" else f"zh-{key[3:].upper()}"
+    return None
 
 
 @contextmanager
@@ -1131,18 +1180,19 @@ def display_title(title: str, locale: str) -> str:
         otherwise a local dictionary conversion for Chinese preferences.
         Generic Chinese and English retain the source spelling.
     """
+    locale = _article_locale(locale)
     if locale not in {"zh-hans", "zh-hant", "zh-tw", "zh-hk"}:
         return title
     if locale == "zh-tw" and (
         label := (_GAME_TITLE_LABELS.get() or {}).get(title)
     ):
         return label
-    return _title_converter(locale).convert(title)
+    return _script_converter(locale).convert(title)
 
 
 @lru_cache(maxsize=4)
-def _title_converter(locale: str) -> OpenCC:
-    """Reuse the local dictionary for a Chinese title preference.
+def _script_converter(locale: str) -> OpenCC:
+    """Reuse the local dictionary for Chinese titles and leads.
 
     Returns:
         An OpenCC converter for the selected script or region.

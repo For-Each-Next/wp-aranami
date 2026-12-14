@@ -86,6 +86,7 @@ if TYPE_CHECKING:
     from pywikibot.site import BaseSite
 
     from shared.sources.wiki import WikiReader
+    from tasks.zhwiki.review_cache import CommunityParse
 
 _LOGGER = logging.getLogger(__name__)
 _NOMINATIONS = {
@@ -451,9 +452,9 @@ def _nomination_expectations(
     read: WikiReader,
     members: pl.DataFrame,
     kind: str,
-    saved: tuple[int, list[str]] | None = None,
+    saved: CommunityParse | None = None,
 ) -> list[_Expectation]:
-    """Read authoritative current nominations independently of banners.
+    """Exclude reassessments before checking for nomination banners.
 
     Returns:
         Project nominations with the source revision that lists them.
@@ -463,30 +464,37 @@ def _nomination_expectations(
     """
     text, source = _source(read, COMMUNITY_SOURCES[kind])
     if saved is not None and source.revision == saved[0]:
-        titles = saved[1]
+        rows = saved[1]
     else:
         rows = reviews.community_reviews(
             text,
             kind,
             url=partial(page_url, read.site),
         )
-        titles = []
-        for row in rows:
-            title = row["title"]
-            if not isinstance(title, str) or not title:
-                message = "A nomination is missing its article title."
-                raise ValueError(message)
-            titles.append(title)
+    titles = []
+    for row in rows:
+        title = row["title"]
+        if not isinstance(title, str) or not title:
+            message = "A nomination is missing its article title."
+            raise ValueError(message)
+        titles.append(title)
     read.resolve_many(titles)
     candidates = (
         pl
         .DataFrame(
-            {"title": [read.resolve(title) for title in titles]},
-            schema={"title": pl.String},
+            {
+                "title": [read.resolve(title) for title in titles],
+                "board_kind": [row["board_kind"] for row in rows],
+            },
+            schema={"title": pl.String, "board_kind": pl.String},
         )
         .join(members.select("title"), on="title", how="semi")
         .unique()
+        .with_columns(pl.lit(kind).alias("review_type"))
     )
+    nominations = reviews.with_activity_kinds(
+        read.site, candidates, members
+    ).filter(pl.col("activity_kind").is_null())
     return [
         _Expectation(
             title,
@@ -495,7 +503,7 @@ def _nomination_expectations(
             _NOMINATIONS[kind],
             source,
         )
-        for title in candidates["title"]
+        for title in nominations["title"].unique()
     ]
 
 

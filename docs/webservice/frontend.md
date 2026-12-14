@@ -74,6 +74,8 @@ and checks input identities before reuse.
   list and directory selectors allow 7600 bytes. Repeated checkboxes have
   larger field budgets on the English list, history and badges pages.
   Invalid requests commonly return 400, absent routes or resources 404.
+  An invalid or repeated newsletter issue returns 400 with the
+  `page.invalid_request` alert in the selected interface language.
 - Four buffered requests can occupy the ASGI delivery slots at once for
   pages other than logs and for status, dashboard, repair and live JSON.
   ASGI sends bodies in chunks of at most 64 KiB. Log downloads stream a
@@ -99,6 +101,27 @@ takes precedence over the `aranami-language` cookie and weighted
 explicit choice for a year on non-asset responses. Generic Chinese and
 Taiwan or Hong Kong preferences can retain distinct content variants while
 sharing [interface messages](../../src/webservice/messages.json).
+
+Dashboard article introductions on `/` prefer the saved text for the
+requested variant. English, Singapore and Malaysia use Simplified Chinese.
+Macau uses the Hong Kong text. Taiwan and Hong Kong can also use a
+regionally converted Traditional Chinese introduction. If the target
+text is missing, render the original Chinese lead from that card in the
+requested script using the local dictionary. Generic Chinese (`zh`) shows
+only the original, with its spelling unchanged. Native pages, their
+conditional updates and the Vue model share this selection. The raw
+`/api/dashboard` fields retain missing values for unobserved variants.
+
+On the dashboard and discussion archive, the same choice also selects
+the saved, plain-text topic title and opening. English and generic Chinese
+use the original Chinese (`zh`). Simplified Chinese defaults to `zh-cn`
+and Traditional Chinese to `zh-tw`. When the reader chooses a script,
+only compatible browser preferences compete by weight. A region selects
+`zh-sg`, `zh-my`, `zh-tw`, `zh-hk` or `zh-mo` without changing the
+interface language. Each representation keeps that preference in its
+cache key. Missing variants use saved Chinese or legacy text. Links keep
+the original wiki page, section and comment targets. Rendering a page
+or updating its content makes no request to Wikipedia.
 
 [Page routes](../../src/webservice/page_routes.json) distinguish pages
 with optional Vue views, native history pages and credits. The English
@@ -126,7 +149,7 @@ Retry with `render=html` to inspect the server response.
 | `/`, `/discussions/` | Dashboard and recent discussion archive. Native pages support conditional reader updates below. |
 | `/article-list/` | Saved Chinese project analysis. `all_grades=1` is the default, `0` selects high-quality grades. Missing presets show an unavailable view. Legacy `/quality-authorship/` and accepted `listing_authors` selections redirect with 301. |
 | `/article-list-enwiki/` | Native English project directory. Use title `q`, `author`, `contribution-role`, `creator_only`, `expression`, `year`, `grade`, `importance` or repeated `cell` selections. See the [form parser](../../src/webservice/enwiki_articles.py) for flags and sort fields. |
-| `/quality-history/`, `/quality-history-enwiki/` | Independent event and current-article tables. Events use `grade`, `view` (added or removed), `date_from`, `date_to`, `article`, `year`, `sort`, `order`, `page` and `size`. The current list uses `title`, `article_grade`, `workgroup`, `listed_from`, `listed_to`, `article_page` and `article_size`. |
+| `/quality-history/`, `/quality-history-enwiki/` | Current counts by grade and independent event and article tables. Events use `grade`, `view` (added or removed), `date_from`, `date_to`, `article`, `year`, `sort`, `order`, `page` and `size`. The current list uses `title`, `case_sensitive`, `script_sensitive` (Chinese articles only), `regex`, `article_grade`, `workgroup`, `listed_from`, `listed_to`, `article_page` and `article_size`. |
 | `/badges/` | Repeat `badge` with [badge QIDs](../../src/shared/wiki_badges.py), `edition` with language codes and `zh_status` with project grades, `Other`, `NoBanner` or `Missing`. Omitted badges select all, `badge=none` alone selects none. |
 | `/checks/` | [Maintenance filters, worklists, comparison and repair responses](maintenance.md). |
 | `/newsletter/` | [Newsletter drafts](newsletter.md) by `issue=YYYY-MM` and optional `date=YYYY-MM-DD`. The alternative `feature_date` applies to January issues. Out-of-period selections return 400 and retired issues return 404. |
@@ -138,6 +161,35 @@ Retry with `render=html` to inspect the server response.
 Article, history, badge and dataset pagers offer 10, 20, 50 or 100 rows
 and default to ten. See [article analysis](quality-analysis.md) for the
 meaning of each measure and the search controls.
+
+In both article directories, each grade or importance table reserves more
+than half its width for the prose length distribution. In narrow panels
+the share appears below the count. This layout applies to prepared and
+filtered results, including rows without a measured length. Prepared and
+filtered plots use the same outlines and grade colors. Follow the
+[Codex chart guidance](https://doc.wikimedia.org/codex/latest/style-guide/data-visualization.html)
+for distinct baselines and muted grid lines. In keeping with the
+[design principles](https://doc.wikimedia.org/codex/latest/style-guide/design-principles-overview.html),
+make the underlying counts readable without relying on color or hover.
+
+On both history pages, the localized overview cards use the same saved
+catalog and cache identity as the current article list. Count all rows
+before filtering or paging. Show zero for empty grades, including when the
+whole catalog is empty. Omit the cards when the catalog is unavailable.
+A separate notice identifies unavailable historical charts and event records.
+Each article filter has a label above its controls. Title matching options
+follow the input and wrap as needed. Both listing dates must remain readable
+on narrow screens. In the Chinese project directory,
+both the native and Vue article lists leave talk-page repairs to **Checks**.
+
+Use the [Codex form guidance](https://doc.wikimedia.org/codex/latest/style-guide/constructing-forms.html)
+on article lists and quality history. Applying filters is the primary action.
+Resetting article-list filters is a neutral secondary action. History reset
+links keep their GET destinations. On submission, preserve the draft and
+the last results if validation fails. Mark and focus the invalid title or
+end date and associate its inline message with the field. Clear obsolete
+errors when editing the relevant controls or restoring a selection.
+Report failed table loads near the actions, separately from field errors.
 
 ## JSON and saved resources
 
@@ -175,6 +227,14 @@ meaning of each measure and the search controls.
 - `/article-list/assessment-history/{locale}/{page_id}.json` takes a
   positive signed 64-bit subject ID and no query. It returns grade
   `spans`, `colors`, `labels` and available edit and prose trends.
+  In article dialogs, the source wiki sets the prose axis to character
+  count for Chinese or word count for English. The interface locale sets
+  the wording. Only prose ticks at or above 1,000 use a lowercase `k`.
+  Marker tooltips keep the full counts and units. A native **Annual values**
+  disclosure presents the available yearly counts in the same dialog,
+  including the last measured prose length each year. It uses the chart's
+  saved values and makes no additional requests. Omit columns without
+  measurements and the disclosure when neither series has exact counts.
 
 ### Inspect logs and data
 
@@ -205,9 +265,26 @@ Omit `file` for selection help.
 
 ## Keep a page current
 
+On `/discussions/`, the native document, its updates and the Vue view show
+one column in every language and at every width. Both contents menus follow
+the two section levels. **Article discussions** groups the four weeks.
+**Non-article discussions** groups projects and portals, drafts,
+categories and templates, then other topics. Each subsection lists topics
+by the time of the last comment, newest first. The eight subsection links
+keep their existing fragment IDs. Topic titles are fourth-level headings.
+Spacing separates the groups without panel borders or tinted backgrounds.
+An empty group keeps its heading and a missing archive shows a single notice.
+
+On both the dashboard and the archive, a dotted underline spans each
+localized review or discussion time. The time button opens the same kind
+of popover as project activity with the precise time, elapsed time and
+available author. It works with a click, tap or keyboard and also on hover
+or focus with scripts. A linked last-comment label remains a separate
+link to the saved comment with its ordinary wiki title.
+
 [Reader updates](../../src/webservice/public_html/observations.js) request
 `/` or `/discussions/` with exactly one `locale` from `en`, `zh`,
-`zh-hans`, `zh-hant`, `zh-tw` or `zh-hk` and
+`zh-hans`, `zh-hant`, `zh-tw`, `zh-hk`, `zh-mo`, `zh-sg` or `zh-my` and
 `Accept: application/vnd.aranami.observations+json`. Schema 1 contains
 `generation`, `path`, `locale` and `html`. A matching ETag returns
 304. The client checks after 30 seconds, waits 60 seconds after an
@@ -230,6 +307,48 @@ clients. Only a text `{"type":"ping"}` is accepted from a client, with
 a 512-byte message limit. Idle connections receive 15 second heartbeats.
 An `unavailable` frame with `error=status_unavailable` indicates a failed
 read. Keep the last valid view while waiting for recovery.
+
+## Write interface messages
+
+Follow the [Codex voice and tone guide](https://doc.wikimedia.org/codex/latest/style-guide/voice-and-tone.html)
+in English, Simplified Chinese and Traditional Chinese. Name the object
+of an action when the control might be ambiguous. Use the same label in
+the control and in any instructions that refer to it.
+
+Distinguish a search with no matches from missing data or a failed
+request. Explain what failed and how to recover when a next step is
+available. Keep technical details that affect the reader's interpretation,
+such as date boundaries, units and contribution thresholds. Preserve the
+same placeholders and meaning across languages.
+
+## Distinguish links from actions
+
+Follow the [Codex guidance on links and buttons](https://doc.wikimedia.org/codex/latest/style-guide/using-links-and-buttons.html)
+and its [design principles](https://doc.wikimedia.org/codex/latest/style-guide/design-principles-overview.html).
+Keep destinations as links with visible hover and keyboard feedback.
+In Checks, the manual edit link identifies that it opens a new tab with
+an external link icon and a localized hint for screen readers.
+
+In the Article List overview, show the four named coverage buttons once
+their dialog is ready. Enter and Space open the selected details. Closing
+the dialog returns focus to the same button. Keep the counts and ordinary
+article and contributor links available independently of these buttons.
+
+## Copy a heading link
+
+The page title and eligible section headings follow the
+[Codex examples](https://doc.wikimedia.org/codex/latest/components/demos/card.html#examples).
+The `#` sits in the leading gutter, 0.87 em before the first line when
+space permits. It inherits the heading size and line height. Hovering the
+heading or focusing its link reveals it without moving the text. The
+current fragment alone does not reveal it. On touch screens it stays
+visible.
+
+Activating a section link navigates to its fragment and copies the
+Toolforge wikilink. The page title copies a link to the current page.
+Both omit the language choice from the copied link. Show brief feedback
+after copying and offer selected text if the clipboard is unavailable.
+Keep modified clicks and the link's context menu native.
 
 ## Check accessibility after changes
 

@@ -6,6 +6,16 @@ import datetime as dt
 
 from shared.config import HOMEPAGE_FORECAST_DAYS, PROJECT_TALK_PAGES
 
+DISCUSSION_TEXT_LIMIT = 4096
+DISCUSSION_VARIANTS = (
+    "zh",
+    "zh-cn",
+    "zh-tw",
+    "zh-hk",
+    "zh-mo",
+    "zh-sg",
+    "zh-my",
+)
 COMMUNITY_SOURCES = {
     "fac": "Wikipedia:典范条目评选/提名区",
     "flc": "Wikipedia:特色列表评选/提名区",

@@ -74,6 +74,18 @@ restarts class discovery and reuses responses with matching item and
 revision IDs. The saved `Retry-After` deadline survives midnight. Class
 identifiers, timings and item counts in the worker log identify slow reads.
 
+For Chinese discussions, the [source reader](../src/shared/sources/discussions.py)
+matches signature-free DiscussionTools comments to the selected public talk
+revision. It recovers Ping names and visible text from Parsoid's
+[language conversion blocks](https://www.mediawiki.org/wiki/Parsoid/MediaWiki_DOM_spec/Language_conversion_blocks).
+The collector submits up to 50 titles or opening texts of at most 4,096
+characters each to [MediaWiki's read-only parser](https://www.mediawiki.org/wiki/API:Parsing_wikitext)
+per requested variant (`zh`, `zh-cn`, `zh-tw`, `zh-hk`, `zh-mo`, `zh-sg`,
+`zh-my`). Only local text choices can affect the output. The reader
+escapes template calls, links and HTML. It returns plain text in request
+order and rejects incomplete, duplicate, nested or empty results and
+responses over 8 MiB. A failed conversion leaves that batch unverified.
+
 ## Boundaries and budgets
 
 The first complete capture on day D supplies the completed day D−1.

@@ -12,6 +12,7 @@ import hashlib
 import logging
 import math
 from functools import cache, partial
+from itertools import zip_longest
 from pathlib import Path
 from typing import TYPE_CHECKING, TypedDict, TypeGuard
 
@@ -103,7 +104,9 @@ def _display_titles(value: object) -> list[str]:
         if value.get("date_kind") in {"scheduled", "estimated"}:
             return result
         for key, item in value.items():
-            if key == "homepage_forecasts":
+            if key == "homepage_forecasts" or (
+                key == "title" and "title_variants" in value
+            ):
                 continue
             if key in {"title", "subject_title"} and isinstance(item, str):
                 result.append(item)
@@ -293,14 +296,15 @@ def _report_plan(  # ruff: ignore[too-many-arguments]
     due = []
     for name in REPORT_KEYS:
         source_id = (
-            "nomination-sources:discussions:recent-outcomes:15"
+            "nomination-sources:discussions:recent-outcomes:16:variants"
             if name == "reviews"
             else "zhwiki-project-alert-discussions-and-recent-closures:5"
             if name == "project_alerts"
             else (
                 "zhwiki-video-games-consistency:article-history-projection:"
                 "numbered-notices:archive-hooks:quality-history-actions:3:"
-                "section0-repairs:7:banner-order:3:reconciled-itn"
+                "section0-repairs:7:banner-order:3:reconciled-itn:"
+                "nomination-workflows:1"
             )
             if name == "consistency"
             else "zh:all-access:user:top1000:limit12:lookback7:script-extracts"
@@ -986,31 +990,106 @@ def _report_record_count(name: str, data: dict[str, object]) -> int:
     raise ValueError(message)
 
 
-def _with_extracts(
-    name: str,
-    data: dict[str, object],
-    extracts: ExtractCache,
-) -> dict[str, object]:
-    """Attach shared introductions to article cards and forecasts.
+def _card_lists(name: str, data: dict[str, object]) -> list[list[dict]]:
+    """Select article cards, including forecasts shown to readers.
 
     Returns:
-        Enriched records with all original source dates and counts.
+        Lists in report order, excluding the activity-only schedule.
     """
-    if name in {"newsletter", "consistency", "project_alerts"}:
-        return data
     if name in {"pageviews", "reviews"}:
-        return {**data, "items": extracts.enrich(_items(data))}
-    enriched = data.copy()
-    for field in ("homepage", "homepage_forecasts"):
-        sections = data.get(field)
-        if _section_map(sections):
-            enriched[field] = {
-                section: rows
-                if section == "featured_schedule"
-                else extracts.enrich(rows)
-                for section, rows in sections.items()
-            }
-    return enriched
+        return [_items(data)]
+    if name not in APPEARANCE_SECTIONS:
+        return []
+    return [
+        rows
+        for field in ("homepage_forecasts", "homepage")
+        if _section_map(sections := data.get(field))
+        for section, rows in sections.items()
+        if section != "featured_schedule"
+    ]
+
+
+def _checkpoint_ranking(
+    path: Path | None, record: dict, extracts: ExtractCache
+) -> None:
+    """Withdraw stale introductions before optional source reads."""
+    rows = _items(record["data"])
+    verified = extracts.cached(rows)
+    if rows != verified:
+        rows[:] = verified
+        save_report_cache(path, record)
+
+
+def _refresh_introductions(
+    plan: _ReportPlan,
+    extracts: ExtractCache,
+    *,
+    check_ranking: bool,
+) -> None:
+    """Share a bounded pass across the first cards in every list."""
+    lists = []
+    for name in REPORT_KEYS:
+        record = plan["caches"][name]
+        if not record or not record["data"]:
+            continue
+        if name not in plan["attempted"] or record["failed"]:
+            if name != "pageviews" or not check_ranking:
+                continue
+            _checkpoint_ranking(plan["paths"][name], record, extracts)
+        lists.extend(
+            [(name, row) for row in rows]
+            for rows in _card_lists(name, record["data"])
+        )
+    cards = [
+        card
+        for batch in zip_longest(*lists)
+        for card in batch
+        if card is not None
+    ]
+    try:
+        updated = extracts.enrich([row for _, row in cards])
+        extracts.save()
+    except Exception:
+        _LOGGER.exception(
+            "Could not refresh introductions. Saved sections retained."
+        )
+        return
+    changed = set()
+    for (name, row), fresh in zip(cards, updated, strict=True):
+        if row != fresh:
+            row.update(fresh)
+            changed.add(name)
+    for name in sorted(changed):
+        try:
+            save_report_cache(plan["paths"][name], plan["caches"][name])
+        except OSError, ValueError:
+            _LOGGER.exception(
+                "Could not save %s introductions. Saved section retained.",
+                name,
+            )
+
+
+def _check_ranking(
+    plan: _ReportPlan,
+    observed: dt.datetime,
+    only_reports: frozenset[str] | None,
+) -> bool:
+    """Check saved cards independently of the daily traffic download.
+
+    Returns:
+        Whether an eligible pass has a newer project observation.
+    """
+    if only_reports is not None and "pageviews" not in only_reports:
+        return False
+    record = plan["caches"]["pageviews"]
+    if not record or not record["data"] or not record["data"]["items"]:
+        return False
+    previous = read_timestamp(record["observed_at"])
+    return (
+        previous is not None
+        and previous.timestamp() // REFRESH_SECONDS
+        < observed.timestamp() // REFRESH_SECONDS
+    )
 
 
 def _load_membership(
@@ -1121,7 +1200,8 @@ def collect_dashboard(  # ruff: ignore[too-many-arguments,too-many-statements,to
     )
     if only_reports is not None:
         plan["due"] = [name for name in plan["due"] if name in only_reports]
-    if not plan["due"]:
+    check_ranking = _check_ranking(plan, observed, only_reports)
+    if not plan["due"] and not check_ranking:
         return _dashboard_snapshot(plan, intervals, period, stamp)
     # All source construction stays below persisted due selection.
     read = membership = members = None
@@ -1138,7 +1218,7 @@ def collect_dashboard(  # ruff: ignore[too-many-arguments,too-many-statements,to
         membership = members = None
     extract_directory = (
         "pageview-extracts"
-        if plan["due"] == ["pageviews"]
+        if only_reports == {"pageviews"}
         else "article-extracts"
     )
     extracts = (
@@ -1149,7 +1229,8 @@ def collect_dashboard(  # ruff: ignore[too-many-arguments,too-many-statements,to
             membership=membership,
             should_yield=should_yield,
         )
-        if read is not None and plan["due"] != ["newsletter"]
+        if read is not None
+        and (check_ranking or plan["due"] != ["newsletter"])
         else None
     )
     article_history_cache = {}
@@ -1213,8 +1294,9 @@ def collect_dashboard(  # ruff: ignore[too-many-arguments,too-many-statements,to
                 )
                 report_progress("preparing")
                 if extracts is not None:
-                    data = _with_extracts(name, data, extracts)
-                    extracts.save()
+                    # Checkpoint each source before optional HTTP reads.
+                    for rows in _card_lists(name, data):
+                        rows[:] = extracts.cached(rows)
                 if name == "newsletter":
                     NewsletterDraftArchive(draft_archive_path).save(
                         data,
@@ -1257,6 +1339,9 @@ def collect_dashboard(  # ruff: ignore[too-many-arguments,too-many-statements,to
                     name,
                 )
         plan["caches"][name] = record
+    if extracts is not None:
+        with progress_work("website-introductions"):
+            _refresh_introductions(plan, extracts, check_ranking=check_ranking)
     time_left = should_yield is None or not should_yield()
     if (
         read is not None

@@ -161,12 +161,12 @@ class QualityAnalysisPresentationTests(unittest.TestCase):
         """Show the note only when the overview has undated articles."""
         data = analysis_fixture()
         output = render_quality_analysis(data, None, None, "zh-hans", _NOW)
-        assert "另有1篇条目未获取评级时间。" in output
+        assert "另有1篇条目的评级时间不详。" in output
         data["coverage"]["dated"] = data["coverage"]["total"]
         output = render_quality_analysis(data, None, None, "zh-hans", _NOW)
-        assert "另有0篇条目未获取评级时间。" not in output
-        assert '未获取评级时间。" hidden></span>' in output
-        assert "年份代表讨论页专题横幅评级最后变更时间" in output
+        assert "另有0篇条目的评级时间不详。" not in output
+        assert '评级时间不详。" hidden></span>' in output
+        assert "按讨论页专题横幅中评级最后一次变更的年份统计。" in output
 
     @staticmethod
     def test_coverage_cards_use_the_shared_source_clock() -> None:
@@ -686,6 +686,17 @@ class QualityAnalysisHTTPTests(unittest.TestCase):
                     < response.text.index("data-article-query-open")
                     < response.text.index("data-matrix-apply")
                     < response.text.index("data-analysis-reset")
+                )
+                assert (
+                    'class="cdx-button" data-analysis-reset' in response.text
+                )
+                assert (
+                    'aria-describedby="analysis-regex-error"'
+                    not in response.text
+                )
+                assert (
+                    'data-analysis-regex-error role="status" hidden'
+                    in response.text
                 )
                 assert all(
                     " checked" in control.split(">", 1)[0]

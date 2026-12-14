@@ -131,7 +131,8 @@ def _sections(output: str) -> dict[str, str]:
     """
     return dict(
         re.findall(
-            r'<section\b[^>]*\bid="(?!discussion-articles")(discussion-[^"]+)"[^>]*>'
+            r'<section\b[^>]*\bid="(discussion-[^"]+)"[^>]*>'
+            r"\s*<h3\b[^>]*>[^<]*</h3>"
             r"(.*?)</section>",
             output,
             re.DOTALL,
@@ -141,6 +142,35 @@ def _sections(output: str) -> dict[str, str]:
 
 class DiscussionGroupTests(TestCase):
     """Keep recent comments visible once in their intended sections."""
+
+    def test_archive_and_reader_update_share_the_heading_tree(self) -> None:
+        """Link to both topic groups and all eight subsections."""
+        snapshot = _snapshot([_topic("Game")])
+        for locale in ("en", "zh-hans", "zh-hant"):
+            interface = Interface(locale)
+            for output in (
+                render_discussions(snapshot, {}, {}, locale, _NOW),
+                render_reader_observations(
+                    "/discussions/", snapshot, locale, _NOW
+                ),
+            ):
+                for group, children in (
+                    ("articles", _PAGE_ORDER[:4]),
+                    ("nonarticles", _PAGE_ORDER[4:]),
+                ):
+                    with self.subTest(locale=locale, group=group):
+                        label = interface.text(f"discussions.{group}")
+                        key = f"discussion-{group}"
+                        assert f'<h2 id="{key}-heading">{label}</h2>' in output
+                        contents = output.split(
+                            f'href="#{key}">{label}</a>', 1
+                        )[1].split("</ul>", 1)[0]
+                        assert (
+                            tuple(re.findall(r'href="#([^"]+)"', contents))
+                            == children
+                        )
+                assert '<h4 id="article-discussion-week-1-1"' in output
+                assert 'class="reader-panel' not in output
 
     def test_timestamp_tooltips_preserve_compact_labels(self) -> None:
         """Round both timestamps down and retain their source facts."""
@@ -177,7 +207,9 @@ class DiscussionGroupTests(TestCase):
                         indicator = card.split(
                             f'<li data-review-event="{event}">', 1
                         )[1].split("</li>", 1)[0]
-                        tooltip = re.search(r' title="([^"]+)"', indicator)
+                        tooltip = re.search(
+                            r'role="tooltip">(.*?)</span>', indicator
+                        )
                         assert tooltip is not None
                         assert full in tooltip[1]
                         assert utc_time(row[field]) in tooltip[1]

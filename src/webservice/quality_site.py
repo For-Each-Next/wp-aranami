@@ -10,6 +10,7 @@ ENGLISH_MESSAGES = (
     "unavailable",
     "words",
     "prose",
+    "prose_axis",
     "prose_unit",
     "contribution_main_help",
     "editor_characters",

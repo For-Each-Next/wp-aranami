@@ -45,6 +45,7 @@ from test_quality_history import (
 from test_quality_resources import (
     _contributor_fixture,  # ruff: ignore[import-private-name] - Shared paging fixture.
 )
+from test_review_cards import read_review_times
 
 from data.articles import enwiki_directory, quality_pages
 from data.articles.quality_analysis import QUALITY_GRADES
@@ -1406,12 +1407,10 @@ class ReviewPresentationTests(unittest.TestCase):
                     locale,
                     self.now,
                 )
-                assert re.search(
-                    r'<time class="review-date" '
-                    rf'datetime="{re.escape(source)}" '
-                    r'title="[^"]*2026-10-18 08:00[^:"]*">',
-                    dashboard,
-                )
+                instant, detail, _ = read_review_times(dashboard)[0]
+                assert instant == source
+                assert "2026-10-18 08:00" in detail
+                assert "2026-10-18 08:00:" not in detail
                 documents = (
                     dashboard,
                     render_about(
@@ -1519,11 +1518,7 @@ class ReviewPresentationTests(unittest.TestCase):
                     "2026-10-18 12:00</time>"
                 ) in section
                 assert "highlights" not in section
-                review_times = re.findall(
-                    r'<time class="review-date" datetime="([^"]+)" '
-                    r'title="([^"]+)">([^<]+)</time>',
-                    section,
-                )
+                review_times = read_review_times(section)
                 assert [
                     (value, elapsed) for value, _, elapsed in review_times
                 ] == [
@@ -1624,10 +1619,10 @@ class ReviewPresentationTests(unittest.TestCase):
                         time=utc_time(row["replied_at"]),
                     )
                     phrase = interface.text("reviews.replied_age", age=compact)
-                    assert (
-                        '<time class="review-date" '
-                        f'datetime="{row["replied_at"]}" '
-                        f'title="{tooltip}">{phrase}</time>' in section
+                    assert read_review_times(section)[-1] == (
+                        row["replied_at"],
+                        tooltip,
+                        phrase,
                     )
 
     def test_review_months_and_metadata_labels(self) -> None:
@@ -1668,11 +1663,12 @@ class ReviewPresentationTests(unittest.TestCase):
                 )
                 assert len(items) == 5
                 assert "#Review" in items[0]
-                assert re.sub(r"<[^>]+>", "", items[1]) == interface.text(
+                started, replied = read_review_times(metadata[1])
+                assert started[2] == interface.text(
                     "reviews.started_age",
                     age=interface.text("reviews.age_months", count=8),
                 )
-                assert re.sub(r"<[^>]+>", "", items[2]) == interface.text(
+                assert replied[2] == interface.text(
                     "reviews.replied_age",
                     age=interface.text("reviews.age_days", count=1),
                 )
@@ -1727,19 +1723,13 @@ class ReviewPresentationTests(unittest.TestCase):
                         locale,
                         self.now,
                     )
-                    review_times = re.findall(
-                        r'<time class="review-date" '
-                        rf'datetime="{re.escape(instant)}" '
-                        r'title="([^"]+)">'
-                        r"([^<]+)</time>",
-                        output,
-                    )
-                    assert len(review_times) == 2
-                    for event, (tooltip, phrase) in zip(
+                    review_times = read_review_times(output)
+                    for event, (value, tooltip, phrase) in zip(
                         ("started", "replied"),
                         review_times,
                         strict=True,
                     ):
+                        assert value == instant
                         assert tooltip == interface.text(
                             f"reviews.{event}_time",
                             time=utc_time(instant),
@@ -1887,7 +1877,10 @@ class ContentsNavigationTests(unittest.TestCase):
                     identifiers = set(re.findall(r'\bid="([^"]+)"', output))
                     assert set(targets) <= identifiers
                     if surface == "quality-analysis" and locale == "zh-hans":
-                        assert "本页以条目评级为中心列出条目信息。" in output
+                        assert (
+                            "中文维基百科电子游戏专题收录的条目与列表。"
+                            in output
+                        )
                     if surface == "home":
                         assert "discussions" in targets
                         assert 'id="article-discussions-1"' in output

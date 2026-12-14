@@ -31,6 +31,7 @@
     margin: .4rem 0 0;
     font-size: 1.8rem;
     font-weight: 600;
+    font-variant-numeric: tabular-nums;
     line-height: 1.3;
     overflow-wrap: anywhere;
 }
@@ -48,11 +49,8 @@
 .analysis-coverage-card dt {
     display: flex;
     align-items: center;
+    min-block-size: var(--size-200);
     gap: .4rem;
-}
-
-.analysis-coverage-card dd {
-    font-variant-numeric: tabular-nums;
 }
 
 .analysis-coverage-updated {
@@ -133,6 +131,36 @@
     height: 300px;
 }
 
+.quality-history-summary > div {
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+}
+
+@media (width >= 1280px) {
+    .quality-history-summary {
+        grid-template-columns: minmax(0, 1.3fr);
+        grid-auto-flow: column;
+        grid-auto-columns: minmax(0, 1fr);
+    }
+}
+
+@media (640px <= width < 1280px) {
+    .analysis-summary.quality-history-summary {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+
+    .quality-history-summary > div:first-child {
+        grid-column: 1 / -1;
+    }
+}
+
+@media (width < 640px) {
+    .quality-history-summary > div:first-child:nth-last-child(odd) {
+        grid-column: 1 / -1;
+    }
+}
+
 .quality-history-line {
     fill: none;
     stroke-linecap: round;
@@ -184,30 +212,7 @@
     white-space: normal;
 }
 
-.quality-history-title {
-    display: grid;
-    gap: var(--form-label-gap);
-}
-
-.quality-history-title-field {
-    display: flex;
-    align-items: center;
-    gap: var(--spacing-50);
-    flex: 1 1 8rem;
-    min-inline-size: 0;
-    max-inline-size: var(--size-4000);
-}
-
-.quality-history-title-field .form-label {
-    flex: none;
-}
-
-.quality-history-title-field .cdx-text-input {
-    flex: 1;
-    min-inline-size: 0;
-}
-
-.quality-history-date-range > legend {
+.quality-history-controls .quality-history-date-range > legend {
     float: inline-start;
     margin-inline-end: var(--spacing-50);
     line-height: var(--size-200);
@@ -226,17 +231,9 @@
 }
 
 @media (width < 480px) {
-    .quality-history-title-options, .quality-history-date-range {
+    .quality-history-controls .quality-history-date-range,
+    .quality-history-article-controls .quality-history-date-fields input {
         font-size: var(--font-size-small);
-    }
-
-    .quality-history-title-field {
-        flex-basis: 5rem;
-        gap: var(--spacing-25);
-    }
-
-    .quality-history-title-field input {
-        padding-inline: var(--spacing-25);
     }
 
     .quality-history-date-fields input {
@@ -276,7 +273,7 @@
 }
 
 @media (min-width: 640px) {
-    :is(.quality-history-filter, .quality-history-article-filter) legend {
+    .quality-history-controls legend {
         float: inline-start;
         min-inline-size: 6rem;
         line-height: var(--size-200);
@@ -304,9 +301,12 @@
     }
 }
 
-.analysis-year-grid {
-    stroke: var(--border-color-subtle);
-    stroke-width: 1;
+.analysis-year-axis, .analysis-activity-axis {
+    stroke: var(--border-color-emphasized);
+}
+
+.analysis-year-grid, .analysis-activity-gridline {
+    stroke: var(--border-color-muted);
 }
 
 .analysis-axis-label, .analysis-column-total {
@@ -337,10 +337,6 @@
     stroke-width: 1;
     stroke-linejoin: round;
     vector-effect: non-scaling-stroke;
-}
-
-.analysis-mini-violin[data-chart-renderer="browser"] .analysis-violin-density {
-    stroke: none;
 }
 
 .analysis-violin-spine {
@@ -387,7 +383,7 @@
 }
 
 @media (forced-colors: active) {
-    .analysis-violin-density, .analysis-mini-violin[data-chart-renderer="browser"] .analysis-violin-density {
+    .analysis-violin-density {
         fill: Highlight;
         stroke: CanvasText;
     }
@@ -786,47 +782,70 @@ table.quality-data-table {
     inline-size: 100%;
 }
 
-.analysis-activity :is(.analysis-activity-axis, .analysis-activity-gridline) {
-    stroke: var(--border-color-subtle);
-    stroke-width: 1;
+.analysis-activity .cdx-accordion {
+    margin-block-start: var(--spacing-25);
 }
 
-.analysis-activity .analysis-activity-gridline {
-    opacity: .6;
+.analysis-activity .cdx-accordion__header {
+    font-size: var(--font-size-small);
+}
+
+.analysis-activity table:not(.ui-table__table) {
+    margin: 0;
+    min-inline-size: 0;
+    table-layout: auto;
+    font-variant-numeric: tabular-nums;
+}
+
+.analysis-activity :is(th, td) {
+    padding: var(--spacing-25);
+}
+
+.analysis-activity tbody :is(th, td) {
+    white-space: nowrap;
+}
+
+.analysis-activity td {
+    text-align: end;
+}
+
+.analysis-activity :is(.analysis-prose-curve, .analysis-prose-underlay) {
+    fill: none;
+    stroke-linecap: round;
+    pointer-events: none;
+}
+
+.analysis-activity .analysis-prose-underlay {
+    stroke: var(--background-color-base);
+    stroke-width: 5;
 }
 
 .analysis-activity .analysis-prose-curve {
-    fill: none;
-    stroke: var(--color-warning);
+    stroke: var(--color-option-yellow);
     stroke-width: 2.5;
-    stroke-linecap: round;
 }
 
 .analysis-activity .analysis-edit-bar {
-    fill: var(--color-progressive);
-    opacity: .65;
+    fill: var(--border-color-option-blue);
 }
 
-.analysis-activity .analysis-edit-bar.is-peak {
-    opacity: 1;
+.analysis-activity .analysis-edit-bar.is-peak, .analysis-activity .analysis-activity-edits-label {
+    fill: var(--color-option-blue);
 }
 
 .analysis-activity [data-revision-prose] {
-    fill: var(--color-warning);
+    stroke: var(--background-color-base);
+    stroke-width: 1;
 }
 
 .analysis-activity svg text {
     fill: var(--color-subtle);
-    font-size: 12px;
+    font-size: var(--font-size-x-small);
     font-variant-numeric: tabular-nums;
 }
 
-.analysis-activity .analysis-activity-edits-label {
-    fill: var(--color-progressive);
-}
-
-.analysis-activity .analysis-activity-prose-label {
-    fill: var(--color-warning);
+.analysis-activity [data-revision-prose], .analysis-activity .analysis-activity-prose-label {
+    fill: var(--color-option-yellow);
 }
 
 .analysis-activity .analysis-activity-upright {
@@ -839,8 +858,12 @@ table.quality-data-table {
         stroke: CanvasText;
     }
 
-    .analysis-activity :is([data-revision-prose], svg text, .analysis-edit-bar) {
+    .analysis-activity :is([data-revision-prose], svg text, .analysis-edit-bar.is-peak, .analysis-edit-bar) {
         fill: CanvasText;
+    }
+
+    .analysis-activity :is(.analysis-prose-underlay, [data-revision-prose]) {
+        stroke: Canvas;
     }
 
     .analysis-activity [data-assessment-grade] {
@@ -951,7 +974,7 @@ table.quality-data-table {
         stroke: CanvasText;
     }
 
-    .analysis-year-grid {
+    .analysis-year-axis, .analysis-year-grid {
         stroke: CanvasText;
     }
 
@@ -974,6 +997,7 @@ table.quality-data-table {
 .analysis-pie-panel {
     margin: 0;
     min-inline-size: 0;
+    container-type: inline-size;
 }
 
 .analysis-directory .quality-article-directory .enwiki-counterpart {
@@ -1240,10 +1264,6 @@ table.analysis-matrix {
     max-width: 60rem;
 }
 
-.analysis-mini-cell {
-    min-width: 5rem;
-}
-
 .analysis-violin-placeholder, .analysis-mini-violin {
     height: 2.4rem;
 }
@@ -1277,19 +1297,42 @@ table.analysis-matrix {
     }
 }
 
-.analysis-pie-key th:first-child, .analysis-pie-key td.analysis-number {
-    width: 1%;
-    white-space: nowrap;
+.analysis-pie-panel .analysis-pie-key {
+    table-layout: fixed;
+    min-inline-size: 16rem;
 }
 
-.analysis-pie-key th:nth-child(2), .analysis-pie-key td.analysis-number {
-    min-inline-size: 9em;
+.analysis-pie-panel :is(th, td) {
+    box-sizing: border-box;
+    padding-inline: var(--spacing-25);
+}
+
+/* Leave the majority of each panel for the plot, even with two panels side by side. */
+.analysis-pie-panel thead th:first-child {
+    inline-size: 29%;
+    padding-inline: 0;
+}
+
+.analysis-pie-panel thead th:nth-child(2) {
+    inline-size: 20%;
+}
+
+@container (min-width: 20rem) {
+    .analysis-pie-key thead th:first-child {
+        inline-size: 6.5em;
+    }
+}
+
+@container (min-width: 30rem) {
+    .analysis-pie-key thead th:nth-child(2) {
+        inline-size: 9em;
+    }
 }
 
 .analysis-count {
     display: grid;
-    grid-template-columns: minmax(6ch, 1fr) 6ch;
-    gap: .5rem;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 6ch), 1fr));
+    column-gap: var(--spacing-25);
     align-items: center;
     justify-items: end;
 }
@@ -1298,33 +1341,29 @@ table.analysis-matrix {
     color: var(--color-subtle);
 }
 
+#analysis-years .analysis-pie-key th:first-child, #analysis-years .analysis-pie-key td.analysis-number {
+    width: 1%;
+    white-space: nowrap;
+}
+
+#analysis-years .analysis-pie-key th:nth-child(2), #analysis-years .analysis-pie-key td.analysis-number {
+    min-inline-size: 9em;
+}
+
 @media (max-width: 30rem) {
-    .analysis-pie-key {
+    #analysis-years .analysis-pie-key {
         table-layout: fixed;
         min-inline-size: 16rem;
     }
 
-    .analysis-pie-key th:first-child {
+    #analysis-years .analysis-pie-key th:first-child {
         width: 36%;
         white-space: normal;
     }
 
-    .analysis-pie-key th:nth-child(2), .analysis-pie-key td.analysis-number {
+    #analysis-years .analysis-pie-key th:nth-child(2), #analysis-years .analysis-pie-key td.analysis-number {
         width: 5.5rem;
         min-inline-size: 0;
-    }
-
-    .analysis-pie-key th {
-        overflow-wrap: anywhere;
-    }
-
-    .analysis-mini-cell {
-        min-width: 0;
-    }
-
-    .analysis-count {
-        grid-template-columns: 1fr;
-        gap: 0;
     }
 }
 

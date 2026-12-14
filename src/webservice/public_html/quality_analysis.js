@@ -220,9 +220,16 @@ export function initializeQualityAnalysis(extraRows = []) {
     });
 
     function showSearchError(invalid) {
-        if (regexError) regexError.hidden = !invalid;
-        if (invalid) search?.setAttribute("aria-invalid", "true");
-        else search?.removeAttribute("aria-invalid");
+        if (!search || !regexError) return;
+        regexError.hidden = !invalid;
+        search.parentElement.classList.toggle("cdx-text-input--status-error", invalid);
+        if (invalid) {
+            search.setAttribute("aria-invalid", "true");
+            search.setAttribute("aria-describedby", regexError.id);
+        } else {
+            search.removeAttribute("aria-invalid");
+            search.removeAttribute("aria-describedby");
+        }
     }
 
     function titleMatcher(options) {
@@ -283,6 +290,7 @@ export function initializeQualityAnalysis(extraRows = []) {
             },
             failed,
             reset() {
+                showSearchError(false);
                 for (const input of [search, author]) if (input) input.value = "";
                 for (const input of [regex, caseSensitive, scriptSensitive, creatorOnlyInput]) {
                     if (input) input.checked = false;

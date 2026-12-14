@@ -299,7 +299,7 @@ function AssessmentMatrix(context) {
                         <button type="submit" class="cdx-button cdx-button--action-progressive cdx-button--weight-primary" data-matrix-apply="" disabled>
                             {t.quality_analysis.apply_filters}
                         </button>
-                        <button type="reset" class="cdx-button cdx-button--action-destructive" data-analysis-reset="" disabled>
+                        <button type="reset" class="cdx-button" data-analysis-reset="" disabled>
                             {t.quality_analysis.reset}
                         </button>
                     </div>
@@ -350,9 +350,10 @@ function QualityOverview(context) {
                             <div key={cardIndex} class="analysis-coverage-card">
                                 <dt>
                                     {display(card?.label)}{" "}
-                                    <a
-                                        href="#analysis-articles"
-                                        class="analysis-authorship-info"
+                                    <button
+                                        type="button"
+                                        class="cdx-button cdx-button--icon-only cdx-button--weight-quiet"
+                                        hidden
                                         data-coverage-open={attribute(card?.key)}
                                         aria-haspopup="dialog"
                                         aria-controls="analysis-coverage-dialog"
@@ -363,15 +364,15 @@ function QualityOverview(context) {
                                         )}
                                     >
                                         <svg
-                                            width="16"
-                                            height="16"
+                                            width="20"
+                                            height="20"
                                             viewBox="0 0 20 20"
                                             aria-hidden="true"
                                             focusable="false"
                                         >
                                             <use href={iconHref(context, "circle-ellipsis")}></use>
                                         </svg>
-                                    </a>
+                                    </button>
                                 </dt>
                                 <dd
                                     data-coverage-count={attribute(card?.key)}
@@ -517,7 +518,7 @@ function ArticleFilterFields(context) {
                     <label class="form-field">
                         <span class="form-label">{labels.search}</span>
                         <span class="cdx-text-input">
-                            <input class="cdx-text-input__input" type="search" data-analysis-search="" aria-describedby="analysis-regex-error" autocomplete="off" maxlength="200" />
+                            <input class="cdx-text-input__input" type="search" data-analysis-search="" autocomplete="off" maxlength="200" />
                         </span>
                     </label>
                     <div class="form-options">
@@ -525,7 +526,7 @@ function ArticleFilterFields(context) {
                         <AnalysisCheckbox label={labels.script_sensitive} input={{"data-analysis-script-sensitive": ""}} />
                         <AnalysisCheckbox label={labels.regex} input={{"data-analysis-regex": ""}} />
                     </div>
-                    <p id="analysis-regex-error" class="context" data-analysis-regex-error="" role="status" hidden>{labels.regex_error}</p>
+                    <p id="analysis-regex-error" class="table-filter-error" data-analysis-regex-error="" role="status" hidden>{labels.regex_error}</p>
                 </div>
                 <div class="form-fields">
                     <label class="form-field">
@@ -810,8 +811,9 @@ function EditActivity({ chart, labels, pageId }) {
     return chart || pageId ? (
         <div class="analysis-activity" data-quality-edit-activity="" data-activity-label={labels.edit_history}
             data-edit-tooltip={labels.edit_tooltip}
+            data-annual-values={labels.annual_values} data-year-label={labels.year}
             data-page-id={pageId} data-assessment-label={pageId ? labels.assessment_history : undefined}
-            data-prose-label={pageId ? labels.prose : undefined}
+            data-prose-label={pageId ? labels.prose_axis : undefined}
             data-prose-unit={pageId ? labels.prose_unit : undefined}
             data-prose-tooltip={pageId ? labels.prose_tooltip : undefined}
             ref={element => {
@@ -933,7 +935,6 @@ function ArticleDirectory(context) {
     return (
         <section id="analysis-articles" aria-labelledby="analysis-articles-heading">
             <h2 id="analysis-articles-heading">{t.quality_analysis.articles}</h2>
-            <p data-article-repair-link=""><a href="/checks/#consistency_history">{t.consistency.task.history}</a></p>
             {hasContent(quality_analysis?.available) ? (
                 <>
                     <div

@@ -501,6 +501,7 @@ class EnglishProjectArticlesTests(TestCase):
             in detail.text
         )
         assert _EDITED.isoformat() in detail.text
+        assert 'data-prose-label="Word count"' in detail.text
         assert 'data-prose-unit="words"' in detail.text
         history = re.search(r"data-quality-history='([^']+)'", detail.text)
         assert history

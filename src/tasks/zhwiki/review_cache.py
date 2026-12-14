@@ -8,6 +8,7 @@ completed pass releases stale entries and leaves unchanged files intact.
 from __future__ import annotations
 
 import logging
+from dataclasses import replace
 from itertools import batched
 from time import monotonic
 from typing import TYPE_CHECKING
@@ -15,8 +16,13 @@ from typing import TYPE_CHECKING
 import polars as pl
 from pywikibot import Page
 
+from data.caching.extracts import MAX_EXTRACT_BYTES
 from data.website import REVIEW_RESULTS
-from shared.review_sources import COMMUNITY_SOURCES
+from shared.review_sources import (
+    COMMUNITY_SOURCES,
+    DISCUSSION_TEXT_LIMIT,
+    DISCUSSION_VARIANTS,
+)
 from shared.sources.quarry.revisions import page_info
 from shared.sources.revisions import has_revision_cache, read_revision_contents
 from shared.support.cache import ParquetCache
@@ -79,6 +85,16 @@ _CACHE = ParquetCache(
     observe=False,
     max_rows=_MAX_SOURCES,
     max_bytes=_MAX_BYTES,
+)
+_VARIANTS = pl.Struct(dict.fromkeys(DISCUSSION_VARIANTS, pl.String))
+DISCUSSION_SCHEMA = ITEM_SCHEMA | {
+    "title_variants": _VARIANTS,
+    "extract_variants": _VARIANTS,
+}
+_DISCUSSION_CACHE = replace(
+    _CACHE,
+    schema=_SCHEMA | {"items": pl.List(pl.Struct(DISCUSSION_SCHEMA))},
+    contract="review-sources:discussion-variants:1",
 )
 
 _LINK_SCHEMA = {
@@ -177,6 +193,25 @@ class ReplyLinkCache:
             _LOGGER.warning("Could not save review comment links.")
 
 
+def _invalid_variant(code: str) -> pl.Expr:
+    """Identify incomplete or unsafe private discussion labels.
+
+    Returns:
+        A rejection predicate. A pending conversion has two null slots.
+    """
+    title = pl.col("title_variants").struct.field(code)
+    excerpt = pl.col("extract_variants").struct.field(code)
+    return (
+        excerpt.is_not_null().ne(
+            title.is_not_null() & pl.col("extract").is_not_null()
+        )
+        | (title.str.len_chars() > DISCUSSION_TEXT_LIMIT)
+        | (excerpt.str.len_bytes() > MAX_EXTRACT_BYTES)
+        | title.str.contains(r"^\s*$|[\x00-\x1f\x7f]")
+        | excerpt.str.contains(r"^\s*$|[\x00-\x1f\x7f]")
+    )
+
+
 def _valid_items(frame: pl.DataFrame) -> bool:
     """Reject malformed cached subjects, review links, and timestamps.
 
@@ -190,6 +225,19 @@ def _valid_items(frame: pl.DataFrame) -> bool:
         .filter(pl.col("items").is_not_null())
         .unnest("items")
     )
+    if (
+        "title_variants" in items.columns
+        and not items.filter(
+            (pl.col("review_type") != "discussion")
+            | pl.col("replied_at").is_null()
+            | (pl.col("extract").str.len_chars() > DISCUSSION_TEXT_LIMIT // 2)
+            | pl.col("extract").str.contains(r"^\s*$|[\x00-\x1f\x7f]")
+            | pl.any_horizontal(
+                _invalid_variant(code) for code in DISCUSSION_VARIANTS
+            )
+        ).is_empty()
+    ):
+        return False
     return items.filter(
         pl.any_horizontal(
             pl.col("title", "review_type", "review_url").is_null(),
@@ -309,15 +357,17 @@ def _valid_items(frame: pl.DataFrame) -> bool:
     ).is_empty()
 
 
-def _load(path: Path | None, now: int) -> pl.DataFrame:
+def _load(
+    path: Path | None, now: int, cache: ParquetCache = _CACHE
+) -> pl.DataFrame:
     """Read bounded cached parses, discarding invalid or expired rows.
 
     Returns:
         A typed frame; a corrupt cache behaves like a missing cache.
     """
-    empty = pl.DataFrame(schema=_SCHEMA)
+    empty = pl.DataFrame(schema=cache.schema)
     try:
-        frame = _CACHE.read(path)
+        frame = cache.read(path)
         invalid = frame.filter(
             pl.any_horizontal(pl.all().is_null())
             | (pl.col("revision") <= 0)
@@ -335,21 +385,21 @@ def _load(path: Path | None, now: int) -> pl.DataFrame:
         return empty
 
 
+type CommunityParse = tuple[int, list[dict[str, object]]]
+
+
 def cached_community(
     site: BaseSite, directory: Path, now: dt.datetime
-) -> dict[str, tuple[int, list[str]]]:
-    """Read the source titles already parsed for each nomination board.
+) -> dict[str, CommunityParse]:
+    """Read parsed board entries with their declared workflows.
 
     Returns:
-        Revision IDs and source spellings by review type. Callers must
+        Revision IDs and review entries by source board. Callers must
         compare each revision to the selected public head before reuse.
     """
     records = _load(directory / "review-sources-anchors", int(now.timestamp()))
     return {
-        row["kind"]: (
-            row["revision"],
-            [item["title"] for item in row["items"]],
-        )
+        row["kind"]: (row["revision"], row["items"])
         for row in records.iter_rows(named=True)
         if row["kind"] in COMMUNITY_SOURCES
         and row["source"] == Page(site, COMMUNITY_SOURCES[row["kind"]]).title()
@@ -366,6 +416,7 @@ class ReviewCache:
         now: dt.datetime,
         *,
         should_yield: Callable[[], bool] | None = None,
+        convert_discussions: Callable[[list[dict]], bool] | None = None,
     ) -> None:
         """Load saved parses without starting wiki requests.
 
@@ -374,13 +425,17 @@ class ReviewCache:
             path: Metadata destination, or none for memory only.
             now: Actual aware refresh time.
             should_yield: Leave time for checkpointing before expiry.
+            convert_discussions: Fill missing display variants in
+                current items and report whether any labels changed.
         """
         self.site = site
         self.path = path
         self.now = int(now.timestamp())
+        self._convert_discussions = convert_discussions
+        self._cache = _DISCUSSION_CACHE if convert_discussions else _CACHE
         self._rows = {
             (row["source"], row["kind"]): row
-            for row in _load(path, self.now).to_dicts()
+            for row in _load(path, self.now, self._cache).to_dicts()
         }
         self._revisions: dict[str, int | None] = {}
         self._active: set[tuple[str, str]] = set()
@@ -531,6 +586,11 @@ class ReviewCache:
             if previous is None or previous["revision"] != revision:
                 changed[key] = parser
         self._refresh(changed, enrich)
+        if self._convert_discussions is not None:
+            current = [
+                item for key in requests for item in self._rows[key]["items"]
+            ]
+            self._dirty |= self._convert_discussions(current)
         result = []
         for key in requests:
             revision = self._revisions[key[0]]
@@ -614,13 +674,13 @@ class ReviewCache:
             return
         frame = (
             pl
-            .DataFrame(list(self._rows.values()), schema=_SCHEMA)
+            .DataFrame(list(self._rows.values()), schema=self._cache.schema)
             .filter(pl.col("revision").is_not_null())
             .sort("used_at", descending=True)
             .head(_MAX_SOURCES)
         )
         try:
-            _CACHE.write(self.path, frame)
+            self._cache.write(self.path, frame)
             self._dirty = False
         except OSError, ValueError, pl.exceptions.PolarsError:
             _LOGGER.warning("Could not checkpoint dashboard review metadata.")

@@ -204,6 +204,14 @@ def _load(path: Path | None, now: int) -> pl.DataFrame:
     return frame
 
 
+def _titles(records: Sequence[Mapping[str, object]]) -> pl.DataFrame:
+    """Return card titles in source order, including duplicates."""
+    return pl.DataFrame(
+        {"title": [row["title"] for row in records]},
+        schema={"title": pl.String},
+    )
+
+
 class ExtractCache:
     """Reuse article introductions for a selected zhwiki observation."""
 
@@ -300,23 +308,8 @@ class ExtractCache:
             if len(updates) < len(batch):
                 return
 
-    def enrich(
-        self,
-        records: Sequence[Mapping[str, object]],
-    ) -> list[dict[str, object]]:
-        """Attach cached text without changing article order.
-
-        Returns:
-            Records with nullable script-specific introductions.
-            Each extract requires a matching public revision.
-        """
-        if not records:
-            return []
-        requested = pl.DataFrame(
-            {"title": [row["title"] for row in records]},
-            schema={"title": pl.String},
-        )
-        subjects = requested.unique(maintain_order=True)
+    def _visit(self, subjects: pl.DataFrame) -> None:
+        """Refresh unique titles in the caller's priority order."""
         used = pl.col("title").is_in(subjects["title"].implode()) & (
             pl.col("used_at") <= self.now - _DAY
         )
@@ -331,6 +324,16 @@ class ExtractCache:
         identities = subjects.join(
             self._heads, on="title", how="inner", maintain_order="left"
         ).join(_VARIANTS, how="cross")
+        attempted = pl.col("attempted_at")
+        missing = pl.col("observed_at").is_null() & (
+            attempted.is_null()
+            | (attempted // REFRESH_SECONDS < self.now // REFRESH_SECONDS)
+        )
+        empty_variant = (
+            pl.col("extract").is_null()
+            & (attempted <= self.now - _DAY)
+            & pl.col("extract").is_not_null().any().over(*_HEAD)
+        )
         pending = (
             identities
             .join(
@@ -339,20 +342,37 @@ class ExtractCache:
                 how="left",
                 maintain_order="left",
             )
-            .filter(
-                pl.col("observed_at").is_null()
-                & (
-                    pl.col("attempted_at").is_null()
-                    | (
-                        pl.col("attempted_at") // REFRESH_SECONDS
-                        < self.now // REFRESH_SECONDS
-                    )
-                )
-            )
+            .filter(missing | empty_variant)
             .sort("attempted_at", maintain_order=True)
         )
         if pending.height:
             self._refresh(pending)
+
+    def enrich(
+        self,
+        records: Sequence[Mapping[str, object]],
+    ) -> list[dict[str, object]]:
+        """Refresh missing leads within the shared request budget.
+
+        Returns:
+            Updated cards in their original order.
+        """
+        if records:
+            self._visit(_titles(records).unique(maintain_order=True))
+        return self.cached(records)
+
+    def cached(
+        self,
+        records: Sequence[Mapping[str, object]],
+    ) -> list[dict[str, object]]:
+        """Attach only verified cached text before any source reads.
+
+        Returns:
+            Records with nullable script-specific introductions.
+            Each extract requires a matching public revision.
+        """
+        if not records:
+            return []
         texts = self._frame.group_by("title").agg(
             pl
             .col("extract")
@@ -362,7 +382,7 @@ class ExtractCache:
             for variant, field in _FIELDS.items()
         )
         extracts = (
-            requested
+            _titles(records)
             .join(texts, on="title", how="left", maintain_order="left")
             .select(list(_FIELDS.values()))
             .to_dicts()

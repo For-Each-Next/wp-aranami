@@ -839,11 +839,11 @@ def _request_locale(request: Request) -> str:
     """
     chosen = _explicit_language(request)
     saved = request.cookies.get(_LANGUAGE_COOKIE)
-    browser = select_locale(request.headers.get("Accept-Language", ""))
-    selected = chosen or (saved if saved in _LANGUAGES else browser)
-    if selected == "zh-hant" and browser in {"zh-tw", "zh-hk"}:
-        return browser
-    return selected
+    return select_locale(
+        request.headers.get("Accept-Language", ""),
+        reader=request.scope["path"] in reader_observations.ROUTES,
+        preferred=chosen or (saved if saved in _LANGUAGES else None),
+    )
 
 
 def _navigation(request: Request, locale: str) -> dict[str, object]:

@@ -312,10 +312,10 @@ class TestConsistencyPresentation(TestCase):
         snapshot["consistency"]["items"] = []
         output = render_consistency_checks(snapshot, None, None, "en")
         assert "1 complete · 1 unavailable · 1 unsupported" in output
-        assert "No discrepancies in completed checks." in output
+        assert "The completed checks found no discrepancies." in output
         missing = render_consistency_checks(None, None, None, "en")
         assert "No check records yet." in missing
-        assert "No discrepancies" not in missing
+        assert "no discrepancies" not in missing.lower()
 
     @staticmethod
     def test_unknown_revisions_and_hostile_template_text_remain_honest() -> (

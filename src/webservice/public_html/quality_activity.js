@@ -182,6 +182,10 @@ function activityMaximum(peak) {
     return Math.max(1, Math.ceil(peak / increment)) * increment;
 }
 
+function proseTick(count) {
+    return count >= 1000 ? `${count / 1000}k` : String(count);
+}
+
 /** Center annual bars on July 1 UTC and retain zeroes within edit coverage. */
 function editBars(svg, series, x, baseline, plotHeight, tooltip) {
     const {first, totals, heights, peakYear} = series;
@@ -213,10 +217,9 @@ function smoothPath(points) {
 }
 
 /** Center one measured length per year within the saved prose history. */
-function proseObservations(prose, created) {
+function proseObservations(prose, annual, created) {
     const first = prose[0], last = prose.at(-1);
     const start = Math.max(first.time, Number.isFinite(created) ? created : first.time);
-    const annual = new Map(prose.map(sample => [utcYear(sample.time), sample]));
     const points = new Map([[first.time, first], [last.time, last]]);
     const markers = [];
     for (const [year, sample] of annual) {
@@ -227,6 +230,43 @@ function proseObservations(prose, created) {
     }
     if (points.size === 1 && !markers.length) markers.push({midpoint: first.time, sample: first});
     return {points: [...points].sort(([left], [right]) => left - right), markers};
+}
+
+/** Share the plot's exact counts with keyboard, touch and screen reader users. */
+function addAnnualValues(host, series, annualProse) {
+    const {annualValues, yearLabel, activityLabel, proseLabel} = host.dataset;
+    const totals = series?.totals;
+    if (!annualValues || !yearLabel || (!totals && !annualProse.size)) return;
+
+    function add(parent, tag, text, className) {
+        const element = document.createElement(tag);
+        if (text !== undefined) element.textContent = text;
+        if (className) element.className = className;
+        parent.append(element);
+        return element;
+    }
+    const details = add(host, "details", undefined, "cdx-accordion cdx-accordion--separation-minimal");
+    const header = add(add(details, "summary"), "strong", undefined, "cdx-accordion__header");
+    add(header, "span", annualValues, "cdx-accordion__header__title");
+    const table = add(add(details, "div", undefined, "cdx-accordion__content"), "table");
+    table.setAttribute("aria-label", annualValues);
+    table.setAttribute("data-no-pagination", "");
+    table.setAttribute("data-no-sort", "");
+    const headings = add(add(table, "thead"), "tr");
+    add(headings, "th", yearLabel).scope = "col";
+    if (totals) add(headings, "th", activityLabel).scope = "col";
+    if (annualProse.size) add(headings, "th", proseLabel).scope = "col";
+
+    const body = add(table, "tbody");
+    const years = new Set(annualProse.keys());
+    if (totals) totals.forEach((_, index) => years.add(series.first + index));
+    const value = count => count === undefined ? "—" : groupedNumber(count);
+    for (const year of [...years].sort((a, b) => a - b)) {
+        const row = add(body, "tr");
+        add(row, "th", year).scope = "row";
+        if (totals) add(row, "td", value(totals[year - series.first]));
+        if (annualProse.size) add(row, "td", value(annualProse.get(year)?.count));
+    }
 }
 
 /** Plot all available observations against one UTC year axis and independent vertical scales. */
@@ -247,7 +287,8 @@ function drawActivity(host, series, language, history = {}) {
     const yearX = year => x(yearMiddle(year));
     const editsLabel = host.dataset.activityLabel || "Edit count";
     const chinese = /^zh(?:-|$)/i.test(language);
-    const proseLabel = host.dataset.proseLabel || (chinese ? "篇幅" : "Prose length");
+    const proseUnit = host.dataset.proseUnit || (chinese ? "字" : "chars");
+    const proseLabel = host.dataset.proseLabel || proseUnit;
     const assessmentLabel = host.dataset.assessmentLabel || "Assessment history";
     const range = first === last ? first : `${first}–${last}`;
     const svg = mark("svg", {
@@ -271,26 +312,30 @@ function drawActivity(host, series, language, history = {}) {
         scales.push(activityScale(svg, left, top, baseline, editsLabel, maximum, groupedNumber, "edits", language));
         editBars(svg, series, x, baseline, barHeight, host.dataset.editTooltip || "Edits in {year} · {value}");
     }
+    const annualProse = new Map(prose.map(sample => [utcYear(sample.time), sample]));
     if (prose.length) {
         const maximum = activityMaximum(Math.max(...prose.map(sample => sample.count)));
-        const unit = host.dataset.proseUnit || (chinese ? "字" : "chars");
-        const format = count => `${groupedNumber(count)} ${unit}`;
-        scales.push(activityScale(svg, right, top, baseline, proseLabel, maximum, format, "prose", language));
-        const {points: observations, markers} = proseObservations(prose, created);
+        scales.push(activityScale(svg, right, top, baseline, proseLabel, maximum, proseTick, "prose", language));
+        const {points: observations, markers} = proseObservations(prose, annualProse, created);
         const y = count => baseline - plotHeight * count / maximum;
         const points = observations.map(([time, sample]) => ({x: x(time), y: y(sample.count)}));
         const tooltip = host.dataset.proseTooltip || (chinese ? "{year}年 {value}" : "{year} · {value}");
-        if (points.length > 1) svg.append(mark("path", {d: smoothPath(points), class: "analysis-prose-curve"}));
+        if (points.length > 1) {
+            const d = smoothPath(points);
+            svg.append(mark("path", {d, class: "analysis-prose-underlay", "aria-hidden": "true"}),
+                mark("path", {d, class: "analysis-prose-curve"}));
+        }
         for (const {midpoint, sample} of markers) {
             const marker = mark("circle", {cx: x(midpoint), cy: y(sample.count), r: 2.5, "data-revision-prose": sample.count});
-            marker.append(mark("title", {}, activityTooltip(tooltip, utcYear(sample.time), format(sample.count))));
+            const value = `${groupedNumber(sample.count)} ${proseUnit}`;
+            marker.append(mark("title", {}, activityTooltip(tooltip, utcYear(sample.time), value)));
             svg.append(marker);
         }
     }
     const yearWidth = (right - left) * shortestYear / (until - from);
     const years = axisYears(svg, first, last, yearX, baseline + (spans.length ? 24 : 21), yearWidth);
     activityLayouts.set(svg, {scales, years});
-    return svg;
+    return {svg, annualProse};
 }
 
 /** Place a vertical heading outside the numeric ticks on its own side. */
@@ -376,9 +421,11 @@ function prepareActivity(host, dialog, language) {
     }
     const series = savedActivity(host.qualityEditActivity ?? JSON.parse(host.dataset.qualityEditActivity || "null"));
     function draw(history) {
-        const svg = drawActivity(host, history?.annual ?? series, language, history);
-        if (!svg) return;
-        host.replaceChildren(svg);
+        const edits = history?.annual ?? series;
+        const chart = drawActivity(host, edits, language, history);
+        if (!chart) return;
+        host.replaceChildren(chart.svg);
+        addAnnualValues(host, edits, chart.annualProse);
         if (dialog.open) watchActivity(host);
     }
     const embedded = host.dataset.qualityHistory;

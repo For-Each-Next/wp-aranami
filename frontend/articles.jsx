@@ -28,7 +28,7 @@ function InfoChip({ status, activity }) {
     );
 }
 
-function ReviewMetadata({ card, sizeClass }) {
+function ReviewMetadata({ card, heading, sizeClass }) {
     const dates = card.review_dates ?? [];
     const counts = card.review_counts;
     const size = card.review_section_size;
@@ -37,24 +37,22 @@ function ReviewMetadata({ card, sizeClass }) {
         <ul class="reader-metadata" role="list">
             {card.review_link ? <li class="review-source">{display(card.review_link)}</li> : null}
             {dates.map((date) => {
-                const title = attribute(date.label);
-                const value = attribute(date.value);
+                const hint = heading + "-" + date.event;
                 const phrase = date.prefix + date.elapsed + date.suffix;
                 const commentLink = date.url ? (
-                    <a href={attribute(date.url)} title={title} data-wiki-time={title}
-                        class="review-timestamp" aria-label={title}>{date.event_label}</a>
+                    <a href={attribute(date.url)} class="review-timestamp" aria-describedby={hint}>{date.event_label}</a>
                 ) : null;
                 return (
                     <li key={date.event} data-review-event={date.event}>
-                        <time class="review-date" datetime={value} title={title}>
-                            {commentLink ? (
-                                <>
-                                    {date.prefix ? commentLink : null}{date.prefix.replace(date.event_label, "")}
-                                    {date.elapsed}
-                                    {date.suffix.replace(date.event_label, "")}{date.suffix ? commentLink : null}
-                                </>
-                            ) : phrase}
+                        <time class="review-date" datetime={attribute(date.value)}>
+                            {commentLink && date.prefix ? commentLink : null}
+                            {commentLink ? date.prefix.replace(date.event_label, "") : null}
+                            <button type="button" popovertarget={hint} popovertargetaction="show" aria-describedby={hint}
+                                aria-label={commentLink ? phrase : undefined}>{commentLink ? date.elapsed : phrase}</button>
+                            {commentLink ? date.suffix.replace(date.event_label, "") : null}
+                            {commentLink && date.suffix ? commentLink : null}
                         </time>
+                        <span id={hint} popover="auto" role="tooltip">{display(date.label)}</span>
                     </li>
                 );
             })}
@@ -101,30 +99,30 @@ function ArticleEntry({ card, heading, review }) {
                 <h3 id={heading} class={card.long_title ? "article-summary long-title" : "article-summary"}><bdi lang={attribute(card.title_language)}>{display(card.link)}</bdi></h3>
                 <InfoChip status={card.review_status} />
             </header>
-            {review ? <ReviewMetadata card={card} sizeClass="review-section-size" /> : <HighlightMetadata card={card} />}
+            {review ? <ReviewMetadata card={card} heading={heading} sizeClass="review-section-size" /> : <HighlightMetadata card={card} />}
             <ArticleExtract card={card} />
         </article>
     );
 }
 
-function DiscussionEntry({ card, heading, topicId }) {
+function DiscussionEntry({ card, heading, topicId, topicHeading: Heading = "h3" }) {
     return (
         <article class="article-card-body discussion-card" aria-labelledby={heading}>
             <header class="reader-row-heading">
-                <h3 id={heading} class={card.long_title ? "discussion-topic long-title" : "discussion-topic"}>
+                <Heading id={heading} class={card.long_title ? "discussion-topic long-title" : "discussion-topic"}>
                     <bdi class="discussion-subject" lang={attribute(card.title_language)}>{display(card.link)}</bdi>
                     {" — "}
-                    <bdi id={topicId} lang={attribute(card.title_language)}>{display(card.discussion_link)}</bdi>
-                </h3>
+                    <bdi id={topicId} lang={attribute(card.discussion_language)}>{display(card.discussion_link)}</bdi>
+                </Heading>
                 <InfoChip status={card.discussion_activity} activity={true} />
             </header>
-            <ReviewMetadata card={card} sizeClass="discussion-size" />
+            <ReviewMetadata card={card} heading={heading} sizeClass="discussion-size" />
             <ArticleExtract card={card} discussion={true} />
         </article>
     );
 }
 
-export function ArticleEntries({ section }) {
+export function ArticleEntries({ section, topicHeading }) {
     if (section.empty) return <p class="reader-empty">{display(section.empty)}</p>;
     const List = section.is_review ? "ul" : "ol";
     return (
@@ -134,7 +132,7 @@ export function ArticleEntries({ section }) {
                 return (
                     <li key={id} class="article-card" data-observation-key={attribute(card.key)} value={card.rank ?? undefined}>
                         {section.is_discussion ? (
-                            <DiscussionEntry card={card} heading={"article-" + id} topicId={"discussion-topic-" + id} />
+                            <DiscussionEntry card={card} heading={"article-" + id} topicId={"discussion-topic-" + id} topicHeading={topicHeading} />
                         ) : (
                             <ArticleEntry card={card} heading={"article-" + id} review={section.is_review} />
                         )}

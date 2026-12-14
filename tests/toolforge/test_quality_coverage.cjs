@@ -59,9 +59,14 @@ test("remote coverage replaces the table with progress until its rows arrive", a
         showModal() { this.open = true; },
         addEventListener(name, handler) { events[name] = handler; },
     };
+    const opener = {
+        hidden: true,
+        dataset: {coverageOpen: "authorship"},
+        addEventListener(name, handler) { events[name] = handler; },
+    };
     const host = {
         dataset: {coverageLabels: JSON.stringify({missing_authorship: "Missing contributors"})},
-        addEventListener(name, handler) { events.openCoverage = handler; },
+        querySelectorAll: selector => selector === "button[data-coverage-open]" ? [opener] : [],
     };
     const form = {dataset: {directoryUrl: "/coverage", loadingPage: "Loading", pageFailed: "Failed"}};
     const document = {
@@ -86,10 +91,10 @@ test("remote coverage replaces the table with progress until its rows arrive", a
     };
     vm.runInNewContext(source, browser);
     browser.initializeQualityCoverage();
-    events.openCoverage({
-        target: {closest: () => ({dataset: {coverageOpen: "authorship"}})},
-        preventDefault() {},
-    });
+    assert.equal(opener.hidden, false);
+    assert.equal(opener.title, "Missing contributors");
+    events.click();
+    assert.equal(title.textContent, opener.title);
     assert.equal(loading.hidden, false);
     assert.equal(table.hidden, true);
     assert.equal(nav.hidden, true);

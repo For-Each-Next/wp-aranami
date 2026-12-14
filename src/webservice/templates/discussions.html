@@ -1,35 +1,29 @@
 {% extends "observation_fragment.html" if observation_fragment else "base.html" %}
 {% block layout_class %} reader-layout{% endblock %}
-{% macro discussion_contents(groups) -%}
-{% for section in groups %}
-  {% if section.weeks %}{{ discussion_contents(section.weeks) }}{% else %}<li><a href="#{{ section.key }}">{{ section.title }}</a></li>{% endif %}
-{% endfor %}
-{%- endmacro %}
-{% macro discussion_section(section) %}
-<section class="reader-section" id="{{ section.key }}" aria-labelledby="{{ section.key }}-heading">
-  <header class="reader-section-header"><h2 id="{{ section.key }}-heading">{{ section.title }}</h2></header>
-  {% include "includes/article_cards.html" %}
-</section>
-{% endmacro %}
 {% block contents_links %}
-{{ discussion_contents(groups) }}
+{% for group in groups %}
+  <li><a href="#{{ group.key }}">{{ group.title }}</a>
+    <ul>
+      {% for section in group.sections %}<li><a href="#{{ section.key }}">{{ section.title }}</a></li>{% endfor %}
+    </ul>
+  </li>
+{% endfor %}
 {% endblock %}
 {% block content %}
 {% from "includes/reader_components.html" import notice_message %}
 <div class="discussion-archive">
-  <p class="reader-section-intro">{{ t.discussions.archive_intro }}</p>
+  <p class="page-description">{{ t.discussions.archive_intro }}</p>
   {% if unavailable %}{{ notice_message(unavailable) }}{% endif %}
-  {% if groups %}
-  {% set articles = groups | selectattr('key', 'eq', 'discussion-articles') | first %}
-  <div class="discussion-archive-grid">
-    <div class="reader-panel" id="{{ articles.key }}" role="group" aria-labelledby="{{ articles.key }}-heading">
-      <span class="visually-hidden" id="{{ articles.key }}-heading">{{ articles.title }}</span>
-      {% for week in articles.weeks %}{{ discussion_section(week) }}{% endfor %}
-    </div>
-    <div class="discussion-sidebar reader-panel reader-panel--secondary">
-      {% for section in groups if section.key != 'discussion-articles' %}{{ discussion_section(section) }}{% endfor %}
-    </div>
-  </div>
-  {% endif %}
+  {% for group in groups %}
+  <section class="section-flat" id="{{ group.key }}" aria-labelledby="{{ group.key }}-heading">
+    <h2 id="{{ group.key }}-heading">{{ group.title }}</h2>
+    {% for section in group.sections %}
+    <section class="reader-section" id="{{ section.key }}" aria-labelledby="{{ section.key }}-heading">
+      <h3 id="{{ section.key }}-heading" data-heading-link>{{ section.title }}</h3>
+      {% with topic_heading='h4' %}{% include "includes/article_cards.html" %}{% endwith %}
+    </section>
+    {% endfor %}
+  </section>
+  {% endfor %}
 </div>
 {% endblock %}

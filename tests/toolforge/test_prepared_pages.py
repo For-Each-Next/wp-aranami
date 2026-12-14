@@ -15,6 +15,7 @@ from unittest.mock import patch
 import test_consistency_repair_sidecar as repairs
 from starlette.testclient import TestClient
 from test_article_badges import badge_observation
+from test_dashboard_storage import localized_discussions
 from test_enwiki_articles import save_enwiki_fixture
 from test_quality_analysis import analysis_fixture
 
@@ -37,6 +38,7 @@ class TestPreparedPages(TestCase):
         self.runtime = Path(self.enterContext(TemporaryDirectory()))
         self.path = self.runtime / "data/parsed/dashboard.json"
         self.dashboard = repairs._dashboard(repairs._snapshot()["consistency"])
+        self.dashboard["reviews"] = localized_discussions()
         save_dashboard_snapshot(self.path, self.dashboard)
         save_enwiki_fixture(self.runtime)
         cohorts = [
@@ -99,6 +101,10 @@ class TestPreparedPages(TestCase):
                     "prepared;"
                 )
                 assert response.headers["content-encoding"] == "gzip"
+                if item.locale in {"zh-mo", "zh-sg", "zh-my"}:
+                    assert item.path in {"/", "/discussions/"}
+                    assert f"大宇资讯 ({item.locale})" in response.text
+                    assert "@Nostalgiacn" in response.text
                 if item.mode == "model":
                     assert response.json()["schema"] == 1
                 elif item.mode == "api":

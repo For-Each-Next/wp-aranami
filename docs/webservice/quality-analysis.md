@@ -45,8 +45,8 @@ English project counterpart assessed as FA or GA.
 created("2020-01-01..2020-12-31") & class({"FA", "GA"}, site="en")
 ```
 
-Use **Pre-check** to inspect title matches and suggestions. Review **Follow
-redirects** and **Auto-fix Chinese titles**, then choose **Set** and
+Use **Check query** to inspect title matches and suggestions. Review **Follow
+redirects** and **Auto-fix Chinese titles**, then choose **Set condition** and
 **Search**.
 
 | Conditions | How to use them |
@@ -78,17 +78,24 @@ different implications. Follow a revision diff or permanent link where
 provided. The card timestamp identifies the project observation. Background
 work can fill gaps later.
 
--  **Content distribution** counts selected pages. Length statistics use
-  measured pages, including zeros.
+-  **Content distribution** counts selected pages by grade and importance.
+  On narrow screens the share appears below the count. **Prose length
+  distribution** uses measured pages, including zeros.
   [Length plots](../../src/data/articles/quality_selection.py) show the range,
   quartiles, median and mean. Width shows relative density within a group. The
   scale compresses the tail above 25,000 Chinese units or 12,500 English words.
 -  **Creation year** groups articles by first recorded edit and current grade.
   Pages with unknown creation dates still count in the overview.
 -  **Article details** show annual edit counts, the earliest measured prose
-  length and the last available measurement each year. Chinese grade bands show
-  known banner periods and confirmed absences. English details can show the
-  current grade from its supported entry date. Chinese daily views require
+  length and the last available measurement each year. The right axis shows
+  character counts for Chinese articles and word counts for English articles.
+  A tick of `8k` means 8,000. Open **Annual values** below the chart to read
+  exact edit counts and the last measured prose length for each year.
+  A dash marks a missing value. Within the recorded edit history, years
+  with no observed edits show zero.
+  Chinese grade bands show known banner periods and confirmed absences.
+  English details can show the current grade from its supported entry date.
+  Chinese daily views require
   [60 complete days](../../src/data/pageviews.py).
 
 ## Check contributor credit
@@ -105,9 +112,10 @@ by article size gives a different measure.
 | Significant contributions | At least 10% of assigned bytes |
 | Articles edited | Any recorded public edit, including minor edits and text later removed |
 
-**Only created articles** also requires the named contributor to be the
-recorded creator. Public edit histories can be incomplete. Missing contributor
-evidence differs from a measured revision where nobody qualifies.
+Select **Only articles created by this contributor** to require a match
+with the recorded creator. Public edit histories can be incomplete.
+Missing contributor evidence differs from a measured revision where
+nobody qualifies.
 
 The contributor list counts each qualifying page once per registered main
 contributor. Coauthors can each receive credit. Prose and byte totals include
@@ -117,10 +125,15 @@ observed for that account anywhere on the source wiki.
 
 ## Trace recognition history
 
-On either high-quality page, filter the current article list by title, grade,
-task force or listing date. English high-quality grades are FA, FL and GA.
-Listing dates refer to recorded review outcomes. A different banner assessment
-date can appear in the project directory.
+On either high-quality page, **Overview** counts all current high-quality
+articles and lists, with a separate card for each grade. The Chinese project
+includes FA, FL, A, AL, GA and B+. The English project includes FA, FL and GA.
+These counts stay the same when you filter either table or change pages.
+
+In **Article list**, enter a title and choose matching options below the
+input. You can also filter by grade, listing date or task force. Listing
+dates refer to recorded review outcomes. A different banner assessment date
+can appear in the project directory.
 
 Filter **Event records** independently by recorded grade, recognition or
 withdrawal, and inclusive dates. Clear date bounds to include undated events.

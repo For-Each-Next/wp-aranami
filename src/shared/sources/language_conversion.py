@@ -71,10 +71,11 @@ def conversion_revisions(
 class _Labels(HTMLParser):
     """Accept each expected marker once with plain-text contents."""
 
-    def __init__(self, count: int) -> None:
+    def __init__(self, count: int, prefix: str) -> None:
         """Initialize expected marker identities and decoded labels."""
         super().__init__(convert_charrefs=True)
-        self.expected = {f"{_PREFIX}{index}" for index in range(count)}
+        self.prefix = prefix
+        self.expected = {f"{prefix}{index}" for index in range(count)}
         self.labels: dict[str, str] = {}
         self.active: str | None = None
         self.parts: list[str] = []
@@ -90,7 +91,7 @@ class _Labels(HTMLParser):
             ValueError: A marker is duplicated, unknown, or nested.
         """
         identity = dict(attrs).get("id", "") or ""
-        if self.active is not None or identity.startswith(_PREFIX):
+        if self.active is not None or identity.startswith(self.prefix):
             if (
                 self.active is not None
                 or tag != "span"
@@ -118,6 +119,38 @@ class _Labels(HTMLParser):
         """Retain decoded text only within the current marker."""
         if self.active is not None:
             self.parts.append(data)
+
+
+def decode_conversion(
+    html: object, count: int, *, prefix: str
+) -> tuple[str, ...]:
+    """Read exactly one plain text label for each source marker.
+
+    Args:
+        html: Parsed HTML from the source wiki.
+        count: Expected number of texts in the bounded batch.
+        prefix: Marker identifier before the zero-based position.
+
+    Returns:
+        Decoded labels in the same order as the request.
+
+    Raises:
+        ValueError: The response is oversized or markers are incomplete.
+    """
+    if not isinstance(html, str) or len(html.encode()) > _MAX_HTML:
+        message = "Conversion response is missing bounded text."
+        raise ValueError(message)
+    parser = _Labels(count, prefix)
+    parser.feed(html)
+    parser.close()
+    if (
+        parser.active is not None
+        or parser.labels.keys() != parser.expected
+        or any(not label.strip() for label in parser.labels.values())
+    ):
+        message = "Conversion response omitted a complete title label."
+        raise ValueError(message)
+    return tuple(parser.labels[f"{prefix}{index}"] for index in range(count))
 
 
 def convert_title_labels(
@@ -197,9 +230,7 @@ def convert_title_labels(
     html = parsed.get("text")
     dependencies = parsed.get("templates")
     if (
-        not isinstance(html, str)
-        or len(html.encode()) > _MAX_HTML
-        or not isinstance(dependencies, list)
+        not isinstance(dependencies, list)
         or not 1 <= len(dependencies) <= _MAX_DEPENDENCIES
         or any(
             not isinstance(item, dict)
@@ -218,17 +249,5 @@ def convert_title_labels(
     if not required.issubset(sources):
         message = "Conversion response omitted required group sources."
         raise ValueError(message)
-    parser = _Labels(len(titles))
-    parser.feed(html)
-    parser.close()
-    if (
-        parser.active is not None
-        or parser.labels.keys() != parser.expected
-        or any(not label.strip() for label in parser.labels.values())
-    ):
-        message = "Conversion response omitted a complete title label."
-        raise ValueError(message)
-    return {
-        title: parser.labels[f"{_PREFIX}{index}"]
-        for index, title in enumerate(titles)
-    }, sources
+    labels = decode_conversion(html, len(titles), prefix=_PREFIX)
+    return dict(zip(titles, labels, strict=True)), sources

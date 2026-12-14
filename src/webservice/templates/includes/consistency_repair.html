@@ -1,11 +1,12 @@
 {% from "includes/reader_components.html" import accordion %}
+{% from "includes/consistency_action.html" import manual_edit_link with context %}
 {% set preview = finding.repair_preview %}
 <section class="consistency-repair" aria-labelledby="{{ finding.heading_id }}-repair">
   <h4 id="{{ finding.heading_id }}-repair">{{ preview.heading }}</h4>
   <p>{{ preview.description }}</p>
   {% if preview.manual_url %}
   <div class="consistency-repair-actions">
-    <a href="{{ preview.manual_url }}" target="_blank" rel="noopener" class="ui-button ui-button--fake-button ui-button--fake-button--enabled ui-button--action-default ui-button--weight-normal">{{ t.consistency.repair.edit_manually }}</a>
+    {{ manual_edit_link(preview.manual_url) }}
   </div>
   {% endif %}
   {% if finding.code %}

@@ -2,3 +2,7 @@
 <button type="button" class="cdx-button cdx-button--action-progressive consistency-review-action" data-consistency-open="{{ action.url }}" data-consistency-packet="{{ action.packet }}" aria-describedby="consistency-userscript" data-requires-script>{{ action.label }}</button>
 <span class="consistency-action-status" data-consistency-open-failure="{{ t.consistency.repair.open_failed }}" role="status"></span>
 {%- endmacro %}
+
+{% macro manual_edit_link(url) -%}
+<a href="{{ url }}" target="_blank" rel="noopener" class="consistency-manual-link">{{ t.consistency.repair.edit_manually }}<svg width="14" height="14" viewBox="0 0 20 20" aria-hidden="true" focusable="false"><use href="{{ asset_url('assets/icons/report-icons.svg') }}#link-external"></use></svg><span class="visually-hidden"> {{ t.nav.opens_new_tab }}</span></a>
+{%- endmacro %}

@@ -65,11 +65,11 @@ def _section(row: dict, locale: str = "en") -> str:
     )
 
 
-def _times(section: str) -> list[tuple[str, str, str]]:
+def read_review_times(section: str) -> list[tuple[str, str, str]]:
     """Read exact timestamps and descriptions from the card footer.
 
     Returns:
-        Source value, hover text and visible age.
+        Source value, popover text and visible age.
     """
     times = []
     for indicator in re.findall(
@@ -79,10 +79,15 @@ def _times(section: str) -> list[tuple[str, str, str]]:
         time = re.search(
             r'<time\b[^>]* datetime="([^"]+)"[^>]*>(.*?)</time>', indicator
         )
-        title = re.search(r' title="([^"]+)"', indicator)
+        detail = re.search(
+            r'<span id="([^"]+)" popover="auto" role="tooltip">(.*?)</span>',
+            indicator,
+        )
         assert time is not None
-        assert title is not None
-        times.append((time[1], title[1], re.sub(r"<[^>]+>", "", time[2])))
+        assert detail is not None
+        assert f'popovertarget="{detail[1]}"' in time[2]
+        assert f'aria-describedby="{detail[1]}"' in time[2]
+        times.append((time[1], detail[2], re.sub(r"<[^>]+>", "", time[2])))
     return times
 
 
@@ -119,7 +124,7 @@ class ReviewCardTests(TestCase):
         ):
             with self.subTest(locale=locale):
                 section = _section(_row(), locale)
-                times = _times(section)
+                times = read_review_times(section)
                 assert len(times) == 2
                 assert [value for value, *_ in times] == [_OPENED, _OPENED]
                 assert "OpeningEditor" in times[0][1]
@@ -159,7 +164,7 @@ class ReviewCardTests(TestCase):
             comment_count=3,
         )
         section = _section(row)
-        times = _times(section)
+        times = read_review_times(section)
         assert [value for value, *_ in times] == [_OPENED, _LATEST]
         assert "OpeningEditor" in times[-1][1]
         assert "OtherEditor" not in times[-1][1]
@@ -168,7 +173,10 @@ class ReviewCardTests(TestCase):
         assert row["replied_at"] == _RESPONSE
         assert row["replied_by"] == "OtherEditor"
         solo = _section(_row(latest_comment_at=_LATEST, comment_count=2))
-        assert [value for value, *_ in _times(solo)] == [_OPENED, _LATEST]
+        assert [value for value, *_ in read_review_times(solo)] == [
+            _OPENED,
+            _LATEST,
+        ]
         assert "1 person" in solo
         assert "2 comments" in solo
 
@@ -189,8 +197,11 @@ class ReviewCardTests(TestCase):
         ):
             row.pop(key)
         legacy = _section(row)
-        assert [value for value, *_ in _times(legacy)] == [_OPENED, _RESPONSE]
-        assert "OtherEditor" in _times(legacy)[-1][1]
+        assert [value for value, *_ in read_review_times(legacy)] == [
+            _OPENED,
+            _RESPONSE,
+        ]
+        assert "OtherEditor" in read_review_times(legacy)[-1][1]
         assert f'href="{_RESPONSE_URL}"' in legacy
         row.update(
             latest_comment_at=None,
@@ -198,7 +209,7 @@ class ReviewCardTests(TestCase):
             latest_comment_url=None,
         )
         unknown = _section(row)
-        assert [value for value, *_ in _times(unknown)] == [_OPENED]
+        assert [value for value, *_ in read_review_times(unknown)] == [_OPENED]
         assert _RESPONSE_URL not in unknown
         assert "2 people" in unknown
         assert "3 comments" in unknown
@@ -212,7 +223,7 @@ class ReviewCardTests(TestCase):
             latest_comment_by=None,
         )
         section = _section(row)
-        assert not _times(section)
+        assert not read_review_times(section)
         assert "1 person" in section
         assert "1 comment" in section
         assert "35\u00a0kB" in section
@@ -226,7 +237,7 @@ class ReviewCardTests(TestCase):
                 section_bytes=None,
             ),
         )
-        assert not _times(comments_only)
+        assert not read_review_times(comments_only)
         assert "3 comments" in comments_only
         assert 'class="review-participants"' not in comments_only
         assert "kB" not in comments_only

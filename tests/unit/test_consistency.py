@@ -13,6 +13,7 @@ from wiki_fixtures import OfflineSite
 
 from data.consistency import Evidence, valid_result
 from data.website import valid_report_data
+from shared.sources.cycle import source_cycle
 from tasks.consistency_evidence import issue
 from tasks.website import collect
 from tasks.zhwiki import consistency
@@ -341,28 +342,73 @@ class TestConsistencyMetadata(TestCase):
             assert check["status"] == "unavailable"
 
     @staticmethod
+    def test_only_nominations_require_a_banner_on_the_shared_board() -> None:
+        """Exclude declared, tagged and grade-backed reassessments."""
+        read = _read()
+        read.return_value = (
+            "== Old title ==\n{{GANresult|重審|0|5|0|no}}\n"
+            "== Tagged ==\n== Current ==\n== Candidate ==\n"
+            "== Promoted ==\n{{GANresult|GAC|5|0|0|yes}}\n"
+        )
+        read.resolve.side_effect = lambda title: (
+            "Removed" if title == "Old title" else title
+        )
+        members = consistency._members(
+            pl.DataFrame({
+                "page_id": [1, 2, 3, 4, 5],
+                "talk_page_id": [11, 12, 13, 14, 15],
+                "page_namespace": [0] * 5,
+                "full_title": [
+                    "Removed",
+                    "Tagged",
+                    "Current",
+                    "Candidate",
+                    "Promoted",
+                ],
+                "pa_class": ["B", "B", "優良級", "B", "GA"],
+                "pa_importance": ["高"] * 5,
+            })
+        )
+        templates = pl.DataFrame({"page_id": [12], "name": ["GAR"]})
+        with source_cycle(base_reader=lambda _: Mock(templates=templates)):
+            expected = consistency._nomination_expectations(
+                read, members, "gan"
+            )
+        assert {item.title for item in expected} == {"Candidate", "Promoted"}
+
+    @staticmethod
     def test_community_parses_require_the_verified_source_head() -> None:
-        """Reuse only the verified public board revision."""
+        """Reuse the verified workflow and recheck the current grade."""
         read = _read()
         title = consistency.COMMUNITY_SOURCES["gan"]
         read.sources[title] = {"url": _EVIDENCE.url}
-        members = consistency._members(_members())
+        members = consistency._members(_members()).with_columns(
+            pl.lit(None, dtype=pl.Int64).alias("talk_page_id"),
+        )
+        rows = [{"title": "Game", "board_kind": None}]
+        saved = (_EVIDENCE.revision, rows)
         with patch.object(
             consistency.reviews, "community_reviews", return_value=[]
         ) as parse:
             [item] = consistency._nomination_expectations(
+                read, members, "gan", saved
+            )
+            assert item.title == "Game"
+            assert not consistency._nomination_expectations(
+                read, members.with_columns(pa_class=pl.lit("GA")), "gan", saved
+            )
+            assert not consistency._nomination_expectations(
                 read,
                 members,
                 "gan",
-                (_EVIDENCE.revision, ["Game"]),
+                (_EVIDENCE.revision, [{"title": "Game", "board_kind": "gar"}]),
             )
-            assert item.title == "Game"
             parse.assert_not_called()
             result = consistency._nomination_expectations(
                 read,
                 members,
                 "gan",
-                (999, ["Game"]),
+                (999, rows),
             )
             assert not result
             parse.assert_called_once()
@@ -606,7 +652,7 @@ class TestConsistencyStorage(TestCase):
         }
         assert valid_result(result)
         assert valid_report_data("consistency", result, 100)
-        assert collect._with_extracts("consistency", result, Mock()) is result
+        assert collect._card_lists("consistency", result) == []
         for field, value in (
             ("checked_url", "javascript:alert(1)"),
             ("checked_timestamp", "2026-11-02T13:00:00"),

@@ -25,6 +25,7 @@ import polars as pl
 
 from data.paths import read_storage_path, storage_key
 from data.project_data import snapshot_path
+from shared.review_sources import DISCUSSION_VARIANTS
 from shared.support.assessment_encoding import restore_assessment_schema
 from shared.support.files import stat_identity
 from shared.support.parquet import validate_parquet_metadata
@@ -82,6 +83,7 @@ _PRIVATE_COLUMNS = (
     {"record_type", "ordinal", "extensions"},
     {"page_revision", "variant", "extract"},
     {"review_url", "extract"},
+    set(DISCUSSION_VARIANTS),
     {"author", "timestamp", "anchors__length"},
 )
 _DESCRIPTORS = Path("/proc/self/fd" if sys.platform == "linux" else "/dev/fd")

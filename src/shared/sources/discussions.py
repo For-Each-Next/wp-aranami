@@ -1,23 +1,37 @@
 """Read rendered comment bodies from pinned wiki revisions.
 
 DiscussionTools supplies each comment's rendered HTML separately, with
-signatures excluded. This adapter returns visible plain text without
-fetching current-page or snippet renderings as a fallback.
+signatures excluded. Preserve local language choices for the read-only
+conversion pass without transcluding the original wikitext again.
 """
 
 from __future__ import annotations
 
 import datetime as dt
+import json
 import re
 from dataclasses import dataclass
+from html import escape
 from html.parser import HTMLParser
 from typing import TYPE_CHECKING
+from urllib.parse import unquote
 
+from shared.review_sources import DISCUSSION_TEXT_LIMIT, DISCUSSION_VARIANTS
+from shared.sources.language_conversion import decode_conversion
 from shared.support.activity import report_activity
 
 if TYPE_CHECKING:
     from pywikibot.site import BaseSite
 
+DISCUSSION_BATCH_SIZE = 50
+_PREFIX = "aranami-discussion-"
+_MANUAL = re.compile(r"-\{([^{}]*)\}-")
+_ZH_FALLBACK = ("zh", "zh-hans", "zh-hant", *DISCUSSION_VARIANTS[1:])
+_MARKUP = {ord(char): f"&#{ord(char)};" for char in "[]{}|_:~"}
+_USER_LINK = re.compile(
+    r"(?:user|用户|用戶|使用者):([^<>#[\]{}|/?]+)", re.IGNORECASE
+)
+_PING_NAMES = frozenset({"ping", "reply to", "replyto", "回复", "回覆"})
 _MAX_HTML_BYTES = 8 * 1024 * 1024
 _MAX_ITEMS = 10_000
 _MAX_DEPTH = 256
@@ -99,13 +113,288 @@ class RenderedComment:
     text: str
 
 
+def _literal(text: str) -> str:
+    """Encode wiki syntax.
+
+    Returns:
+        Inert wikitext with the convertible words still visible.
+    """
+    return escape(text).translate(_MARKUP)
+
+
+def _local_rule(body: str, *, render: bool) -> str:
+    """Preserve local choices and strip page-wide conversion effects.
+
+    Returns:
+        A parser-safe rule, or the default label when working offline.
+    """
+    flags, bar, value = body.partition("|")
+    if not bar:
+        flags, value = "", body
+    if flags.strip().upper() in {"H", "T", "-"}:
+        return ""
+    languages = [code.strip() for code in flags.split(";")]
+    if all(code in _ZH_FALLBACK for code in languages):
+        if not render:
+            return value
+        return "-{" + ";".join(languages) + "|" + _literal(value) + "}-"
+    choices = {}
+    for pair in value.split(";"):
+        key, separator, label = pair.partition(":")
+        lang = key.strip().lower()
+        if separator and lang in _ZH_FALLBACK and label.strip():
+            choices[lang] = label.strip()
+    if choices and flags.strip().upper() != "R":
+        if not render:
+            return next(
+                choices[lang] for lang in _ZH_FALLBACK if lang in choices
+            )
+        rule = ";".join(
+            f"{lang}:{_literal(label)}" for lang, label in choices.items()
+        )
+        return "-{" + rule + ";}-"
+    return "-{R|" + _literal(value) + "}-" if render else value
+
+
+def fallback_discussion_text(text: str) -> str:
+    """Recover the default Chinese label without a network request.
+
+    Returns:
+        Plain text with local choices resolved, or no usable text.
+    """
+    plain = _MANUAL.sub(
+        lambda match: _local_rule(match[1], render=False), text
+    )
+    return _normalize(plain.replace("-{", "").replace("}-", ""))
+
+
+def _normalize(text: str) -> str:
+    """Normalize whitespace in otherwise visible discussion text.
+
+    Returns:
+        A single line without ASCII control characters.
+    """
+    return " ".join(_CONTROL.sub(" ", text).split())
+
+
+def _conversion_text(text: str) -> str:
+    """Encode all visible prose except reconstructed local rules.
+
+    Returns:
+        One safe text item for a read-only MediaWiki parse request.
+    """
+    parts = []
+    start = 0
+    for match in _MANUAL.finditer(text):
+        parts.extend((
+            _literal(text[start : match.start()]),
+            _local_rule(match[1], render=True),
+        ))
+        start = match.end()
+    parts.append(_literal(text[start:]))
+    return "".join(parts)
+
+
+def convert_discussion_texts(
+    site: BaseSite, texts: tuple[str, ...], *, variant: str
+) -> tuple[str, ...]:
+    """Convert a batch of pinned discussion titles or rendered comments.
+
+    Args:
+        site: Read-only source wiki client.
+        texts: Visible text with optional local conversion choices.
+        variant: Requested Chinese language variant.
+
+    Returns:
+        One plain text label per input in the original order.
+
+    Raises:
+        ValueError: The request or the response is incomplete or unsafe.
+    """
+    if (
+        variant not in DISCUSSION_VARIANTS
+        or not 1 <= len(texts) <= DISCUSSION_BATCH_SIZE
+        or any(
+            not isinstance(text, str)
+            or not text.strip()
+            or len(text) > DISCUSSION_TEXT_LIMIT
+            or _CONTROL.search(text)
+            for text in texts
+        )
+    ):
+        message = "Invalid discussion conversion batch."
+        raise ValueError(message)
+    markup = "\n".join(
+        f'<span id="{_PREFIX}{index}">{_conversion_text(text)}</span>'
+        for index, text in enumerate(texts)
+    )
+    report_activity(
+        "mediawiki",
+        "discussion_conversion",
+        wiki=site.dbName(),
+        target=f"{len(texts)} texts ({variant})",
+    )
+    response = site.simple_request(
+        action="parse",
+        title="Aranami discussion conversion",
+        text=markup,
+        # Resolve local choices here instead of producing Parsoid nodes.
+        parser="legacy",
+        contentmodel="wikitext",
+        variant=variant,
+        prop="text",
+        disablelimitreport=True,
+        disableeditsection=True,
+        formatversion=2,
+    ).submit()
+    parsed = (
+        response.get("parse")
+        if isinstance(response, dict) and "error" not in response
+        else None
+    )
+    html = parsed.get("text") if isinstance(parsed, dict) else None
+    labels = decode_conversion(html, len(texts), prefix=_PREFIX)
+    if any(_CONTROL.search(text) for text in labels):
+        message = "Converted discussion text contains control characters."
+        raise ValueError(message)
+    result = tuple(fallback_discussion_text(text) for text in labels)
+    if any(not text or len(text) > DISCUSSION_TEXT_LIMIT for text in result):
+        message = "Invalid converted discussion text."
+        raise ValueError(message)
+    return result
+
+
+def _metadata(raw: str | None) -> dict:
+    """Decode optional Parsoid metadata.
+
+    Returns:
+        An object or an empty mapping for damaged attributes.
+    """
+    if not raw or len(raw) > _MAX_HTML_BYTES:
+        return {}
+    try:
+        data = json.loads(raw)
+    except ValueError, RecursionError:
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _fragment(rule: object) -> str:
+    """Read one non-recursive Parsoid HTML fragment.
+
+    Returns:
+        Visible text after applying the comment visibility filters.
+    """
+    raw = rule.get("t") if isinstance(rule, dict) else None
+    if isinstance(raw, dict):
+        raw = raw.get("_h")
+    if not isinstance(raw, str):
+        return ""
+    return _visible_text(raw, variants=False)
+
+
+def _variant_label(raw: str | None) -> str:
+    """Retain visible choices from empty language conversion elements.
+
+    Returns:
+        A local choice for later parsing, or no replacement text.
+    """
+    data = _metadata(raw)
+    literal = _fragment(data.get("disabled"))
+    if literal:
+        return "-{" + literal + "}-"
+    partial = data.get("filter")
+    if isinstance(partial, dict) and (text := _fragment(partial)):
+        codes = partial.get("l")
+        if isinstance(codes, list) and all(
+            code in _ZH_FALLBACK for code in codes
+        ):
+            return "-{" + ";".join(codes) + "|" + text + "}-"
+    choices = data.get("twoway", data.get("bidir"))
+    if not isinstance(choices, list):
+        return ""
+    pairs = [
+        f"{rule['l']}:{label}"
+        for rule in choices
+        if isinstance(rule, dict)
+        and rule.get("l") in _ZH_FALLBACK
+        and (label := _fragment(rule))
+    ]
+    return "-{" + ";".join(pairs) + ";}-" if pairs else ""
+
+
+def _account(title: str) -> str:
+    """Recognize a plain username in a local user page title.
+
+    Returns:
+        Account label without exposing arbitrary link data.
+    """
+    match = _USER_LINK.fullmatch(title.replace("_", " "))
+    if not match or not _public_text(match[1], _MAX_ACCOUNT_BYTES):
+        return ""
+    name = match[1].strip()
+    # Keep a Chinese username unchanged in all rendered variants.
+    return name if name.isascii() else "-{" + name + "}-"
+
+
+def _ping(raw: str | None) -> str:
+    """Recover arguments only from a single known Ping transclusion.
+
+    Returns:
+        A plain mention if its rendered text is missing the user link.
+    """
+    parts = _metadata(raw).get("parts")
+    if not isinstance(parts, list) or len(parts) != 1:
+        return ""
+    part = parts[0]
+    template = part.get("template") if isinstance(part, dict) else None
+    if not isinstance(template, dict):
+        return ""
+    target, params = template.get("target"), template.get("params")
+    name = target.get("wt") if isinstance(target, dict) else None
+    if (
+        not isinstance(name, str)
+        or name.replace("_", " ").strip().casefold() not in _PING_NAMES
+        or not isinstance(params, dict)
+    ):
+        return ""
+    users = [
+        username
+        for key, param in params.items()
+        if key.isdecimal()
+        and isinstance(param, dict)
+        and isinstance(value := param.get("wt"), str)
+        and (username := _account("User:" + value))
+    ]
+    return "@" + "、".join(users) if users else ""
+
+
+def _missing_label(tag: str, values: dict[str, str | None]) -> str:
+    """Look up an empty link or mention in the pinned render.
+
+    Returns:
+        A user label when the rendered target identifies the account.
+    """
+    if tag == "a":
+        href = (values.get("href") or "").partition("#")[0].partition("?")[0]
+        if href.startswith(("./", "/wiki/")):
+            title = unquote(href.removeprefix("./").removeprefix("/wiki/"))
+            return _account(title)
+        if not href or href == "/w/index.php":
+            return _account(values.get("title") or "")
+    if "mw:Transclusion" in (values.get("typeof") or "").split():
+        return _ping(values.get("data-mw"))
+    return ""
+
+
 class _VisibleText(HTMLParser):
     """Keep visible body text without media or hidden markup."""
 
-    def __init__(self) -> None:
+    def __init__(self, *, variants: bool) -> None:
         """Prepare a detached HTML fragment parser."""
         super().__init__(convert_charrefs=True)
-        self._stack: list[tuple[str, bool]] = []
+        self._variants = variants
+        self._stack: list[tuple[str, bool, int, str]] = []
         self._parts: list[str] = []
 
     def handle_starttag(
@@ -137,7 +426,16 @@ class _VisibleText(HTMLParser):
             if len(self._stack) >= _MAX_DEPTH:
                 message = "Rendered comment HTML exceeds its depth bound."
                 raise ValueError(message)
-            self._stack.append((tag, blocked))
+            if (
+                not blocked
+                and self._variants
+                and tag in {"span", "div"}
+                and (label := _variant_label(values.get("data-mw-variant")))
+            ):
+                self._parts.append(label)
+                blocked = True
+            fallback = "" if blocked else _missing_label(tag, values)
+            self._stack.append((tag, blocked, len(self._parts), fallback))
 
     def handle_startendtag(
         self,
@@ -153,11 +451,25 @@ class _VisibleText(HTMLParser):
         """Close matching ancestry and separate visible blocks."""
         for index in range(len(self._stack) - 1, -1, -1):
             if self._stack[index][0] == tag:
-                blocked = self._stack[index][1]
+                _, blocked, start, fallback = self._stack[index]
                 del self._stack[index:]
+                if fallback:
+                    self._restore_label(start, fallback)
                 if not blocked and tag in _BLOCK:
                     self._parts.append(" ")
                 break
+
+    def _restore_label(self, start: int, fallback: str) -> None:
+        """Recover an empty label while preserving Ping punctuation."""
+        visible = _normalize("".join(self._parts[start:]))
+        if not visible or visible in {"@", "@\uff1a", "@:"}:
+            if start and self._parts[start - 1].endswith("@"):
+                fallback = fallback.removeprefix("@")
+            elif visible.startswith("@") and not fallback.startswith("@"):
+                fallback = "@" + fallback
+            self._parts[start:] = [fallback + visible.removeprefix("@")]
+        elif fallback.startswith("-{") and visible == fallback[2:-2]:
+            self._parts[start:] = [fallback]
 
     def handle_data(self, data: str) -> None:
         """Retain decoded text only from visible nodes."""
@@ -170,16 +482,16 @@ class _VisibleText(HTMLParser):
         Returns:
             Link labels and expanded template text without HTML markup.
         """
-        return " ".join("".join(self._parts).split())
+        return _normalize("".join(self._parts))
 
 
-def _visible_text(html: str) -> str:
+def _visible_text(html: str, *, variants: bool = True) -> str:
     """Convert one already rendered comment body to plain visible text.
 
     Returns:
         Visible text, preserving inline labels without exposing markup.
     """
-    parser = _VisibleText()
+    parser = _VisibleText(variants=variants)
     parser.feed(html)
     parser.close()
     return parser.text()

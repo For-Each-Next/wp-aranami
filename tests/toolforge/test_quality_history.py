@@ -805,6 +805,50 @@ class QualityHistoryDirectoryTests(TestCase):
     """Check current membership and filters through the native route."""
 
     @staticmethod
+    def test_overview_counts_the_whole_current_directory() -> None:
+        """Keep grade totals independent of events and list filters."""
+        with TemporaryDirectory() as directory:
+            runtime = Path(directory)
+            save_quality_history_members(runtime)
+            client = TestClient(create_app(runtime))
+            expected = [
+                ("高品质条目总数", "13"),
+                ("典范条目", "1"),
+                ("特色列表", "1"),
+                ("甲级条目", "10"),
+                ("甲级列表", "0"),
+                ("优良条目", "1"),
+                ("乙上级条目", "0"),
+            ]
+            for query in ("", "&article_page=2", "&article_grade=AL"):
+                page = client.get(f"{_ZH_ROUTE}?lang=zh-hans{query}")
+                assert page.status_code == HTTPStatus.OK
+                overview = _section(page.text, "quality-history-overview")
+                assert "暂时无法显示历年图表和事件记录。" in overview
+                assert (
+                    re.findall(r"<dt>([^<]+)</dt>\s*<dd>(\d+)</dd>", overview)
+                    == expected
+                )
+
+    @staticmethod
+    def test_empty_directory_counts_zero_for_every_grade() -> None:
+        """Keep a known empty directory distinct from missing data."""
+        with (
+            TemporaryDirectory() as directory,
+            patch.object(
+                quality_history_directory, "read_articles", return_value=[]
+            ),
+        ):
+            response = TestClient(create_app(Path(directory))).get(
+                f"{ENGLISH_ROUTE}?lang=en"
+            )
+            assert response.status_code == HTTPStatus.OK
+            overview = _section(response.text, "quality-history-overview")
+            assert re.findall(r"<dd>(\d+)</dd>", overview) == ["0"] * 4
+            articles = _section(response.text, _ARTICLE_ANCHOR)
+            assert 'class="quality-history-article-empty"' in articles
+
+    @staticmethod
     def test_chinese_annotations_use_the_cohort_sql_clock() -> None:
         """Retain matching task forces and ignore newer alert tags."""
         later = _DIRECTORY_OBSERVED + dt.timedelta(minutes=15)
@@ -922,6 +966,7 @@ class QualityHistoryDirectoryTests(TestCase):
             _prepare(runtime)
             response = TestClient(create_app(runtime)).get(_ZH_ROUTE)
             assert response.status_code == HTTPStatus.OK
+            assert "quality-history-summary" not in response.text
             articles = _section(response.text, _ARTICLE_ANCHOR)
             assert 'class="quality-history-article-unavailable"' in articles
             assert 'class="quality-history-article-empty"' not in articles
@@ -950,6 +995,14 @@ class QualityHistoryDirectoryTests(TestCase):
             )
             articles = _section(content, _ARTICLE_ANCHOR)
             events = _section(content, "quality-history-events")
+            for section in (articles, events):
+                assert (
+                    section.index(
+                        "</fieldset>", section.index("data-history-date-error")
+                    )
+                    < section.index("data-paged-search-error")
+                    < section.index('class="form-actions"')
+                )
             assert 'type="hidden" name="grade" value="FA"' in articles
             assert (
                 'type="hidden" name="date_from" value="2020-01-01"' in articles
@@ -1077,6 +1130,15 @@ class QualityHistoryDirectoryTests(TestCase):
                 f"{ENGLISH_ROUTE}?{urlencode(filters, doseq=True)}"
             )
             assert response.status_code == HTTPStatus.OK
+            overview = _section(response.text, "quality-history-overview")
+            assert re.findall(
+                r"<dt>([^<]+)</dt>\s*<dd>(\d+)</dd>", overview
+            ) == [
+                ("高品质条目总数", "3"),
+                ("典范条目", "1"),
+                ("特色列表", "1"),
+                ("优良条目", "1"),
+            ]
             articles = _section(response.text, _ARTICLE_ANCHOR)
             assert _titles(articles) == ["Arcade Quest"]
             assert ">街机冒险</a>" in articles

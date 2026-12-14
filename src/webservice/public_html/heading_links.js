@@ -65,6 +65,15 @@ function initializeHeadingLinks() {
     document.body.append(announcement);
     let manualDialog;
     let lastOpener;
+    let copiedControl;
+    let feedbackTimer;
+    const clearFeedback = () => {
+        if (!copiedControl) return;
+        clearTimeout(feedbackTimer);
+        delete copiedControl.dataset.copied;
+        copiedControl.textContent = "#";
+        copiedControl = undefined;
+    };
     const selectManually = (source, control, page) => {
         manualDialog?.remove();
         manualDialog = document.createElement("dialog");
@@ -127,11 +136,12 @@ function initializeHeadingLinks() {
                 ? localRoute(window.location.pathname, window.location.search)
                 : `#${heading.id}`;
             if (control.dataset.heading !== label) {
+                if (control === copiedControl) clearFeedback();
                 control.textContent = "#";
                 control.dataset.heading = label;
             }
             const name = messages.headingCopyLabel.replace("{heading}", label);
-            control.title = name;
+            control.title = control === copiedControl ? messages.headingCopySuccess : name;
             control.setAttribute("aria-label", name);
             heading.classList.add("has-heading-link");
             heading.setAttribute("aria-label", label);
@@ -178,10 +188,15 @@ function initializeHeadingLinks() {
             event.altKey
         )
             return;
-        event.preventDefault();
-        if (control.getAttribute("aria-busy") === "true") return;
+        if (control.getAttribute("aria-busy") === "true") {
+            event.preventDefault();
+            return;
+        }
         const label = heading.getAttribute("aria-label") || heading.id;
         const page = heading.tagName === "H1";
+        // Let section anchors update the fragment and scroll natively.
+        if (page) event.preventDefault();
+        clearFeedback();
         const source = page
             ? pageWikilink(
                   window.location.pathname,
@@ -202,8 +217,11 @@ function initializeHeadingLinks() {
                     throw new Error("Clipboard unavailable");
                 await navigator.clipboard.writeText(source);
                 announcement.textContent = messages.headingCopySuccess;
-                control.title = messages.headingCopySuccess;
+                clearFeedback();
+                copiedControl = control;
+                control.dataset.copied = "";
                 control.textContent = "\u2713";
+                feedbackTimer = setTimeout(clearFeedback, 1500);
             } catch {
                 selectManually(source, control, page);
             } finally {

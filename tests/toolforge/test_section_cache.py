@@ -28,6 +28,7 @@ from data.website import (
     read_report_cache,
     read_snapshot,
     read_timestamp,
+    save_report_cache,
     save_snapshot,
     valid_report_data,
     validate_dashboard_snapshot,
@@ -490,6 +491,19 @@ class TestDashboardReportCache(DashboardFixture):
         self,
     ) -> None:
         """Reuse saved reports without conversion requests."""
+        talk = "https://zh.wikipedia.org/wiki/Talk:Game#Question"
+        self.discussions.return_value = [
+            {
+                "title": "-{Question}-",
+                "title_variants": {"zh": "Question"},
+                "extract_variants": {"zh": None},
+                "url": talk,
+                "review_url": talk,
+                "review_type": "discussion",
+                "started_at": self.clock.isoformat(),
+                "participant_count": 1,
+            }
+        ]
         self.collectors["featured"].return_value = [
             {
                 "title": "火焰之纹章",
@@ -870,6 +884,233 @@ class TestDashboardReportCache(DashboardFixture):
 class TestDashboardCapture(DashboardFixture):
     """Reconcile live reports from one selected observation."""
 
+    def _game_ranking(self) -> dict[str, object]:
+        """Return a saved ranking with one verified introduction."""
+        self.popularity.return_value["items"] = [
+            {
+                "title": "Game",
+                "url": "https://zh.wikipedia.org/wiki/Game",
+                "views": 1234,
+                "rank": 1,
+                "site_rank": 6,
+            },
+        ]
+        self.reader.summary.return_value = "旧介绍。"
+        first = self._collect(only_reports=frozenset({"pageviews"}))
+        assert first["pageviews"]["items"][0]["extract"] == "旧介绍。"
+        self.reader.summary.reset_mock()
+        return first
+
+    def test_current_ranking_refreshes_introductions_after_edits(self) -> None:
+        """Keep daily counts and retry only unverified variants."""
+        reports = frozenset({"pageviews"})
+        first = self._game_ranking()
+        self.membership.return_value = (
+            self.membership.return_value.with_columns(
+                page_revision=pl.lit(103, dtype=pl.Int64),
+            )
+        )
+        self.reader.summary.side_effect = [
+            "新介绍。",
+            OSError("offline"),
+            "新介紹。",
+            "新介紹。",
+            "新介紹。",
+        ]
+        with self.assertLogs("data.caching.extracts", level="WARNING"):
+            current = self._collect(
+                dt.timedelta(hours=1), only_reports=reports
+            )
+        [card] = current["pageviews"]["items"]
+        assert card["extract"] == "新介绍。"
+        assert card["extract_hant"] is None
+        assert card["views"] == 1234
+        assert current["pageviews"]["date"] == first["pageviews"]["date"]
+        assert current["reports"]["pageviews"] == first["reports"]["pageviews"]
+        assert current["collection"] == {"attempted": 0, "failed": 0}
+        assert self.reader.summary.call_args_list == [
+            call("Game", variant, 11, 103)
+            for variant in ("zh-hans", "zh-hant", "zh", "zh-tw", "zh-hk")
+        ]
+        self.reader.summary.reset_mock()
+        self.reader.summary.side_effect = None
+        self.reader.summary.return_value = "新介紹。"
+        self._collect(dt.timedelta(hours=1), only_reports=reports)
+        saved = self._collect(dt.timedelta(hours=2), only_reports=frozenset())
+        assert saved["pageviews"] == current["pageviews"]
+        self.reader.summary.assert_not_called()
+        complete = self._collect(dt.timedelta(hours=2), only_reports=reports)
+        assert complete["pageviews"]["items"][0]["extract_hant"] == "新介紹。"
+        self.reader.summary.assert_called_once_with("Game", "zh-hant", 11, 103)
+        self.membership.return_value = (
+            self.membership.return_value.with_columns(
+                page_deleted=pl.lit(1, dtype=pl.Int64),
+            )
+        )
+        hidden = self._collect(dt.timedelta(hours=3), only_reports=reports)
+        assert hidden["pageviews"]["items"][0]["extract"] is None
+        assert hidden["pageviews"]["items"][0]["extract_hant"] is None
+        self.reader.summary.assert_called_once()
+        self.popularity.assert_called_once()
+
+    def test_saved_ranking_withdraws_text_before_optional_refresh(
+        self,
+    ) -> None:
+        """A failed update cannot leave obsolete introductions."""
+        reports = frozenset({"pageviews"})
+        first = self._game_ranking()
+        with patch("tasks.website.collect.save_report_cache") as save:
+            self._collect(dt.timedelta(hours=1), only_reports=reports)
+            save.assert_not_called()
+        self.reader.summary.assert_not_called()
+        self.membership.return_value = (
+            self.membership.return_value.with_columns(
+                page_revision=pl.lit(103, dtype=pl.Int64),
+            )
+        )
+        self.reader.summary.return_value = "新介绍。"
+
+        def save_verified(path: Path, record: dict) -> None:
+            """Allow only the checkpoint preceding the source read.
+
+            Raises:
+                OSError: The follow-up write failed.
+            """
+            if self.reader.summary.called:
+                message = "Full"
+                raise OSError(message)
+            save_report_cache(path, record)
+
+        with (
+            patch(
+                "tasks.website.collect.save_report_cache",
+                side_effect=save_verified,
+            ),
+            self.assertLogs("tasks.website.collect", level="ERROR"),
+        ):
+            self._collect(dt.timedelta(hours=2), only_reports=reports)
+        saved = self._collect(dt.timedelta(hours=2), only_reports=frozenset())
+        assert saved["pageviews"]["items"][0]["extract"] is None
+        assert saved["reports"]["pageviews"] == first["reports"]["pageviews"]
+        current = self._collect(dt.timedelta(hours=3), only_reports=reports)
+        assert current["pageviews"]["items"][0]["extract"] == "新介绍。"
+        self.membership.return_value = (
+            self.membership.return_value.with_columns(
+                page_deleted=pl.lit(1, dtype=pl.Int64),
+            )
+        )
+        with (
+            patch(
+                "tasks.website.collect.ExtractCache.enrich",
+                side_effect=ValueError("failed refresh"),
+            ),
+            self.assertLogs("tasks.website.collect", level="ERROR"),
+        ):
+            self._collect(dt.timedelta(hours=4), only_reports=reports)
+        hidden = self._collect(dt.timedelta(hours=4), only_reports=frozenset())
+        assert hidden["pageviews"]["items"][0]["extract"] is None
+        assert hidden["reports"]["pageviews"] == first["reports"]["pageviews"]
+        assert self.reader.summary.call_count == 5
+        self.popularity.assert_called_once()
+
+    def test_introduction_budget_reaches_later_sections(self) -> None:
+        """Serve later lists before retrying failed earlier cards."""
+        titles = ["A", "B", "C"]
+        self.membership.return_value = pl.DataFrame({
+            "page_id": [1, 2, 3],
+            "page_revision": [11, 22, 33],
+            "page_touched": [self.clock] * 3,
+            "page_deleted": [0] * 3,
+            "page_is_redirect": [0] * 3,
+            "page_namespace": [0] * 3,
+            "full_title": titles,
+        })
+        rows = [
+            {
+                "title": title,
+                "url": f"https://zh.wikipedia.org/wiki/{title}",
+                "date": self.clock.date().isoformat(),
+            }
+            for title in titles
+        ]
+        self.collectors["good"].return_value = rows[:2]
+        self.collectors["dyk"].return_value = rows[2:]
+        reports = frozenset({"recognized", "dyk"})
+        self.reader.summary.side_effect = [
+            *[OSError("offline") for _ in range(5)],
+            *(["C."] * 5),
+        ]
+        with (
+            patch("data.caching.extracts._MAX_REQUESTS", 10),
+            self.assertLogs("data.caching.extracts", level="WARNING"),
+        ):
+            first = self._collect(only_reports=reports)
+        assert self.reader.summary.call_count == 10
+        assert first["homepage"]["dyk"][0]["extract"] == "C."
+        assert all(row["extract"] is None for row in first["homepage"]["good"])
+        self.reader.summary.reset_mock()
+        self.reader.summary.side_effect = None
+        self.reader.summary.return_value = "B."
+        with patch("data.caching.extracts._MAX_REQUESTS", 5):
+            second = self._collect(
+                dt.timedelta(minutes=15), only_reports=reports
+            )
+        assert self.reader.summary.call_count == 5
+        assert second["homepage"]["dyk"][0]["extract"] == "C."
+        assert [row["extract"] for row in second["homepage"]["good"]] == [
+            None,
+            "B.",
+        ]
+        saved = self._collect(
+            dt.timedelta(minutes=16), only_reports=frozenset()
+        )
+        assert saved["homepage"] == second["homepage"]
+
+    def test_introduction_yield_and_failed_write_preserve_sections(
+        self,
+    ) -> None:
+        """Resume missing variants after one optional write fails."""
+        row = {
+            "title": "Game",
+            "url": "https://zh.wikipedia.org/wiki/Game",
+            "date": self.clock.date().isoformat(),
+        }
+        self.collectors["good"].return_value = [row]
+        self.collectors["dyk"].return_value = [row]
+        self.reader.summary.return_value = "新介绍。"
+        reports = frozenset({"recognized", "dyk"})
+
+        def save(path: Path, record: dict) -> None:
+            """Fail only the second DYK write.
+
+            Raises:
+                OSError: The optional introduction write failed.
+            """
+            if path.name == "dyk.json" and path.exists():
+                message = "Full"
+                raise OSError(message)
+            save_report_cache(path, record)
+
+        with (
+            patch("tasks.website.collect.save_report_cache", side_effect=save),
+            self.assertLogs("tasks.website.collect", level="ERROR"),
+        ):
+            first = self._collect(
+                only_reports=reports,
+                should_yield=lambda: self.reader.summary.call_count >= 2,
+            )
+        assert first["collection"] == {"attempted": 2, "failed": 0}
+        assert self.reader.summary.call_count == 2
+        saved = self._collect(only_reports=frozenset())["homepage"]
+        assert saved["dyk"][0]["extract"] is None
+        assert saved["good"][0]["extract"] == "新介绍。"
+        assert saved["good"][0]["extract_zh"] is None
+        current = self._collect(dt.timedelta(minutes=15), only_reports=reports)
+        assert self.reader.summary.call_count == 5
+        for name in ("dyk", "good"):
+            assert current["homepage"][name][0]["extract"] == "新介绍。"
+            assert current["homepage"][name][0]["extract_zh"] == "新介绍。"
+
     def test_live_reports_share_exact_capture_and_skip_repeated_pass(
         self,
     ) -> None:
@@ -1147,14 +1388,17 @@ class TestDashboardRefreshIntervals(DashboardFixture):
         first["reviews"]["items"] = [{**row, "ends_at": row["started_at"]}]
         assert not validate_dashboard_snapshot(first)
 
-    def test_review_archive_contract_refreshes_only_reviews(self) -> None:
-        """Refresh saved discussions after the archive rule changes."""
+    def test_discussion_variant_contract_refreshes_only_reviews(self) -> None:
+        """Refresh saved discussions when adding language variants."""
         first = self._collect()
         path = self.cache / "reviews.json"
         record = read_snapshot(path)
+        interval = first["reports"]["reviews"]["refresh_interval_seconds"]
         previous_id = hashlib.sha256(
-            b"dashboard:reviews:"
-            b"nomination-sources:discussions:deadlines-outcomes:12:3600",
+            (
+                "dashboard:reviews:nomination-sources:discussions:"
+                f"recent-outcomes:15:{interval}"
+            ).encode(),
         ).hexdigest()
         record.update(config_id=previous_id, attempt_config_id=previous_id)
         save_snapshot(path, record)

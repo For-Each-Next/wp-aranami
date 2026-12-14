@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "includes/consistency_action.html" import repair_button with context %}
+{% from "includes/consistency_action.html" import manual_edit_link, repair_button with context %}
 {% block scripts %}<script type="module" src="{{ asset_url('components.js') }}"></script>{% endblock %}
 {% block content %}
 {% include "includes/consistency_userscript.html" %}
@@ -9,7 +9,7 @@
 <p>{{ t.consistency.repair.complete_description }}</p>
 <div class="consistency-repair-actions">
   {{ repair_button(proposal.action) }}
-  {% if proposal.manual_url %}<a href="{{ proposal.manual_url }}" target="_blank" rel="noopener" class="ui-button ui-button--fake-button ui-button--fake-button--enabled ui-button--action-default ui-button--weight-normal">{{ t.consistency.repair.edit_manually }}</a>{% endif %}
+  {% if proposal.manual_url %}{{ manual_edit_link(proposal.manual_url) }}{% endif %}
 </div>
 {% if proposal.versions %}
 <div class="consistency-repair-pair">

@@ -119,6 +119,18 @@ class InterfaceLocaleTests(unittest.TestCase):
                 assert article_extract(saved, variant)[1] == (
                     "臺灣用語" if variant == "zh-tw" else "香港用語"
                 )
+                partial = {
+                    "extract_zh": "里面遊戲。",
+                    "extract_hant": None,
+                    "extract_tw": None,
+                    "extract_hk": None,
+                }
+                assert article_extract(partial, variant) == (
+                    variant,
+                    f"{expected}面遊戲。",
+                )
+                partial["extract_zh"] = None
+                assert article_extract(partial, variant) == (variant, None)
 
     def test_language_links_retain_route_and_query(self) -> None:
         """Keep filters and page number when changing script."""

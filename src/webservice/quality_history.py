@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from collections import Counter
 from dataclasses import dataclass
 from itertools import groupby
 from operator import itemgetter
@@ -680,6 +681,7 @@ def _article_table(
     english = wiki == "enwiki"
     if articles is None:
         return {"available": False, "english": english}
+    grade_counts = Counter(row["grade"] for row in articles)
     url = f"{_ROUTES[wiki]}#quality-history-articles"
     control = filters.articles
     groups = {
@@ -713,6 +715,8 @@ def _article_table(
     return {
         "available": True,
         "english": english,
+        "total": len(articles),
+        "grade_counts": grade_counts,
         "url": url,
         "filter_fields": filter_fields,
         "pager_fields": {

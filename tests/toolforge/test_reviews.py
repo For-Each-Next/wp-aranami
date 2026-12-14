@@ -24,7 +24,7 @@ from data.articles import milestone_store as article_milestones
 from shared.sources.wiki import WikiReader
 from shared.support.cache import latest_cache_path
 from shared.support.parquet_tables import read_table
-from tasks.zhwiki.review_cache import ReviewCache
+from tasks.zhwiki.review_cache import ReviewCache, cached_community
 from tasks.zhwiki.review_milestones import retain_review_milestones
 from tasks.zhwiki.reviews import (
     COMMUNITY_SOURCES,
@@ -866,6 +866,10 @@ class CollectionTests(TestCase):
         assert classified["fac"] == ("far", "failed")
         assert classified["flc"] == ("flrc", None)
         assert classified["gan"] == (None, "passed")
+        cached = cached_community(self.site, self.cache, _NOW)
+        assert cached["fac"][1][0]["board_kind"] == "far"
+        assert cached["flc"][1][0]["board_kind"] is None
+        assert cached["gan"][1][0]["board_kind"] == "gan"
 
     def test_solo_opening_links_to_its_comment(self) -> None:
         """Link a signed opening with a single participant."""

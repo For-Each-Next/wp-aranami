@@ -1,5 +1,20 @@
 # Aranami changelog
 
+## 2026.1214.1 · 14 December 2026
+
+- Group recent discussions by week or page type. Show mentions and
+  Chinese text variants from MediaWiki in topic titles and opening
+  comments. Select a timestamp for details or follow the last comment.
+- Refresh homepage introductions across lists and reuse verified text
+  for the same revision when a language variant is missing.
+- Show counts by quality and a total in Quality History. Place filter
+  options below their labels and give article length distributions more
+  room on narrow screens. Label chart axes in characters or words.
+- Reveal section links to the left of headings. Clarify form labels,
+  action links and feedback across the site.
+- Remove the talk page banner repair link from the article list. Skip
+  reassessments when checking for missing nomination banners.
+
 ## 2026.1214.0 · 14 December 2026
 
 - Keep completed daily report file updates visible in the two-hour

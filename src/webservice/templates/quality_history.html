@@ -12,9 +12,6 @@
 </span></label>
 {% endfor %}
 {%- endmacro %}
-{% macro title_input(directory) -%}
-<span class="cdx-text-input{% if directory.error %} cdx-text-input--status-error{% endif %}"><input class="cdx-text-input__input" id="quality-history-title" type="search" name="title" maxlength="{{ directory.title_limit | default(200) }}" value="{{ directory.title }}"{% if directory.error %} aria-invalid="true" aria-describedby="quality-history-title-error"{% endif %}></span>
-{%- endmacro %}
 {% macro date_input(name, value, label, error_id=none) -%}
 <label><span class="visually-hidden">{{ label }}</span>
   <span class="cdx-text-input"><input class="cdx-text-input__input" type="date" name="{{ name }}" value="{{ value }}" max="9999-12-31"{% if error_id %} aria-describedby="{{ error_id }}"{% endif %}></span>
@@ -49,9 +46,17 @@
 {% block content %}
 <section class="section-flat" aria-labelledby="quality-history-overview">
 <h2 id="quality-history-overview">{{ t.quality_history.overview }}</h2>
+{% if directory.available %}
+<dl class="analysis-summary quality-history-summary">
+  <div><dt>{{ t.quality_history.total }}</dt><dd>{{ directory.total | grouped_number }}</dd></div>
+  {% for grade, label in directory.grades.items() %}
+  <div><dt>{{ label }}</dt><dd>{{ directory.grade_counts[grade] | grouped_number }}</dd></div>
+  {% endfor %}
+</dl>
+{% endif %}
 <p class="page-description">{{ history.intro | default(t.quality_history.intro) }} <a href="{{ history.catalog_url }}">{{ t.nav.enwiki_articles if history.english else t.quality_analysis.heading }}</a></p>
 {% if not history.available %}
-<p>{{ t.empty.section }}</p>
+<p>{{ t.quality_history.history_unavailable }}</p>
 {% else %}
 {% if history.recognition_chart %}
 <section class="section-flat" aria-labelledby="quality-history-recognitions">
@@ -93,16 +98,16 @@
   {% call accordion(t.quality_analysis.filters, 'quality-history-article-filter', 'h3', 'outline', expanded=true) %}
     <form class="quality-history-article-controls" action="{{ directory.url }}" method="get" role="search" aria-labelledby="quality-history-articles" data-paged-article-search="title case_sensitive script_sensitive regex article_grade workgroup listed_from listed_to">
       {{ pager_fields(directory.filter_fields) }}
-      <div class="quality-history-title">
-        <div class="form-options quality-history-title-options">
-          {% if directory.english %}<div class="quality-history-title-field">{% endif %}
+      <div class="form-fields">
+        <div class="form-field">
           <label class="form-label" for="quality-history-title">{{ t.quality_history.title }}</label>
-          {% if directory.english %}{{ title_input(directory) }}</div>{% endif %}
+          <span class="cdx-text-input{% if directory.error %} cdx-text-input--status-error{% endif %}"><input class="cdx-text-input__input" id="quality-history-title" type="search" name="title" maxlength="{{ directory.title_limit | default(200) }}" value="{{ directory.title }}"{% if directory.error %} aria-invalid="true" aria-describedby="quality-history-title-error"{% endif %}></span>
+        </div>
+        <div class="form-options">
           {% for name in ['case_sensitive', 'script_sensitive', 'regex'] if name != 'script_sensitive' or not directory.english %}
           {{ checkboxes(name, {'1': t.quality_analysis[name]}, ('1',) if directory[name] else ()) }}
           {% endfor %}
         </div>
-        {% if not directory.english %}<div class="form-fields">{{ title_input(directory) }}</div>{% endif %}
         <p id="quality-history-title-error" class="quality-history-search-error" role="alert" data-paged-title-error>{{ directory.error }}</p>
       </div>
       <fieldset class="form-fieldset">
@@ -120,11 +125,11 @@
         <div class="form-options">{{ checkboxes('workgroup', directory.workgroups, directory.selected_workgroups) }}</div>
       </fieldset>
       {% endif %}
+      <p class="table-filter-error" role="status" data-paged-search-error data-failed="{{ t.reports.page_failed }}"></p>
       <div class="form-actions">
         <button class="cdx-button cdx-button--action-progressive cdx-button--weight-primary" type="submit">{{ t.backlog.search_action }}</button>
         <a href="{{ directory.reset }}" data-paged-search-reset{% if not directory.filtered %} hidden{% endif %}>{{ t.quality_history.reset }}</a>
       </div>
-      <p class="table-filter-error" role="status" data-paged-search-error data-failed="{{ t.reports.page_failed }}"></p>
     </form>
   {% endcall %}
   <div class="table-filter-progress">
@@ -186,8 +191,9 @@
       <fieldset class="form-fieldset quality-history-date-range" data-history-date-range>
         <legend>{{ t.quality_history.year }}</legend>
         {{ dates('date_from', 'date_to', history.date_from, history.date_to, 'quality-history-search-error') }}
-        <p class="quality-history-search-error" id="quality-history-search-error" role="status" data-history-date-error data-paged-search-error data-date-order="{{ t.quality_history.date_order }}" data-failed="{{ t.reports.page_failed }}"></p>
+        <p class="quality-history-search-error" id="quality-history-search-error" role="status" data-history-date-error data-date-order="{{ t.quality_history.date_order }}"></p>
       </fieldset>
+      <p class="table-filter-error" role="status" data-paged-search-error data-failed="{{ t.reports.page_failed }}"></p>
       <div class="form-actions">
         <button class="cdx-button cdx-button--action-progressive{% if not directory.available %} cdx-button--weight-primary{% endif %}" type="submit">{{ t.backlog.search_action }}</button>
         <a href="{{ history.reset }}" data-paged-search-reset{% if not history.filtered %} hidden{% endif %}>{{ t.quality_history.reset }}</a>

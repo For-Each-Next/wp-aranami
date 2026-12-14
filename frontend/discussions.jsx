@@ -1,11 +1,18 @@
-/** Display the saved discussion groups and update time. */
+/** Display saved discussion groups in contents order. */
 import { jsx, attribute, display, hasContent } from "./rendering.js";
 import { ArticleEntries, NoticeMessage } from "./articles.jsx";
 
 export function DiscussionsContents({ groups }) {
-    return (groups ?? []).flatMap((section) => section.weeks ? DiscussionsContents({ groups: section.weeks }) : (
-        <li key={section.key}>
-            <a href={"#" + attribute(section.key)}>{display(section.title)}</a>
+    return (groups ?? []).map((group) => (
+        <li key={group.key}>
+            <a href={"#" + attribute(group.key)}>{display(group.title)}</a>
+            <ul>
+                {group.sections.map((section) => (
+                    <li key={section.key}>
+                        <a href={"#" + attribute(section.key)}>{display(section.title)}</a>
+                    </li>
+                ))}
+            </ul>
         </li>
     ));
 }
@@ -15,32 +22,24 @@ function DiscussionSection({ section }) {
     const headingId = section.key + "-heading";
     return (
         <section class="reader-section" id={section.key} aria-labelledby={headingId}>
-            <header class="reader-section-header"><h2 id={headingId}>{display(section.title)}</h2></header>
-            <ArticleEntries section={section} />
+            <h3 id={headingId} data-heading-link="">{display(section.title)}</h3>
+            <ArticleEntries section={section} topicHeading="h4" />
         </section>
     );
 }
 
 export function Discussions(context) {
     const { groups, unavailable, t } = context;
-    const articles = groups?.find((section) => section.key === "discussion-articles");
     return (
         <div class="discussion-archive">
-            <p class="reader-section-intro">{t.discussions.archive_intro}</p>
+            <p class="page-description">{t.discussions.archive_intro}</p>
             {hasContent(unavailable) ? <NoticeMessage message={unavailable} /> : null}
-            {articles ? (
-                <div class="discussion-archive-grid">
-                    <div class="reader-panel" id={articles.key} role="group" aria-labelledby={articles.key + "-heading"}>
-                        <span class="visually-hidden" id={articles.key + "-heading"}>{display(articles.title)}</span>
-                        {articles.weeks.map((week) => <DiscussionSection key={week.key} section={week} />)}
-                    </div>
-                    <div class="discussion-sidebar reader-panel reader-panel--secondary">
-                        {groups.filter((section) => section !== articles).map((section) => (
-                            <DiscussionSection key={section.key} section={section} />
-                        ))}
-                    </div>
-                </div>
-            ) : null}
+            {groups?.map((group) => (
+                <section key={group.key} class="section-flat" id={group.key} aria-labelledby={group.key + "-heading"}>
+                    <h2 id={group.key + "-heading"}>{display(group.title)}</h2>
+                    {group.sections.map((section) => <DiscussionSection key={section.key} section={section} />)}
+                </section>
+            ))}
         </div>
     );
 }

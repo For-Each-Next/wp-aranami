@@ -17,8 +17,10 @@ before making any live changes.
    counts and any recorded outcome. An ended vote can still lack a result.
 3. **Active discussions** highlights recent topics from the past seven
    days. Open **Recent discussions** (`/discussions/`) for the past 28
-   days. Article topics are grouped by week. Drafts, projects and portals,
-   categories and templates, and other discussions have separate sections.
+   days. In **Contents**, choose a week under **Article discussions**
+   or a page type under **Non-article discussions**. Select a time to
+   see the exact date and available author. The **Last comment** link
+   opens the comment itself.
    “New” means opened within 48 hours. An active topic has a comment in the
    past seven days, at least three participants and at least ten comments.
 4. Check the dates on Main Page appearances and the period shown above
@@ -31,9 +33,13 @@ Use the language menu to switch between English, 简体中文 and 繁體中文.
 The choice is remembered. Wiki titles and source text can remain in their
 original language. On narrow screens, open **Contents** beside the wordmark.
 With the keyboard, use **Skip to content**, or open a navigation menu and
-use the arrow keys, Home, End and Escape. The link control beside an
-eligible heading copies a Toolforge wikilink without the language choice.
-If clipboard access fails, copy the offered text manually.
+use the arrow keys, Home, End and Escape.
+
+Hover over a heading or use Tab to reveal its **#** link on the left.
+On touch screens the link stays visible. Select it to jump to the section
+and copy a Toolforge wikilink without the language choice. The **#** by the
+page title copies a link to the whole page. If clipboard access fails,
+copy the selected text manually.
 
 ## Find an article or a translation opportunity
 

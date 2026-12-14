@@ -144,7 +144,12 @@
 
 {% macro edit_activity(chart, page_id, history) %}
 {% if chart or page_id %}
-<div class="analysis-activity" data-quality-edit-activity='{{ chart | tojson }}' data-activity-label="{{ t.quality_analysis.edit_history }}" data-edit-tooltip="{{ t.quality_analysis.edit_tooltip }}"{% if page_id %} data-page-id="{{ page_id }}" data-assessment-label="{{ t.quality_analysis.assessment_history }}" data-prose-label="{{ t.quality_analysis.prose }}" data-prose-unit="{{ t.quality_analysis.prose_unit }}" data-prose-tooltip="{{ t.quality_analysis.prose_tooltip }}"{% endif %}{% if history is defined %} data-quality-history='{{ history | tojson }}'{% endif %}>
+<div class="analysis-activity" data-quality-edit-activity='{{ chart | tojson }}'
+  data-activity-label="{{ t.quality_analysis.edit_history }}" data-edit-tooltip="{{ t.quality_analysis.edit_tooltip }}"
+  data-annual-values="{{ t.quality_analysis.annual_values }}" data-year-label="{{ t.quality_analysis.year }}"
+  {% if page_id %}data-page-id="{{ page_id }}" data-assessment-label="{{ t.quality_analysis.assessment_history }}"
+  data-prose-label="{{ t.quality_analysis.prose_axis }}" data-prose-unit="{{ t.quality_analysis.prose_unit }}" data-prose-tooltip="{{ t.quality_analysis.prose_tooltip }}"{% endif %}
+  {% if history is defined %}data-quality-history='{{ history | tojson }}'{% endif %}>
   {% if chart %}<noscript>{{ t.quality_analysis.edit_history }} · {{ chart.peak_label }}</noscript>{% endif %}
 </div>
 {% endif %}

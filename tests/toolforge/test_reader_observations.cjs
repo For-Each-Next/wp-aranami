@@ -12,18 +12,18 @@ const generation = "a".repeat(64);
 const etag = 'W/"' + generation + '"';
 const idle = () => new Promise(resolve => setImmediate(resolve));
 
-function fixture() {
+function fixture(locale = "zh-tw", language = "zh-Hant-TW") {
     const location = new URL("https://aranami.test/discussions/?lang=zh-hant#discussion-week-1");
     const document = new EventTarget();
     const window = new EventTarget();
-    const dataset = { observationGeneration: generation, observationLocale: "zh-tw" };
+    const dataset = { observationGeneration: generation, observationLocale: locale };
     const content = { dataset, isConnected: true, contains: () => false };
     const requests = [];
     const timers = new Map();
     let time = 0;
     Object.assign(document, {
         hidden: false,
-        documentElement: { lang: "zh-Hant-TW" },
+        documentElement: { lang: language },
         querySelector: selector => selector.startsWith("#main") ? content : null,
         querySelectorAll: () => [content, content],
         getSelection: () => null,
@@ -93,6 +93,16 @@ test("server-rendered observations delay the first check and pause hidden tabs",
     await page.advance(0);
     assert.equal(page.requests.length, 2);
     assert.equal(page.requests[1].options.headers["If-None-Match"], etag);
+});
+
+test("discussion refreshes pin the initial regional text choice", async () => {
+    for (const [locale, language] of [
+        ["zh-sg", "zh-Hans-SG"], ["zh-my", "zh-Hans-MY"], ["zh-mo", "zh-Hant-MO"],
+    ]) {
+        const page = fixture(locale, language);
+        await page.advance(30_000);
+        assert.equal(page.requests[0].url.search, "?locale=" + locale);
+    }
 });
 
 test("page suspension aborts one in-flight request and rejects its late result", async () => {

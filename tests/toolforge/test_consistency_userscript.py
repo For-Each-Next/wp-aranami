@@ -87,11 +87,20 @@ class TestConsistencyUserscript(TestCase):
             assert '<button type="button" class="cdx-button' in table
             assert "data-consistency-packet=" in table
             assert "data-consistency-detail" in table
-            assert re.search(
-                r'ui-button--weight-normal"[^>]*>'
-                f"{interface.text('consistency.repair.edit_manually')}</a>",
+            manual = re.search(
+                r'<a href="https://zh.wikipedia.org/[^"]+section=0[^"]*" '
+                r'target="_blank" rel="noopener" '
+                r'class="consistency-manual-link">'
+                r"(.*?)</a>",
                 dialog,
             )
+            assert manual is not None
+            label = manual.group(1)
+            assert label.startswith(
+                interface.text("consistency.repair.edit_manually")
+            )
+            assert '#link-external"></use>' in label
+            assert interface.text("nav.opens_new_tab") in label
             assert re.search(
                 r'<div class="consistency-code">\s*'
                 f"<h5>{interface.text('consistency.repair.manual_code')}</h5>",

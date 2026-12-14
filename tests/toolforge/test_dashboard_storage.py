@@ -27,7 +27,8 @@ from data.website import (
     save_snapshot,
     validate_dashboard_snapshot,
 )
-from webservice import pages, reader_observations
+from shared.review_sources import DISCUSSION_VARIANTS
+from webservice import browser, pages, reader_observations
 from webservice.server import create_app
 
 
@@ -66,6 +67,38 @@ def _document(stamp: str = "2026-11-14T12:00:00Z") -> dict:
     }
     assert validate_dashboard_snapshot(result)
     return result
+
+
+def localized_discussions() -> dict:
+    """Build one recent topic with seven distinguishable plain texts.
+
+    Returns:
+        A saved review report for both live and prepared reader tests.
+    """
+    observed = dt.datetime.now(dt.UTC).isoformat(timespec="seconds")
+    talk = "https://zh.wikipedia.org/wiki/Talk:Fixture"
+    openings = {
+        key: f"@Nostalgiacn <原文> ({key})" for key in DISCUSSION_VARIANTS
+    }
+    topic = {
+        "title": "-{大宇资讯}-",
+        "title_variants": {
+            key: f"大宇资讯 ({key})" for key in DISCUSSION_VARIANTS
+        },
+        "extract": openings["zh"],
+        "extract_variants": openings,
+        "url": f"{talk}#Discussion",
+        "review_type": "discussion",
+        "review_url": f"{talk}#Discussion",
+        "replied_url": f"{talk}#c-Test-123",
+        "subject_title": "Fixture",
+        "subject_url": "https://zh.wikipedia.org/wiki/Fixture",
+        "started_at": observed,
+        "replied_at": observed,
+        "participant_count": 1,
+        "comment_count": 1,
+    }
+    return {"items": [], "discussions": [topic]}
 
 
 class ReaderObservationTests(TestCase):
@@ -146,6 +179,151 @@ class ReaderObservationTests(TestCase):
         load.assert_not_called()
         load_labels.assert_not_called()
         render.assert_not_called()
+
+    def test_partial_article_introductions_share_the_saved_original(
+        self,
+    ) -> None:
+        """Fill missing display scripts without inventing API data."""
+        dashboard = _document()
+        article = {
+            "title": "Fixture",
+            "url": "https://zh.wikipedia.org/wiki/Fixture",
+            "review_type": "fac",
+            "review_url": "https://zh.wikipedia.org/wiki/Wikipedia:FAC#Fixture",
+            "started_at": dashboard["updated_at"],
+            "extract": None,
+            "extract_hant": None,
+            "extract_zh": "電子遊戲与音乐。",
+            "extract_tw": "臺灣遊戲。",
+            "extract_hk": "香港遊戲。",
+        }
+        dashboard["reviews"] = {"items": [article]}
+        assert validate_dashboard_snapshot(dashboard)
+        save_snapshot(self.path, dashboard)
+        for locale, language, text in (
+            ("en", "zh-Hans", "电子游戏与音乐。"),
+            ("zh", "zh", "電子遊戲与音乐。"),
+            ("zh-hans", "zh-Hans", "电子游戏与音乐。"),
+            ("zh-sg", "zh-Hans", "电子游戏与音乐。"),
+            ("zh-my", "zh-Hans", "电子游戏与音乐。"),
+            ("zh-hant", "zh-Hant", "電子遊戲與音樂。"),
+            ("zh-tw", "zh-Hant-TW", "臺灣遊戲。"),
+            ("zh-hk", "zh-Hant-HK", "香港遊戲。"),
+            ("zh-mo", "zh-Hant-HK", "香港遊戲。"),
+        ):
+            with self.subTest(locale=locale):
+                markup = f'<bdi lang="{language}">{text}</bdi>'
+                headers = {"Accept-Language": locale}
+                assert markup in self.client.get("/", headers=headers).text
+                model = self.client.get(
+                    "/", headers={**headers, "Accept": browser.PAGE_DATA_TYPE}
+                ).json()
+                card = model["context"]["reviews"]["cards"][0]
+                assert card["extract_language"] == language
+                assert card["extract"] == text
+                update = self.client.get(
+                    f"/?locale={locale}",
+                    headers={"Accept": reader_observations.MEDIA_TYPE},
+                ).json()
+                assert markup in update["html"]
+        raw = self.client.get("/api/dashboard").json()
+        assert raw["reviews"]["items"][0] == article
+
+    def test_discussion_variants_keep_wiki_destinations(self) -> None:
+        """Serve the chosen saved text in native and Vue views."""
+        dashboard = _document()
+        dashboard["reviews"] = localized_discussions()
+        topic = dashboard["reviews"]["discussions"][0]
+        save_snapshot(self.path, dashboard)
+        for route in reader_observations.ROUTES:
+            for header, variant, language in (
+                ("en", "zh", "zh"),
+                ("zh", "zh", "zh"),
+                ("zh-CN", "zh-cn", "zh-CN"),
+                ("zh-Hans-TW", "zh-cn", "zh-CN"),
+                ("zh-Hant", "zh-tw", "zh-TW"),
+                ("zh-TW", "zh-tw", "zh-TW"),
+                ("zh-HK", "zh-hk", "zh-HK"),
+                ("zh-Hant-MO", "zh-mo", "zh-MO"),
+                ("zh-CN;q=0.4,zh-SG", "zh-sg", "zh-SG"),
+                ("zh-Hans-MY", "zh-my", "zh-MY"),
+            ):
+                with self.subTest(route=route, header=header):
+                    headers = {"Accept-Language": header}
+                    html = self.client.get(route, headers=headers).text
+                    assert f'href="{topic["review_url"]}"' in html
+                    assert f'href="{topic["replied_url"]}"' in html
+                    assert f">大宇资讯 ({variant})</a>" in html
+                    assert (
+                        f'<bdi lang="{language}">@Nostalgiacn '
+                        f"&lt;原文&gt; ({variant})</bdi>"
+                    ) in html
+                    assert topic["title"] not in html
+                    headers["Accept"] = browser.PAGE_DATA_TYPE
+                    response = self.client.get(route, headers=headers)
+                    context = response.json()["context"]
+                    section = (
+                        context["discussions"]
+                        if route == "/"
+                        else context["groups"][0]["sections"][0]
+                    )
+                    card = section["cards"][0]
+                    assert card["discussion_language"] == language
+                    assert card["extract_language"] == language
+                    assert (
+                        topic["title_variants"][variant]
+                        in card["discussion_link"]
+                    )
+                    assert (
+                        card["extract"] == topic["extract_variants"][variant]
+                    )
+                    assert "extract_variants" not in response.text
+
+    def test_pinned_region_survives_script_switch(self) -> None:
+        """Keep compatible regions and isolate their validators."""
+        route = "/discussions/"
+        regional = {"Accept-Language": "zh-SG"}
+        initial = self.client.get(route + "?lang=zh-hans", headers=regional)
+        assert 'data-observation-locale="zh-sg"' in initial.text
+        headers = self.initial_headers(route, "zh-SG")
+        dashboard = _document()
+        dashboard["reviews"] = localized_discussions()
+        save_snapshot(self.path, dashboard)
+        changed = self.client.get(route + "?lang=zh-hant", headers=regional)
+        assert "大宇资讯 (zh-tw)" in changed.text
+        macau = self.client.get(
+            route,
+            headers={"Accept-Language": "en,zh-SG,zh-MO;q=0.8,zh-TW;q=0.7"},
+        )
+        assert "大宇资讯 (zh-mo)" in macau.text
+        result = self.client.get(route + "?locale=zh-sg", headers=headers)
+        assert result.headers["Content-Language"] == "zh-Hans-SG"
+        assert "大宇资讯 (zh-sg)" in result.json()["html"]
+        headers["If-None-Match"] = result.headers["ETag"]
+        other = self.client.get(route + "?locale=zh-my", headers=headers)
+        assert other.headers["ETag"] != result.headers["ETag"]
+        assert "大宇资讯 (zh-my)" in other.json()["html"]
+        self.client.cookies.clear()
+        ordinary = self.client.get("/about/", headers=regional)
+        assert ordinary.headers["Content-Language"] == "zh-Hans"
+
+    def test_partial_and_legacy_discussions_retain_saved_text(self) -> None:
+        """Fall back to Chinese and identify its language accurately."""
+        dashboard = _document()
+        dashboard["reviews"] = localized_discussions()
+        topic = dashboard["reviews"]["discussions"][0]
+        for key in ("title_variants", "extract_variants"):
+            del topic[key]["zh-hk"]
+        save_snapshot(self.path, dashboard)
+        html = self.client.get("/", headers={"Accept-Language": "zh-HK"}).text
+        assert ">大宇资讯 (zh)</a>" in html
+        assert '<bdi lang="zh">@Nostalgiacn &lt;原文&gt; (zh)</bdi>' in html
+        del topic["title_variants"], topic["extract_variants"]
+        topic.update(title="Legacy", extract="Original text")
+        save_snapshot(self.path, dashboard)
+        html = self.client.get("/", headers={"Accept-Language": "zh"}).text
+        assert ">Legacy</a>" in html
+        assert '<bdi lang="zh">Original text</bdi>' in html
 
     def test_changed_views_reuse_localized_content(self) -> None:
         """Deliver native regions after an atomic replacement."""

@@ -15,6 +15,7 @@ talk page. Each finding retains its source revision and comment anchor.
 from __future__ import annotations
 
 import datetime as dt
+import logging
 import operator
 from functools import partial
 from itertools import batched, takewhile
@@ -25,16 +26,26 @@ import polars as pl
 from mwparserfromhell.nodes import Heading
 from mwparserfromhell.wikicode import Wikicode
 from pywikibot import Page
+from pywikibot.exceptions import Error
 
 from data.website import read_timestamp
 from shared.assessment_profiles import assessment_profile
 from shared.config import PROJECT_TALK_PAGES
-from shared.review_sources import COMMUNITY_SOURCES
-from shared.sources.discussions import read_comments
+from shared.review_sources import (
+    COMMUNITY_SOURCES,
+    DISCUSSION_TEXT_LIMIT,
+    DISCUSSION_VARIANTS,
+)
+from shared.sources.discussions import (
+    DISCUSSION_BATCH_SIZE,
+    convert_discussion_texts,
+    fallback_discussion_text,
+    read_comments,
+)
 from shared.sources.quarry.revisions import page_info
 from shared.sources.revisions import has_revision_cache
 from shared.support.titles import page_url
-from tasks.zhwiki.review_cache import ITEM_SCHEMA, ReviewCache
+from tasks.zhwiki.review_cache import DISCUSSION_SCHEMA, ReviewCache
 from tasks.zhwiki.reviews import (
     _activity,
     _plain_heading,
@@ -51,7 +62,9 @@ if TYPE_CHECKING:
 
     from pywikibot.site import BaseSite
 
+_LOGGER = logging.getLogger(__name__)
 _PROJECT_TALK = PROJECT_TALK_PAGES["zhwiki"]
+_REQUEST_LIMIT = 4 * len(DISCUSSION_VARIANTS)
 _TOPIC_LEVEL = 2
 _SUBTOPIC_LEVEL = 3
 _ASSESSMENTS = assessment_profile("zhwiki", "电子游戏")
@@ -193,6 +206,142 @@ def _opening_summary(text: str) -> str | None:
     if end == len(text) or summary.endswith(("…", "...")):
         return summary
     return summary + "…"
+
+
+def _conversion_prefix(text: str, limit: int = DISCUSSION_TEXT_LIMIT) -> str:
+    """Bound an input without splitting a local language choice.
+
+    Returns:
+        Visible text retaining complete conversion rules and an ellipsis
+        when the source exceeds the parser's input allowance.
+    """
+    text = " ".join(text.split())
+    if len(text) <= limit:
+        return text
+    prefix = text[: limit - 1]
+    if (start := prefix.rfind("-{")) > prefix.rfind("}-"):
+        prefix = prefix[:start]
+    return prefix.rstrip() + "…"
+
+
+def _convert_batch(site: BaseSite, rows: list[dict], variant: str) -> None:
+    """Save paired labels after a complete ordered parser response."""
+    pairs = [
+        (_conversion_prefix(row["title"]), row["extract"]) for row in rows
+    ]
+    texts = tuple(
+        dict.fromkeys(text for pair in pairs for text in pair if text)
+    )
+    labels = convert_discussion_texts(site, texts, variant=variant)
+    converted = dict(zip(texts, labels, strict=True))
+    for row, (title, opening) in zip(rows, pairs, strict=True):
+        row["title_variants"] = row.get("title_variants") or {}
+        row["extract_variants"] = row.get("extract_variants") or {}
+        row["title_variants"][variant] = converted[title]
+        row["extract_variants"][variant] = (
+            _opening_summary(converted[opening]) if opening else None
+        )
+
+
+def _conversion_batches(
+    rows: Iterator[dict], isolated: set[str]
+) -> Iterator[tuple[str, list[dict]]]:
+    """Group missing conversions, keeping rejected topics separate.
+
+    Yields:
+        At most half a request's capacity in topics, with space for
+        both the heading and the opening in each language.
+    """
+    for batch in batched(rows, DISCUSSION_BATCH_SIZE // 2, strict=False):
+        for variant in DISCUSSION_VARIANTS:
+            groups: dict[str | None, list[dict]] = {}
+            for row in batch:
+                if (row.get("title_variants") or {}).get(variant):
+                    continue
+                url = row["review_url"]
+                groups.setdefault(url if url in isolated else None, []).append(
+                    row
+                )
+            for group in groups.values():
+                yield variant, group
+
+
+def _convert_topics(
+    rows: list[dict],
+    *,
+    site: BaseSite,
+    start: str,
+    end: str,
+    should_yield: Callable[[], bool] | None,
+) -> bool:
+    """Complete missing display labels on current visible revisions.
+
+    Returns:
+        Whether this pass acquired any complete batches. Missing labels
+        stay due, including after parser throttling or a deadline.
+    """
+    active = (
+        row
+        for row in rows
+        if start <= row["replied_at"] <= end
+        and not all(
+            (row.get("title_variants") or {}).get(code)
+            for code in DISCUSSION_VARIANTS
+        )
+    )
+    requests = 0
+    updated = False
+    isolated: set[str] = set()
+    for variant, batch in _conversion_batches(active, isolated):
+        pending = [batch]
+        while pending:
+            if requests >= _REQUEST_LIMIT or (should_yield and should_yield()):
+                return updated
+            requests += 1
+            group = pending.pop()
+            try:
+                _convert_batch(site, group, variant)
+            except ValueError:
+                if len(group) > 1:
+                    middle = len(group) // 2
+                    pending.extend((group[middle:], group[:middle]))
+                else:
+                    isolated.add(group[0]["review_url"])
+                    _LOGGER.warning(
+                        "Incomplete discussion labels for %s.", variant
+                    )
+            except OSError, Error:
+                _LOGGER.warning("Deferring discussion language conversion.")
+                return updated
+            else:
+                updated = True
+    return updated
+
+
+def _public_topic(row: dict) -> dict:
+    """Return saved display variants with a plain default fallback."""
+    titles = {
+        code: title
+        for code, title in (row["title_variants"] or {}).items()
+        if title
+    }
+    extracts = {
+        code: (row["extract_variants"] or {}).get(code) for code in titles
+    }
+    if "zh" not in titles:
+        titles["zh"] = (
+            fallback_discussion_text(_conversion_prefix(row["title"])) or "…"
+        )
+        extracts["zh"] = _opening_summary(
+            fallback_discussion_text(row["extract"] or "")
+        )
+    return {
+        **row,
+        "url": row["review_url"],
+        "extract": extracts["zh"],
+        "title_variants": titles,
+        "extract_variants": extracts,
+    }
 
 
 def _with_subjects(
@@ -352,7 +501,9 @@ def _rendered_topics(
         active_since: Optional earliest activity needing rendered text.
 
     Returns:
-        Topics with rendered opening excerpts and verified reply URLs.
+        Topics with rendered opening prefixes and verified reply URLs.
+        Keep local rules until each language's sentence boundaries can
+        be measured.
         Missing or ambiguous comment identities retain unknown values.
         Source failures propagate before the cache or dataset advances.
 
@@ -383,7 +534,11 @@ def _rendered_topics(
         row = {**original, "extract": None, "replied_url": None}
         opening = identities.get((row["nominator"], row["started_at"]), [])
         if len(opening) == 1:
-            row["extract"] = _opening_summary(opening[0].text)
+            # Leave room for longer regional wording before summarizing.
+            row["extract"] = (
+                _conversion_prefix(opening[0].text, DISCUSSION_TEXT_LIMIT // 2)
+                or None
+            )
         latest = identities.get((row["replied_by"], row["replied_at"]), [])
         if len(latest) == 1:
             row["replied_url"] = _url(
@@ -525,7 +680,8 @@ def collect_discussions(  # ruff: ignore[too-many-arguments]
         if observed is not None
         else _recent_talks(site, _talk_titles(site, membership), boundary)
     )
-    # Reparse cached revisions with the current archive rules.
+    start = boundary.isoformat(timespec="seconds")
+    end = now.isoformat(timespec="seconds")
     cache = ReviewCache(
         site,
         cache_directory / "discussion-sources-30d-v4"
@@ -533,6 +689,13 @@ def collect_discussions(  # ruff: ignore[too-many-arguments]
         else None,
         now,
         should_yield=should_yield,
+        convert_discussions=partial(
+            _convert_topics,
+            site=site,
+            start=start,
+            end=end,
+            should_yield=should_yield,
+        ),
     )
     rows = cache.read(
         {
@@ -552,14 +715,11 @@ def collect_discussions(  # ruff: ignore[too-many-arguments]
     )
     frame = pl.DataFrame(
         rows,
-        schema=ITEM_SCHEMA
+        schema=DISCUSSION_SCHEMA
         | {"source_title": pl.String, "source_revision": pl.Int64},
     ).filter(
-        pl.col("replied_at").is_between(
-            pl.lit(boundary.isoformat(timespec="seconds")),
-            pl.lit(now.isoformat(timespec="seconds")),
-        ),
+        pl.col("replied_at").is_between(pl.lit(start), pl.lit(end)),
     )
     public = _ordered_topics(_with_subjects(frame, membership, site), site)
     cache.save()
-    return [{**row, "url": row["review_url"]} for row in public.to_dicts()]
+    return [_public_topic(row) for row in public.to_dicts()]
