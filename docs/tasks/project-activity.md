@@ -68,7 +68,14 @@ The hub checks unfinished daily work again at the top of each hour.
 - `enwp_key_articles` uses both daily snapshots for the same boundary.
   Both pages sit under `数据库报告/`. `英文维基百科重要条目`
   covers Top and High importance. `英文维基百科优质条目` covers FA,
-  FL and GA. Check each page's `body`, `count_all` and per-group counters.
+  FL and GA. Its `参评条目` section lists active nominations. The collector
+  reads the notice in the captured public talk revision to determine
+  [nomination dates](../../src/tasks/enwiki/reviews.py). GAN uses the
+  `GA nominee` timestamp. FAC and FLC use the creation date of the
+  subpage named in the notice. Entries with unknown dates appear last.
+  A successful refresh replaces invalid nomination records even when
+  the result is empty. Check each page's `body`, `count_all` and
+  per-group counters.
 - `pexbot` selects pages in `Category:PexBot数据库报告订阅` at or below
   `数据库报告`. A PexBot edit within 24 hours or a successful delegation
   that UTC day prevents another request. **The refresh GET can write

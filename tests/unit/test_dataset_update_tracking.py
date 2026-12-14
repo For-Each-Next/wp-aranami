@@ -73,13 +73,6 @@ class TestDatasetUpdateTracking(TestCase):
         """
         return read_updates(self.runtime)["tasks"]["quality-analysis"]
 
-    def test_native_task_identifier_accepts_underscores(self) -> None:
-        """Retain assessment-log collection observations."""
-        task = "fetch-assessment_log"
-        run = {**_run(1, finished=True), "task_id": task}
-        save_run(self.runtime, run)
-        assert read_updates(self.runtime)["tasks"][task]["current"] == run
-
     def test_private_sources_do_not_create_update_copies(self) -> None:
         """Ignore the original cache path and renamed private tables."""
         run = _run(1)
@@ -300,6 +293,23 @@ class TestRecentDatasetUpdates(TestCase):
         row["finished_at"] = run["finished_at"]
         run["files"][filename] = row
         return run
+
+    def test_report_task_ids_survive_completion_and_reopening(self) -> None:
+        """Preserve report identities in both update indexes."""
+        tasks = ("fetch-assessment_log", "fetch-enwp_key_articles")
+        expected = set()
+        for number, task in enumerate(tasks, start=1):
+            name = f"data/parsed/report-{number}.parquet"
+            expected.add((task, name))
+            run = self.completed(number, name)
+            run["task_id"] = task
+            save_run(self.runtime, run)
+            saved = read_updates(self.runtime)
+            assert saved["tasks"][task]["current"]["run_id"] == run["run_id"]
+            assert expected == {
+                (item["task_id"], item["file"]["filename"])
+                for item in saved["recent"]
+            }
 
     def test_recent_file_survives_third_run_and_preserves_baseline(
         self,

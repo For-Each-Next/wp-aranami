@@ -46,6 +46,7 @@ _MAX_RECENT = 4096
 _RECENT_AGE = dt.timedelta(hours=2)
 _LOCK = RLock()
 _ID = re.compile(r"[0-9a-f]{32}")
+_TASK_ID = re.compile(r"[a-z][a-z0-9_-]{0,79}")
 _STATES = {"pending", "running", "succeeded", "failed", "unknown"}
 
 
@@ -271,9 +272,10 @@ def _validate(value: dict, runtime: Path) -> dict[Path, os.stat_result | None]:
         message = "Invalid dataset-update task count."
         raise ValueError(message)
     for task, records in tasks.items():
-        if not re.fullmatch(r"[a-z][a-z0-9_-]{0,79}", task) or set(
-            records,
-        ) != {"previous", "current"}:
+        if not _TASK_ID.fullmatch(task) or set(records) != {
+            "previous",
+            "current",
+        }:
             message = "Invalid dataset-update task identity."
             raise ValueError(message)
         for run in records.values():
@@ -318,7 +320,7 @@ def _validate_recent(
         if (
             set(item) != {"run_id", "task_id", "file"}
             or not _ID.fullmatch(item["run_id"])
-            or not re.fullmatch(r"[a-z][a-z0-9-]{0,79}", item["task_id"])
+            or not _TASK_ID.fullmatch(item["task_id"])
         ):
             message = "Invalid recent dataset-update identity."
             raise ValueError(message)

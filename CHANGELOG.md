@@ -1,5 +1,12 @@
 # Aranami changelog
 
+## 2026.1214.0 · 14 December 2026
+
+- Keep completed daily report file updates visible in the two-hour
+  activity history for every configured task ID.
+- Replace invalid English nomination records when the last active
+  review closes. Reuse the validated empty selection on later reads.
+
 ## 2026.1213.15 · 13 December 2026
 
 - Reuse validated execution records between article worker polls. Start

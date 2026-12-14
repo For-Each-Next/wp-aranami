@@ -244,8 +244,13 @@ bytes and a title of 1–800 UTF-8 bytes. Each
 [source activity label](../../src/shared/support/activity.py) allows up
 to 512 characters and excludes U+0000 through U+001F.
 
-[Dataset updates](../../src/data/runtime/dataset_updates.py) track recent file
-outcomes for two hours. [Log rotation](../../src/data/runtime/log_store.py)
+[Dataset updates](../../src/data/runtime/dataset_updates.py) in
+`state/observability/dataset-updates.json` track each file's latest
+outcome over a two-hour window. The keys in `tasks` and the `task_id`
+field in each `recent` record use the collector's task ID, such as
+`fetch-assessment_log`. An ID starts with a lowercase ASCII letter
+followed by up to 79 lowercase ASCII letters, digits, underscores or
+hyphens. [Log rotation](../../src/data/runtime/log_store.py)
 bounds `logs/activity/YYYYMMDD.NNN.jsonl` and
 `logs/diagnostics/YYYYMMDD.NNN.log` together to 30 days and 512 MiB.
 

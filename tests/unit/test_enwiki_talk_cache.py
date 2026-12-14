@@ -190,6 +190,23 @@ class EnglishTalkCacheTests(TestCase):
         assert enwiki.read_reviews()["oldid"].to_list() == [203]
         assert not (self.root / "data/raw").exists()
 
+    def test_empty_review_cohort_replaces_invalid_evidence_once(self) -> None:
+        """Recover a damaged selection even after all reviews close."""
+        self._collect(_source())
+        invalid = enwiki.read_reviews().with_columns(
+            pl.lit("GAR").alias("en_reviews")
+        )
+        enwiki.REVIEWS.write(enwiki.review_path(), invalid)
+        self.api.reset_mock()
+        pages = invalid.select("page_id", "en_reviews").clear()
+        with self.assertLogs(reviews.__name__, level="WARNING"):
+            reviews.review_dates(pages, talk_observations=pl.DataFrame())
+        assert enwiki.read_reviews().is_empty()
+        with patch.object(enwiki, "save_reviews") as write:
+            reviews.review_dates(pages, talk_observations=pl.DataFrame())
+            write.assert_not_called()
+        self.api.assert_not_called()
+
     def test_current_restrictions_override_public_daily_evidence(self) -> None:
         """Withdraw daily facts upon a later visibility restriction."""
         self._collect(_source())

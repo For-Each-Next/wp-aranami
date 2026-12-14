@@ -202,9 +202,11 @@ def review_dates(
         Each requested article ID and its nullable review start date.
     """
     epoch = store.visibility_epoch()
+    rebuild = False
     try:
         saved = enwiki.read_reviews()
     except ValueError:
+        rebuild = True
         _LOGGER.warning(
             "Rebuilding invalid English nominations.", exc_info=True
         )
@@ -215,7 +217,7 @@ def review_dates(
         site = pywikibot.Site("en", "wikipedia")
         current = _nominations(site, pages, talk_observations, saved)
         result = _resolve_starts(site, current, saved).sort("page_id")
-    if not saved.equals(result):
+    if rebuild or not saved.equals(result):
         with store.publish(epoch):
             enwiki.save_reviews(result)
     return pages.select("page_id").join(
