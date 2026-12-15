@@ -34,7 +34,7 @@ from data.website import (
 from shared.assessment_profiles import assessment_profile
 from shared.config import HOMEPAGE_FORECAST_DAYS, routine_configuration
 from shared.deployment import project_version, resource_root
-from shared.newsletter import Issue
+from shared.newsletter import DRAFT_HEADINGS, Issue
 from shared.support.timestamps import parse_aware_timestamp
 from updater.edit_summary import EditSummary
 from webservice import browser
@@ -3507,7 +3507,7 @@ def render_newsletter(  # ruff: ignore[too-many-arguments]
         "專題": "feature",
         "訪談": "interview",
     }
-    draft_order = {label: index for index, label in enumerate(labels)}
+    draft_order = {label: index for index, label in enumerate(DRAFT_HEADINGS)}
     automatic = value.get("automatic_issue", value["issue"])
     previous = Issue.parse(str(automatic)).previous
     choices = value.get("issue_choices", [previous, automatic])
@@ -3569,6 +3569,9 @@ def render_newsletter(  # ruff: ignore[too-many-arguments]
         drafts=[
             {
                 **draft,
+                "heading_id": DRAFT_HEADINGS[
+                    draft["label"].lstrip("/") or "主頁"
+                ],
                 "heading": page.text(
                     "newsletter.page."
                     + labels[draft["label"].lstrip("/") or "主頁"],

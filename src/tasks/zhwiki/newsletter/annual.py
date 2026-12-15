@@ -30,10 +30,13 @@ from data.newsletter.validation import valid_dyk_subcategory, year_quarters
 from shared.assessment_profiles import assessment_profile
 from shared.newsletter import (
     DYK_CHARACTER_CATEGORY,
+    DYK_CHARACTER_HEADING,
     DYK_GAME_HEADING,
+    DYK_GAME_UNCLASSIFIED,
     DYK_PROJECT_DATABASE_TITLES,
     DYK_PROJECTS,
     DYK_UNCLASSIFIED_HEADING,
+    DYK_UNCLASSIFIED_SIMPLIFIED,
     Issue,
     annual_dyk_category_labels,
 )
@@ -281,6 +284,11 @@ def _dyk_category_bullets(
         label: category
         for category, label in annual_dyk_category_labels(year).items()
     }
+    aliases = {
+        ("*", "游戏作品"): DYK_GAME_HEADING,
+        ("*", "角色与元素"): DYK_CHARACTER_HEADING,
+        ("**", DYK_UNCLASSIFIED_SIMPLIFIED): DYK_UNCLASSIFIED_HEADING,
+    }
     parent = None
     for line in lines:
         if line.startswith("*") and not line.startswith("**"):
@@ -288,12 +296,14 @@ def _dyk_category_bullets(
         if (match := _CATEGORY_BULLET.match(line)) is None:
             continue
         marker, label = match[1], match[2].strip()
+        label = aliases.get((marker, label), label)
         category = categories.get((marker, label))
         subgroup = None
         if marker == "*":
-            parent = (
-                DYK_GAME_HEADING if label == DYK_GAME_HEADING else category
-            )
+            parent = category
+            if label == DYK_GAME_HEADING:
+                parent = DYK_GAME_HEADING
+                category = DYK_GAME_UNCLASSIFIED
         elif parent == DYK_CHARACTER_CATEGORY:
             category = parent
             subgroup = None if label == DYK_UNCLASSIFIED_HEADING else label

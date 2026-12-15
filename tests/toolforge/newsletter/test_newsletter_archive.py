@@ -252,18 +252,27 @@ class NewsletterDraftArchiveTests(TestCase):
                 'name="date" type="date" value="2026-03-01"' in response.text
             )
             assert 'datetime="2026-03-01"' in response.text
+            for page in (response, saved):
+                assert 'id="newsletter-heading-4">Feature</h2>' in page.text
+                assert 'aria-labelledby="newsletter-heading-4 ' in page.text
+                assert (
+                    "[{{fullurl:toolforge:aranami/newsletter/"
+                    "|issue=2027-01#newsletter-heading-4}} 此處]"
+                ) in unescape(page.text)
             if clock.day == 2:
                 assert (
-                    "* '''角色與元素\uff081\uff09'''\uff1a"
+                    "* '''角色與元素\uff081\uff09'''\uff1a\n"
+                    "** '''其他\uff080\uff09'''\uff1a\uff08無\uff09\n"
+                    "** '''待分類\uff081\uff09'''\uff1a"
                     "[[:March archived feature]]<!-- 0301 -->"
                 ) in unescape(response.text)
             else:
                 assert (
-                    "* '''待分類\uff081\uff09'''\uff1a"
+                    "\n* '''待分類\uff081\uff09'''\uff1a"
                     "[[:March archived feature]]<!-- 0301 -->"
                 ) in unescape(response.text)
             assert (
-                "* '''待分類\uff081\uff09'''\uff1a"
+                "\n* '''待分類\uff081\uff09'''\uff1a"
                 "[[:March archived feature]]<!-- 0301 -->"
             ) in unescape(saved.text)
             assert response.text.count("data-newsletter-wikitext") == 1

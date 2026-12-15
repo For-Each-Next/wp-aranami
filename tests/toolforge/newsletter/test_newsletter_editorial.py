@@ -160,12 +160,13 @@ class EditorialDraftTests(unittest.TestCase):
             Issue.parse("2027-01"),
             {"year_review": {"quality_changes": changes}},
         )["專題"]
-        assert "| 1 || [[:User:First|First]]" in text
-        assert "| 2 || [[:User:Second|Second]]" in text
-        assert '| rowspan="5" | 3 || [[:User:Tied0|Tied0]]' in text
+        rank = '| style="text-align: center;"'
+        assert f"{rank} | 1\n| [[:User:First|First]]\n" in text
+        assert f"{rank} | 2\n| [[:User:Second|Second]]\n" in text
+        assert f'{rank} rowspan="5" | 3\n| [[:User:Tied0|Tied0]]\n' in text
         for number in range(1, 5):
-            assert f"\n| [[:User:Tied{number}|Tied{number}]] || " in text
-        assert "| 8 || [[:User:Last|Last]]" in text
+            assert f"\n|-\n| [[:User:Tied{number}|Tied{number}]]\n" in text
+        assert f"{rank} | 8\n| [[:User:Last|Last]]\n" in text
         assert text.count('rowspan="5"') == 1
 
     @staticmethod
@@ -367,8 +368,19 @@ class EditorialDraftTests(unittest.TestCase):
         assert "前五名" not in text
         assert text.count("共得10分") == len(awards)
         assert "累計分數20分" in text
-        assert text.count("{{color|green|N}}") == 1
-        assert "[[:User:Editor7|Editor7]]" in text
+        assert "首次得分者以{{Badge|N|good}}標記：" in text
+        marked = [
+            line
+            for line in text.splitlines()
+            if line.startswith("# ") and "{{Badge|N|good}}" in line
+        ]
+        assert marked == [
+            (
+                "# [[:User:Editor7|Editor7]]：共得10分"
+                "<small>（累計分數20分）</small>{{Badge|N|good}}"
+            ),
+        ]
+        assert "{{color|green|N}}" not in text
 
     @staticmethod
     def test_milestones_preserve_nominators_author_states_and_icons() -> None:
@@ -393,11 +405,13 @@ class EditorialDraftTests(unittest.TestCase):
             Issue.parse("2027-01"),
             {"year_review": {"quality_changes": changes}},
         )["專題"]
-        assert "! # !! 編者 !! 條目" in text
+        assert (
+            '! scope="col" | #\n! scope="col" | 編者\n! scope="col" | 條目\n'
+        ) in text
         assert "{{icon|GA}}&thinsp;[[:遊戲1]]（非主編）" in text
         assert "[[:User:Editor2|Editor2]]" in text
         assert "{{icon|Bplus}}&thinsp;[[:遊戲2]]" in text
-        assert " ||  || {{collapsible list" in text
+        assert "\n|\n| {{collapsible list" in text
         assert "{{icon|GA}}&thinsp;[[:遊戲3]]" in text
         assert "待核對" not in text
         assert "'''优良条目（2）'''" in text
@@ -428,22 +442,27 @@ class EditorialDraftTests(unittest.TestCase):
             Issue.parse("2028-01"),
             {"year_review": {"dyk": records}},
         )["專題"]
-        assert "* '''遊戲作品（5）'''：" in text
+        assert "* '''遊戲作品（6）'''：" in text
         assert "** '''2020年—2026年（1）'''：[[:近期]]<!-- 0201 -->" in text
         assert (
             "** '''2027年（1）'''：{{icon|FA}}&thinsp;[[:當年]]<!-- 0201 -->"
         ) in text
         assert "{{icon|Bplus}}&thinsp;[[:早期]]" in text
-        assert "** '''其他（1）'''：[[:未來]]<!-- 0201 -->\n" in text
-        pending = text.split("* '''待分類（3）'''：", 1)[1]
-        assert "[[:年份不詳]]" in pending
-        assert "[[:未來]]" not in pending
-        assert "{{icon|A}}&thinsp;[[:年份不詳]]" in text
-        assert "[[:未知題材]]" in text
-        assert "[[:人物]]" in text
+        assert (
+            "** '''其他（0）'''：（無）\n"
+            "** '''待分類（2）'''：{{icon|A}}&thinsp;"
+            "[[:年份不詳]]<!-- 0201 -->、"
+            "[[:未來]]<!-- 0201 -->\n"
+            "* '''角色與元素（0）'''：\n"
+            "** '''其他（0）'''：（無）\n"
+            "** '''待分類（0）'''：（無）\n"
+        ) in text
+        assert (
+            "\n* '''待分類（2）'''：[[:人物]]<!-- 0201 -->、"
+            "[[:未知題材]]<!-- 0201 -->\n"
+        ) in text
         assert "{{icon|B}}" not in text
         for label in (
-            "角色與元素",
             "公司與人物",
             "音樂",
             "開發與業界",
@@ -497,9 +516,11 @@ class EditorialDraftTests(unittest.TestCase):
             "{{icon|GA}}&thinsp;[[:Game]]<!-- 0201 -->\n"
         ) in text
         assert (
-            "* '''角色與元素（2）'''："
-            "{{icon|Bplus}}&thinsp;[[:Character]]<!-- 0201 -->、"
-            "[[:Undated]]<!-- 0201 -->\n"
+            "** '''待分類（1）'''：[[:Undated]]<!-- 0201 -->\n"
+            "* '''角色與元素（1）'''：\n"
+            "** '''其他（0）'''：（無）\n"
+            "** '''待分類（1）'''："
+            "{{icon|Bplus}}&thinsp;[[:Character]]<!-- 0201 -->\n"
         ) in text
         assert (
             "* '''公司與人物（3）'''：[[:Biography]]<!-- 0201 -->、"
@@ -522,7 +543,7 @@ class EditorialDraftTests(unittest.TestCase):
         """Order each DYK group by listing date, then title for ties."""
         groups = (
             ("2009年及以前", "Game", None),
-            ("角色與元素", "Character", ["虚构角色"]),
+            ("待分類", "Character", ["虚构角色"]),
             ("公司與人物", "Company", ["公司"]),
             ("音樂", "Music", ["音乐"]),
             ("待分類", "Unknown", []),
@@ -595,7 +616,7 @@ class EditorialDraftTests(unittest.TestCase):
         links = [
             template
             for template in mwparserfromhell.parse(text).filter_templates()
-            if str(template.name).startswith("fullurl:")
+            if str(template.name).startswith("fullurl:WikiProject:")
         ]
         expected_buttons = 2
         assert len(links) == expected_buttons
@@ -807,7 +828,7 @@ class AuthorCreditRoleTests(unittest.TestCase):
                     owner = next(
                         line
                         for line in table.splitlines()
-                        if " || {{collapsible list" in line
+                        if line.startswith("| [[:User:")
                     )
                     assert "[[:User:Nom|Nom]]" in owner
                     assert "主要文字貢獻者" not in owner
@@ -830,7 +851,7 @@ class AuthorCreditRoleTests(unittest.TestCase):
         owners = [
             line
             for line in table.splitlines()
-            if " || {{collapsible list" in line
+            if line.startswith("| [[:User:")
         ]
         assert len(owners) == len(authors)
         for author in authors:

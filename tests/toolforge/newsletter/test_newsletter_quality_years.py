@@ -289,7 +289,7 @@ class NewsletterQualityYearTests(TestCase):
             (0, 5),
         )
         assert tuple(series.label for series in chart.series) == (
-            "典范级 / 特色列表级",
+            "典特级",
             "甲级 / 甲级列表级",
             "优良级",
             "乙上级",
@@ -326,6 +326,7 @@ class NewsletterQualityYearTests(TestCase):
             if template.name.matches("Graph:Chart")
         )
         assert chart.get("type").value.strip() == "stackedrect"
+        assert chart.get("y1Title").value.strip() == "典特级"
         picture = mwparserfromhell.parse(
             code.filter_comments()[0].contents,
         ).filter_templates()[0]

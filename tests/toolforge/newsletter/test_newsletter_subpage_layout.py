@@ -81,37 +81,48 @@ class NewsletterBannerTests(unittest.TestCase):
             "{{mbox|text=另有作者說明。}}\n== 本文 ==\n保留全文。"
         )
         suffix = (
-            "<br>可於[[toolforge:aranami/newsletter/|此處]]"
+            "<br>可於[{{fullurl:toolforge:aranami/newsletter/"
+            "|issue=@@aranami:issue@@#newsletter-heading-1}} 此處]"
             "參看自動生成的wikitext文字。"
         )
         expected = original.replace("Draft}}。", "Draft}}。" + suffix, 1)
-        actual = newsletter_source_banner(original)
+        actual = newsletter_source_banner(original, "主頁")
         assert actual == expected
-        assert newsletter_source_banner(actual) == actual
-        assert (
-            newsletter_source_banner(
-                actual.replace("<br>", "{{pb}}", 1),
-            )
-            == actual
-        )
+        assert newsletter_source_banner(actual, "主頁") == actual
+        for previous in (
+            "{{pb}}可於[[toolforge:aranami/newsletter/|此處]]",
+            (
+                "<br>可於[[toolforge:aranami/newsletter/"
+                "?issue=@@aranami:issue@@#newsletter-heading-4|此處]]"
+            ),
+            (
+                "<br>可於[{{fullurl:toolforge:aranami/newsletter/"
+                "|issue=2026-10#newsletter-heading-3}} 此處]"
+            ),
+        ):
+            old = previous + "參看自動生成的wikitext文字。"
+            saved = actual.replace(suffix, old + old)
+            assert newsletter_source_banner(saved, "主頁") == actual
         assert actual.count(suffix) == 1
         for source in (
             "{{outer|{{mbox|text=巢狀說明。}}}}",
             "{{mbox|image=Example.svg}}\n正文。",
             "只有正文。",
         ):
-            assert newsletter_source_banner(source) == source
+            assert newsletter_source_banner(source, "主頁") == source
 
     @staticmethod
     def test_editorial_banners_link_the_generated_source() -> None:
         """Link January and ordinary editorial pages to their source."""
-        suffix = (
-            "<br>可於[[toolforge:aranami/newsletter/|此處]]"
-            "參看自動生成的wikitext文字。"
-        )
-        for value in ("2027-01", "2027-04"):
+        for value in ("2027-01", "2027-04", "2028-01"):
             issue = Issue.parse(value)
-            for text in render_editorial(issue, {}).values():
+            for label, text in render_editorial(issue, {}).items():
+                heading = {"專題": 4, "訪談": 5}[label]
+                suffix = (
+                    "<br>可於[{{fullurl:toolforge:aranami/newsletter/"
+                    f"|issue={value}#newsletter-heading-{heading}"
+                    "}} 此處]參看自動生成的wikitext文字。"
+                )
                 banner = mwparserfromhell.parse(text).filter_templates()[0]
                 assert banner.name.matches("mbox")
                 message = str(banner.get("text").value).strip()
@@ -449,13 +460,15 @@ class NewsletterSubpageLayoutTests(unittest.TestCase):
             "class=notpageimage skin-invert-image|編寫中]]\n"
             "| text=此為草稿，預定於2027年1月出刊，歡迎"
             "[[WikiProject talk:電子遊戲/簡訊#2027-01|討論]]和編輯。"
-            "<br>可於[[toolforge:aranami/newsletter/|此處]]參看"
+            "<br>可於[{{fullurl:toolforge:aranami/newsletter/"
+            "|issue=2027-01#newsletter-heading-INDEX}} 此處]參看"
             "自動生成的wikitext文字。\n"
             "}}\n\n"
             "{{noteTA-lite\n| G1 = 電子遊戲\n}}\n\n"
         )
         for page in _pages()[1:3]:
-            assert page["text"].startswith(prefix)
+            heading = {"特優內容": "3", "宣告": "2"}[page["label"]]
+            assert page["text"].startswith(prefix.replace("INDEX", heading))
             assert "2026年10月出刊" not in page["text"]
 
     @staticmethod
@@ -539,7 +552,7 @@ class NewsletterSubpageLayoutTests(unittest.TestCase):
             layout = layouts[suffix]
             chunks = re.split(
                 r"@@aranami:[a-z_:]+@@",
-                newsletter_source_banner(layout["text"]),
+                newsletter_source_banner(layout["text"], suffix),
             )
             if suffix == "宣告":
                 chunks[-1] = chunks[-1].lstrip()

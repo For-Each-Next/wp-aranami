@@ -25,7 +25,7 @@ FIRST_PNG_ISSUE = 2027
 QUALITY_HISTORY_TITLE = "历年新入选、晋级高品质条目"
 DYK_HISTORY_TITLE = "电子游戏专题累计新条目推荐数量"
 _QUALITY_HISTORY_SERIES = (
-    ("featured", "典范级 / 特色列表级", "fa"),
+    ("featured", "典特级", "fa"),
     ("a", "甲级 / 甲级列表级", "a"),
     ("GA", "优良级", "ga"),
     ("Bplus", "乙上级", "bplus"),

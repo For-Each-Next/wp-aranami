@@ -1,5 +1,13 @@
 # Aranami changelog
 
+## 2026.1215.5 · 15 December 2026
+
+- Link each newsletter draft to its issue and section. Keep the feature
+  anchor stable when only the annual review is available.
+- Refresh January review prose, date badges and contributor tables.
+  Separate pending recommendations from other entries, mark first
+  scorers and pair each chart with its one-line PNG replacement.
+
 ## 2026.1215.4 · 15 December 2026
 
 - Draw quality history for both Wikipedia editions at quarterly

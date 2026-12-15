@@ -9,9 +9,21 @@ from urllib.parse import quote
 
 ROOT = "WikiProject:電子遊戲/簡訊"
 SUFFIXES = ("", "特優內容", "宣告")
+# Banner links keep their targets when only one draft is available.
+DRAFT_HEADINGS = {
+    "主頁": "newsletter-heading-1",
+    "宣告": "newsletter-heading-2",
+    "特優內容": "newsletter-heading-3",
+    "專題": "newsletter-heading-4",
+    "訪談": "newsletter-heading-5",
+}
 DYK_GAME_HEADING = "遊戲作品"
+DYK_GAME_UNCLASSIFIED = "game_unclassified"
 DYK_CHARACTER_CATEGORY = "characters_and_elements"
+DYK_CHARACTER_HEADING = "角色與元素"
+DYK_OTHER_HEADING = "其他"
 DYK_UNCLASSIFIED_HEADING = "待分類"
+DYK_UNCLASSIFIED_SIMPLIFIED = "待分类"
 DYK_PROJECTS = ("虚构角色", "传记", "公司", "音乐")
 # PageAssessments uses exact, script-sensitive database project titles.
 # Explicit spellings share report labels; never convert arbitrary names.
@@ -39,12 +51,13 @@ def annual_dyk_category_labels(year: int) -> dict[str, tuple[str, str]]:
         "game_2010s": ("**", "2010年—2019年"),
         "game_recent": ("**", f"2020年—{year - 1}年"),
         "game_current": ("**", f"{year}年"),
-        "game_other": ("**", "其他"),
-        DYK_CHARACTER_CATEGORY: ("*", "角色與元素"),
+        "game_other": ("**", DYK_OTHER_HEADING),
+        DYK_GAME_UNCLASSIFIED: ("**", DYK_UNCLASSIFIED_HEADING),
+        DYK_CHARACTER_CATEGORY: ("*", DYK_CHARACTER_HEADING),
         "companies_and_people": ("*", "公司與人物"),
         "music": ("*", "音樂"),
         "development_and_industry": ("*", "開發與業界"),
-        "other": ("*", "其他"),
+        "other": ("*", DYK_OTHER_HEADING),
     }
 
 

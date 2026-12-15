@@ -135,7 +135,7 @@ def _partial_annual_review() -> dict:
         ],
         "annual_popularity": {
             "start": "2026-01-01",
-            "end": "2026-10-31",
+            "end": "2026-10-30",
             "items": [{"title": "Popular", "views": 31000}],
             "article_count": 1,
             "total_views": 31000,
@@ -158,7 +158,7 @@ class NewsletterStatisticsTests(TestCase):
             "各年新增、晋级高品质条目数量",
             (2025, 2026),
             (
-                ChartSeries("典范级 / 特色列表级", "blue", (1, 0)),
+                ChartSeries("典特级", "blue", (1, 0)),
                 ChartSeries("甲级 / 甲级列表级", "green", (0, 0)),
                 ChartSeries("优良级", "orange", (2, 3)),
                 ChartSeries("乙上级", "gray", (0, 4)),
@@ -171,7 +171,7 @@ class NewsletterStatisticsTests(TestCase):
         (axes,) = figure.axes
         labels = axes.get_legend().get_texts()
         assert [label.get_text() for label in labels] == [
-            "典範級 / 特色列表級",
+            "典特級",
             "優良級",
             "乙上級",
         ]
@@ -402,15 +402,15 @@ class NewsletterStatisticsTests(TestCase):
         })
         text = render_annual_feature(Issue(2027, 1), review)
         assert "較去年年末的12,497篇淨增長503篇，日均淨增長1.65篇" in text
-        assert "{{Memo|截至2026年10月31日|inline:info}}" in text
-        assert "以下列出2026年瀏覽量最多的條目，至多25篇" in text
+        assert "{{Badge|截至2026年10月31日}}" in text
+        assert "以下列出2026年瀏覽量前25名" in text
         assert "2025-11-01至2026-10-31統計期間內" not in text
         assert "暫定" not in text
         assert "# [[:Game]]：123笔修订" in text
         assert "年内共有1名编辑获得ACG专题奖得分。其中1名編者首次得分" in text
         assert "1名首次達到10分。" in text
         assert text.count("{{Graph:Chart") == 2
-        assert text.count("See [[toolforge:aranami]]") == 2
+        assert text.count("<!-- {{File2|") == 2
         assert "WPVG Newsletter 202701 Feature Graph 2" in text
         assert "WPVG Newsletter 202701 Feature Graph 3" in text
         assert "WPVG Newsletter 202601 Feature Graph 3" in text
@@ -439,6 +439,91 @@ class NewsletterStatisticsTests(TestCase):
 
 class AnnualFigureIntroductionTests(TestCase):
     """Keep notices in the prose before annual lists and figures."""
+
+    @staticmethod
+    def test_grade_comparisons_use_both_distributions() -> None:
+        """Pair shares and describe only the observed B-class change."""
+        counts = dict.fromkeys(QUALITY_GRADES, 0)
+        review = _partial_annual_review()
+        previous, current = review["quality_statistics"]
+        previous["counts"] = dict(counts, stub=50, start=30, c=15, b=5)
+        current["counts"] = dict(
+            counts,
+            stub=42,
+            sl=3,
+            start=25,
+            list=3,
+            c=14,
+            cl=1,
+            b=10,
+            bl=2,
+        )
+        text = render_annual_feature(Issue(2027, 1), review)
+        assert (
+            "條目質量方面，小作品級內容占45.0%，較去年下降5.0個百分點。"
+            "初級、丙級內容分別占28.0%和15.0%，"
+            "前者較去年下降2.0個百分點，後者與去年持平。"
+            "乙級內容由去年年末的5篇增至12篇。"
+        ) in text
+        previous["counts"] = current["counts"]
+        text = render_annual_feature(Issue(2027, 1), review)
+        assert "均與去年持平。乙級內容共12篇，與去年年末持平。" in text
+        review["quality_statistics"] = [current]
+        text = render_annual_feature(Issue(2027, 1), review)
+        assert "去年占比資料待補充。乙級內容共12篇，去年數量待補充。" in text
+
+    @staticmethod
+    def test_final_year_keeps_independently_provisional_dates() -> None:
+        """Remove each badge only when its own coverage is final."""
+        review = _partial_annual_review()
+        review.update(complete=True, observation_end="2027-01-01")
+        review["quality_statistics"][-1]["provisional"] = False
+        text = render_annual_feature(Issue(2027, 1), review)
+        assert text.count("{{Badge|截至2026年9月30日}}") == 2
+        assert text.count("{{Badge|截至2026年10月30日}}") == 1
+        assert text.count("{{Badge|截至") == 3
+        review["dyk_series"].append({"date": "2026-12-31", "count": 1362})
+        review["annual_popularity"].update(end="2026-12-31", provisional=False)
+        text = render_annual_feature(Issue(2027, 1), review)
+        assert "{{Badge|截至" not in text
+        assert "{{Badge|截止日期待補}}" not in text
+        assert text.count("{{Badge|N|good}}") == 2
+        assert "{{Memo|" not in text
+        assert "[[:Quality]]<!-- 0301 -->" in text
+
+    @staticmethod
+    def test_each_replaceable_chart_uses_two_lines() -> None:
+        """Pair each complete graph with only its commented PNG call."""
+        text = render_annual_feature(Issue(2027, 1), _partial_annual_review())
+        lines = text.splitlines()
+        positions = [
+            index
+            for index, line in enumerate(lines)
+            if "{{Graph:Chart" in line
+        ]
+        assert len(positions) == text.count("<!-- {{File2|") == 3
+        types = ("stackedrect", "area", "pie")
+        for number, (index, kind) in enumerate(
+            zip(positions, types, strict=True), start=1
+        ):
+            comment = lines[index - 1]
+            (picture,) = mwparserfromhell.parse(
+                comment.removeprefix("<!-- ").removesuffix(" -->"),
+            ).filter_templates(recursive=False)
+            assert picture.name.matches("File2")
+            assert comment == f"<!-- {picture} -->"
+            assert picture.get("zh-cn").value == (
+                f"WPVG Newsletter 202701 Feature Graph {number} (zh-cn).png"
+            )
+            code = mwparserfromhell.parse(lines[index])
+            (outer,) = code.filter_templates(recursive=False)
+            assert str(outer) == lines[index]
+            (graph,) = [
+                node
+                for node in code.filter_templates()
+                if node.name.matches("Graph:Chart")
+            ]
+            assert graph.get("type").value.strip() == kind
 
     @staticmethod
     def test_pie_pair_follows_one_inline_notice() -> None:
@@ -473,9 +558,9 @@ class AnnualFigureIntroductionTests(TestCase):
         assert "各年度條目品質分布如下：" in introduction
         notices = mwparserfromhell.parse(introduction).filter_templates()
         assert len(notices) == 1
-        assert notices[0].name.matches("Memo")
+        assert notices[0].name.matches("Badge")
         assert notices[0].get("1").value == "截至2026年10月31日"
-        assert notices[0].get("2").value == "inline:info"
+        assert len(notices[0].params) == 1
         assert introduction.startswith(str(notices[0]))
         assert introduction.endswith("各年度條目品質分布如下：")
 
@@ -484,6 +569,8 @@ class AnnualFigureIntroductionTests(TestCase):
     ) -> None:
         """Date each block before it using that observation's cutoff."""
         text = render_annual_feature(Issue(2027, 1), _partial_annual_review())
+        assert "{{Memo|" not in text
+        assert text.count("年度得分名單如下") == 1
         sections = {
             name: mwparserfromhell.parse(
                 text.partition(f"==== {name} ====")[2].partition(
@@ -518,7 +605,7 @@ class AnnualFigureIntroductionTests(TestCase):
             (
                 quality,
                 next(tag for tag in quality_blocks if tag.tag == "table"),
-                "作者名單如下：",
+                "主要貢獻者如下：",
                 "2026年10月31日",
             ),
             (
@@ -534,19 +621,22 @@ class AnnualFigureIntroductionTests(TestCase):
             (
                 articles,
                 columns[0],
-                "以下列出2026年各月日均瀏覽量最高的條目：",
+                "以下是各月瀏覽量最高的條目：",
                 "2026年10月31日",
             ),
             (
                 articles,
                 columns[1],
-                "以下列出2026年瀏覽量最多的條目",
-                "2026年10月31日",
+                (
+                    "以下列出2026年瀏覽量前25名；前200名可參見"
+                    "[[WikiProject:电子游戏/热门条目#年瀏覽量|熱門條目頁]]："
+                ),
+                "2026年10月30日",
             ),
             (
                 articles,
                 columns[2],
-                "以修訂次數統計，以下列出本年度排名前25名的條目：",
+                "以下列出本年度修訂筆數前25名的條目：",
                 "2026年10月31日",
             ),
             (
@@ -556,33 +646,15 @@ class AnnualFigureIntroductionTests(TestCase):
                     for template in awards.filter_templates(recursive=False)
                     if template.name.matches("div col")
                 ),
-                "ACG專題獎年度得分",
+                "ACG專題獎年度得分名單如下，首次得分者以{{Badge|N|good}}標記：",
                 "2026年10月31日",
             ),
         )
         for code, node, sentence, date in blocks:
             with self.subTest(introduction=sentence):
                 introduction = _preceding_introduction(code, node)
-                assert introduction.startswith(
-                    f"{{{{Memo|截至{date}|inline:info}}}}" + sentence,
-                )
-                notices = [
-                    template
-                    for template in mwparserfromhell.parse(
-                        introduction,
-                    ).filter_templates()
-                    if template.name.matches("Memo")
-                ]
-                assert notices
-                assert any(
-                    date in str(notice.get("1").value) for notice in notices
-                )
-                assert all(
-                    notice.get("2").value == "inline:info"
-                    for notice in notices
-                )
+                assert introduction == f"{{{{Badge|截至{date}}}}}  {sentence}"
         popularity_intro = _preceding_introduction(articles, columns[1])
-        assert "以下列出2026年瀏覽量最多的條目" in popularity_intro
         assert "2025-11-01至2026-10-31統計期間內" not in popularity_intro
         assert "歷年新條目推薦累計數量如下：" not in text
         dyk_chart = next(
@@ -590,13 +662,17 @@ class AnnualFigureIntroductionTests(TestCase):
             for template in dyk.filter_templates(recursive=False)
             if template.name.matches("Image frame")
         )
-        assert str(dyk_chart.get("caption").value).strip() == (
-            "{{Memo|截至2026年9月30日|inline:info}}"
-            "电子游戏专题累计新条目推荐数量"
-        )
+        caption = "{{Badge|截至2026年9月30日}}  电子游戏专题累计新条目推荐数量"
+        assert str(dyk_chart) in str(dyk).splitlines()
+        (graph,) = dyk_chart.get("content").value.filter_templates()
+        assert graph.name.matches("Graph:Chart")
+        assert str(graph.get("type").value).strip() == "area"
+        assert str(graph.get("x").value).strip().endswith("2026-09-30")
+        assert str(dyk_chart.get("caption").value).strip() == caption
+        assert f"|upright=1.4|{caption}|class=" in str(dyk)
         revision_tail = str(articles).partition("[[:Revised]]")[2]
         assert not any(
-            template.name.matches("Memo")
+            template.name.matches("Badge")
             for template in mwparserfromhell.parse(
                 revision_tail,
             ).filter_templates()

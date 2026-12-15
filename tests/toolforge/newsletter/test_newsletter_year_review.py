@@ -20,6 +20,7 @@ from data.newsletter.validation import year_quarters
 from newsletter.test_newsletter_data import Reader
 from shared.newsletter import ROOT, Issue
 from tasks.zhwiki.newsletter.annual import (
+    apply_dyk_categories,
     collect_year_new_pages,
     enrich_year_dyk,
     prepare_history,
@@ -402,6 +403,36 @@ class TestYearReview(TestCase):
         ) in [call.args for call in reader.at.call_args_list]
 
     @staticmethod
+    def test_pending_dyk_groups_accept_both_scripts() -> None:
+        """Merge old simplified labels with their pending siblings."""
+        issue = Issue.parse("2027-01")
+        review = {
+            "dyk": [
+                {"title": title, "date": "2026-09-01"}
+                for title in ("Game", "Character", "Element")
+            ],
+        }
+        source = (
+            "==== 新章推荐 ====\n"
+            "* '''游戏作品（1）'''：\n"
+            "** '''待分类（1）'''：[[:Game]]\n"
+            "* '''角色与元素（2）'''：\n"
+            "** '''待分类（1）'''：[[:Character]]\n"
+            "** '''待分類（1）'''：[[:Element]]\n"
+        )
+        assert apply_dyk_categories(review, source, 2026, Reader.site)
+        assert "dyk_character_subgroups" not in review
+        text = render_editorial(issue, {"year_review": review})["專題"]
+        assert "** '''待分類（1）'''：[[:Game]]<!-- 0901 -->" in text
+        assert (
+            "** '''待分類（2）'''：[[:Character]]<!-- 0901 -->、"
+            "[[:Element]]<!-- 0901 -->"
+        ) in text
+        review["dyk_character_subgroups"] = ["待分类"]
+        review["dyk"][1]["subcategory"] = "待分类"
+        assert render_editorial(issue, {"year_review": review})["專題"] == text
+
+    @staticmethod
     def test_annual_dyk_preserves_captured_wiki_placements() -> None:
         """Refresh wiki placements and retain the original capture."""
         issue = Issue.parse("2027-01")
@@ -420,6 +451,8 @@ class TestYearReview(TestCase):
 # {{PJ:VG/DYK/item|Traveler|GA|date=2026-09-11}}
 # {{PJ:VG/DYK/item|World|GA|date=2026-09-12}}
 # {{PJ:VG/DYK/item|New Character|GA|date=2026-09-13}}
+# {{PJ:VG/DYK/item|Pending Game|GA|date=2026-09-14}}
+# {{PJ:VG/DYK/item|Pending Element|GA|date=2026-09-15}}
 <!-- aranami end="dyk" -->"""
         feature_page = f"{ROOT}/{issue.value}/專題"
         reader.existing[feature_page] = (
@@ -430,10 +463,12 @@ class TestYearReview(TestCase):
             "* '''遊戲作品（99）'''：\n"
             "** '''2026年（99）'''：[[:Game]]<!-- 9999 -->\n"
             "** '''其他（0）'''：[[:Game_Other#History|label]]\n"
+            "** '''待分類（0）'''：[[:Pending Game]]\n"
             "* '''角色與元素（0）'''：\n"
             "** '''米哈遊（0）：'''[[:Traveler]]\n"
             "** '''武士道（0）'''：[[:Fighter]]\n"
             "** '''其他（0）'''：[[:World]]\n"
+            "** '''待分類（0）'''：[[:Pending Element]]\n"
             "* '''音樂（0）'''：[[:Conflict]]\n"
             "* '''開發與業界（0）'''：{{icon|FA}}&thinsp;[[:Topic]]、"
             "[[:Conflict]]<ref>[[Unknown]]</ref>\n"
@@ -468,17 +503,19 @@ class TestYearReview(TestCase):
         assert source in facts["sources"]
         assert review["dyk_category_source"] == source
         assert (
-            "* '''遊戲作品（3）'''：\n"
+            "* '''遊戲作品（4）'''：\n"
             "** '''2009年及以前（0）'''：（無）\n"
             "** '''2010年—2019年（1）'''：[[:Regular Game]]<!-- 0905 -->\n"
             "** '''2020年—2025年（0）'''：（無）\n"
             "** '''2026年（1）'''：[[:Game]]<!-- 0903 -->\n"
             "** '''其他（1）'''：[[:Game Other]]<!-- 0904 -->\n"
-            "* '''角色與元素（4）'''：\n"
+            "** '''待分類（1）'''：[[:Pending Game]]<!-- 0914 -->\n"
+            "* '''角色與元素（5）'''：\n"
             "** '''米哈遊（1）'''：[[:Traveler]]<!-- 0911 -->\n"
             "** '''武士道（1）'''：[[:Fighter]]<!-- 0910 -->\n"
             "** '''其他（1）'''：[[:World]]<!-- 0912 -->\n"
-            "** '''待分類（1）'''：[[:New Character]]<!-- 0913 -->\n"
+            "** '''待分類（2）'''：[[:New Character]]<!-- 0913 -->、"
+            "[[:Pending Element]]<!-- 0915 -->\n"
             "* '''公司與人物（0）'''：（無）\n"
             "* '''音樂（1）'''：[[:New Music]]<!-- 0908 -->\n"
             "* '''開發與業界（1）'''：[[:Topic]]<!-- 0906 -->\n"
@@ -491,7 +528,9 @@ class TestYearReview(TestCase):
             archive = NewsletterDraftArchive(Path(directory))
             archive.save_feature(issue, review, generated_at=now)
             reader.existing[feature_page] = (
-                "==== 新章推薦 ====\n* '''角色與元素（1）'''：[[:Unknown]]\n"
+                "==== 新章推薦 ====\n"
+                "* '''遊戲作品（1）'''：[[:Pending Game]]\n"
+                "* '''角色與元素（1）'''：[[:Unknown]]\n"
             )
             reader.sources[feature_page] = {
                 **source,
@@ -505,7 +544,10 @@ class TestYearReview(TestCase):
                 latest["dyk_category_source"] == reader.sources[feature_page]
             )
             assert (
-                "* '''角色與元素（1）'''：[[:Unknown]]<!-- 0902 -->"
+                "** '''待分類（1）'''：[[:Pending Game]]<!-- 0914 -->\n"
+                "* '''角色與元素（1）'''：\n"
+                "** '''其他（0）'''：（無）\n"
+                "** '''待分類（1）'''：[[:Unknown]]<!-- 0902 -->"
             ) in render_editorial(
                 issue,
                 {"year_review": latest},

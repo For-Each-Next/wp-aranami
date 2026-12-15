@@ -190,6 +190,25 @@ class NewsletterAnnouncementHintTests(unittest.TestCase):
         ) in following
 
 
+class NewsletterBannerLinkTests(unittest.TestCase):
+    """Verify source links across the rendered January pages."""
+
+    @staticmethod
+    def test_draft_banners_use_web_order_and_selected_issue() -> None:
+        """Keep each query outside the encoded interwiki page path."""
+        order = {"主頁": 1, "宣告": 2, "特優內容": 3, "專題": 4}
+        for page in _render({}):
+            text = page["text"]
+            expected = (
+                "[{{fullurl:toolforge:aranami/newsletter/"
+                f"|issue=2027-01#newsletter-heading-{order[page['label']]}"
+                "}} 此處]"
+            )
+            assert text.count(expected) == 1
+            assert "[[toolforge:aranami/newsletter/?" not in text
+            assert "@@aranami:" not in text
+
+
 class NewsletterObservedRenderingTests(unittest.TestCase):
     """Preserve observed changes and missing data in generated text."""
 
@@ -308,7 +327,7 @@ class NewsletterObservedRenderingTests(unittest.TestCase):
         assert regenerated_layout["text"].replace(
             "專題報導兼訪談：2026年年終回顧",
             "專題報導：<待定>",
-        ) == newsletter_source_banner(old_layout["text"])
+        ) == newsletter_source_banner(old_layout["text"], "主頁")
         assert "第廿九號" in main
         assert "2026年第四季" in main
         assert "13,062篇條目" in main

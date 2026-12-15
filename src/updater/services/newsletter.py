@@ -248,7 +248,10 @@ def _main(issue: Issue, facts: Mapping[str, object]) -> str:
     layout = facts.get("main_layout")
     if not isinstance(layout, dict):
         return _UNAVAILABLE
-    text = issue_contents(newsletter_source_banner(layout["text"]), issue)
+    text = issue_contents(
+        newsletter_source_banner(layout["text"], "主頁"),
+        issue,
+    )
     observed = facts.get("overview_observed_at")
     through = (
         dt.datetime.fromisoformat(str(observed)).astimezone(dt.UTC).date()
@@ -474,7 +477,7 @@ def _quality(issue: Issue, facts: Mapping[str, object]) -> str:
     if layout is None:
         return _UNAVAILABLE
     return _fill(
-        newsletter_source_banner(layout["text"]),
+        newsletter_source_banner(layout["text"], "特優內容"),
         {
             **_subpage_values(issue),
             "quality_summary": _QUALITY_IMAGES
@@ -857,7 +860,7 @@ def _announcements(issue: Issue, facts: Mapping[str, object]) -> str:
             cutoff + " " if cutoff and values[name] != _UNAVAILABLE else ""
         )
     text = _fill(
-        newsletter_source_banner(announcement_intro_slots(layout)),
+        newsletter_source_banner(announcement_intro_slots(layout), "宣告"),
         values,
     )
     return re.sub(

@@ -69,7 +69,7 @@ class AnnualActiveQualityTests(TestCase):
             },
         ]
         text = render_annual_feature(Issue(2027, 1), review)
-        assert "誕生高品質條目0篇" in text
+        assert "誕生或升格高品質條目0篇" in text
         assert "[[:ZywOo]]" not in text
         assert "ZywOo editor" not in text
         assert events.equals(original)

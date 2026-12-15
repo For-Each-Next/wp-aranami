@@ -46,7 +46,7 @@ class AnnualGrowthIntervalTests(TestCase):
             assert "淨增長503篇" in introduction
             assert f"日均淨增長{rate}篇。" in introduction
             assert introduction.startswith(
-                f"{{{{Memo|截至{date}|inline:info}}}}本年度統計中，",
+                f"{{{{Badge|截至{date}}}}}  本年度統計中，",
             )
 
     @staticmethod
@@ -66,7 +66,7 @@ class AnnualGrowthIntervalTests(TestCase):
                 year,
             ).split("\n\n", 1)[0]
             assert "日均淨增長1.00篇。" in introduction
-            assert "{{Memo|" not in introduction
+            assert "{{Badge|" not in introduction
 
     @staticmethod
     def test_partial_growth_clamps_dates_to_the_reviewed_year() -> None:
@@ -95,7 +95,7 @@ class AnnualGrowthIntervalTests(TestCase):
             }).split("\n\n", 1)[0]
             assert "日均增長統計待補充。" in introduction
             assert introduction.startswith(
-                "{{Memo|統計截至日期待補。|inline:info}}本年度統計中，",
+                "{{Badge|截止日期待補}}  本年度統計中，",
             )
             assert "日均淨增長" not in introduction
 
@@ -143,9 +143,7 @@ class AnnualEmptyRankingTests(TestCase):
             "本年度沒有可列出的瀏覽量排行紀錄。",
             "本年度沒有可列出的修訂次數紀錄。",
         ):
-            assert (
-                "{{Memo|截至2026年10月31日|inline:info}}" + sentence
-            ) in text
+            assert "{{Badge|截至2026年10月31日}}  " + sentence in text
 
     @staticmethod
     def test_legacy_rolling_popularity_is_not_relabelled_as_a_year() -> None:
@@ -164,7 +162,7 @@ class AnnualEmptyRankingTests(TestCase):
         assert "本年度瀏覽量排行待補充。" in text
         assert "本年度瀏覽量統計待補充。" in text
         assert "Rolling article" not in text
-        assert "以下列出2026年瀏覽量最多的條目" not in text
+        assert "以下列出2026年瀏覽量前25名" not in text
         assert "总浏览量为" not in text
 
     @staticmethod
@@ -186,3 +184,4 @@ class AnnualEmptyRankingTests(TestCase):
         assert "共有0名编辑获得ACG专题奖得分。" in text
         assert "首次得分者與首次獲獎人數待補充" not in text
         assert "年度得分名單待補充" not in text
+        assert "{{Badge|N|good}}" not in text

@@ -151,8 +151,7 @@ export function NewsletterDraft(context) {
                     id={"newsletter-text-" + attribute(draft_index)}
                     class="ui-text-area__textarea"
                     aria-labelledby={
-                        "newsletter-heading-" +
-                        attribute(draft_index) +
+                        attribute(draft.heading_id) +
                         " newsletter-code-label-" +
                         attribute(draft_index)
                     }

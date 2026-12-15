@@ -38,6 +38,15 @@ declared publication date and closes on the first anniversary. The October
 2026 draft retired on 23 November 2026. Closing public access leaves dated
 captures intact.
 
+## Link each draft to its source
+
+The first draft `mbox` links to the selected issue and its own heading.
+Use `[{{fullurl:toolforge:aranami/newsletter/|issue=2027-01#newsletter-heading-4}} 此處]`
+for the January 2027 feature. Passing the query separately keeps the
+question mark out of the encoded interwiki path. Replace a previously
+generated notice when reusing a layout. Preserve the other banner text,
+authored links and later notices.
+
 ## Trace a figure to its source
 
 The [hub](../../src/runtime/services/refresh.py) runs `newsletter-history`
@@ -81,6 +90,61 @@ missing evidence.
   combines saved daily aggregates and retained historical periods. It
   consults older HOT reports for gaps. Check provisional dates before
   quoting a full-year total.
+
+## Edit the January feature
+
+The [annual renderer](../../src/updater/services/newsletter_editorial.py)
+follows the [January 2027 draft](https://zh.wikipedia.org/w/index.php?oldid=96111751).
+The banner links to the selected January issue's feature. Editors supply
+the introduction, credits, community honors and personal reflections.
+
+Each provisional lead or caption starts with an inline date such as
+`{{Badge|截至2026年12月14日}}`. The default is the last completed UTC
+day. Article growth uses the overview observation, cumulative DYK uses
+its last plotted point and annual traffic uses its own inclusive end.
+Keep the same cutoff in both versions of a caption. Use
+`{{Badge|截止日期待補}}` for an unknown cutoff and omit the badge for
+final figures. Keep the individual listing dates in `<!-- MMDD -->`
+comments. Quarterly notices retain their own format.
+
+Give each replaceable chart two adjacent lines. The first contains
+only `<!-- {{File2|…}} -->`. The second holds the entire chart, including
+any `{{Image frame}}` wrapper and caption. Use this format for the quality
+history, cumulative DYK and current quality distribution. Older quality
+distributions already use a single active `{{File2}}` line.
+
+Summarize new and promoted articles and their year-on-year change in
+one sentence. Follow the grade lists with the main contributors.
+Write each table header on its own line with `scope="col"` and start
+each data cell on a new line. Center rank numbers and share a rank cell
+across tied rows. Keep each editor's dated entries in a collapsible list.
+The annual promotion chart combines featured articles and featured
+lists under `典特级` in wikitext and the Simplified Chinese PNG, and
+`典特級` in both Traditional Chinese PNGs.
+Pair the Start and C shares and compare B counts using the saved
+distributions. Leave explanations of changes to the editors. Introduce
+monthly leaders and both annual top 25 lists separately. Use
+`{{Badge|N|good}}` in the award list introduction and next to each
+verified first scorer, directly after `</small>` without a space.
+Keep these green badges when the year closes.
+Omit the key when there are no first scorers to mark.
+
+In a nonempty annual DYK list, both `遊戲作品` and `角色與元素` have
+separate `其他` and `待分類` bullets even when empty. Reserve `其他`
+for explicit editorial placements. Put known games without a matching
+release period and characters without a subgroup in their respective
+`待分類` bullets. Count each title once in its parent. Titles with
+no known subject stay in the top-level `待分類` list.
+
+When reading the feature, keep links on either parent or its `待分類`
+line within that parent. Accept the Simplified Chinese spellings
+`游戏作品`, `角色与元素` and `待分类` as well. Merge a saved `待分类`
+character subgroup into the same pending list when rendering an older
+snapshot. Store pending game placements as
+`game_unclassified` and pending characters as `characters_and_elements`
+without a subgroup. Preserve named character groups and explicit game
+periods. A top-level `待分類` entry remains eligible for automatic
+classification.
 
 ## Diagnose missing or stale drafts
 

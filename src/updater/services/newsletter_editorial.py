@@ -1,6 +1,6 @@
 """Render empty editorial pages and a January annual data draft.
 
-Annual sections follow the January 2026 feature (revision 91016278).
+Annual sections follow the January 2027 draft (revision 96111751).
 The draft banner and noteTA-lite call follow the audited October
 2026 subpages.
 Statistics use supplied annual facts and full missing-data sentences.
@@ -29,13 +29,16 @@ from data.newsletter.grades import QUALITY_HISTORY_GRADES, annual_quality_rows
 from shared.newsletter import (
     DYK_CHARACTER_CATEGORY,
     DYK_GAME_HEADING,
+    DYK_GAME_UNCLASSIFIED,
+    DYK_OTHER_HEADING,
     DYK_PROJECT_DATABASE_TITLES,
     DYK_PROJECTS,
     DYK_UNCLASSIFIED_HEADING,
+    DYK_UNCLASSIFIED_SIMPLIFIED,
     ROOT,
     annual_dyk_category_labels,
 )
-from updater.services.newsletter_layout import DRAFT_SOURCE_LINK
+from updater.services.newsletter_layout import draft_source_link
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping
@@ -73,7 +76,7 @@ LITERAL_ESCAPES = str.maketrans({
 _MONTHS = 12
 _FIRST_BAND_END = 2009
 _SECOND_BAND_END = 2019
-_ICON_GRADES = frozenset({"Bplus", "GA", "A", "FA", "FL"})
+_ICON_GRADES = frozenset({"Bplus", "GA", "A", "AL", "FA", "FL"})
 _CREDIT_GRADES = {
     "FA": "典範條目",
     "FL": "特色列表",
@@ -85,6 +88,7 @@ _CREDIT_GRADES = {
     "GT": "優良話題",
 }
 _AWARD_THRESHOLD = 10
+_NEWCOMER_BADGE = "{{Badge|N|good}}"
 
 
 def _literal(value: object) -> str:
@@ -159,12 +163,15 @@ def _annual_as_of(
         data_through: Inclusive date for independently dated data.
 
     Returns:
-        An inline Memo date marker, or a missing-date sentence.
+        An inline date badge or an explicit missing-date placeholder.
     """
     day = annual_data_through(review, data_through=data_through)
-    if day is None:
-        return "{{Memo|統計截至日期待補。|inline:info}}"
-    return f"{{{{Memo|截至{day.year}年{day.month}月{day.day}日|inline:info}}}}"
+    label = (
+        f"截至{day.year}年{day.month}月{day.day}日"
+        if day is not None
+        else "截止日期待補"
+    )
+    return f"{{{{Badge|{label}}}}}  "
 
 
 def _annual_intro(
@@ -210,15 +217,16 @@ def _table(
     attributes = f' style="{style}"' if style else ""
     lines = [
         '{| class="wikitable sortable"' + attributes,
-        "! " + " !! ".join(headers),
+        *(f'! scope="col" | {header}' for header in headers),
     ]
     for cells in rows:
-        lines.extend(("|-", "| " + " || ".join(cells)))
+        lines.append("|-")
+        lines.extend("| " + cell if cell else "|" for cell in cells)
     lines.append("|}")
     return "\n".join(lines)
 
 
-def _banner(issue: Issue) -> str:
+def _banner(issue: Issue, suffix: str) -> str:
     """Reuse the verified draft and Chinese conversion templates.
 
     Returns:
@@ -230,7 +238,7 @@ def _banner(issue: Issue) -> str:
         "class=notpageimage skin-invert-image|編寫中]]\n"
         f"| text=此為草稿，預定於{issue.year}年{issue.month}月出刊，"
         f"歡迎[[WikiProject talk:電子遊戲/簡訊#{issue.value}|討論]]和編輯。"
-        f"{DRAFT_SOURCE_LINK}\n"
+        f"{draft_source_link(issue.value, suffix)}\n"
         "}}\n\n{{noteTA-lite|G1=電子遊戲}}\n\n"
     )
 
@@ -421,10 +429,10 @@ def _credits(changes: pl.DataFrame) -> str:
         ])
         cells = [editor, listing]
         if row["rank"] != previous_rank:
-            rank = str(row["rank"])
+            attributes = 'style="text-align: center;"'
             if row["rank_span"] > 1:
-                rank = f'rowspan="{row["rank_span"]}" | {rank}'
-            cells.insert(0, rank)
+                attributes += f' rowspan="{row["rank_span"]}"'
+            cells.insert(0, f"{attributes} | {row['rank']}")
         rows.append(cells)
         previous_rank = row["rank"]
     return _table(
@@ -453,24 +461,22 @@ def _users(users: list[str]) -> str:
 def _dyk_category_line(
     marker: str,
     label: str,
-    count: int,
     row: dict | None,
 ) -> str:
-    """Format a DYK category with its total and any direct articles.
+    """Format one DYK group with its own article count.
 
     Returns:
         A list bullet with grade icons and confirmed appearance dates.
     """
     if row is None:
-        text = "" if count else "（無）"
-    else:
-        text = "、".join(
-            _dated_articles(
-                map(_article, row["title"], row["grade"], strict=True),
-                row["date"],
-            ),
-        )
-    return f"{marker} '''{label}（{count}）'''：{text}"
+        return f"{marker} '''{label}（0）'''：（無）"
+    text = "、".join(
+        _dated_articles(
+            map(_article, row["title"], row["grade"], strict=True),
+            row["date"],
+        ),
+    )
+    return f"{marker} '''{label}（{len(row['title'])}）'''：{text}"
 
 
 def _dyk_category_list(
@@ -501,43 +507,33 @@ def _dyk_category_list(
     )
     lines = [f"* '''{DYK_GAME_HEADING}（{_count(game_count)}）'''："]
     for key, (marker, label) in categories.items():
-        direct = by_category.get((key, None))
-        subgroups = (
-            character_subgroups if key == DYK_CHARACTER_CATEGORY else []
-        )
-        lines.append(
+        if key != DYK_CHARACTER_CATEGORY:
+            lines.append(
+                _dyk_category_line(
+                    marker, label, by_category.get((key, None))
+                ),
+            )
+            continue
+        lines.append(f"* '''{label}（{_count(counts.get(key, 0))}）'''：")
+        subgroups = dict.fromkeys((
+            *character_subgroups,
+            DYK_OTHER_HEADING,
+            None,
+        ))
+        subgroups.pop(DYK_UNCLASSIFIED_SIMPLIFIED, None)
+        lines.extend(
             _dyk_category_line(
-                marker,
-                label,
-                counts.get(key, 0),
-                None if subgroups else direct,
-            ),
+                "**",
+                _literal(subgroup) if subgroup else DYK_UNCLASSIFIED_HEADING,
+                by_category.get((key, subgroup)),
+            )
+            for subgroup in subgroups
         )
-        for subgroup in subgroups:
-            row = by_category.get((key, subgroup))
-            lines.append(
-                _dyk_category_line(
-                    "**",
-                    _literal(subgroup),
-                    len(row["title"]) if row else 0,
-                    row,
-                ),
-            )
-        if subgroups and direct is not None:
-            lines.append(
-                _dyk_category_line(
-                    "**",
-                    DYK_UNCLASSIFIED_HEADING,
-                    len(direct["title"]),
-                    direct,
-                ),
-            )
     if None in counts:
         lines.append(
             _dyk_category_line(
                 "*",
                 DYK_UNCLASSIFIED_HEADING,
-                counts[None],
                 by_category[None, None],
             ),
         )
@@ -548,7 +544,7 @@ def _dyk(review: Mapping, year: int) -> str:
     """Apply saved DYK placements before automatic categories.
 
     Returns:
-        Five game era bands, verified subject groups, and unknowns.
+        Game periods, subject groups and their pending placements.
     """
     records = review.get("dyk")
     if records is None:
@@ -585,7 +581,7 @@ def _dyk(review: Mapping, year: int) -> str:
         .then(pl.lit("game_recent"))
         .when(release_year == year)
         .then(pl.lit("game_current"))
-        .otherwise(pl.lit("game_other"))
+        .otherwise(pl.lit(DYK_GAME_UNCLASSIFIED))
     )
     topic = pl.coalesce([
         pl
@@ -605,11 +601,10 @@ def _dyk(review: Mapping, year: int) -> str:
         .with_columns(
             pl.coalesce(
                 pl.col("category"),
-                pl
-                .when(pl.col("is_game") & release_year.is_not_null())
-                .then(game)
-                .otherwise(topic),
+                pl.when(pl.col("is_game")).then(game).otherwise(topic),
             ).alias("category"),
+            # Older captures could name this pending subgroup.
+            pl.col("subcategory").replace(DYK_UNCLASSIFIED_SIMPLIFIED, None),
         )
         .group_by("category", "subcategory")
         .agg(pl.col("title"), pl.col("grade"), pl.col("date"))
@@ -634,27 +629,29 @@ def _figure_file(issue_year: int, number: int, options: str) -> str:
     return f"{{{{File2|{files}|{options}|class=skin-invert-image}}}}"
 
 
-def _picture_version(issue_year: int, number: int, options: str) -> str:
-    """Supply an editor-ready File2 alternative as a comment.
+def _draft_chart(
+    issue_year: int,
+    number: int,
+    options: str,
+    parts: Iterable[str],
+) -> str:
+    """Keep every replaceable chart on two adjacent source lines.
 
     Returns:
-        A comment with localized filenames and the source of the PNGs.
+        The commented File2 call followed by the complete live chart.
     """
     image = _figure_file(issue_year, number, options)
-    return (
-        f"<!-- Picture version: {image}\n"
-        "See [[toolforge:aranami]] for PNG downloads. -->"
-    )
+    return f"<!-- {image} -->\n" + " ".join(parts)
 
 
-def _quality_pie(chart: AnnualFigure) -> str:
+def _quality_pie_parts(chart: AnnualFigure) -> tuple[str, ...]:
     """Project one saved quality distribution into the wiki chart.
 
     Returns:
-        Pie wikitext with the original counts, labels and grade colors.
+        Template parts with the original counts, labels and colors.
     """
     labels = [f"{series.label}：{series.counts[0]}" for series in chart.series]
-    return "\n".join((
+    return (
         "{{Graph:Chart",
         "| type = pie | width = 220 | height = 250",
         f"| title = {chart.title}",
@@ -664,7 +661,7 @@ def _quality_pie(chart: AnnualFigure) -> str:
         "| colors = " + ", ".join(series.color for series in chart.series),
         "| legend = true | showValues = false",
         "}}",
-    ))
+    )
 
 
 def _quality_charts(
@@ -689,10 +686,11 @@ def _quality_charts(
         issue_year = row["year"] + 1
         options = f"350px|center|{distribution_title(row['year'])}"
         if row["year"] == year and current is not None:
-            chart = (
-                _quality_pie(current)
-                + "\n"
-                + _picture_version(issue_year, current.number, options)
+            chart = _draft_chart(
+                issue_year,
+                current.number,
+                options,
+                _quality_pie_parts(current),
             )
         else:
             chart = _figure_file(issue_year, 3, options)
@@ -713,68 +711,87 @@ def _quality_charts(
     )
 
 
-def _assessment_prose(review: Mapping, year: int) -> str:
-    """Keep the reference's year-end grade share comparisons.
+def _grade_shares(current: Mapping | None, previous: Mapping | None) -> str:
+    """Compare stub, Start and C shares across two distributions.
 
     Returns:
-        Observed grade shares and complete missing-data sentences.
+        Paired article and list shares when their totals are known.
     """
-    records = review.get("quality_statistics") or []
-    current = next(
-        (row["counts"] for row in records if row["year"] == year),
-        None,
-    )
-    previous = next(
-        (row["counts"] for row in records if row["year"] == year - 1),
-        None,
-    )
 
-    def share(counts: Mapping | None, grades: tuple[str, ...]) -> float | None:
-        """Compute a share from complete observed grade counts.
+    def shares(counts: Mapping) -> tuple[float, float, float]:
+        """Combine the article and list grades for each share.
 
         Returns:
-            Percentage or unavailable for absent/empty totals.
+            Percentages of the same observed total.
         """
-        if not counts or not sum(counts.values()):
-            return None
-        return sum(counts[key] for key in grades) / sum(counts.values()) * 100
+        total = sum(counts.values())
+        return (
+            (counts["stub"] + counts["sl"]) / total * 100,
+            (counts["start"] + counts["list"]) / total * 100,
+            (counts["c"] + counts["cl"]) / total * 100,
+        )
 
-    def comparison(label: str, grades: tuple[str, ...]) -> str:
+    def comparison(after: float, before: float) -> str:
         """Describe observed shares and year-on-year direction.
 
         Returns:
-            A complete share sentence without invented comparisons.
+            The change in percentage points to one decimal place.
         """
-        after, before = share(current, grades), share(previous, grades)
-        if after is None:
-            return f"{label}占比資料待補充。"
-        sentence = f"{label}占比{after:.1f}%"
-        if before is None:
-            return sentence + "，去年占比資料待補充。"
         change = round(after - before, 1)
         if change == 0:
-            return sentence + "，與去年持平。"
+            return "與去年持平"
         direction = "上升" if change > 0 else "下降"
-        return sentence + f"，較去年{direction}{abs(change):.1f}個百分點。"
+        return f"較去年{direction}{abs(change):.1f}個百分點"
 
-    b_now = sum(current[key] for key in ("b", "bl")) if current else None
-    b_before = sum(previous[key] for key in ("b", "bl")) if previous else None
-    b_sentence = (
-        f"乙級內容今年共有{_count(b_now)}篇"
-        if b_now is not None
-        else "乙級內容今年的數量待補充"
-    )
-    b_sentence += (
-        f"，去年為{_count(b_before)}篇。"
-        if b_before is not None
-        else "，去年數量待補充。"
+    if not current or not any(current.values()):
+        return "小作品級、初級和丙級內容的占比資料待補充。"
+    stub, start, c = shares(current)
+    pair = f"初級、丙級內容分別占{start:.1f}%和{c:.1f}%"
+    if not previous or not any(previous.values()):
+        return f"小作品級內容占{stub:.1f}%，{pair}。去年占比資料待補充。"
+    old_stub, old_start, old_c = shares(previous)
+    start_change = comparison(start, old_start)
+    c_change = comparison(c, old_c)
+    changes = (
+        f"均{start_change}"
+        if start_change == c_change
+        else f"前者{start_change}，後者{c_change}"
     )
     return (
-        "條目質量方面，"
-        + comparison("小作品級內容", ("stub", "sl"))
-        + comparison("初級內容", ("start", "list"))
-        + comparison("丙級內容", ("c", "cl"))
-        + b_sentence
+        f"小作品級內容占{stub:.1f}%，{comparison(stub, old_stub)}。"
+        f"{pair}，{changes}。"
+    )
+
+
+def _assessment_prose(review: Mapping, year: int) -> str:
+    """Report grade shares and the change in B-class content.
+
+    Returns:
+        Observed comparisons and complete missing-data sentences.
+    """
+    records = {
+        row["year"]: row["counts"]
+        for row in review.get("quality_statistics") or []
+    }
+    current, previous = records.get(year), records.get(year - 1)
+    lead = "條目質量方面，" + _grade_shares(current, previous)
+    if not current:
+        known = (
+            f"去年年末共有{_count(previous['b'] + previous['bl'])}篇。"
+            if previous
+            else ""
+        )
+        return lead + "乙級內容今年的數量待補充。" + known
+    total = current["b"] + current["bl"]
+    if not previous:
+        return lead + f"乙級內容共{_count(total)}篇，去年數量待補充。"
+    before = previous["b"] + previous["bl"]
+    if total == before:
+        return lead + f"乙級內容共{_count(total)}篇，與去年年末持平。"
+    direction = "增至" if total > before else "減至"
+    return (
+        f"{lead}乙級內容由去年年末的{_count(before)}篇"
+        f"{direction}{_count(total)}篇。"
     )
 
 
@@ -905,7 +922,7 @@ def _article_report(  # ruff: ignore[too-many-locals]
         _quality_charts(review, year, distribution),
         _annual_intro(
             review,
-            f"以下列出{year}年各月日均瀏覽量最高的條目：",
+            "以下是各月瀏覽量最高的條目：",
         ),
     ]
     months = {r["month"]: r for r in review.get("monthly_popularity") or []}
@@ -976,7 +993,7 @@ def _article_report(  # ruff: ignore[too-many-locals]
             if popularity is not None
             else None,
             introduction=(
-                f"以下列出{year}年瀏覽量最多的條目，至多25篇；"
+                f"以下列出{year}年瀏覽量前25名；"
                 "前200名可參見"
                 "[[WikiProject:电子游戏/热门条目#年瀏覽量|熱門條目頁]]："
             ),
@@ -997,7 +1014,7 @@ def _article_report(  # ruff: ignore[too-many-locals]
             ]
             if review.get("revision_ranking") is not None
             else None,
-            introduction="以修訂次數統計，以下列出本年度排名前25名的條目：",
+            introduction="以下列出本年度修訂筆數前25名的條目：",
             missing="本年度修訂次數排行待補充。",
             empty="本年度沒有可列出的修訂次數紀錄。",
             marker=_annual_as_of(review) if not review.get("complete") else "",
@@ -1030,24 +1047,20 @@ def _awards(review: Mapping) -> str:
                 f"其中{len(newcomers)}名編者首次得分，"
                 f"{first_awards}名首次達到10分。"
             )
+    introduction = "ACG專題獎年度得分名單如下"
+    if awards and newcomers:
+        introduction += f"，首次得分者以{_NEWCOMER_BADGE}標記"
     lines = [
         "社群表彰：",
         "本年度社群表彰資料待補充。",
         "",
         summary,
         "",
-    ]
-    if awards:
-        lines.extend((
-            "年度得分名單如下，本年度首次得分者以綠色「N」字標記。",
-            "",
-        ))
-    lines.extend((
-        _annual_intro(review, "ACG專題獎年度得分名單如下："),
+        _annual_intro(review, introduction + "："),
         "{{div col|colwidth=25em}}",
-    ))
+    ]
     for row in review.get("awards") or []:
-        marker = " {{color|green|N}}" if row["user"] in newcomers else ""
+        marker = _NEWCOMER_BADGE if row["user"] in newcomers else ""
         gained = (
             f"共得{_count(row['gained'])}分"
             if type(row.get("gained")) is int
@@ -1070,7 +1083,7 @@ def _awards(review: Mapping) -> str:
     return "\n".join(lines)
 
 
-def _quality_history_graph(chart: AnnualFigure) -> str:
+def _quality_history_parts(chart: AnnualFigure) -> list[str]:
     """Project prepared yearly cohorts into a wiki stacked bar chart.
 
     Returns:
@@ -1087,7 +1100,7 @@ def _quality_history_graph(chart: AnnualFigure) -> str:
         )
     )
     limit = max(50, (peak + 9) // 10 * 10)
-    lines = [
+    parts = [
         "{{Graph:Chart",
         f"| title = {chart.title}",
         "| type = stackedrect | width = 600 | height = 300",
@@ -1097,8 +1110,8 @@ def _quality_history_graph(chart: AnnualFigure) -> str:
         counts = ", ".join(
             "null" if count is None else str(count) for count in series.counts
         )
-        lines.append(f"| y{index} = {counts} | y{index}Title = {series.label}")
-    lines.extend((
+        parts.append(f"| y{index} = {counts} | y{index}Title = {series.label}")
+    parts.extend((
         "| colors = " + ", ".join(series.color for series in displayed),
         f"| legend = {legend} | interactive = true | animate = true",
         "| xAxisAngle = -30 | xAxisTitle = 年份",
@@ -1108,7 +1121,7 @@ def _quality_history_graph(chart: AnnualFigure) -> str:
         ),
         "}}",
     ))
-    return "\n".join(lines)
+    return parts
 
 
 def _milestone_charts(
@@ -1126,14 +1139,14 @@ def _milestone_charts(
         quality = (
             _annual_intro(review, "歷年高品質條目入選數量如下：")
             + '\n<div class="center" '
-            'style="max-width:100%;overflow-x:auto;text-align:center">\n'
-            + _quality_history_graph(chart)
-            + "\n</div>\n"
-            + _picture_version(
+            'style="max-width: 100%; overflow-x: auto; text-align: center;">\n'
+            + _draft_chart(
                 issue_year,
                 chart.number,
                 f"600px|center|{chart.title}",
+                _quality_history_parts(chart),
             )
+            + "\n</div>"
         )
     chart = figures.get(2)
     if chart is None:
@@ -1145,9 +1158,8 @@ def _milestone_charts(
         data_through=chart.data_through,
     )
     series = chart.series[0]
-    cumulative = "\n".join((
-        "{{Image frame",
-        "| align = right | width = 400",
+    frame = (
+        "{{Image frame | align = right | width = 400",
         "| content = {{Graph:Chart | type = area | width = 400 | height = 250",
         "| xType = date | x = " + ", ".join(map(str, chart.axis)),
         "| y1 = " + ", ".join(map(str, series.counts)),
@@ -1155,13 +1167,13 @@ def _milestone_charts(
         "}}",
         f"| caption = {caption}",
         "}}",
-        _picture_version(
-            issue_year,
-            chart.number,
-            f"thumb|right|upright=1.4|{caption}",
-        ),
-    ))
-    return quality, cumulative
+    )
+    return quality, _draft_chart(
+        issue_year,
+        chart.number,
+        f"thumb|right|upright=1.4|{caption}",
+        frame,
+    )
 
 
 def _quality_summary(review: Mapping, year: int) -> str:
@@ -1223,31 +1235,32 @@ def _quality_summary(review: Mapping, year: int) -> str:
         )
         total = observation.pop("total")
         counts = observation
-    if counts is None:
-        summary = f"{year}年度高品質條目的總數及各級內容數量待補充。"
-    else:
-        groups = (
-            (sum(counts[grade] for grade in grades), label)
-            for grades, label in _ANNUAL_QUALITY_GROUPS
+    if counts is None or total is None:
+        return _annual_intro(
+            review,
+            f"{year}年度高品質條目的總數及各級內容數量待補充。",
         )
-        details = "、".join(
-            label + _count(count) + "篇" for count, label in groups if count
-        )
-        summary = f"{year}年度，專題共誕生高品質條目{_count(total)}篇"
-        summary += ("，其中" + details if details else "") + "。"
-    summary = _annual_intro(review, summary)
-    if total is None or previous is None:
-        return summary
-    difference = total - previous
-    if difference:
-        direction = "增加" if difference > 0 else "減少"
-        comparison = (
-            f"較去年{_count(previous)}篇{direction}"
-            f"{_count(abs(difference))}篇。"
-        )
-    else:
-        comparison = f"與去年{_count(previous)}篇持平。"
-    return summary + "\n\n" + comparison
+    groups = (
+        (sum(counts[grade] for grade in grades), label)
+        for grades, label in _ANNUAL_QUALITY_GROUPS
+    )
+    details = "、".join(
+        label + _count(count) + "篇" for count, label in groups if count
+    )
+    summary = f"{year}年度，專題共誕生或升格高品質條目{_count(total)}篇"
+    if details:
+        summary += "，其中" + details
+    if previous is not None:
+        difference = total - previous
+        if difference:
+            direction = "增加" if difference > 0 else "減少"
+            summary += (
+                f"，總數較去年{_count(previous)}篇{direction}"
+                f"{_count(abs(difference))}篇"
+            )
+        else:
+            summary += f"，總數與去年{_count(previous)}篇持平"
+    return _annual_intro(review, summary + "。")
 
 
 def _dyk_summary(review: Mapping, year: int) -> str:
@@ -1307,15 +1320,14 @@ def _annual(issue: Issue, review: Mapping) -> str:
             _quality_summary(review, year),
             quality_chart,
             quality_list,
-            "本年度高品質條目的題材分布待補充。",
-            _annual_intro(review, "作者名單如下：") + "\n" + author_table,
+            _annual_intro(review, "主要貢獻者如下：") + "\n" + author_table,
         )
         if part
     )
     sections = [
         _invitation(issue),
         (
-            f"== 專題報導兼訪談：{year}年年終回顧 ==\n"
+            f"== 專題報導兼訪談：{year}年年終回顧 ==\n\n"
             "{{WikiProject:電子遊戲/簡訊/年终回顾导航模板}}\n"
             ": {{small|数据总结：[[:User:Example|Example]]}}"
         ),
@@ -1336,7 +1348,7 @@ def _annual(issue: Issue, review: Mapping) -> str:
             "[[Category:電子遊戲專題簡訊訪談]]"
         ),
     ]
-    return _banner(issue) + "\n\n".join(sections)
+    return _banner(issue, "專題") + "\n\n".join(sections)
 
 
 def render_editorial(issue: Issue, facts: Mapping) -> dict[str, str]:
@@ -1357,7 +1369,7 @@ def render_editorial(issue: Issue, facts: Mapping) -> dict[str, str]:
             ),
         }
     return {
-        suffix: _banner(issue)
+        suffix: _banner(issue, suffix)
         + f"== {heading}：待定 ==\n\n<!-- 在此編寫{heading}。 -->\n\n"
         + f"[[Category:電子遊戲專題簡訊{category}]]"
         for suffix, heading, category in (

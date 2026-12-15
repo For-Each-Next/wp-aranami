@@ -64,8 +64,8 @@
 {% if not available %}<div class="ui-message ui-message--notice" role="status"><svg class="ui-icon ui-message__icon" viewBox="0 0 20 20" aria-hidden="true"><use href="{{ asset_url('assets/icons/report-icons.svg') }}#message-notice"></use></svg><div class="ui-message__content">{{ t.newsletter.unavailable }}</div></div>{% endif %}
 {% if available %}
 {% for draft in drafts %}
-<section class="newsletter-draft" id="newsletter-page-{{ loop.index }}" aria-labelledby="newsletter-heading-{{ loop.index }}">
-  <h2 id="newsletter-heading-{{ loop.index }}">{{ draft.heading }}</h2>
+<section class="newsletter-draft" id="newsletter-page-{{ loop.index }}" aria-labelledby="{{ draft.heading_id }}">
+  <h2 id="{{ draft.heading_id }}">{{ draft.heading }}</h2>
   {% with draft_index=loop.index %}{% include "includes/newsletter_draft.html" %}{% endwith %}
   {% if draft.charts %}
   {% set figures_label %}<span id="newsletter-figures-heading-{{ loop.index }}">{{ t.newsletter.figure_files }}</span>{% endset %}

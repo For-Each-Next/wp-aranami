@@ -51,6 +51,12 @@ Dated views keep the saved evidence without today's forecasts.
 Expand the title above **Copy** to see the literal source. The highlighted
 view shows markup. Use MediaWiki preview to check template expansion.
 
+The draft banner links back to the chosen issue. The heading anchors
+`#newsletter-heading-1` through `#newsletter-heading-5` identify the main
+page, announcements, quality content, feature and interview respectively.
+The feature keeps `#newsletter-heading-4` even when it is the only draft
+available. Each link opens the latest available data for its issue.
+
 - Check the main page's issue number, navigation, dates and totals.
   Compare `/宣告` with the current announcements, homepage appearances,
   new articles and awards. Check `/特優內容` for dated additions and

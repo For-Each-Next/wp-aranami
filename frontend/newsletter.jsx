@@ -216,9 +216,9 @@ export function Newsletter(context) {
                               key={draftIndex}
                               class="newsletter-draft"
                               id={"newsletter-page-" + attribute(draftIndex + 1)}
-                              aria-labelledby={"newsletter-heading-" + attribute(draftIndex + 1)}
+                              aria-labelledby={attribute(draft.heading_id)}
                           >
-                              <h2 id={"newsletter-heading-" + attribute(draftIndex + 1)}>
+                              <h2 id={attribute(draft.heading_id)}>
                                   {display(draft?.heading)}
                               </h2>
                               {NewsletterDraft({

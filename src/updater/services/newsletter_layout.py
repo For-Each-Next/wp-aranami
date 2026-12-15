@@ -10,20 +10,38 @@ from typing import TYPE_CHECKING
 
 import mwparserfromhell
 
+from shared.newsletter import DRAFT_HEADINGS
+
 if TYPE_CHECKING:
     from shared.newsletter import Issue
 
-_SOURCE_LINK_TEXT = (
-    "可於[[toolforge:aranami/newsletter/|此處]]參看自動生成的wikitext文字。"
+_SOURCE_NOTICE = re.compile(
+    r"(?:<br\s*/?>|\{\{pb\}\})可於"
+    r"(?:\[\[toolforge:aranami/newsletter/[^\s|\]]*\|此處\]\]"
+    r"|\[\{\{fullurl:toolforge:aranami/newsletter/\|issue=[^\s|}]+"
+    r"\}\} 此處\])參看自動生成的wikitext文字。"
 )
-DRAFT_SOURCE_LINK = "<br>" + _SOURCE_LINK_TEXT
 
 
-def newsletter_source_banner(text: str) -> str:
+def draft_source_link(issue: str, label: str) -> str:
+    """Point to the draft using an issue value or its saved layout slot.
+
+    Returns:
+        A banner line with a query separate from the interwiki path.
+    """
+    return (
+        "<br>可於[{{fullurl:toolforge:aranami/newsletter/"
+        f"|issue={issue}#{DRAFT_HEADINGS[label]}"
+        "}} 此處]參看自動生成的wikitext文字。"
+    )
+
+
+def newsletter_source_banner(text: str, label: str) -> str:
     """Link the leading draft notice to its generated source.
 
     Args:
         text: Saved source with its original top-level draft banner.
+        label: Destination draft label in the newsletter interface.
 
     Returns:
         Source with the automatic-draft link appended once to the first
@@ -37,13 +55,10 @@ def newsletter_source_banner(text: str) -> str:
         if template.has("text"):
             parameter = template.get("text")
             original = str(parameter.value)
-            value = original.replace(
-                "{{pb}}" + _SOURCE_LINK_TEXT,
-                DRAFT_SOURCE_LINK,
-            )
-            if DRAFT_SOURCE_LINK not in value:
-                content = value.rstrip()
-                value = content + DRAFT_SOURCE_LINK + value[len(content) :]
+            clean = _SOURCE_NOTICE.sub("", original)
+            content = clean.rstrip()
+            notice = draft_source_link("@@aranami:issue@@", label)
+            value = content + notice + clean[len(content) :]
             if value != original:
                 parameter.value = value
         break

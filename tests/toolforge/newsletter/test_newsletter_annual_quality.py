@@ -45,7 +45,7 @@ class AnnualQualityLayoutTests(TestCase):
 
     @staticmethod
     def test_requested_quality_sequence_uses_the_retained_cohort() -> None:
-        """Order quality totals, chart, lists, subjects, and authors."""
+        """Order the quality summary, chart, lists and contributors."""
         review = {
             "quality_year_ends": [
                 _cohort(2025, FA=3, GA=5, Bplus=2, BL=8),
@@ -65,20 +65,19 @@ class AnnualQualityLayoutTests(TestCase):
         original = deepcopy(review)
         quality = _quality_section(review)
         summary = (
-            "2026年度，專題共誕生高品質條目8篇，其中"
+            "2026年度，專題共誕生或升格高品質條目8篇，其中"
             "[[PJ:VG/FA|典範內容]]1篇、[[PJ:VG/GA|優良條目]]5篇、"
-            "[[PJ:VG/BPCA|乙上級條目]]2篇。"
+            "[[PJ:VG/BPCA|乙上級條目]]2篇，總數較去年10篇減少2篇。"
         )
         assert summary in quality
-        assert "較去年10篇減少2篇。" in quality
+        assert "題材分布待補充" not in quality
         sequence = (
             summary,
-            "較去年10篇減少2篇。",
             "{{File2",
+            "{{Graph:Chart",
             "新入選或晉級條目如下：",
             "[[:Featured game]]<!-- 0101 -->",
-            "本年度高品質條目的題材分布待補充。",
-            "作者名單如下：",
+            "主要貢獻者如下：",
             '{| class="wikitable sortable"',
         )
         positions = [quality.index(fragment) for fragment in sequence]
@@ -87,7 +86,13 @@ class AnnualQualityLayoutTests(TestCase):
         assert "甲級條目0篇" not in quality
         assert "甲級列表0篇" not in quality
         assert (
-            "{{collapsible list| titlestyle = font-weight: normal;\n"
+            '! scope="col" | #\n'
+            '! scope="col" | 編者\n'
+            '! scope="col" | 條目\n'
+            "|-\n"
+            '| style="text-align: center;" | 1\n'
+            "| [[:User:Editor|Editor]]\n"
+            "| {{collapsible list| titlestyle = font-weight: normal;\n"
             "  | title = 1篇典範條目\n"
             "  | {{icon|FA}}&thinsp;[[:Featured game]]<!-- 0101 -->\n"
             "  }}"
@@ -113,7 +118,7 @@ class AnnualQualityLayoutTests(TestCase):
             ],
         })
         summary = quality.strip().splitlines()[0]
-        assert "專題共誕生高品質條目6篇" in summary
+        assert "專題共誕生或升格高品質條目6篇" in summary
         assert "[[PJ:VG/FA|典範內容]]2篇" in summary
         assert "[[PJ:VG/A|甲級內容]]2篇" in summary
         assert "[[PJ:VG/GA|優良條目]]1篇" in summary
@@ -130,7 +135,7 @@ class AnnualQualityLayoutTests(TestCase):
         """Describe missing statistics without fabricated zeroes."""
         empty = _quality_section({"quality_changes": []})
         unknown = _quality_section({})
-        assert "2026年度，專題共誕生高品質條目0篇。" in empty
+        assert "2026年度，專題共誕生或升格高品質條目0篇。" in empty
         assert "其中" not in empty.split("新入選或晉級條目如下：", 1)[0]
         assert "2026年度高品質條目的總數及各級內容數量待補充。" in unknown
         assert "高品質條目篇" not in unknown
@@ -149,7 +154,7 @@ class AnnualQualityLayoutTests(TestCase):
                 },
             ],
         })
-        assert "2026年度，專題共誕生高品質條目0篇。" in cohort_empty
+        assert "高品質條目0篇，總數與去年0篇持平。" in cohort_empty
         assert "[[:Other inventory]]" in cohort_empty
 
     @staticmethod
@@ -170,7 +175,7 @@ class AnnualQualityLayoutTests(TestCase):
             "quality_changes": changes,
         })
         assert (
-            "2026年度，專題共誕生高品質條目2篇，其中"
+            "2026年度，專題共誕生或升格高品質條目2篇，其中"
             "[[PJ:VG/FA|典範內容]]1篇、[[PJ:VG/GA|優良條目]]1篇。"
         ) in quality
         assert "較去年" not in quality
@@ -179,8 +184,8 @@ class AnnualQualityLayoutTests(TestCase):
     def test_comparisons_follow_the_observed_direction(self) -> None:
         """Use numerical changes without adding editorial adjectives."""
         for previous, expected in (
-            (1, "較去年1篇增加1篇。"),
-            (2, "與去年2篇持平。"),
+            (1, "，總數較去年1篇增加1篇。"),
+            (2, "，總數與去年2篇持平。"),
         ):
             with self.subTest(previous=previous):
                 quality = _quality_section({
@@ -204,10 +209,10 @@ class AnnualQualityLayoutTests(TestCase):
         partial = _quality_section(review)
         complete = _quality_section({**review, "complete": True})
         assert partial.lstrip().startswith(
-            "{{Memo|截至2026年10月31日|inline:info}}2026年度，",
+            "{{Badge|截至2026年10月31日}}  2026年度，",
         )
         assert "〈暫定〉" not in partial
-        assert "{{Memo|" not in complete
+        assert "{{Badge|" not in complete
 
     @staticmethod
     def test_author_table_has_centered_bounded_width() -> None:
