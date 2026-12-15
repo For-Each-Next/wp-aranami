@@ -32,7 +32,7 @@ def _source(  # ruff: ignore[too-many-arguments]
     text: str,
     *,
     stamp: dt.datetime = _NOW,
-    parent_id: int = 0,
+    parent_id: int | None = 0,
 ) -> SourcePage:
     """Create a readable public source revision for the fixture.
 
@@ -868,6 +868,133 @@ class TestAlertSources(TestCase):
             )["items"]
             assert not {"started_at", "nominator"} & missing.keys()
 
+    def _mock_history(
+        self, metadata: list[PageRevision], contents: dict[int, SourcePage]
+    ) -> list[int]:
+        """Supply bounded public histories.
+
+        Returns:
+            A log of every requested body ID.
+        """
+        requested = []
+
+        def select(
+            _site: object,
+            windows: list[RevisionWindow],
+            *,
+            limit: int,
+        ) -> dict[RevisionWindow, list[PageRevision]]:
+            return {
+                window: [
+                    row
+                    for row in reversed(metadata)
+                    if row.page_id == window.page_id
+                    and row.timestamp <= window.end
+                    and (window.start is None or row.timestamp >= window.start)
+                ][:limit]
+                for window in windows
+            }
+
+        def read(_site: object, ids: list[int], **_opts: object) -> dict:
+            requested.extend(ids)
+            return {i: contents[i].revision for i in ids}
+
+        self.enterContext(
+            patch.object(
+                alert_history, "bounded_page_revisions", side_effect=select
+            )
+        )
+        self.enterContext(
+            patch.object(
+                alert_history, "read_revision_contents", side_effect=read
+            )
+        )
+        return requested
+
+    def _merge_histories(
+        self, length: int, *pages: tuple[str, int | None, int]
+    ) -> tuple[dict[str, dict], list[int]]:
+        """Collect merges by title, root parent and first tag offset.
+
+        Returns:
+            The alerts by title and the requested historical revisions.
+        """
+        contents = {}
+        metadata = []
+        heads = []
+        for page_id, (title, root, marked) in enumerate(pages, 1):
+            for offset in range(length):
+                identifier = page_id * 100 + offset
+                parent = identifier - 1 if offset else root
+                stamp = _NOW - dt.timedelta(days=length - 1 - offset)
+                text = "{{Merge from|Other}}" if offset >= marked else "Body"
+                contents[identifier] = _source(
+                    title,
+                    page_id,
+                    identifier,
+                    text,
+                    stamp=stamp,
+                    parent_id=parent,
+                )
+                metadata.append(
+                    PageRevision(
+                        page_id,
+                        identifier,
+                        parent,
+                        stamp,
+                        len(text),
+                        text_visible=True,
+                        author="Editor",
+                    )
+                )
+            heads.append(contents[metadata[-1].revision_id])
+        category = "全部需要合併的條目頁面"
+        marks = _marks(
+            *((i, category, None) for i in range(1, len(heads) + 1))
+        )
+        self._sources(heads, marks)
+        requested = self._mock_history(metadata, contents)
+        data = project_alerts.collect_alerts(
+            offline_site(), _cohort(*(head.title for head in heads)), now=_NOW
+        )
+        return {row["title"]: row for row in data["items"]}, requested
+
+    def test_recent_additions_leave_room_for_a_seven_revision_draft(
+        self,
+    ) -> None:
+        """Spend remaining reads on the still unresolved merge."""
+        with patch.object(alert_history, "_MAX_HISTORY_BODIES", 16):
+            rows, reads = self._merge_histories(
+                7, ("Draft:Example", 0, 0), ("One", 0, 6), ("Two", 0, 6)
+            )
+        assert {
+            title: row["tag_placement"]["revision_id"]
+            for title, row in rows.items()
+        } == {
+            "Draft:Example": 100,
+            "One": 206,
+            "Two": 306,
+        }
+        assert not set(reads).intersection({200, 201, 202, 300, 301, 302})
+
+    def test_sampled_first_revision_needs_an_explicit_zero_parent(
+        self,
+    ) -> None:
+        """Only a confirmed first revision establishes the opening."""
+        rows, _ = self._merge_histories(
+            40, ("First", 0, 0), ("Unknown", None, 0)
+        )
+        assert rows["First"]["tag_placement"] == {
+            "revision_id": 100,
+            "editor": "Editor",
+            "timestamp": (_NOW - dt.timedelta(days=39)).isoformat(),
+        }
+        assert (
+            rows["First"]["started_at"]
+            == rows["First"]["tag_placement"]["timestamp"]
+        )
+        assert not {"tag_placement", "started_at"} & rows["Unknown"].keys()
+
     def test_old_split_uses_adjacent_tag_revision_despite_category_update(
         self,
     ) -> None:
@@ -884,10 +1011,9 @@ class TestAlertSources(TestCase):
             text = "== 基岩版 ==\n" + (
                 "{{Split|Next game}}\nGame" if offset >= introduced else "Game"
             )
-            source = _source(
+            contents[identifier] = _source(
                 "Game", 1, identifier, text, stamp=stamp, parent_id=parent
             )
-            contents[identifier] = source
             metadata.append(
                 PageRevision(
                     1,
@@ -910,37 +1036,10 @@ class TestAlertSources(TestCase):
         )
         self._sources([head, follow_up], _marks((1, "需要拆分的条目", _NOW)))
 
-        def select(
-            _site: object,
-            windows: list[RevisionWindow],
-            *,
-            limit: int,
-        ) -> dict[RevisionWindow, list[PageRevision]]:
-            return {
-                window: [
-                    row
-                    for row in reversed(metadata)
-                    if row.timestamp <= window.end
-                    and (window.start is None or row.timestamp >= window.start)
-                ][:limit]
-                for window in windows
-            }
-
-        with (
-            patch.object(
-                alert_history, "bounded_page_revisions", side_effect=select
-            ),
-            patch.object(
-                alert_history,
-                "read_revision_contents",
-                side_effect=lambda _site, ids, **_options: {
-                    i: contents[i].revision for i in ids
-                },
-            ) as history,
-        ):
-            data = project_alerts.collect_alerts(
-                offline_site(), _cohort("Game"), now=_NOW
-            )
+        reads = self._mock_history(metadata, contents)
+        data = project_alerts.collect_alerts(
+            offline_site(), _cohort("Game"), now=_NOW
+        )
         assert valid_report_data("project_alerts", data, 1)
         (row,) = data["items"]
         assert row["opening_kind"] == "tag"
@@ -953,10 +1052,7 @@ class TestAlertSources(TestCase):
             == (earliest + dt.timedelta(days=introduced)).isoformat()
         )
         history_read_limit = 40
-        assert (
-            sum(len(call.args[1]) for call in history.call_args_list)
-            <= history_read_limit
-        )
+        assert len(reads) <= history_read_limit
 
 
 class TestProjectAlerts(TestCase):

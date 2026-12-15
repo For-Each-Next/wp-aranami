@@ -1,5 +1,11 @@
 # Aranami changelog
 
+## 2026.1215.2 · 15 December 2026
+
+- Check recent tag placements across pages before reading older
+  revisions. Recognize a tag in a verified first revision even when
+  it lies beyond the recent history window.
+
 ## 2026.1215.1 · 15 December 2026
 
 - Wait for verified introductions before publishing popular articles.

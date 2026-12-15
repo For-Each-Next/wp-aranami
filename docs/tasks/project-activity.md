@@ -26,9 +26,16 @@ late. Traffic has its own daily data date.
   round, including after closure. Its signature does not count as a vote,
   reply or new opening. Date a tag placement from the revision adding
   the current mark, including a restoration when the public parent has
-  no such mark. The history query omits edit summaries. An older date
-  in a notability template cannot establish placement. Missing or
-  restricted versions leave unverified placements unknown.
+  no such mark. A readable first revision that already contains the
+  mark establishes a placement when the parent ID is explicitly zero.
+  The history query omits edit summaries. An older date in a notability
+  template cannot establish placement.
+  Check the newest edits across all pages first. Spend the remaining
+  body budget on proposals that still need older evidence. A longer
+  history can be sampled to locate a verified addition or the first
+  revision. Sampling cannot establish uninterrupted presence. Missing
+  or restricted evidence leaves the date unknown. Subsequent cycles
+  reuse verified results and retry outstanding reads.
 - [Review classification](../../src/tasks/zhwiki/reviews.py) also determines
   which entries need a [nomination banner](../webservice/maintenance.md).
   The FAC, FLC and GAN boards also carry FAR, FLRC and GAR discussions.

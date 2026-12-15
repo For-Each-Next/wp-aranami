@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import datetime as dt
 from dataclasses import dataclass
-from itertools import zip_longest
+from itertools import pairwise, zip_longest
 from typing import TYPE_CHECKING
 
 from data.alert_metadata import TagRevision
@@ -30,6 +30,7 @@ type TagParser = Callable[
     [Page, RevisionContent, str], tuple[AlertEvidence, ...]
 ]
 
+_INITIAL_REVISIONS = 3
 _RECENT_REVISIONS = 16
 _DATED_REVISIONS = 12
 _DEEP_REVISIONS = 513
@@ -396,13 +397,12 @@ def _trace_tag(  # ruff: ignore[too-many-return-statements]
     return None, True
 
 
-def _read_histories(
+def _history_windows(
     windows: set[RevisionWindow],
     limit: int,
     selected: _History,
-    budget: list[int],
 ) -> dict[RevisionWindow, list[TagRevision]]:
-    """Load bounded metadata and exact, budgeted historical page bodies.
+    """Load bounded metadata including the last candidate's parent.
 
     Returns:
         Newest-first source rows by requested window.
@@ -412,9 +412,45 @@ def _read_histories(
     )
     if not order:
         return {}
-    histories = selected.windows(order, limit + 1)
-    selected.load(list(histories.values()), budget, limit=limit)
-    return {window: rows[:limit] for window, rows in histories.items()}
+    return selected.windows(order, limit + 1)
+
+
+def _recent_openings(
+    tags: list[ActiveTag], selected: _History, budget: list[int]
+) -> tuple[dict[int, TagRevision], set[int]]:
+    """Check a short prefix before spending reads on longer histories.
+
+    Returns:
+        Verified openings and positions still eligible for older probes.
+    """
+    windows = [
+        RevisionWindow(tag.current.page_id, tag.current.timestamp)
+        for tag in tags
+    ]
+    histories = _history_windows(set(windows), _RECENT_REVISIONS, selected)
+    result = {}
+    pending = set(range(len(tags)))
+    for depth in (_INITIAL_REVISIONS, _RECENT_REVISIONS):
+        if not pending:
+            break
+        needed = {windows[index] for index in pending}
+        selected.load(
+            [rows for window, rows in histories.items() if window in needed],
+            budget,
+            limit=depth,
+        )
+        for index in sorted(pending):
+            opening, search_older = _trace_tag(
+                tags[index],
+                histories[windows[index]][:depth],
+                selected,
+                from_head=True,
+            )
+            if opening is not None:
+                result[index] = opening
+            if not search_older:
+                pending.remove(index)
+    return result, pending
 
 
 def _sample_state(
@@ -445,14 +481,15 @@ def _brackets(
     candidates: dict[int, tuple[ActiveTag, list[TagRevision]]],
     sampled: dict[int, tuple[int, ...]],
     selected: _History,
-) -> dict[int, tuple[int, int]]:
-    """Locate the newest sampled interval ending in an absent mark.
+) -> tuple[dict[int, tuple[int, int]], dict[int, TagRevision]]:
+    """Locate an absent mark or the verified creation revision.
 
     Returns:
-        Known present and absent indexes. Hidden evidence stops the
-        search.
+        Pairs to refine and placements at creation. A missing sample
+        stops the search before either conclusion can be drawn.
     """
     result = {}
+    creations = {}
     for index, offsets in sampled.items():
         tag, rows = candidates[index]
         present = 0
@@ -464,7 +501,16 @@ def _brackets(
                 result[index] = (present, offset)
                 break
             present = offset
-    return result
+        else:
+            first = rows[present]
+            if first.parent_id == 0 and all(
+                child.text_visible and child.parent_id == parent.revision_id
+                for child, parent in pairwise(rows)
+            ):
+                opening, _ = _trace_tag(tag, [first], selected)
+                if opening is not None:
+                    creations[index] = opening
+    return result, creations
 
 
 def _refine(
@@ -517,9 +563,9 @@ def _deep_openings(
 ) -> dict[int, TagRevision]:
     """Find older additions behind recent edits.
 
-    Sparse probes find candidate intervals. The verified adjacent pair
-    dates a particular matching tag addition. The probes cannot
-    establish that the tag stayed present in every intervening revision.
+    Sparse probes find candidate intervals. A verified adjacent pair
+    or an explicit first revision dates a matching tag addition. Probes
+    cannot establish uninterrupted presence in every intervening edit.
 
     Returns:
         A verified tag addition for each resolved input position.
@@ -562,8 +608,9 @@ def _deep_openings(
         budget,
         parents=False,
     )
-    brackets = _brackets(candidates, sampled, selected)
-    return _refine(candidates, brackets, selected, budget)
+    brackets, openings = _brackets(candidates, sampled, selected)
+    openings.update(_refine(candidates, brackets, selected, budget))
+    return openings
 
 
 def find_tag_openings(
@@ -590,40 +637,18 @@ def find_tag_openings(
         return {}
     budget = [_MAX_HISTORY_BODIES, _MAX_HISTORY_BYTES]
     selected = _History(site, tags, parse, facts)
-    recent = [
-        RevisionWindow(tag.current.page_id, tag.current.timestamp)
-        for tag in tags
-    ]
     recent_budget = [limit * 3 // 4 for limit in budget]
-    histories = _read_histories(
-        set(recent),
-        _RECENT_REVISIONS,
-        selected,
-        recent_budget,
-    )
+    result, unresolved = _recent_openings(tags, selected, recent_budget)
     for index, available in enumerate(recent_budget):
         budget[index] -= budget[index] * 3 // 4 - available
-    result = {}
-    unresolved = set()
-    for index, (tag, window) in enumerate(zip(tags, recent, strict=True)):
-        opening, search_older = _trace_tag(
-            tag,
-            histories[window],
-            selected,
-            from_head=True,
-        )
-        if opening is not None:
-            result[index] = opening
-        elif search_older:
-            unresolved.add(index)
     dated = {index: _date_windows(tags[index]) for index in unresolved}
     date_budget = [limit * 2 // 3 for limit in budget]
-    historic = _read_histories(
+    historic = _history_windows(
         {window for group in dated.values() for window in group},
         _DATED_REVISIONS,
         selected,
-        date_budget,
     )
+    selected.load(list(historic.values()), date_budget, limit=_DATED_REVISIONS)
     for index, available in enumerate(date_budget):
         budget[index] -= budget[index] * 2 // 3 - available
     for index in sorted(unresolved):
@@ -633,7 +658,7 @@ def find_tag_openings(
             if (
                 opening := _trace_tag(
                     tags[index],
-                    historic[window],
+                    historic[window][:_DATED_REVISIONS],
                     selected,
                 )[0]
             )
