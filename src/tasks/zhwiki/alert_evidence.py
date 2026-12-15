@@ -40,6 +40,7 @@ from pywikibot.page import BaseLink
 from pywikibot.site import Namespace
 
 from data.alert_metadata import AlertEvidence
+from shared.alert_sources import ARTICLE_FLAGS
 from shared.review_sources import COPYVIO_BOARD, deletion_log_title
 from shared.support.dates import parse_complete_date
 from shared.support.templates import active_templates, template_page
@@ -104,6 +105,7 @@ _TEMPLATES = {
     "split section": ("Split section", "Splitsection", "分割段落"),
     "split dab": ("Split dab",),
     "notability": ("Notability", "收錄標準", "收录标准"),
+    "substub": ("Substub", "小小作品", "小小條目", "小小条目", "Cod"),
     "speedy": (
         "Delete",
         "D",
@@ -792,7 +794,11 @@ def _tag(
         years = (_text(params, key) or "" for key in ("year", "month", "day"))
         time = "-".join(years)
     instant, day = (None, None)
-    if kind in _MERGE_OR_SPLIT or template in {"requested move", "notability"}:
+    if (
+        kind in _MERGE_OR_SPLIT
+        or template == "requested move"
+        or kind in ARTICLE_FLAGS
+    ):
         instant, day = _date(time if template != "split dab" else "")
         if instant is None and day is None and kind != "move":
             instant, day = _date(date)

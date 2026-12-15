@@ -298,7 +298,7 @@ def _report_plan(  # ruff: ignore[too-many-arguments]
         source_id = (
             "nomination-sources:discussions:recent-outcomes:17:archived-gar"
             if name == "reviews"
-            else "zhwiki-project-alert-discussions-and-recent-closures:6"
+            else "zhwiki-project-alert-discussions-and-recent-closures:7"
             if name == "project_alerts"
             else (
                 "zhwiki-video-games-consistency:article-history-projection:"

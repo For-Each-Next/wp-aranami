@@ -28,8 +28,10 @@ late. Traffic has its own daily data date.
   the current mark, including a restoration when the public parent has
   no such mark. A readable first revision that already contains the
   mark establishes a placement when the parent ID is explicitly zero.
-  The history query omits edit summaries. An older date in a notability
-  template cannot establish placement.
+  The history query omits edit summaries. A notability or substub
+  template date can guide the search but cannot establish placement.
+  For both flags, category membership alone supports listing the page
+  without an editor or placement date.
   Check the newest edits across all pages first. Spend the remaining
   body budget on proposals that still need older evidence. A longer
   history can be sampled to locate a verified addition or the first

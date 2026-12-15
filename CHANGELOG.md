@@ -1,5 +1,10 @@
 # Aranami changelog
 
+## 2026.1215.3 · 15 December 2026
+
+- Date substub tags from verified revision text. Keep category-only
+  observations undated until the placement can be confirmed.
+
 ## 2026.1215.2 · 15 December 2026
 
 - Check recent tag placements across pages before reading older

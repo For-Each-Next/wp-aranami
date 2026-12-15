@@ -959,6 +959,67 @@ class TestAlertSources(TestCase):
         )
         return {row["title"]: row for row in data["items"]}, requested
 
+    def test_substub_uses_the_revision_and_keeps_unverified_categories(
+        self,
+    ) -> None:
+        """Date a substub even after its time field changes."""
+        stamp = _NOW - dt.timedelta(days=1)
+        earlier = _NOW - dt.timedelta(days=2)
+        contents = {
+            100: _source("Game", 1, 100, "Body", stamp=earlier),
+            101: _source(
+                "Game",
+                1,
+                101,
+                "{{Substub|time=2026-10-03}}",
+                stamp=stamp,
+                parent_id=100,
+            ),
+            102: _source(
+                "Game", 1, 102, "{{小小作品|time=2026-10-04}}", parent_id=101
+            ),
+        }
+        only_category = _source(
+            "Other", 2, 201, "<nowiki>{{Substub}}</nowiki>"
+        )
+        self._sources(
+            [contents[102], only_category],
+            _marks((1, "小小作品", _NOW), (2, "小小作品", _NOW)),
+        )
+        self._mock_history(
+            [
+                PageRevision(
+                    1,
+                    identifier,
+                    parent,
+                    instant,
+                    40,
+                    text_visible=True,
+                    author=author,
+                )
+                for identifier, parent, instant, author in (
+                    (100, 0, earlier, "Creator"),
+                    (101, 100, stamp, "Tagger"),
+                    (102, 101, _NOW, "Editor"),
+                )
+            ],
+            contents,
+        )
+        result = project_alerts.collect_alerts(
+            offline_site(), _cohort("Game", "Other"), now=_NOW
+        )
+        assert valid_report_data("project_alerts", result, 1)
+        rows = {row["title"]: row for row in result["items"]}
+        assert rows["Game"]["kind"] == "substub"
+        assert (
+            rows["Game"]["source_revision_id"]
+            == contents[101].revision.revision_id
+        )
+        assert rows["Game"]["started_at"] == stamp.isoformat()
+        assert rows["Game"]["nominator"] == "Tagger"
+        assert rows["Other"]["kind"] == "substub"
+        assert not {"started_at", "nominator"} & rows["Other"].keys()
+
     def test_recent_additions_leave_room_for_a_seven_revision_draft(
         self,
     ) -> None:

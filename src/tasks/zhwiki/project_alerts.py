@@ -23,6 +23,7 @@ from data.website import (
     recent_project_closure,
 )
 from shared.alert_sources import (
+    ARTICLE_FLAGS,
     SPLIT_CATEGORY,
     SUBJECT_CATEGORIES,
     SUBSTUB_CATEGORY,
@@ -76,7 +77,6 @@ if TYPE_CHECKING:
     from shared.sources.wiki import SourcePage
 
 _SPLIT_MONTH = r"^自[0-9]{4}年[0-9]{1,2}月需要拆分的条目$"
-_ARTICLE_FLAGS = frozenset({"notability", "substub"})
 _TALK_KINDS = frozenset(TALK_CATEGORIES.values())
 _DELETION_KINDS = frozenset({"afd", "rfd", "ffd", "cfd", "tfd", "mfd"})
 _DELETION_NAMESPACES = {
@@ -305,19 +305,14 @@ def _read_marked(
     """
     by_id = {item.page_id: item for item in subjects}
     marks = marks.filter(
-        ~pl.col("kind").is_in(list(_ARTICLE_FLAGS))
+        ~pl.col("kind").is_in(list(ARTICLE_FLAGS))
         | pl.col("page_id").is_in([
             item.page_id
             for item in by_id.values()
             if item.namespace == Namespace.MAIN and not item.redirect
         ])
     )
-    substub = pl.col("kind") == "substub"
-    candidates = [
-        _Marked(by_id[page_id], "substub", None)
-        for page_id in marks.filter(substub)["page_id"]
-    ]
-    marks = marks.filter(~substub)
+    candidates = []
     identifiers = list(
         dict.fromkeys([
             *marks["marked_page_id"],
@@ -1243,7 +1238,7 @@ def _tag_opening(
         Current template fields with coherent verified opening evidence.
     """
     evidence = tag.evidence
-    if evidence.kind == "notability":
+    if evidence.kind in ARTICLE_FLAGS:
         evidence = replace(evidence, started_at=None, started_on=None)
     if edit is None:
         return _Discussion(evidence, tag.current.revision_id)

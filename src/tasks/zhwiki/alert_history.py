@@ -8,6 +8,7 @@ from itertools import pairwise, zip_longest
 from typing import TYPE_CHECKING
 
 from data.alert_metadata import TagRevision
+from shared.alert_sources import ARTICLE_FLAGS
 from shared.sources.quarry.revisions import (
     RevisionWindow,
     bounded_page_revisions,
@@ -105,8 +106,8 @@ def _same_tag(mark: AlertEvidence, candidate: AlertEvidence) -> bool:
     )
     if mark.identity[:3] != candidate.identity[:3] or not same_location:
         return False
-    # A notability date can change while the tag stays active.
-    return mark.kind == "notability" or (
+    # Article flag dates can change while the tag stays active.
+    return mark.kind in ARTICLE_FLAGS or (
         (
             mark.started_on is None
             or candidate.started_on is None

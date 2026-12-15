@@ -3,6 +3,7 @@
 ACTIVE_LOGS = "進行中的存廢討論"
 SPLIT_CATEGORY = "需要拆分的条目"
 SUBSTUB_CATEGORY = "小小作品"
+ARTICLE_FLAGS = frozenset({"notability", "substub"})
 SUBJECT_CATEGORIES = {
     "条目删除候选": "afd",
     "重定向删除候选": "rfd",
