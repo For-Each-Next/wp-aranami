@@ -100,3 +100,29 @@ observed can differ from the time it occurred.
 See [refresh](refresh.md) for scheduling, [storage](data/storage.md)
 for durable contracts and [caching](data/caching.md) for reuse and
 expiration.
+
+## Index revision evidence by UTC day
+
+Start with the [project revision catalog](data/project-revision-mirror.md)
+for both editions and both article and talk histories. One edit keeps
+its exact timestamp and ID. A calendar day is a range of those keys.
+Resolve a particular revision by wiki and ID, follow one page in edit
+order, or seek across pages by wiki, UTC time and revision ID. Read
+headers without loading source bytes. Load and verify only the independent
+compressed frames containing the requested slots when text is needed.
+
+| Reader | Day used for lookup | What must remain distinct |
+| --- | --- | --- |
+| Edit activity | UTC day of the revision | Each edit on a page, including edits in the same second |
+| Surviving contributions | UTC day of the edit that introduced the surviving tokens | Current head, scoring rules, editor and page |
+| Recognition history | Confirmed event or listing day | Talk evidence, event type and grade |
+| Daily project reports | Completed day represented by a snapshot | Actual capture time and membership on that boundary |
+| Traffic | Day measured by the source | Missing days and measured zeros |
+
+Use canonical inclusive ISO dates at the reader boundary. Search sorted
+daily observations directly. Where a bound is open, keep that side of
+the index unrestricted. Derive longer periods from the evidence for the
+requested measure. Rebuild missing daily facts from verified revisions
+or leave them unknown. Never spread an annual total over its days.
+Every projection follows the visibility and invalidation rules of its
+sources. A day index alone cannot establish complete revision coverage.

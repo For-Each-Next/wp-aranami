@@ -121,11 +121,19 @@ def saved_analysis_fixture(
                             "page_id": 1,
                             "year": year,
                             "edits": count,
+                            "days": [
+                                {
+                                    "day": dt.date(year, month, 1),
+                                    "edits": edits,
+                                }
+                                for month, edits in ((1, 1), (6, count - 1))
+                                if edits
+                            ],
                             "first_edit": dt.datetime(
                                 year, 1, 1, tzinfo=dt.UTC
                             ),
                             "last_edit": dt.datetime(
-                                year, 6, 1, tzinfo=dt.UTC
+                                year, 6 if count > 1 else 1, 1, tzinfo=dt.UTC
                             ),
                             "head": rows[0]["article_revision_id"],
                             "maximum_id": rows[0]["article_revision_id"],
@@ -138,6 +146,7 @@ def saved_analysis_fixture(
                             "page_id": row["page_id"],
                             "year": date.year,
                             "edits": 1,
+                            "days": [{"day": date, "edits": 1}],
                             "first_edit": dt.datetime.combine(
                                 date,
                                 dt.time.min,

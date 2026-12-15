@@ -76,7 +76,13 @@ _ARTICLE_LIST_MESSAGES = {
         "unknown_time",
         "updated",
     ),
-    "quality_history": ("enwiki_heading",),
+    "quality_history": (
+        "enwiki_heading",
+        "date_from",
+        "date_to",
+        "date_separator",
+        "date_order",
+    ),
     "reports": ("first", "last", "page_size", "page_status"),
 }
 _UNUSED_ARTICLE_LIST_FIELDS = frozenset({

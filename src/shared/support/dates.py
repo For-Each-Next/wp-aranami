@@ -61,6 +61,19 @@ def parse_iso_date(value: object) -> date | None:
     return day if day.isoformat() == value else None
 
 
+def valid_iso_period(start: str | None, end: str | None) -> bool:
+    """Check inclusive ISO date bounds, with None for an open end.
+
+    Returns:
+        Whether every supplied day exists and the range is ordered.
+    """
+    return (
+        (start is None or parse_iso_date(start) is not None)
+        and (end is None or parse_iso_date(end) is not None)
+        and (start is None or end is None or start <= end)
+    )
+
+
 def parse_date(value: str) -> date | None:
     """Parse a historical template date without guessing a missing year.
 

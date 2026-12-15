@@ -188,6 +188,14 @@ def _save_authorship(runtime: Path, articles: pl.DataFrame) -> None:
                         "share": 1.0,
                     },
                 ],
+                "contribution_days": [
+                    {
+                        "editor": "1",
+                        "day": _LISTED.date(),
+                        "prose_characters": 5,
+                        "raw_bytes": 10,
+                    }
+                ],
             }
             for page_id, revision_id in ((1, 101), (1, 51), (2, 92), (5, 105))
         ],

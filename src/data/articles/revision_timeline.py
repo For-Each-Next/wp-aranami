@@ -1,4 +1,4 @@
-"""Save annual edit counts and prose observations for article charts."""
+"""Save daily and annual edit counts and article prose observations."""
 
 # Public storage functions propagate errors from shared helpers.
 # ruff: file-ignore[docstring-extraneous-exception]
@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import hashlib
 import logging
 import sys
 from contextlib import AbstractContextManager, suppress
@@ -56,12 +57,19 @@ _SIZES = {
     )
 }
 _FIELDS = {**_YEARS, "head": pl.Int64, **_SIZES}
-_SCHEMA = {
+_ANNUAL = {
     **_FIELDS,
     "maximum_id": pl.Int64,
     "reconciled_at": _STAMP,
 }
-UPDATE_SCHEMA = {**_FIELDS, "maximum_id": pl.Int64, "after": pl.Int64}
+_DAY = pl.Struct({"day": pl.Date, "edits": pl.UInt32})
+_SCHEMA = {**_ANNUAL, "days": pl.List(_DAY)}
+UPDATE_SCHEMA = {
+    **_FIELDS,
+    "maximum_id": pl.Int64,
+    "after": pl.Int64,
+    "days": pl.List(_DAY),
+}
 _UNVERIFIED = dt.datetime(1970, 1, 1, tzinfo=dt.UTC)
 _PROSE_KIND = f"prose-{PROSE_VERSION}"
 _KEYS = ["page_id", "year"]
@@ -159,6 +167,41 @@ def _invalid_sample(name: str) -> pl.Expr:
     ).fill_null(value=False)
 
 
+def _invalid_days() -> pl.Expr:
+    """Require complete, increasing daily counts matching each year.
+
+    Returns:
+        A predicate for incomplete or contradictory daily evidence.
+    """
+    values = pl.col("days")
+    day = pl.element().struct.field("day")
+    count = pl.element().struct.field("edits")
+    return (values.is_null().n_unique().over("page_id") != 1) | (
+        values.is_not_null()
+        & (
+            ~values.list.len().is_between(1, 366)
+            | (
+                values.list.first().struct.field("day")
+                != pl.col("first_edit").dt.date()
+            )
+            | (
+                values.list.last().struct.field("day")
+                != pl.col("last_edit").dt.date()
+            )
+            | values.list.eval(
+                day.is_null()
+                | count.is_null()
+                | (count == 0)
+                | (day <= day.shift())
+            ).list.any()
+            | (
+                values.list.eval(count.cast(pl.Int64)).list.sum()
+                != pl.col("edits")
+            )
+        )
+    )
+
+
 def _validate(rows: pl.DataFrame, shard: int) -> None:
     """Check the shape and content of one complete shard.
 
@@ -172,7 +215,9 @@ def _validate(rows: pl.DataFrame, shard: int) -> None:
     if (
         rows.n_unique(_KEYS) != rows.height
         or rows.filter(
-            pl.any_horizontal(pl.exclude(*_SIZES, "reconciled_at").is_null())
+            pl.any_horizontal(
+                pl.exclude(*_SIZES, "reconciled_at", "days").is_null()
+            )
             | (pl.col("page_id") <= 0)
             | ((pl.col("page_id") % _SHARDS) != shard)
             | (pl.col("head") <= 0)
@@ -183,6 +228,7 @@ def _validate(rows: pl.DataFrame, shard: int) -> None:
             | (pl.col("first_edit").dt.year() != year)
             | (pl.col("last_edit").dt.year() != year)
             | (pl.col("first_edit") > pl.col("last_edit"))
+            | _invalid_days()
             | _invalid_sample("first_size")
             | _invalid_sample("size")
             | (first_size.is_null() != size.is_null())
@@ -199,11 +245,40 @@ def _validate(rows: pl.DataFrame, shard: int) -> None:
         raise ValueError(_INVALID)
 
 
+def _days_digest(rows: pl.DataFrame) -> str:
+    """Hash the sparse index in bounded blocks including its owner.
+
+    Returns:
+        A digest of fixed-size block digests in annual row order.
+    """
+    digest = hashlib.sha256()
+    for block in rows.select(*_KEYS, "days").iter_slices(_ROWS_PER_GROUP):
+        digest.update(frame_digest(block).encode("ascii"))
+    return digest.hexdigest()
+
+
+def _version(schema: pl.Schema) -> int:
+    """Select the stored generation before projecting any columns.
+
+    Returns:
+        The timeline contract version for this physical schema.
+
+    Raises:
+        ValueError: The stored columns are unknown.
+    """
+    for version, fields in enumerate((_FIELDS, _ANNUAL, _SCHEMA), 1):
+        if schema == pl.Schema(fields):
+            return version
+    raise ValueError(_INVALID)
+
+
 def _scan_shard(
     source: Path,
     shard: int,
     page_id: int | None,
     wiki: str,
+    *,
+    annual_only: bool,
 ) -> pl.DataFrame:
     """Read the complete or filtered rows from an open generation.
 
@@ -218,32 +293,35 @@ def _scan_shard(
     row_count = scan.select(pl.len()).collect().item()
     if not 0 < row_count <= _MAX_ROWS:
         raise ValueError(_INVALID)
-    if page_id is not None:
-        scan = scan.filter(pl.col("page_id") == page_id)
-    rows = scan.collect()
-    # Recheck existing annual observations once before extending them.
-    first_generation = rows.schema == pl.Schema(_FIELDS)
-    version = 1 if first_generation else 2
+    schema = scan.collect_schema()
+    version = _version(schema)
     validate_parquet_metadata(
         metadata,
-        rows,
+        pl.DataFrame(schema=schema),
         contract=f"{wiki}-video-games-article-revision-timeline:{version}",
         allow_legacy=False,
         row_count=row_count,
     )
-    if (
-        not first_generation
-        and row_count == rows.height
-        and (metadata.get("sha256") != frame_digest(rows))
-    ):
-        raise ValueError(_INVALID)
-    if first_generation:
+    if page_id is not None:
+        scan = scan.filter(pl.col("page_id") == page_id)
+    if annual_only and "days" in schema:
+        scan = scan.select(*_ANNUAL)
+    rows = scan.collect()
+    if version == 1:
         rows = rows.with_columns(
             pl.col("head").alias("maximum_id"),
             pl.lit(_UNVERIFIED).alias("reconciled_at"),
         )
-    if rows.schema != pl.Schema(_SCHEMA):
+    elif row_count == rows.height and (
+        metadata.get("sha256") != frame_digest(rows.select(*_ANNUAL))
+        or (
+            "days" in rows.columns
+            and metadata.get("days_sha256") != _days_digest(rows)
+        )
+    ):
         raise ValueError(_INVALID)
+    if "days" not in rows.columns:
+        rows = rows.with_columns(pl.lit(None, pl.List(_DAY)).alias("days"))
     if not rows.is_empty() or page_id is None:
         _validate(rows, shard)
     return rows
@@ -255,6 +333,7 @@ def _read(
     *,
     page_id: int | None = None,
     wiki: str = "zhwiki",
+    annual_only: bool = False,
 ) -> pl.DataFrame:
     """Open a bounded regular shard for a complete or filtered scan.
 
@@ -266,7 +345,9 @@ def _read(
             _shard_path(runtime, shard, wiki), _MAX_BYTES
         ) as stream:
             source = _DESCRIPTORS / str(stream.fileno())
-            return _scan_shard(source, shard, page_id, wiki)
+            return _scan_shard(
+                source, shard, page_id, wiki, annual_only=annual_only
+            )
     except FileNotFoundError:
         return pl.DataFrame(schema=_SCHEMA)
 
@@ -300,6 +381,10 @@ def _baseline(runtime: Path, shard: int, wiki: str) -> pl.DataFrame:
             shard,
             exc_info=True,
         )
+        # A damaged day index can leave independently verified chart
+        # observations available during the bounded rebuild.
+        with suppress(ValueError, pl.exceptions.PolarsError):
+            return _read(runtime, shard, wiki=wiki, annual_only=True)
         return pl.DataFrame(schema=_SCHEMA)
 
 
@@ -316,6 +401,7 @@ def heads(runtime: Path, *, wiki: str = "zhwiki") -> pl.DataFrame:
             "head",
             "maximum_id",
             "reconciled_at",
+            pl.col("days").is_null().alias("needs_days"),
             (pl.col("reconciled_at") > _UNVERIFIED)
             .fill_null(value=False)
             .alias("aggregate"),
@@ -440,7 +526,7 @@ def pending_prose(
         .partition_by("_shard", as_dict=True, include_key=False)
         .items()
     ):
-        rows = _read(runtime, shard, wiki=wiki).join(
+        rows = _read(runtime, shard, wiki=wiki, annual_only=True).join(
             cohort, on=["page_id", "head"], how="semi"
         )
         if rows.is_empty():
@@ -515,7 +601,7 @@ def commit_prose(runtime: Path, updates: pl.DataFrame, *, wiki: str) -> None:
             )
             .drop("list_prose_new")
         )
-        samples = _samples(_read(runtime, shard, wiki=wiki))
+        samples = _samples(_read(runtime, shard, wiki=wiki, annual_only=True))
         merged = (
             pl
             .concat([observed, retained])
@@ -583,21 +669,42 @@ def _merged(previous: pl.DataFrame, updates: pl.DataFrame) -> pl.DataFrame:
     ).is_empty():
         raise ValueError(_INVALID)
     anchored = selected.filter(pl.col("after") > 0)
+    retained = previous.join(selected, on="page_id", how="anti")
+    if anchored.is_empty():
+        # A complete page is already grouped and verified by day.
+        return pl.concat([retained, updates.select(*_SCHEMA)]).sort(_KEYS)
     if not anchored.join(
-        previous.select("page_id", pl.col("head").alias("after")).unique(),
+        previous
+        .filter(pl.col("days").is_not_null())
+        .select("page_id", pl.col("head").alias("after"))
+        .unique(),
         on=["page_id", "after"],
         how="anti",
     ).is_empty():
         raise ValueError(_INVALID)
-    retained = previous.join(selected, on="page_id", how="anti")
     baseline = previous.drop("head").join(
         anchored.drop("after"),
         on="page_id",
         validate="m:1",
     )
+    combined = pl.concat([baseline.select(*_SCHEMA), updates.select(*_SCHEMA)])
+    days = (
+        combined
+        .select(*_KEYS, "days")
+        .explode("days")
+        .unnest("days")
+        .group_by(*_KEYS, "day")
+        .agg(pl.col("edits").cast(pl.Int64).sum())
+        .group_by(*_KEYS)
+        .agg(
+            pl
+            .struct("day", pl.col("edits").cast(pl.UInt32))
+            .sort()
+            .alias("days")
+        )
+    )
     revised = (
-        pl
-        .concat([baseline.select(*_SCHEMA), updates.select(*_SCHEMA)])
+        combined
         .group_by(*_KEYS, "head")
         .agg(
             pl.col("edits").sum(),
@@ -623,6 +730,7 @@ def _merged(previous: pl.DataFrame, updates: pl.DataFrame) -> pl.DataFrame:
             pl.col("maximum_id").max().over("page_id"),
             pl.col("reconciled_at").min().over("page_id"),
         )
+        .join(days, on=_KEYS, validate="1:1")
         .select(*_SCHEMA)
     )
     return pl.concat([retained, revised]).sort(_KEYS)
@@ -646,8 +754,11 @@ def _write(runtime: Path, rows: pl.DataFrame, shard: int, wiki: str) -> None:
             stream,
             metadata=parquet_metadata(
                 rows,
-                contract=f"{wiki}-video-games-article-revision-timeline:2",
-                metadata={"sha256": frame_digest(rows)},
+                contract=f"{wiki}-video-games-article-revision-timeline:3",
+                metadata={
+                    "sha256": frame_digest(rows.select(*_ANNUAL)),
+                    "days_sha256": _days_digest(rows),
+                },
             ),
             row_group_size=_ROWS_PER_GROUP,
         )
@@ -677,7 +788,12 @@ def invalidate_history(
             .partition_by("_shard", as_dict=True, include_key=False)
             .items()
         ):
-            series = _read(runtime, shard, wiki=wiki)
+            try:
+                series = _read(runtime, shard, wiki=wiki)
+            except ValueError, pl.exceptions.PolarsError:
+                # A damaged day index must not block revocation of an
+                # otherwise readable chart. Propagate any annual damage.
+                series = _read(runtime, shard, wiki=wiki, annual_only=True)
             kept = series.join(withdrawn, on="page_id", how="anti")
             if kept.height != series.height:
                 _write(runtime, kept, shard, wiki)
@@ -718,6 +834,8 @@ def commit(
         .partition_by("_shard", as_dict=True, include_key=False)
         .items()
     ):
+        if rows["days"].null_count():
+            raise ValueError(_INVALID)
         _validate(rows.select(*_SCHEMA), shard)
         previous = _baseline(runtime, shard, wiki)
         merged = _merged(previous, rows)
@@ -752,7 +870,7 @@ def load(
         None means no complete series exists for the selected head.
     """
     shard = _shard_for(page_id)
-    rows = _read(runtime, shard, page_id=page_id, wiki=wiki)
+    rows = _read(runtime, shard, page_id=page_id, wiki=wiki, annual_only=True)
     if rows.is_empty() or (head is not None and rows["head"][0] != head):
         return None
     rows = rows.sort("year")
@@ -786,7 +904,44 @@ def load(
     }
 
 
-def edit_years(runtime: Path, pages: pl.DataFrame) -> pl.DataFrame:
+def edit_days(
+    runtime: Path,
+    page_id: int,
+    *,
+    head: int,
+    wiki: str = "zhwiki",
+    period: tuple[dt.date, dt.date] = (dt.date.min, dt.date.max),
+) -> pl.DataFrame | None:
+    """Read an exact article head's edit counts by inclusive UTC date.
+
+    Returns:
+        Ordered days with edits, or none without a matching day index.
+
+    Raises:
+        ValueError: The wiki, head, dates or stored index are invalid.
+    """
+    if wiki not in _PREFIX or type(head) is not int or head <= 0:
+        raise ValueError(_INVALID)
+    start, end = period
+    if type(start) is not dt.date or type(end) is not dt.date or start > end:
+        raise ValueError(_INVALID)
+    rows = _read(runtime, _shard_for(page_id), page_id=page_id, wiki=wiki)
+    if rows.is_empty() or rows["head"][0] != head or rows["days"].null_count():
+        return None
+    return (
+        rows
+        .filter(pl.col("year").is_between(start.year, end.year))
+        .select("days")
+        .explode("days")
+        .unnest("days")
+        .filter(pl.col("day").is_between(start, end))
+        .sort("day")
+    )
+
+
+def edit_years(
+    runtime: Path, pages: pl.DataFrame, *, wiki: str = "zhwiki"
+) -> pl.DataFrame:
     """Reuse stored annual facts for exact heads in the Article List.
 
     Returns:
@@ -796,7 +951,7 @@ def edit_years(runtime: Path, pages: pl.DataFrame) -> pl.DataFrame:
     return pl.concat([
         pl.DataFrame(schema=_YEARS),
         *(
-            _read(runtime, shard)
+            _read(runtime, shard, wiki=wiki, annual_only=True)
             .join(wanted, on=["page_id", "head"], how="semi")
             .select(*_YEARS)
             for (shard,), wanted in pages

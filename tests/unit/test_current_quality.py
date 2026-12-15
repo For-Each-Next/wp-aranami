@@ -2,6 +2,7 @@
 
 # Protocol identities and counts are deliberate fixture literals.
 # ruff: file-ignore[magic-value-comparison,private-member-access]
+# ruff: file-ignore[pytest-unittest-raises-assertion] - The suite uses unittest.
 
 from __future__ import annotations
 
@@ -349,7 +350,70 @@ class AssessmentClockTests(TestCase):
 
 
 class CreatorProjectionTests(TestCase):
-    """Read saved creator evidence at its verified article head."""
+    """Read contributor metadata at the verified article head."""
+
+    @staticmethod
+    def test_daily_breakdown_matches_visible_head_and_score_policy() -> None:
+        """Distinguish measured, empty, stale and pending origins."""
+        current, older, wrong_policy, pending = _evidence().to_dicts()
+        wrong_policy["contract"] = current_authorship.LIST_CONTRACT
+        for row in (current, older, wrong_policy):
+            row["contribution_days"] = [
+                {
+                    "editor": item["editor"],
+                    "day": _CREATION.date(),
+                    "prose_characters": item["prose_characters"],
+                    "raw_bytes": item["raw_bytes"],
+                }
+                for item in row["contributors"]
+                if item["name"] is not None
+            ]
+        current["contribution_days"][0]["raw_bytes"] -= 100
+        current["contribution_days"].insert(
+            0,
+            {
+                "editor": "1",
+                "day": _CUTOFF.date(),
+                "prose_characters": 0,
+                "raw_bytes": 100,
+            },
+        )
+        anonymous = {
+            **current,
+            "page_id": 3,
+            "revision_id": 103,
+            "contributors": _contributors((("0|IP", None, 100),)),
+            "contribution_days": [],
+        }
+        with TemporaryDirectory() as directory:
+            runtime = Path(directory)
+            quality_analysis.checkpoint(
+                runtime, members=_articles(), observed_at=_NOW
+            )
+            current_authorship.checkpoint(
+                runtime,
+                evidence=pl.DataFrame(
+                    [current, older, wrong_policy, anonymous, pending],
+                    schema=current_authorship.EVIDENCE_SCHEMA,
+                ),
+            )
+            assert store.refresh_saved_quality(runtime)
+            metadata = store.read_current_quality(runtime)["analysis"][
+                "article_metadata"
+            ]
+            assert metadata["1"]["contribution_days"] == {
+                "Alice": [["2019-01-01", 2400, 6000], ["2020-01-03", 0, 100]],
+                "Bob": [["2019-01-01", 1200, 3100]],
+            }
+            assert "contribution_days" not in metadata.get("2", {})
+            assert metadata["3"]["contribution_days"] == {}
+            assert "contribution_days" not in metadata.get("4", {})
+            current_authorship.invalidate_history(runtime, {1})
+            assert store.refresh_saved_quality(runtime)
+            metadata = store.read_current_quality(runtime)["analysis"][
+                "article_metadata"
+            ]
+            assert "contribution_days" not in metadata.get("1", {})
 
     @staticmethod
     def test_saved_creators_only_describe_exact_article_heads() -> None:
@@ -960,6 +1024,10 @@ class CurrentQualityTests(TestCase):
         assert authors["grades"]["AL"] == 1
         assert authors["grades"]["A"] == 0
 
+
+class SavedCatalogTests(TestCase):
+    """Check saved table sharing, visibility, and recovery."""
+
     @staticmethod
     def test_saved_reader_never_joins_groups_or_writes() -> None:
         """Read both presets from one immutable universal catalog."""
@@ -1020,6 +1088,12 @@ class CurrentQualityTests(TestCase):
                 "first_year",
                 "last_year",
             }
+            compact = saved["selection"]["defaults"][1]
+            matrix = expanded["analysis"]["selection"]
+            for name in ("authors", "articles"):
+                assert name not in compact
+                assert matrix["defaults"][1][name] is matrix[name]
+                assert matrix[name] == saved["selection"][name]
             assert not list(
                 (runtime / "data/parsed").glob("current-quality-*parquet"),
             )
@@ -1034,6 +1108,40 @@ class CurrentQualityTests(TestCase):
                 for path in runtime.rglob("*")
                 if path.is_file()
             } == before
+
+    def test_shared_catalog_rejects_damaged_or_ambiguous_tables(self) -> None:
+        """Read a prior catalog and reject conflicting table copies."""
+        with TemporaryDirectory() as directory:
+            runtime = Path(directory)
+            quality_analysis.checkpoint(
+                runtime, members=_articles(), observed_at=_NOW
+            )
+            current_authorship.checkpoint(runtime, evidence=_evidence())
+            assert store.refresh_saved_quality(runtime)
+            path = runtime / store._PATH
+            document = json.loads(path.read_bytes())
+            expected = store.read_current_quality(runtime, all_grades=True)
+            selection = document["selection"]
+            complete = selection["defaults"][1]
+            articles = selection.pop("articles")
+            path.write_text(json.dumps(document))
+            with self.assertRaisesRegex(ValueError, "shared quality"):
+                store.read_current_quality(runtime)
+            selection["articles"] = articles
+            complete.update(articles=articles, authors=selection["authors"])
+            path.write_text(json.dumps(document))
+            with self.assertRaisesRegex(ValueError, "shared quality"):
+                store.read_current_quality(runtime)
+            document["schema"] = 2
+            path.write_text(json.dumps(document))
+            assert (
+                store.read_current_quality(runtime, all_grades=True)
+                == expected
+            )
+            complete["authors"] = []
+            path.write_text(json.dumps(document))
+            with self.assertRaisesRegex(ValueError, "shared quality"):
+                store.read_current_quality(runtime)
 
     @staticmethod
     def test_activity_uses_only_public_current_head_contributors() -> None:
@@ -1088,7 +1196,7 @@ class CurrentQualityTests(TestCase):
             path = runtime / store._PATH
             path.parent.mkdir(parents=True)
             path.write_text(
-                json.dumps({"schema": store._SCHEMA_VERSION - 1}),
+                json.dumps({"schema": 1}),
                 encoding="utf-8",
             )
             original = path.read_bytes()
@@ -1273,6 +1381,7 @@ class ReviewedBannerDateTests(TestCase):
                             "page_id": page_id,
                             "year": year,
                             "edits": 1,
+                            "days": [{"day": dt.date(year, 1, 1), "edits": 1}],
                             "first_edit": dt.datetime(
                                 year, 1, 1, tzinfo=dt.UTC
                             ),

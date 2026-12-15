@@ -151,7 +151,9 @@ _SCHEMAS = {
 _KEY = "articles/current-quality/zhwiki-video-games"
 _ROOT = DEFAULT_ROOT
 _PATH = DEFAULT_ROOT / "current-quality.json"
-_SCHEMA_VERSION = 2
+_DUPLICATED_TABLE_SCHEMA = 2
+_SCHEMA_VERSION = 3
+_SHARED_TABLES = ("articles", "authors")
 _MAX_ROWS = 100_000
 _MAX_BYTES = 64 * 1024 * 1024
 _TALK_IDENTITY = ["page_id", "talk_page_id", "talk_revision_id"]
@@ -187,29 +189,39 @@ def _editor_totals(scope: pl.Expr) -> pl.Expr:
     )
 
 
-def _head_proofs(
+def _head_evidence(
     articles: pl.DataFrame,
     evidence: pl.DataFrame,
 ) -> pl.DataFrame:
     """Bind contributors to the selected revision and scoring policy.
 
     Returns:
+        Matching evidence for the selected current article heads.
+    """
+    return articles.select(
+        "page_id",
+        pl.col("article_revision_id").alias("revision_id"),
+        current_authorship.policy_contract(),
+    ).join(
+        evidence,
+        on=[*current_authorship.KEY, "contract"],
+        how="inner",
+        validate="1:1",
+    )
+
+
+def _head_proofs(
+    articles: pl.DataFrame,
+    evidence: pl.DataFrame,
+) -> pl.DataFrame:
+    """Compute the denominator for public contributor shares.
+
+    Returns:
         Matching evidence with assigned byte totals for public shares.
         The original denominator stays in the durable evidence store.
     """
     return (
-        articles
-        .select(
-            "page_id",
-            pl.col("article_revision_id").alias("revision_id"),
-            current_authorship.policy_contract(),
-        )
-        .join(
-            evidence,
-            on=[*current_authorship.KEY, "contract"],
-            how="inner",
-            validate="1:1",
-        )
+        _head_evidence(articles, evidence.drop("contribution_days"))
         .select(
             "page_id",
             pl.col("creation_revision").alias("authorship_start_revision"),
@@ -634,7 +646,7 @@ def prepare_current_quality(
         )
         defaults.append(preset)
     payload = {
-        "articles": _iso(current_rows.to_dicts()),
+        "articles": defaults[1]["articles"],
         "authors": defaults[1]["authors"],
         "cells": cells,
         "defaults": defaults,
@@ -644,9 +656,49 @@ def prepare_current_quality(
     return payload
 
 
-def _validate(selection: dict) -> None:
-    """Reject an incomplete or contradictory browser catalog."""
-    quality_selection.validate(selection)
+def _stored_selection(selection: dict) -> dict:
+    """Keep one copy of the full catalog within the document bound.
+
+    Returns:
+        Both presets with the shared tables only at the top level.
+    """
+    quality, complete = selection["defaults"]
+    summaries = {
+        key: value
+        for key, value in complete.items()
+        if key not in _SHARED_TABLES
+    }
+    return {**selection, "defaults": [quality, summaries]}
+
+
+def _validate(selection: dict, *, compact: bool = False) -> None:
+    """Reject an incomplete or contradictory browser catalog.
+
+    Raises:
+        ValueError: A preset lacks a table or duplicates disagree.
+    """
+    match selection.get("defaults"):
+        case [dict() as quality, dict() as complete]:
+            pass
+        case _:
+            message = "Invalid quality selection presets."
+            raise ValueError(message)
+    for name in _SHARED_TABLES:
+        valid_table = (
+            name not in complete
+            if compact
+            else complete.get(name) == selection.get(name)
+        )
+        if (
+            not valid_table
+            or not isinstance(selection.get(name), list)
+            or not isinstance(quality.get(name), list)
+        ):
+            message = "Invalid shared quality selection tables."
+            raise ValueError(message)
+    quality_selection.validate(
+        selection if compact else _stored_selection(selection)
+    )
 
 
 def _validate_cohort(
@@ -1293,6 +1345,16 @@ def _refresh_locked(runtime: Path) -> bool:
     for page_id, average in _daily_views(runtime, articles).items():
         details["articles"].setdefault(page_id, {})["daily_views"] = average
     article_heads = _revision_keys(articles)
+    for row in (
+        _head_evidence(
+            articles,
+            attribution["evidence"].drop_nulls("contribution_days"),
+        )
+        .select("page_id", "contributors", "contribution_days")
+        .iter_rows(named=True)
+    ):
+        metadata = details["articles"].setdefault(str(row["page_id"]), {})
+        metadata.update(authorship_store.contribution_metadata(row))
     for page_id, _, editors in (
         attribution["editors"]
         .join(article_heads, on=current_authorship.KEY, how="semi")
@@ -1341,7 +1403,7 @@ def _refresh_locked(runtime: Path) -> bool:
         "details": details,
         "observed_at": clock.isoformat(),
         "prepared_at": dt.datetime.now(dt.UTC).isoformat(),
-        "selection": selection,
+        "selection": _stored_selection(selection),
     }
     if quality_pages.restriction_identity(runtime) != epoch:
         return False
@@ -1442,10 +1504,14 @@ def _read_quality_document(runtime: Path) -> dict | None:
         return None
     schema = document.get("schema")
     selection = document.get("selection")
-    if type(schema) is int and 0 < schema < _SCHEMA_VERSION:
+    if type(schema) is int and 0 < schema < _DUPLICATED_TABLE_SCHEMA:
         return None
+    valid_schema = type(schema) is int and schema in {
+        _DUPLICATED_TABLE_SCHEMA,
+        _SCHEMA_VERSION,
+    }
     if (
-        schema != _SCHEMA_VERSION
+        not valid_schema
         or parse_utc_timestamp(document.get("observed_at")) is None
         or parse_utc_timestamp(document.get("prepared_at")) is None
         or not isinstance(selection, dict)
@@ -1457,7 +1523,9 @@ def _read_quality_document(runtime: Path) -> dict | None:
         quality_pages.restriction_identity(runtime)
     ):
         return None
-    _validate(selection)
+    _validate(selection, compact=schema == _SCHEMA_VERSION)
+    for name in _SHARED_TABLES:
+        selection["defaults"][1][name] = selection[name]
     return document
 
 

@@ -17,6 +17,7 @@ from data.articles import assessment_comparison, enwiki_directory as store
 from shared.sources import revisions
 from shared.sources.quarry.revisions import ArticleRevision
 from shared.sources.revisions import RevisionContent
+from shared.support.cache import ParquetCache
 from tasks.articles import local_authorship
 from tasks.enwiki import directory
 
@@ -66,7 +67,7 @@ def _replay_history() -> tuple[
             restored + "\n\n<ref>further words</ref>",
         ),
     ):
-        stamp = _STAMP - dt.timedelta(seconds=28 - revision)
+        stamp = _STAMP - dt.timedelta(days=28 - revision)
         history.append(
             ArticleRevision(
                 revision,
@@ -241,6 +242,13 @@ class EnglishDirectoryCollectionTests(TestCase):
         assert proof["total"]["words"] == _MAIN_WORDS + _SECONDARY_WORDS
         assert proof["other"]["raw_bytes"] == len("<ref>furtherwords</ref>")
         assert proof["other"]["words"] == 0
+        assert [
+            (row["editor"], row["day"], row["words"])
+            for row in proof["contribution_days"]
+        ] == [
+            ("25", history[2].timestamp.date(), _SECONDARY_WORDS),
+            ("83", history[0].timestamp.date(), _MAIN_WORDS),
+        ]
         assert (
             store.read(runtime, "creators")["creator"].item()
             == "Arcade Creator"
@@ -265,3 +273,142 @@ class EnglishDirectoryCollectionTests(TestCase):
         assert store.read(runtime, "prose").height == 1
         store.invalidate_text(runtime, {17})
         assert store.read(runtime, "prose").is_empty()
+
+    @staticmethod
+    def _legacy_credit(runtime: Path) -> pl.DataFrame:
+        """Seed two retry ages under the previous contract.
+
+        Returns:
+            The saved undated English scores.
+        """
+        totals = {"words": 300, "raw_bytes": 970, "bytes": 900}
+        editor = {"name": "Lead", "editor": "7", "share": 1.0, **totals}
+        legacy = pl.DataFrame(
+            [
+                {
+                    "page_id": page,
+                    "rev_id": page + 100,
+                    "list_prose": False,
+                    "contributors": [editor],
+                    "assigned_bytes": totals["bytes"],
+                    "total": {"editors": 1, **totals},
+                    "other": {"editors": 0, **dict.fromkeys(totals, 0)},
+                    "scope_at": _STAMP - dt.timedelta(hours=8),
+                    "checked_at": _STAMP - dt.timedelta(hours=age),
+                }
+                for page, age in ((11, 7), (12, 1))
+            ],
+            schema=store.empty("attribution").drop("contribution_days").schema,
+        )
+        ParquetCache(
+            schema=legacy.schema,
+            contract=f"enwiki-video-games-directory-attribution:1{store.CONTRACT}",
+            max_rows=100,
+            max_bytes=65536,
+        ).write(store.path(runtime, "attribution"), legacy)
+        return legacy
+
+    def test_undated_credit_remains_visible_during_bounded_replay(
+        self,
+    ) -> None:
+        """Keep undated scores through deferral and a bounded retry."""
+        runtime = Path(self.enterContext(TemporaryDirectory()))
+        self.enterContext(
+            patch.object(directory, "dt", Mock(wraps=dt))
+        ).datetime.now.return_value = _STAMP
+        legacy = self._legacy_credit(runtime)
+        before = store.read(runtime, "attribution")
+        assert before.drop("contribution_days").equals(legacy)
+        assert before["contribution_days"].to_list() == [None, None]
+        scope = pl.DataFrame({"page_id": range(1, 13)}).with_columns(
+            rev_id=pl.col("page_id") + 100,
+            list_prose=pl.lit(value=False),
+            priority=pl.lit(0),
+        )
+        day = {
+            "editor": "7",
+            "day": legacy["scope_at"][0].date(),
+            "words": legacy["total"][0]["words"],
+            "raw_bytes": legacy["total"][0]["raw_bytes"],
+        }
+        scored = {**legacy.row(0, named=True), "contribution_days": [day]}
+        replay = self.enterContext(
+            patch.object(
+                directory, "_measure_attribution", side_effect=[[], [scored]]
+            )
+        )
+        for attempt in range(2):
+            directory._measure_checkpoint(  # ruff: ignore[private-member-access] - Isolate this batch from the other collectors.
+                OfflineSite("en", "wikipedia"),
+                scope,
+                _STAMP,
+                runtime,
+                "attribution",
+                should_yield=lambda: False,
+            )
+            batch = replay.call_args.args[1]
+            assert batch["page_id"].to_list() == [11, *range(1, 8)]
+            if not attempt:
+                assert store.read(runtime, "attribution").equals(before)
+        after = store.read(runtime, "attribution")
+        assert after["contribution_days"].to_list() == [[day], None]
+        assert after["contributors"].equals(before["contributors"])
+        for change in (
+            {"words": 299},
+            {"day": _STAMP.date() + dt.timedelta(days=1)},
+            {"editor": "8"},
+        ):
+            row = after.row(0, named=True)
+            row["contribution_days"] = [{**day, **change}]
+            with (
+                self.subTest(change=change),
+                self.assertRaisesRegex(ValueError, "[Cc]ontribution day"),  # ruff: ignore[pytest-unittest-raises-assertion] - The suite uses unittest.
+            ):
+                store.checkpoint(
+                    runtime,
+                    "attribution",
+                    pl.DataFrame([row], schema=after.schema),
+                )
+        assert store.read(runtime, "attribution").equals(after)
+
+    def test_replay_failure_preserves_only_matching_undated_credit(
+        self,
+    ) -> None:
+        """Keep scores through retry until invalidation."""
+        runtime = Path(self.enterContext(TemporaryDirectory()))
+        legacy = self._legacy_credit(runtime)
+        self.enterContext(
+            patch.object(directory, "dt", Mock(wraps=dt))
+        ).datetime.now.return_value = _STAMP
+        replay = self.enterContext(
+            patch.object(
+                local_authorship, "replay", side_effect=ValueError("pending")
+            )
+        )
+        scope = legacy.select(store.KEY).with_columns(
+            page_title=pl.lit("Arcade"),
+            priority=pl.lit(0),
+            list_prose=pl.col("page_id") == legacy["page_id"][1],
+        )
+        for _ in range(2):
+            directory._measure_checkpoint(  # ruff: ignore[private-member-access] - Exercise the actual retry and writer paths in isolation.
+                OfflineSite("en", "wikipedia"),
+                scope,
+                _STAMP,
+                runtime,
+                "attribution",
+                should_yield=lambda: False,
+            )
+        assert replay.call_count == len(scope)
+        after = store.read(runtime, "attribution")
+        assert after["checked_at"].to_list() == [_STAMP, _STAMP]
+        assert after["contribution_days"].null_count() == len(scope)
+        assert (
+            after
+            .head(1)
+            .drop("checked_at", "contribution_days")
+            .equals(legacy.head(1).drop("checked_at"))
+        )
+        assert after["contributors"][1] is None
+        store.invalidate_history(runtime, {11})
+        assert store.read(runtime, "attribution")["page_id"].to_list() == [12]

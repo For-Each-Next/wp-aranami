@@ -6,6 +6,7 @@ const test = require("node:test");
 const vm = require("node:vm");
 const root = path.join(__dirname, "../../src/webservice/public_html");
 const interfaceMessages = JSON.parse(fs.readFileSync(path.join(root, "../messages.json"), "utf8"));
+const dates = fs.readFileSync(path.join(root, "quality_dates.js"), "utf8").replaceAll("export function", "function");
 const shared = fs.readFileSync(path.join(root, "quality_authorship.js"), "utf8")
     .replace(/^import .*;$/gm, "")
     .replaceAll("export function", "function");
@@ -27,7 +28,7 @@ const pagination = fs.readFileSync(path.join(root, "table_pager.js"), "utf8")
     .replace(/^import .*;$/gm, "").replaceAll("export function", "function");
 const fragments = fs.readFileSync(path.join(root, "page_fragments.js"), "utf8")
     .replaceAll("export function", "function").replaceAll("export async function", "async function");
-const source = [numbers, activity, fragments, pagination, shared, matrix, characters, analysis].join("\n");
+const source = [numbers, activity, fragments, pagination, dates, shared, matrix, characters, analysis].join("\n");
 vm.runInNewContext(source, context);
 const compare = context.compareAnalysisRows;
 const row = (column, value) => ({
@@ -265,6 +266,8 @@ test("a contributor search commits the overview and both tables together", async
             lengths: {grade: {}, importance: {}}, coverage: {total: 1}};
     };
     let articleCommits = 0, authorCommits = 0, finishAuthors, rejectAuthors;
+    const locks = [];
+    form.qualitySetAuthorsLoading = loading => locks.push(loading);
     form.qualityArticleFilters = {
         capture: () => ({search: "", author: "Past Editor", role: "all"}),
         prepare: async () => () => articleCommits++,
@@ -281,11 +284,13 @@ test("a contributor search commits the overview and both tables together", async
     };
     await submit();
     assert.equal(form.qualitySelection, original);
+    assert.deepEqual(locks, [true]);
     assert.equal(total.textContent, "5");
     rejectAuthors(new Error("Unavailable"));
     await new Promise(setImmediate);
     assert.equal(form.qualitySelection, original);
     assert.equal(message.textContent, "Failed");
+    assert.deepEqual(locks, [true, false]);
     assert.deepEqual([articleCommits, authorCommits], [0, 0]);
 
     await submit();
@@ -294,6 +299,7 @@ test("a contributor search commits the overview and both tables together", async
     assert.equal(form.qualitySelection.filters.author, "Past Editor");
     assert.equal(total.textContent, "1");
     assert.equal(message.textContent, "Applied");
+    assert.deepEqual(locks, [true, false, true, false]);
     assert.deepEqual([articleCommits, authorCommits], [1, 1]);
 });
 
@@ -1137,6 +1143,167 @@ for (const view of ["contributor directory", "standalone contributor article lis
         assert.equal(headings[2].getAttribute("aria-sort"), "ascending");
     });
 }
+
+function contributionFixture() {
+    const {context, Element} = attributionFixture();
+    const host = new Element("div"), table = new Element("table"), body = new Element("tbody");
+    const period = new Element("form"), start = new Element("input"), end = new Element("input");
+    const submit = new Element("button"), clear = new Element("button"), feedback = new Element("p");
+    const wrapper = new Element("div"), applied = new Element("p");
+    const headings = Array.from({length: 6}, () => new Element("th"));
+    const form = {qualitySelection: {chosen: new Set(["FA:High"]), filters: {search: "Saved"}}, dataset: {}};
+    const {nav, size, buttons, input} = pagerFixture(Element);
+    const requests = [], timers = [];
+    start.value = end.value = "";
+    end.focus = () => {context.document.activeElement = end;};
+    end.parentElement = {classList: new Set()};
+    end.parentElement.classList.remove = end.parentElement.classList.delete;
+    wrapper.hidden = true;
+    wrapper.querySelector = selector => selector === "[data-contribution-applied]" ? applied : null;
+    feedback.dataset.dateOrder = "Reversed";
+    period.dataset = {incomplete: "Incomplete", empty: "No dated rows", failed: "Failed to filter"};
+    period.closest = selector => selector === "form" ? period : wrapper;
+    period.querySelectorAll = () => [start, end];
+    period.querySelector = selector => ({
+        "[data-date-order]": feedback, "button[type=submit]": submit, "[data-contribution-clear]": clear,
+        ".quality-history-date-fields > span": {textContent: "to"},
+    })[selector];
+    period.reset = () => {
+        start.value = end.value = "";
+        period.handlers.reset[0]();
+    };
+    host.closest = selector => selector === "section" ? {querySelector: () => period} : null;
+    host.isConnected = true;
+    host.dataset = {authorTotal: "1", authorEmpty: "No rows"};
+    table.tBodies = [body];
+    table.querySelectorAll = () => headings;
+    const row = text => Object.assign(new Element("tr"), {textContent: text});
+    body.append(row("Initial"));
+    context.createLocalPager = () => nav;
+    context.setTimeout = callback => timers.push(callback);
+    context.requestQualityPage = (_form, selection, options, signal, {speculative}) => new Promise((resolve, reject) => {
+        requests.push({selection, options, signal, speculative, reject, finish(text, extra = {}) {
+            resolve({page: options.page, total: text ? 1 : 0, rows: text ? [row(text)] : [], ...extra});
+        }});
+    });
+    context.initializePagedAuthorship(host, table, null, form);
+    const filter = (from, to) => {
+        start.value = from;
+        end.value = to;
+        period.handlers.input[0]();
+        const event = new Event("submit", {cancelable: true});
+        for (const handler of period.handlers.submit) handler(event);
+        assert.ok(event.defaultPrevented);
+    };
+    return {form, start, end, wrapper, applied, submit, clear, feedback, filter, requests, timers, size, buttons,
+        input, body, status: host.childNodes[1], document: context.document,
+        sort: () => headings[1].childNodes[0].handlers.click[0]()};
+}
+
+test("contribution dates validate before reading and distinguish incomplete coverage from empty results", async () => {
+    const {wrapper, filter, requests, end, feedback, applied, status, document, body} = contributionFixture();
+    assert.equal(wrapper.hidden, false);
+    assert.equal(applied.hidden, true);
+    filter("2026-01-02", "2026-01-01");
+    assert.equal(document.activeElement, end);
+    assert.equal(end.getAttribute("aria-invalid"), "true");
+    assert.equal(feedback.textContent, "Reversed");
+    assert.equal(requests.length, 0);
+    assert.equal(body.textContent, "Initial");
+    filter("2026-01-02", "2026-01-02");
+    assert.equal(feedback.textContent, "");
+    assert.ok(!end.hasAttribute("aria-invalid"));
+    requests[0].finish("", {period_incomplete: true});
+    await new Promise(setImmediate);
+    assert.equal(applied.textContent, "2026-01-02 to 2026-01-02 (UTC) Incomplete");
+    assert.equal(status.textContent, "");
+    filter("", "2026-01-02");
+    assert.ok(!Object.hasOwn(requests[1].options, "contribution_from"));
+    requests[1].finish("");
+    await new Promise(setImmediate);
+    assert.equal(status.textContent, "No dated rows");
+    assert.equal(applied.textContent, "… to 2026-01-02 (UTC)");
+});
+
+test("only the contributor pager resets and its prefetched pages remain scoped to the saved article selection and dates", async () => {
+    const {filter, requests, timers, form, size, sort, buttons, input, body, clear, applied, start} = contributionFixture();
+    const selection = form.qualitySelection;
+    sort();
+    requests[0].finish("Sorted");
+    await new Promise(setImmediate);
+    size.value = "20";
+    size.handlers.change[0]();
+    requests[1].finish("Unfiltered", {total: 40});
+    await new Promise(setImmediate);
+    timers.shift()();
+    assert.equal(requests[2].speculative, true);
+    assert.equal(requests[2].options.size, 100);
+    requests[2].finish("Unfiltered batch", {total: 40});
+    await new Promise(setImmediate);
+    buttons.next.handlers.click[0]();
+    await new Promise(setImmediate);
+    assert.equal(input.value, "2");
+    filter("2026-02-01", "");
+    assert.equal(requests[3].selection, selection);
+    assert.deepEqual({...requests[3].options}, {view: "authors", page: 1, size: 20, column: 1, descending: false,
+        contribution_from: "2026-02-01"});
+    requests[3].finish("Dated", {total: 40});
+    await new Promise(setImmediate);
+    assert.equal(input.value, "1");
+    assert.equal(body.textContent, "Dated");
+    timers.at(-1)();
+    assert.equal(requests[4].speculative, true);
+    assert.equal(requests[4].options.contribution_from, start.value);
+    requests[4].finish("Dated batch", {total: 40});
+    await new Promise(setImmediate);
+    const clearing = clear.handlers.click[0]();
+    assert.deepEqual({...requests[5].options}, {view: "authors", page: 1, size: 20, column: 1, descending: false});
+    requests[5].finish("Restored");
+    await clearing;
+    assert.equal(start.value, "");
+    assert.equal(applied.hidden, true);
+    assert.equal(body.textContent, "Restored");
+    assert.equal(form.qualitySelection, selection);
+    assert.deepEqual(selection.filters, {search: "Saved"});
+});
+
+test("failed and superseded date reads keep the last successful period for new article searches", async () => {
+    const {filter, requests, form, body, start, end, clear, submit, applied, status} = contributionFixture();
+    filter("2026-01-01", "");
+    filter("2026-02-01", "");
+    assert.ok(requests[0].signal.aborted);
+    requests[1].finish("Applied");
+    requests[0].finish("Superseded");
+    await new Promise(setImmediate);
+    filter("", "2026-02-28");
+    requests[2].reject(new Error("Unavailable"));
+    await new Promise(setImmediate);
+    assert.equal(status.textContent, "Failed to filter");
+    const clearing = clear.handlers.click[0]();
+    requests[3].finish("", {query_error: true});
+    await clearing;
+    assert.equal(applied.textContent, "2026-02-01 to … (UTC)");
+    assert.equal(body.textContent, "Applied");
+    assert.equal(end.value, "2026-02-28");
+    filter("2026-03-01", "");
+    form.qualitySetAuthorsLoading(true);
+    assert.ok(requests[4].signal.aborted && clear.disabled && submit.disabled);
+    requests[4].finish("Superseded");
+    const selection = {filters: {search: "Next"}};
+    const preparing = form.qualityPrepareAuthors(selection, new AbortController().signal);
+    assert.equal(requests[5].selection, selection);
+    assert.equal(requests[5].options.contribution_from, "2026-02-01");
+    assert.ok(!Object.hasOwn(requests[5].options, "contribution_to"));
+    requests[5].finish("Next");
+    const show = await preparing;
+    assert.equal(body.textContent, "Applied");
+    show();
+    form.qualitySetAuthorsLoading(false);
+    assert.equal(body.textContent, "Next");
+    assert.equal(start.value, "2026-03-01");
+    assert.equal(applied.textContent, "2026-02-01 to … (UTC)");
+    assert.ok(!clear.disabled && !submit.disabled);
+});
 
 test("unavailable attribution does not claim a saved empty contributor result", () => {
     for (const proof of [undefined, {available: false, editors: []}]) {

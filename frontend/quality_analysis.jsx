@@ -1062,11 +1062,49 @@ function ArticleDirectory(context) {
     );
 }
 
+function ContributionFilters({ t }) {
+    const labels = t.quality_authorship;
+    const dates = t.quality_history;
+    const date = (name, label, error) => (
+        <label>
+            <span class="visually-hidden">{label}</span>
+            <span class="cdx-text-input">
+                <input class="cdx-text-input__input" type="date" name={name} max="9999-12-31" aria-describedby={error} />
+            </span>
+        </label>
+    );
+    return (
+        <div class="contribution-filters" hidden>
+            <Accordion label={t.quality_analysis.filters} headingLevel="h3" separation="outline">
+                <form action="/article-list/#quality-authors" method="get" class="form-layout" data-contribution-period=""
+                    data-incomplete={labels.period_incomplete} data-empty={labels.period_empty} data-failed={labels.period_failed}>
+                    <fieldset class="form-fieldset" aria-describedby="contribution-period-hint">
+                        <legend>{labels.period}</legend>
+                        <div class="quality-history-date-fields">
+                            {date("contribution_from", dates.date_from)}
+                            <span aria-hidden="true">{dates.date_separator}</span>
+                            {date("contribution_to", dates.date_to, "contribution-period-error")}
+                        </div>
+                        <p id="contribution-period-error" role="status" class="table-filter-error" data-contribution-error="" data-date-order={dates.date_order}></p>
+                        <p id="contribution-period-hint" class="context">{labels.period_hint}</p>
+                    </fieldset>
+                    <div class="form-actions">
+                        <button type="submit" class="cdx-button cdx-button--action-progressive">{labels.filter}</button>
+                        <button type="button" class="cdx-button" data-contribution-clear="">{labels.clear}</button>
+                    </div>
+                </form>
+            </Accordion>
+            <p class="context" data-contribution-applied="" role="status" hidden></p>
+        </div>
+    );
+}
+
 function QualityContributors(context) {
     const { t, quality_authorship } = context;
     return (
         <section aria-labelledby="quality-authors">
             <h2 id="quality-authors">{t.quality_analysis.by_author}</h2>
+            {quality_authorship?.available && quality_authorship.total !== undefined && <ContributionFilters t={t} />}
             {!hasContent(quality_authorship?.available) ? (
                 <p class="context">{t.quality_authorship.unavailable}</p>
             ) : !hasContent(quality_authorship?.authors) && quality_authorship.total === undefined ? (

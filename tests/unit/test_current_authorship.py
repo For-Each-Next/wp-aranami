@@ -135,6 +135,16 @@ def _evidence(
                     }
                     for editor, name, count in shares
                 ],
+                "contribution_days": [
+                    {
+                        "editor": editor,
+                        "day": _NOW.date() - dt.timedelta(days=1),
+                        "raw_bytes": count,
+                        "prose_characters": count,
+                    }
+                    for editor, name, count in shares
+                    if name and editor.isdecimal() and count * 10 >= total
+                ],
             },
         ],
         schema=store.EVIDENCE_SCHEMA,
@@ -156,6 +166,41 @@ class CurrentAuthorshipStoreTests(TestCase):
         assert authorship_store.complete_contributor_evidence(
             evidence
         ).is_empty()
+
+    def test_invalid_days_leave_previous_evidence_available(self) -> None:
+        """Require unique dates, registered owners and matching sums."""
+        runtime = Path(self.enterContext(TemporaryDirectory()))
+        original = _evidence(shares=(("1", "Author", 91), ("2", "Minor", 9)))
+        store.checkpoint(runtime, evidence=original)
+        row = original.to_dicts()[0]
+        row["creation_timestamp"] = _NOW - dt.timedelta(days=2)
+        row["creation_revision"] = 1
+        day = row["contribution_days"][0]
+        for days in (
+            [],
+            [day, day],
+            [{**day, "day": None}],
+            [{**day, "day": _NOW.date()}],
+            [{**day, "day": _NOW.date() - dt.timedelta(days=3)}],
+            [{**day, "editor": "2"}],
+            [{**day, "editor": "0|192.0.2.1"}],
+            [{**day, "raw_bytes": 0}],
+            [{**day, "raw_bytes": 92}],
+            [{**day, "prose_characters": 90}],
+            [{**day, "prose_characters": None}],
+        ):
+            with (
+                self.subTest(days=days),
+                self.assertRaisesRegex(ValueError, "[Cc]ontribution day"),
+            ):
+                store.checkpoint(
+                    runtime,
+                    evidence=pl.DataFrame(
+                        [{**row, "contribution_days": days}],
+                        schema=store.EVIDENCE_SCHEMA,
+                    ),
+                )
+        assert store.load(runtime)["evidence"].equals(original)
 
     @staticmethod
     def test_score_versions_invalidate_only_dependent_results() -> None:
@@ -476,6 +521,101 @@ class CurrentAuthorshipStoreTests(TestCase):
             assert store.load(runtime)["evidence"].equals(_evidence())
 
 
+class CurrentAuthorshipBackfillTests(TestCase):
+    """Migrate retained credit within the normal replay budget."""
+
+    @staticmethod
+    def test_legacy_evidence_remains_available_until_backfill() -> None:
+        """Fill missing dates on retry without retiring prior scores."""
+        with (
+            TemporaryDirectory() as temporary,
+            patch.object(
+                collector,
+                "collect_revision",
+                side_effect=[
+                    local_authorship.ReplayDeferredError,
+                    _evidence(),
+                ],
+            ) as collect,
+        ):
+            runtime = Path(temporary)
+            tables = store.empty_tables()
+            legacy = tables["evidence"] = _evidence().drop("contribution_days")
+            ReportStore(runtime / "data/parsed", flat_name="authorship").write(
+                "articles/current-authorship/b-class",
+                ReportResult(family="current-authorship", tables=tables),
+                "",
+                run_id="c" * 32,
+                started_at=_NOW,
+                target={"site": "zhwiki"},
+            )
+            membership = _membership().with_columns(
+                pl.col("page_title").alias("full_title")
+            )
+            for index in range(3):
+                collector.refresh_current_versions(
+                    Mock(),
+                    membership,
+                    runtime=runtime,
+                    max_requests=1,
+                    collect_creators=False,
+                )
+                saved = store.load(runtime)["evidence"]
+                assert saved.drop("contribution_days").equals(legacy)
+                if index == 0:
+                    assert saved["contribution_days"].item() is None
+                else:
+                    assert saved.equals(_evidence())
+            assert collect.call_count == 2
+
+    @staticmethod
+    def test_date_backfill_shares_slots_and_moves_past_slow_replays() -> None:
+        """Let new heads and other undated scores advance."""
+        membership = _membership(
+            tuple((page, page * 10, "乙") for page in range(1, 7))
+        ).with_columns(pl.col("page_title").alias("full_title"))
+        undated = pl.concat([_evidence(5, 50), _evidence(6, 60)]).with_columns(
+            pl.lit(
+                None, dtype=store.EVIDENCE_SCHEMA["contribution_days"]
+            ).alias("contribution_days")
+        )
+        with (
+            TemporaryDirectory() as temporary,
+            patch.object(collector, "dt", Mock(wraps=dt)) as clock,
+            patch.object(
+                collector,
+                "collect_revision",
+                side_effect=[
+                    local_authorship.ReplayDeferredError,
+                    local_authorship.ReplayDeferredError,
+                    _evidence(6, 60),
+                ],
+            ) as collect,
+        ):
+            runtime = Path(temporary)
+            store.checkpoint(runtime, evidence=undated)
+            for minutes in (0, 15, 30):
+                clock.datetime.now.return_value = _NOW + dt.timedelta(
+                    minutes=minutes
+                )
+                collector.refresh_current_versions(
+                    Mock(),
+                    membership,
+                    runtime=runtime,
+                    max_requests=1,
+                    collect_creators=False,
+                    observed_at=_NOW,
+                )
+            assert [
+                call.args[0]["page_id"] for call in collect.call_args_list
+            ] == [5, 1, 6]
+            saved = store.load(runtime)
+            assert saved["attempts"].is_empty()
+            evidence = saved["evidence"].sort("page_id")
+            assert evidence.head(1).equals(undated.head(1))
+            assert evidence.tail(1).equals(_evidence(6, 60))
+
+
 class CurrentAuthorshipCollectionTests(TestCase):
     """Collect exact revisions within a separate attempt budget."""
 
@@ -761,7 +901,7 @@ class CurrentAuthorshipCollectionTests(TestCase):
         history = [
             ArticleRevision(
                 revision,
-                _NOW,
+                _NOW + dt.timedelta(days=revision),
                 revision - 1,
                 text_visible=True,
                 user_id=revision,
@@ -783,7 +923,7 @@ class CurrentAuthorshipCollectionTests(TestCase):
                 10,
                 "Replay",
                 row.revision_id,
-                _NOW,
+                row.timestamp,
                 hashlib.sha1(text.encode(), usedforsecurity=False).hexdigest(),
                 text,
                 row.parent_id,
@@ -837,6 +977,13 @@ class CurrentAuthorshipCollectionTests(TestCase):
             )
             assert contributions["name"].to_list() == ["Original", "Restorer"]
             assert contributions["tokens"].to_list() == [7, 3]
+            assert [
+                (item["editor"], item["day"], item["raw_bytes"])
+                for item in evidence["contribution_days"].item()
+            ] == [
+                ("1", history[0].timestamp.date(), 28),
+                ("3", history[2].timestamp.date(), 10),
+            ]
             store.checkpoint(runtime, evidence=evidence)
             assert store.load(runtime)["evidence"].equals(evidence)
             budget = collector.HistoryBudget(
@@ -852,6 +999,52 @@ class CurrentAuthorshipCollectionTests(TestCase):
             collector.collect_revision(member, site, archive=archive)
             assert read.call_count == 3
             api.assert_not_called()
+
+    @staticmethod
+    def test_daily_scores_use_assigned_shares_and_keep_reference_bytes() -> (
+        None
+    ):
+        """Merge same-day edits and preserve zero or unknown prose."""
+        start = _NOW.date()
+        end = start + dt.timedelta(days=1)
+        scored = pl.DataFrame(
+            [
+                ("1", start, 4, 4, 2),
+                ("1", start, 6, 6, 2),
+                ("1", end, 0, 12, 0),
+                ("2", end, 9, 9, 3),
+                ("0|192.0.2.1", end, 81, 81, 27),
+                (None, None, 100, 100, 20),
+            ],
+            schema=["editor", "day", "bytes", "raw_bytes", "prose_characters"],
+            orient="row",
+        ).with_columns(pl.col("bytes").alias("characters"))
+        contributors = collector.revision_contributors(
+            scored,
+            200,
+            names={"1": "Author", "2": "Minor", "0|192.0.2.1": "192.0.2.1"},
+        )
+        assert collector.contribution_days(scored, contributors) == [
+            {
+                "editor": "1",
+                "day": start,
+                "prose_characters": 4,
+                "raw_bytes": 10,
+            },
+            {
+                "editor": "1",
+                "day": end,
+                "prose_characters": 0,
+                "raw_bytes": 12,
+            },
+        ]
+        unknown = scored.with_columns(
+            pl.lit(None, dtype=pl.UInt32).alias("prose_characters")
+        )
+        assert all(
+            row["prose_characters"] is None
+            for row in collector.contribution_days(unknown, contributors)
+        )
 
     @staticmethod
     def test_stale_cohort_does_not_request_superseded_head() -> None:
@@ -1311,6 +1504,7 @@ class CurrentAuthorshipCollectionTests(TestCase):
         tokens = pl.DataFrame(
             {
                 "editor": ["1", None, "2"],
+                "day": [creation.timestamp.date(), None, current.date()],
                 "origin": [21, 21, 30],
                 "text": ["aa", "甲", "b"],
             },

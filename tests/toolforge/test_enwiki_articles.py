@@ -29,7 +29,7 @@ from data.articles import (
 from shared.project_base import CATEGORY_SCHEMA, MEMBER_SCHEMA, ProjectBase
 from webservice import browser, enwiki_articles, quality_history_directory
 from webservice.presentation import Interface
-from webservice.quality_directory import encode_directory_query
+from webservice.quality_directory import directory_url, encode_directory_query
 from webservice.server import create_app
 
 if TYPE_CHECKING:
@@ -140,6 +140,7 @@ def _save_prose_history(runtime: Path) -> None:
                     "page_id": 1,
                     "year": at.year,
                     "edits": 12,
+                    "days": [{"day": at.date(), "edits": 12}],
                     "first_edit": at,
                     "last_edit": at,
                     "head": 1001,
@@ -154,7 +155,7 @@ def _save_prose_history(runtime: Path) -> None:
                 }
                 for at, revision, _ in samples
             ],
-            schema_overrides={"year": pl.Int32},
+            schema=revision_timeline.UPDATE_SCHEMA,
         ),
         wiki="enwiki",
     )
@@ -230,10 +231,11 @@ def _save_threshold_fixture(runtime: Path) -> ReportBundle:
         ],
     )
     attributions = []
-    for page, words, contributed_bytes in (
-        (1, 250, 3400),
-        (2, 249, 3400),
-        (3, 250, 3300),
+    created = _EDITED - dt.timedelta(days=1)
+    for page, words, contributed_bytes, days in (
+        (1, 250, 3400, [(created, 190, 2700), (_EDITED, 60, 700)]),
+        (2, 249, 3400, [(_EDITED, 249, 3400)]),
+        (3, 250, 3300, [(created, 250, 3300)]),
     ):
         assigned_bytes = 10_000
         remainder = assigned_bytes - contributed_bytes
@@ -263,12 +265,21 @@ def _save_threshold_fixture(runtime: Path) -> ReportBundle:
                 "raw_bytes": remainder,
                 "bytes": remainder,
             },
+            [
+                {
+                    "editor": editor["editor"],
+                    "day": when.date(),
+                    "words": count,
+                    "raw_bytes": size,
+                }
+                for when, count, size in days
+            ],
         ))
     _checkpoint_facts(
         runtime,
         {
             "details": [
-                (page, 1000 + page, None, None, _EDITED, True)
+                (page, 1000 + page, None, None, created, True)
                 for page in range(1, 4)
             ],
             "attribution": attributions,
@@ -686,6 +697,55 @@ class EnglishProjectArticlesTests(TestCase):
                 assert response.status_code == HTTPStatus.OK
                 assert set(_rows(response.text)) == expected
 
+    def test_contribution_period_uses_saved_english_words(self) -> None:
+        """Apply dates after the English main and significant tests."""
+        _save_threshold_fixture(self.runtime)
+        path = _ROUTE + "directory/en"
+        selected = {"view": "authors", "cells": ["B:Low"]}
+        day = _EDITED.date().isoformat()
+        dated = {
+            **selected,
+            "contribution_from": day,
+            "contribution_to": day,
+        }
+        result = self.client.get(directory_url(path, dated))
+        assert result.status_code == HTTPStatus.OK
+        assert "contribution_days" not in result.text
+        assert 'data-matrix-author="Threshold Editor"' in result.text
+        assert 'data-contributed-prose data-sort="309"' in result.text
+        assert 'data-contributed-bytes data-sort="4100"' in result.text
+        [main_link] = re.findall(
+            r'<td data-sort="1" class="analysis-number"><a href="([^"]+)"',
+            result.text,
+        )
+        detail = self.client.get(unescape(main_link))
+        assert detail.status_code == HTTPStatus.OK
+        assert re.findall(r'<tr data-matrix-page="(\d+)"', detail.text) == [
+            "1"
+        ]
+        [controls] = re.findall(r"data-controls='([^']+)'", detail.text)
+        assert json.loads(unescape(controls))["contribution_from"] == day
+        narrowed = self.client.get(
+            directory_url(path, {**dated, "search": "Threshold 1"})
+        )
+        assert 'data-contributed-prose data-sort="60"' in narrowed.text
+        assert 'data-contributed-bytes data-sort="700"' in narrowed.text
+        assert 'class="analysis-number">0.06<small' in narrowed.text
+        assert 'class="analysis-number">0.7<small' in narrowed.text
+        significant_only = self.client.get(
+            directory_url(path, {**dated, "search": "Threshold 2"})
+        )
+        assert 'data-total="0"' in significant_only.text
+        cleared = self.client.get(directory_url(path, selected))
+        assert 'data-contributed-prose data-sort="749"' in cleared.text
+        assert 'data-contributed-bytes data-sort="10100"' in cleared.text
+        assert 'class="analysis-number">0.7<small' in cleared.text
+        assert 'class="analysis-number">11<small' in cleared.text
+        invalid = self.client.get(
+            directory_url(path, {**dated, "contribution_to": "2026-11-31"})
+        )
+        assert invalid.status_code == HTTPStatus.BAD_REQUEST
+
     def test_sort_native_bookmarks(self) -> None:
         """Sort by English grades and keep missing values last."""
         save_enwiki_fixture(self.runtime)
@@ -983,9 +1043,22 @@ class EnglishProjectArticlesTests(TestCase):
         assert "Threshold Editor" in _cells(public)[5]
         assert date in public
         assert measured in public
+        dated = directory_url(
+            _ROUTE + "directory/en",
+            {
+                "view": "authors",
+                "cells": ["B:Low"],
+                "contribution_from": _EDITED.date().isoformat(),
+            },
+        )
+        assert "Threshold Editor" in self.client.get(dated).text
         self._live_cohort(30, page_deleted=4, talk_deleted=1)
         restricted = self.client.get(_ROUTE).text
         assert "Threshold Editor" not in restricted
+        withdrawn = self.client.get(dated)
+        assert withdrawn.status_code == HTTPStatus.OK
+        assert 'data-total="0"' in withdrawn.text
+        assert "Threshold Editor" not in withdrawn.text
         current = _rows(restricted)["Current_member"]
         assert date not in current
         assert measured in current

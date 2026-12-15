@@ -23,6 +23,7 @@ import polars as pl
 from jinja2 import Environment, FileSystemLoader
 from markupsafe import Markup, escape
 
+from data.articles.quality_pages import metadata_shards
 from data.parquet_preview import PAGE_SIZE, PAGE_SIZES
 from data.website import (
     APPEARANCE_SECTIONS,
@@ -2704,7 +2705,12 @@ def _quality_resources(
                 for article in directory
             ],
             **author_data,
-            "article_metadata": article_metadata or {},
+            "metadata_shards": [
+                _quality_resource_name(resources, "metadata", shard)
+                if shard
+                else None
+                for shard in metadata_shards(article_metadata or {})
+            ],
             **{
                 key: matrix[key]
                 for key in ("first_year", "last_year")
@@ -2905,6 +2911,9 @@ def render_quality_table_page(  # ruff: ignore[complex-structure, too-many-argum
         return _render("quality_detail.html", context)
     if view == "authors":
         context["controls"] = controls
+        context["details"] = {
+            key: result[key] for key in ("period_incomplete",) if key in result
+        }
         context["rows"] = [link_author(row, path, controls) for row in rows]
     elif view == "coverage":
         context["rows"] = _coverage_table_rows(result, interface)

@@ -158,6 +158,21 @@ four English words. A run belongs to the token containing its first counted
 character. Failed alignment leaves attribution uncertain. A measured zero is
 valid.
 
+For a contribution period in either directory, use the UTC date of
+the public revision that first supplied each surviving token. A move or
+restoration keeps its original date wherever replay preserves its origin.
+Removed text and tokens without a public owner contribute nothing. Count
+prose and raw bytes on the same source positions as the full measurement.
+A reference can contribute raw bytes and zero prose.
+
+Apply the usual main and significant thresholds to the whole current
+revision. Within the selected articles, count a registered main author's
+article once if any attributed raw bytes originated in the inclusive
+period. Sum only the period's prose and raw bytes on that account's
+significant articles. An absent endpoint leaves that end open. A missing
+daily breakdown cannot establish a period match. Unfiltered credit and
+account activity remain independent of these dates.
+
 ## Retain and withdraw evidence
 
 [History acquisition](../../src/tasks/articles/source_history.py)

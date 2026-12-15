@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% from "includes/quality_authorship_tables.html" import assessment_label, chinese_article_link %}
-{% from "includes/reader_components.html" import accordion %}
+{% from "includes/reader_components.html" import accordion, dates with context %}
 {% from "includes/table_pager.html" import pager, pager_fields with context %}
 {% set directory = history.directory | default({}) %}
 {% set list_separator = '、' if language_tag.startswith('zh') else ', ' %}
@@ -11,18 +11,6 @@
   <span class="cdx-checkbox__icon" aria-hidden="true"></span><span class="cdx-checkbox__label">{{ label }}</span>
 </span></label>
 {% endfor %}
-{%- endmacro %}
-{% macro date_input(name, value, label, error_id=none) -%}
-<label><span class="visually-hidden">{{ label }}</span>
-  <span class="cdx-text-input"><input class="cdx-text-input__input" type="date" name="{{ name }}" value="{{ value }}" max="9999-12-31"{% if error_id %} aria-describedby="{{ error_id }}"{% endif %}></span>
-</label>
-{%- endmacro %}
-{% macro dates(start_name, end_name, from_date, to_date, error_id) -%}
-<div class="quality-history-date-fields">
-  {{ date_input(start_name, from_date, t.quality_history.date_from) }}
-  <span aria-hidden="true">{{ t.quality_history.date_separator }}</span>
-  {{ date_input(end_name, to_date, t.quality_history.date_to, error_id) }}
-</div>
 {%- endmacro %}
 {% block assets %}
 <link rel="stylesheet" href="{{ asset_url('quality_analysis.css') }}">

@@ -158,6 +158,28 @@ measured significant contributions within the selection. An anonymous editor
 may appear on an article. **Latest active date** reports the latest public edit
 observed for that account anywhere on the source wiki.
 
+### Filter contributions by date
+
+In either project directory, apply the article search first. Under
+**Contributors**, expand **Filters**, enter a **Contribution period** and
+choose **Filter**. Both dates are inclusive in UTC. Leave either date
+blank for an open end. **Clear** removes both dates and restores the
+contributors for the current article selection. The article table,
+charts and overview stay in place.
+
+The period refers to the edit that introduced content still present in
+the analyzed revision. Restored text keeps its original date. Main and
+significant contributor thresholds still use the whole revision. Each
+main article counts once if the contributor has surviving content from
+the period on that page. Open the count to see those pages. Prose and
+source totals include only content from those dates on selected pages
+where that editor made a significant contribution. The account profile
+and latest active date keep their wider scope.
+
+Old observations without origin dates remain in the unrestricted list.
+When dates are applied, a notice identifies incomplete coverage while
+the regular analysis fills in the missing evidence.
+
 ## Trace recognition history
 
 On either high-quality page, **Overview** counts all current high-quality

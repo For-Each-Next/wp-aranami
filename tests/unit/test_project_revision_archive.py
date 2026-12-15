@@ -5,15 +5,19 @@
 
 from __future__ import annotations
 
+import datetime as dt
 import hashlib
 import json
 from compression import zstd
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase
-from unittest.mock import patch
+from unittest.mock import Mock, call, patch
 
-from sqlalchemy import create_engine, event
+from sqlalchemy import Select, create_engine, event
+from sqlalchemy.dialects import mysql
+from sqlalchemy.dialects.mysql.mariadb import MariaDBDialect
+from sqlalchemy.exc import OperationalError
 
 from data import project_revision_archive as archive, revision_invalidations
 from data.articles import revision_history
@@ -98,6 +102,136 @@ class _ArchiveFixture(TestCase):
         return set(self.frames.rglob("*.zst"))
 
 
+class ProjectRevisionDayTests(_ArchiveFixture):
+    """Check calendar access across both branches of a wiki."""
+
+    def test_explicit_online_index_migration(self) -> None:
+        """Accept exactly one complete covering index across retries."""
+        self.store.put_batch([_revision(1, "existing")])
+        assert not self.store.ensure_day_index()
+        archive._DAY_INDEX.drop(self.engine)
+        assert self.store.ensure_day_index()
+        assert not self.store.ensure_day_index()
+        assert self.store.read(1)["slots"]["main"]["text"] == "existing"
+        with self.engine.begin() as connection:
+            statement = archive._day_window(
+                dt.date(2026, 12, 10), dt.date(2026, 12, 11), None, 10
+            ).where(archive._REVISIONS.c.wiki == "zhwiki")
+            query = statement.compile(
+                self.engine, compile_kwargs={"literal_binds": True}
+            )
+            plan = connection.exec_driver_sql(
+                "EXPLAIN QUERY PLAN " + str(query)
+            ).all()
+            assert "COVERING INDEX project_revision_day" in plan[0][-1]
+            archive._DAY_INDEX.drop(connection)
+            connection.exec_driver_sql(
+                "CREATE INDEX project_revision_day "
+                "ON project_revisions (wiki, page_id)"
+            )
+        with self.assertRaisesRegex(ValueError, "Conflicting"):
+            self.store.ensure_day_index()
+
+    def test_online_build_never_falls_back_to_blocking_writes(self) -> None:
+        """Restore the session limit after a rejected online DDL."""
+        connection = Mock(dialect=mysql.dialect(), invalidated=False)
+        connection.exec_driver_sql.side_effect = [
+            Mock(scalar_one=lambda: 100),
+            None,
+            RuntimeError("busy"),
+            None,
+        ]
+        with self.assertRaisesRegex(RuntimeError, "busy"):
+            archive._create_online_index(connection)
+        assert connection.exec_driver_sql.call_args_list == [
+            call("SELECT @@session.lock_wait_timeout"),
+            call("SET SESSION lock_wait_timeout = 5"),
+            call(
+                "CREATE INDEX project_revision_day ON project_revisions "
+                "(wiki, timestamp, revision_id, page_id, status) "
+                "ALGORITHM=INPLACE LOCK=NONE"
+            ),
+            call("SET SESSION lock_wait_timeout = %s", (100,)),
+        ]
+
+    def test_seek_by_calendar_day_and_revision_id(self) -> None:
+        """Cover UTC edges, ties, withdrawals and undated records."""
+        day = dt.date(2024, 2, 29)
+        midnight = dt.datetime.combine(day, dt.time(), dt.UTC)
+        next_day = midnight + dt.timedelta(days=1)
+        tick = dt.timedelta(microseconds=1)
+        self.store.put_batch([
+            _revision(6, "previous") | {"timestamp": midnight - tick},
+            _revision(5, "talk", page_id=9)
+            | {"timestamp": midnight, "namespace": 1},
+            _revision(3, "start") | {"timestamp": midnight},
+            _revision(1, "fraction") | {"timestamp": midnight + tick},
+            _revision(2, "end") | {"timestamp": next_day - tick},
+            _revision(4, "next") | {"timestamp": next_day},
+            {
+                "revision_id": 7,
+                "page_id": 7,
+                "observed_ns": 2,
+                "status": "missing",
+                "slots": {},
+            },
+        ])
+        self.store.restrict(1, observed_ns=2, fields=("text",))
+        english = archive.ProjectRevisionArchive(self.engine, "enwiki")
+        english.initialize()
+        english.put_batch([
+            _revision(1, "different") | {"timestamp": midnight}
+        ])
+        with patch.object(
+            archive._FrameFiles, "load", side_effect=AssertionError
+        ):
+            assert self.store.day_index_stats() == {
+                "total": 7,
+                "dated": 6,
+                "first": (midnight - tick).isoformat(),
+                "last": next_day.isoformat(),
+            }
+            first = self.store.revisions_by_day(day, day, limit=1)
+            assert first == [(midnight, 3, 7, "available")]
+            assert self.store.revisions_by_day(
+                day, day, after=first[-1][:2]
+            ) == [
+                (midnight, 5, 9, "available"),
+                (midnight + tick, 1, 7, "hidden"),
+                (next_day - tick, 2, 7, "available"),
+            ]
+            assert self.store.revisions_by_day(
+                day, dt.date.max, after=(next_day - tick, 2)
+            ) == [(next_day, 4, 7, "available")]
+            assert english.revisions_by_day(day, day) == [
+                (midnight, 1, 7, "available")
+            ]
+
+    def test_invalid_day_queries_fail_before_sql(self) -> None:
+        """Refuse ambiguous instants or invalid continuation bounds."""
+        day = dt.date(2026, 12, 15)
+        start = dt.datetime.combine(day, dt.time(), dt.UTC)
+        with patch.object(self.engine, "connect", side_effect=AssertionError):
+            for options in [
+                {"limit": 5001},
+                {"limit": True},
+                {"limit": 0},
+                {"after": (start,)},
+                {"after": (start, False)},
+                {"after": (start + dt.timedelta(days=1), 1)},
+                {"after": (start.replace(tzinfo=None), 1)},
+            ]:
+                with (
+                    self.subTest(options=options),
+                    self.assertRaises(ValueError),
+                ):
+                    self.store.revisions_by_day(day, day, **options)
+            with self.assertRaises(ValueError):
+                self.store.revisions_by_day(day, day - dt.timedelta(days=1))
+            with self.assertRaises(ValueError):
+                self.store.revisions_by_day(start, day)
+
+
 class ProjectRevisionArchiveTests(_ArchiveFixture):
     """Exercise exact reads, retry and visibility retirement."""
 
@@ -155,7 +289,7 @@ class ProjectRevisionArchiveTests(_ArchiveFixture):
 
     def test_large_sources_do_not_expand_normal_frames(self) -> None:
         """Give a revision above the frame target a dedicated frame."""
-        large = "x" * (256 * 1024 + 1)
+        large = "x" * (archive._FRAME_TARGET + 1)
         self.store.put_batch([
             _revision(1, "prefix"),
             _revision(3, "suffix"),
@@ -356,6 +490,267 @@ class ProjectRevisionArchiveTests(_ArchiveFixture):
             self.store.recheck_bodies([3])
         assert before == self._files()
         assert self.store.read(3)["slots"]["main"]["text"] == "public"
+
+
+class FrameCompactionTests(_ArchiveFixture):
+    """Exercise compaction, restart and private byte retirement."""
+
+    def test_busy_writer_defers_selection_and_post_commit_cleanup(
+        self,
+    ) -> None:
+        """Check both MariaDB lock points and recover retired files."""
+        locks = []
+
+        def busy_writer(
+            _connection: object, query: object, *_args: object
+        ) -> None:
+            if not isinstance(query, Select):
+                return
+            sql = str(query.compile(dialect=MariaDBDialect()))
+            if "FROM project_revision_writers" not in sql:
+                return
+            assert sql.endswith((" FOR UPDATE", " FOR UPDATE NOWAIT"))
+            locks.append(sql.endswith(" NOWAIT"))
+            if locks[-1] and locks.count(True) in {1, 3}:
+                raise OperationalError(sql, {}, RuntimeError("locked"))
+
+        event.listen(self.engine, "before_execute", busy_writer)
+        self.addCleanup(
+            event.remove, self.engine, "before_execute", busy_writer
+        )
+        self.store.put_batch([_revision(1, "one")])
+        self.store.put_batch([_revision(2, "two")])
+        assert locks == [False, False]
+        original = self._files()
+        high = self.store.frame_high_watermark()
+        before = self.store.read_many([1, 2])
+        with self.assertRaises(OperationalError):
+            self.store.compact_frames(after=0, through=high)
+        assert self._files() == original
+        assert self.store.frame_high_watermark() == high
+        with self.assertRaises(OperationalError):
+            self.store.compact_frames(after=0, through=high)
+        assert original < self._files()
+        assert self.store.frame_high_watermark() > high
+        assert self.store.read_many([1, 2]) == before
+        assert self.store.compact_frames(after=0, through=high) == (high, 0, 0)
+        assert locks == [False, False, True, True, True, True]
+        assert len(self._files()) == 1
+        assert self._files().isdisjoint(original)
+        assert self.store.read_many([1, 2]) == before
+
+    def test_inconsistent_catalog_cannot_expose_or_repack_content(
+        self,
+    ) -> None:
+        """Reject stale public fields and malformed slot descriptors."""
+        self.store.put_batch([_revision(1, "one")])
+        self.store.put_batch([_revision(2, "two")])
+        original = self._files()
+        table = archive._REVISIONS
+        match = table.c.revision_id == 1
+        with self.engine.connect() as connection:
+            row = (
+                connection
+                .execute(table.select().where(match))
+                .mappings()
+                .one()
+            )
+        attributes, slots = row["attributes"], row["slots"]
+        partial = slots["main"].copy()
+        del partial["size"]
+        hidden = slots["main"] | {"status": "hidden"}
+        for name, changes in {
+            "hidden text": {
+                "attributes": attributes
+                | {"hidden_fields": ["text"], "sha1": None},
+            },
+            "hidden editor": {
+                "attributes": attributes | {"hidden_fields": ["user"]},
+            },
+            "hidden hash": {
+                "attributes": attributes
+                | {"hidden_fields": ["sha1"], "sha1": None},
+            },
+            "hidden slot": {"slots": slots | {"aux": hidden}},
+            "missing length": {"slots": {"main": partial}},
+            "invalid slot": {"slots": {"main": None}},
+            "invalid slot map": {"slots": []},
+        }.items():
+            with self.subTest(name=name):
+                values = {"attributes": attributes, "slots": slots} | changes
+                with self.engine.begin() as connection:
+                    connection.execute(
+                        table.update().where(match).values(values)
+                    )
+                with self.assertRaises(ValueError):
+                    self.store.metadata(1)
+                with self.assertRaises(ValueError):
+                    self.store.read(1)
+                with self.assertRaises(ValueError):
+                    self.store.compact_frames(after=0, through=2)
+                assert self.store.frame_high_watermark() == 2
+                assert self._files() == original
+                assert self.store.read(2)["slots"]["main"]["text"] == "two"
+
+    def test_hidden_main_preserves_independently_public_auxiliary(
+        self,
+    ) -> None:
+        """Allow a public slot alongside a withdrawn main slot."""
+        record = _revision(1, "other role")
+        record["status"] = "hidden"
+        record["slots"] = {
+            "main": {"status": "hidden"},
+            "aux": record["slots"]["main"],
+        }
+        self.store.put_batch([record])
+        self.store.put_batch([_revision(2, "ordinary")])
+        self.store.restrict(2, observed_ns=2, fields=("sha1",))
+        before = self.store.read_many([1, 2])
+        assert "text" not in before[1]["slots"]["main"]
+        assert before[1]["slots"]["aux"]["text"] == "other role"
+        assert before[2]["slots"]["main"]["sha1"] is None
+        assert self.store.compact_frames(after=0, through=2) == (2, 2, 1)
+        assert self.store.read_many([1, 2]) == before
+
+    def test_deduplicate_reverts_and_slots_within_bounded_frames(
+        self,
+    ) -> None:
+        """Preserve each revision's visibility across shared spans."""
+        restored = _revision(3, "最初")
+        restored["slots"]["data"] = {
+            "status": "available",
+            "origin": 1,
+            "text": "最初",
+        }
+        self.store.put_batch([
+            _revision(1, "最初"),
+            _revision(2, "changed"),
+            restored,
+        ])
+        (frame,) = self._files()
+        assert zstd.decompress(frame.read_bytes()) == "最初changed".encode()
+        self.store.restrict(1, observed_ns=2, fields=("text",))
+        assert self.store.read(1)["status"] == "hidden"
+        assert self.store.read(3)["slots"]["data"]["text"] == "最初"
+        assert self.store.read(3)["slots"]["data"]["origin"] == 1
+        self.store.restrict(3, observed_ns=2, fields=("text",))
+        (frame,) = self._files()
+        assert zstd.decompress(frame.read_bytes()) == b"changed"
+
+    def test_compact_only_complete_original_frames(self) -> None:
+        """Stop before a partial frame and keep the upper bound."""
+        for index in (1, 2):
+            self.store.put_batch([_revision(index, "same")])
+        self.store.put_batch([_revision(3, ""), _revision(4, "end")])
+        self.store.put_batch([_revision(5, "later")])
+        self.store.restrict(3, observed_ns=2, fields=("user",))
+        high = self.store.frame_high_watermark()
+        self.store.put_batch([_revision(6, "added during compaction")])
+        before = self.store.read_many(range(1, 7))
+        with patch.object(archive, "_MAX_BATCH_RECORDS", 3):
+            assert self.store.compact_frames(after=0, through=high) == (
+                2,
+                2,
+                1,
+            )
+        assert self.store.compact_frames(after=2, through=high) == (high, 2, 1)
+        assert self.store.compact_frames(after=0, through=high) == (high, 0, 0)
+        assert self.store.read_many(range(1, 7)) == before
+        assert len(self._files()) == 3
+        assert self.store.frame_high_watermark() > high
+        self.store.restrict(5, observed_ns=2, fields=("text",))
+        assert self.store.read(4) == before[4]
+        assert all(
+            b"later" not in zstd.decompress(f.read_bytes())
+            for f in self._files()
+        )
+
+    def test_logical_bytes_and_wiki_limits_precede_payload_reads(self) -> None:
+        """Retain bounded reads across reverts and wiki boundaries."""
+        other = archive.ProjectRevisionArchive(self.engine, "enwiki")
+        other.initialize()
+        assert other.frame_high_watermark() == 0
+        for index in range(1, 5):
+            other.put_batch([_revision(index, "duplicate")])
+        high = other.frame_high_watermark()
+        with patch.object(archive, "_COMPACT_BYTES", 18):
+            assert other.compact_frames(after=0, through=high) == (2, 2, 1)
+        assert self.store.compact_frames(after=0, through=high) == (high, 0, 0)
+        assert other.compact_frames(after=2, through=high) == (high, 2, 1)
+        assert other.read(1)["slots"]["main"]["text"] == "duplicate"
+        with self.assertRaises(ValueError):
+            other.compact_frames(after=0, through=high, limit=65)
+        with self.assertRaises(ValueError):
+            other.compact_frames(after=high + 1, through=high)
+
+    def test_compaction_skips_large_frames_and_bad_digests_abort(
+        self,
+    ) -> None:
+        """Do not change the only retained copy of damaged content."""
+        self.store.put_batch([
+            _revision(1, "x" * (archive._FRAME_TARGET // 2))
+        ])
+        self.store.put_batch([_revision(2, "keep")])
+        original = self._files()
+        with patch.object(
+            archive._FrameFiles, "load", side_effect=AssertionError
+        ):
+            assert self.store.compact_frames(after=0, through=2) == (2, 0, 0)
+        self.store.put_batch([_revision(3, "body")])
+        (bad,) = self._files() - original
+        bad.write_bytes(zstd.compress(b"gone"))
+        with self.assertRaisesRegex(ValueError, "unverified"):
+            self.store.compact_frames(after=0, through=3)
+        assert self._files() == original | {bad}
+        assert self.store.read(2)["slots"]["main"]["text"] == "keep"
+        assert self.store.metadata(3)["status"] == "available"
+
+    def test_interrupted_compaction_leaves_one_verified_selection(
+        self,
+    ) -> None:
+        """Recover interruptions before and after SQL commit."""
+        self.store.put_batch([_revision(1, "one")])
+        self.store.put_batch([_revision(2, "two")])
+        original = self._files()
+        high = self.store.frame_high_watermark()
+        before = self.store.read_many([1, 2])
+        with (
+            patch.object(self.store, "_retire_storage", side_effect=OSError),
+            self.assertRaises(OSError),
+        ):
+            self.store.compact_frames(after=0, through=high)
+        assert self.store.read_many([1, 2]) == before
+        assert self.store.frame_high_watermark() == high
+        assert original < self._files()
+        with (
+            patch.object(archive._FrameFiles, "finish", side_effect=OSError),
+            self.assertRaises(OSError),
+        ):
+            self.store.compact_frames(after=0, through=high)
+        assert self.store.frame_high_watermark() > high
+        assert self.store.read_many([1, 2]) == before
+        assert self.store.compact_frames(after=0, through=high) == (high, 0, 0)
+        assert len(self._files()) == 1
+        assert self._files().isdisjoint(original)
+        assert self.store.read_many([1, 2]) == before
+
+    def test_wrong_replacement_cannot_retire_verified_sources(self) -> None:
+        """Check written bytes before moving any catalog references."""
+        self.store.put_batch([_revision(1, "one")])
+        self.store.put_batch([_revision(2, "two")])
+        high = self.store.frame_high_watermark()
+        before = self.store.read_many([1, 2])
+        with (
+            patch.object(
+                zstd, "compress", return_value=zstd.compress(b"wrong!")
+            ),
+            self.assertRaisesRegex(ValueError, "failed verification"),
+        ):
+            self.store.compact_frames(after=0, through=high)
+        assert self.store.frame_high_watermark() == high
+        assert self.store.read_many([1, 2]) == before
+        assert self.store.compact_frames(after=0, through=high) == (high, 2, 1)
+        assert self.store.read_many([1, 2]) == before
 
 
 class RevisionMaintenanceTests(_ArchiveFixture):

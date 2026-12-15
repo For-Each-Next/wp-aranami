@@ -37,12 +37,13 @@ from data.articles import (
 from shared.sources import revisions as content
 from shared.sources.quarry import Replica, revisions
 from shared.sources.revisions import RevisionContent
+from shared.support.parquet import frame_digest, parquet_metadata
 from tasks import prose
 from tasks.articles import revision_timeline as collector, source_history
 
 
-class ArticleRevisionTimelineTests(TestCase):
-    """Exercise annual metadata selection and exact-head persistence."""
+class _TimelineFixture(TestCase):
+    """Prepare a local replica and isolated article history."""
 
     def setUp(self) -> None:
         """Use a local database with the required source fields."""
@@ -184,6 +185,10 @@ class ArticleRevisionTimelineTests(TestCase):
             runtime=self.runtime,
         )
 
+
+class ArticleRevisionSelectionTests(_TimelineFixture):
+    """Exercise the matching public revision identities."""
+
     def test_editor_history_observes_exact_head_and_public_visibility(
         self,
     ) -> None:
@@ -297,6 +302,10 @@ class ArticleRevisionTimelineTests(TestCase):
             (42, 30, None),
         ]
 
+
+class ArticleRevisionTimelineTests(_TimelineFixture):
+    """Exercise daily and annual counts and exact-head persistence."""
+
     def test_retains_exact_samples_all_edits_and_incremental_history(
         self,
     ) -> None:
@@ -333,6 +342,12 @@ class ArticleRevisionTimelineTests(TestCase):
             {"year": 2009, "edits": 3},
             {"year": 2011, "edits": 2},
         ]
+        assert store.edit_days(self.runtime, 7, head=15).rows() == [
+            (dt.date(2009, 1, 2), 1),
+            (dt.date(2009, 9, 1), 2),
+            (dt.date(2011, 1, 1), 1),
+            (dt.date(2011, 3, 4), 1),
+        ]
         self._append([
             (22, 7, b"20090101000000", 0, 1),
             (23, 7, b"20120304000000", 4, 456),
@@ -344,6 +359,19 @@ class ArticleRevisionTimelineTests(TestCase):
         ) as source:
             self._refresh(23)
         assert source.call_args.kwargs["anchor"].revision_id == 15
+        assert store.edit_days(self.runtime, 7, head=15) is None
+        assert store.edit_days(
+            self.runtime,
+            7,
+            head=23,
+            period=(dt.date(2009, 9, 1), dt.date(2011, 1, 1)),
+        ).rows() == [(dt.date(2009, 9, 1), 2), (dt.date(2011, 1, 1), 1)]
+        assert store.edit_days(
+            self.runtime,
+            7,
+            head=23,
+            period=(dt.date.min, dt.date(2008, 12, 31)),
+        ).is_empty()
         history = store.load(self.runtime, 7)
         assert history is not None
         assert history["created_at"] == "2009-01-01T00:00:00+00:00"
@@ -403,6 +431,9 @@ class ArticleRevisionTimelineTests(TestCase):
                 .values(page_latest=10),
             )
         self._refresh(10)
+        assert store.edit_days(self.runtime, 7, head=10).rows() == [
+            (dt.date(2009, 1, 2), 1)
+        ]
         assert store.load(self.runtime, 7) == {
             "created_at": "2009-01-02T00:00:00+00:00",
             "sizes": [{"at": "2009-01-02T00:00:00+00:00", "bytes": 10}],
@@ -438,6 +469,107 @@ class ArticleRevisionTimelineTests(TestCase):
         ]
         assert store.load(self.runtime, 7, wiki="enwiki", head=10) is None
         assert store.load(self.runtime, 7) is None
+        assert store.edit_days(self.runtime, 7, head=15) is None
+        assert store.edit_days(
+            self.runtime, 7, wiki="enwiki", head=15
+        ).rows() == [(dt.date(2009, 1, 2), 1), (dt.date(2011, 1, 1), 1)]
+        assert store.edit_years(
+            self.runtime,
+            pl.DataFrame({"page_id": [7], "head": [15]}),
+            wiki="enwiki",
+        )["year"].to_list() == [2009, 2011]
+
+    def test_merges_edits_on_the_same_day_only_once(self) -> None:
+        """Coalesce a same-second tail and isolate the next UTC day."""
+        self._append([
+            (10, 7, b"20240229235959", 0, 10),
+            (11, 7, b"20240229235959", 0, 11),
+            (12, 7, b"20240229235959", 1, 12),
+            (15, 7, b"20240301000000", 0, 15),
+            (21, 39, b"20230502010203", 0, None),
+        ])
+        with self.engine.begin() as connection:
+            for revision, parent in ((11, 10), (12, 11), (15, 12)):
+                connection.execute(
+                    update(self.revision)
+                    .where(self.revision.c.rev_id == revision)
+                    .values(rev_parent_id=parent),
+                )
+        self._refresh(10)
+        self._refresh(15)
+        self._refresh(15)
+        leap = dt.date(2024, 2, 29)
+        assert store.edit_days(
+            self.runtime, 7, head=15, period=(leap, leap)
+        ).rows() == [(leap, 3)]
+        assert store.edit_days(self.runtime, 7, head=15).rows() == [
+            (leap, 3),
+            (dt.date(2024, 3, 1), 1),
+        ]
+        with self.assertRaises(ValueError):
+            store.edit_days(
+                self.runtime, 7, head=15, period=(dt.date(2024, 3, 1), leap)
+            )
+
+    def test_rebuilds_annual_only_indexes_from_local_history(self) -> None:
+        """Keep charts during a bounded, restartable migration."""
+        self._append([
+            (10, 7, b"20110102000000", 0, 10),
+            (15, 7, b"20110102000001", 0, 15),
+            (21, 39, b"20230502010203", 0, None),
+        ])
+        self._refresh(15)
+        original = store.load(self.runtime, 7)
+        path = store.path_for(self.runtime, 7)
+        annual = pl.read_parquet(path).drop("days")
+        annual.write_parquet(
+            path,
+            metadata=parquet_metadata(
+                annual,
+                contract="zhwiki-video-games-article-revision-timeline:2",
+                metadata={"sha256": frame_digest(annual)},
+            ),
+        )
+        assert store.load(self.runtime, 7) == original
+        assert store.edit_days(self.runtime, 7, head=15) is None
+        with (
+            patch.object(
+                source_history, "prime_histories", return_value=set()
+            ) as prime,
+            patch.object(collector, "ARTICLE_TIMELINE_BATCH_SIZE", 4),
+            patch.object(collector, "article_revision_years") as fallback,
+            patch.object(collector, "dt", UTC=dt.UTC) as clock,
+        ):
+            clock.datetime.now.return_value = dt.datetime(
+                2026, 1, 1, tzinfo=dt.UTC
+            )
+            collector.refresh(
+                self.site,
+                pl.DataFrame({
+                    "page_id": [7, 39, 100, 101, 102, 103],
+                    "page_namespace": [0] * 6,
+                    "page_is_redirect": [False] * 6,
+                    "pa_class": ["丙", *(["典范"] * 5)],
+                    "rev_id": [15, 21, 1000, 1001, 1002, 1003],
+                }),
+                runtime=self.runtime,
+                batch_limit=1,
+            )
+            assert list(prime.call_args.args[1]) == [100, 101, 102, 39]
+            assert store.edit_days(self.runtime, 39, head=21).rows() == [
+                (dt.date(2023, 5, 2), 1),
+            ]
+            assert store.load(self.runtime, 7) == original
+            assert store.edit_days(self.runtime, 7, head=15) is None
+        with patch.object(source_history, "article_histories") as source:
+            self._refresh(15)
+            self._refresh(15)
+        source.assert_not_called()
+        fallback.assert_not_called()
+        assert store.load(self.runtime, 7) == original
+        assert store.edit_days(self.runtime, 7, head=15).rows() == [
+            (dt.date(2011, 1, 2), 2),
+        ]
 
     def test_backfills_exact_public_prose_in_unchanged_timeline(self) -> None:
         """Measure known text and omit unproved or hidden samples."""
@@ -689,7 +821,12 @@ class ArticleRevisionTimelineTests(TestCase):
                 )
             self._reconcile(7, 15)
             assert store.load(self.runtime, 7) is None
+            assert store.edit_days(self.runtime, 7, head=15) is None
             self._refresh(15)
+            assert store.edit_days(self.runtime, 7, head=15).rows() == [
+                (dt.date(2010, 1, 2), 1),
+                (dt.date(2011, 1, 2), 1),
+            ]
             if flag:
                 assert store.load(self.runtime, 7)["prose"] == []
                 assert store.load(self.runtime, 7)["sizes"] == []
@@ -716,6 +853,108 @@ class ArticleRevisionTimelineTests(TestCase):
             {"year": 2011, "edits": 1},
             {"year": 2012, "edits": 1},
         ]
+        assert store.edit_days(self.runtime, 7, head=31).rows() == [
+            (dt.date(2001, 1, 1), 1),
+            (dt.date(2011, 1, 2), 1),
+            (dt.date(2012, 1, 1), 1),
+        ]
+
+    def test_defers_an_incomplete_day_aggregate(self) -> None:
+        """Save complete pages and retry the cut-off page next pass."""
+        self._append([
+            (10, 7, b"20240102000000", 0, 10),
+            (11, 7, b"20240102000000", 0, 11),
+            (15, 7, b"20240103000000", 1, 15),
+            (20, 39, b"20240103010203", 0, None),
+            (21, 39, b"20240104010203", 0, 21),
+        ])
+        with (
+            patch.object(revisions, "_MAX_ARTICLE_HISTORY", 2),
+            patch.object(
+                source_history, "prime_histories", return_value={7, 39}
+            ),
+        ):
+            self._refresh(15)
+            assert store.load(self.runtime, 39) is None
+            assert store.edit_days(self.runtime, 7, head=15).rows() == [
+                (dt.date(2024, 1, 2), 2),
+                (dt.date(2024, 1, 3), 1),
+            ]
+            assert store.load(self.runtime, 7)["sizes"] == [
+                {"at": "2024-01-02T00:00:00+00:00", "bytes": 11},
+            ]
+            self._refresh(15)
+            assert store.edit_days(self.runtime, 39, head=21).rows() == [
+                (dt.date(2024, 1, 3), 1),
+                (dt.date(2024, 1, 4), 1),
+            ]
+
+    def test_rejects_missing_duplicate_or_mismatched_days(self) -> None:
+        """Keep the previous shard when a day summary is invalid."""
+        self._append([
+            (10, 7, b"20110102000000", 0, 10),
+            (15, 7, b"20110102000001", 0, 15),
+        ])
+        self._refresh(15)
+        original = pl.read_parquet(store.path_for(self.runtime, 7))
+        rows = original.drop("reconciled_at").with_columns(
+            pl.lit(0, dtype=pl.Int64).alias("after")
+        )
+        day = dt.date(2011, 1, 2)
+        count = {"day": day, "edits": 1}
+        for values in (
+            None,
+            [],
+            [count],
+            [count, count],
+            [{"day": dt.date(2011, 1, 3), "edits": 2}],
+        ):
+            with self.subTest(values=values), self.assertRaises(ValueError):
+                store.commit(
+                    self.runtime,
+                    rows.with_columns(
+                        pl.lit(
+                            values, dtype=store.UPDATE_SCHEMA["days"]
+                        ).alias("days")
+                    ),
+                )
+        assert store.edit_days(self.runtime, 7, head=15).rows() == [(day, 2)]
+
+    def test_repairs_damaged_index_without_losing_chart(self) -> None:
+        """Detect daily edits shifted within a valid yearly total."""
+        self._append([
+            (10, 7, b"20110102000000", 0, 10),
+            (11, 7, b"20110102000001", 0, 11),
+            (15, 7, b"20110103000000", 0, 15),
+        ])
+        self._refresh(15)
+        history = store.load(self.runtime, 7)
+        path = store.path_for(self.runtime, 7)
+        metadata = pl.read_parquet_metadata(path)
+        metadata.pop("ARROW:schema", None)
+        first, last = dt.date(2011, 1, 2), dt.date(2011, 1, 3)
+        damaged = pl.read_parquet(path).with_columns(
+            pl.lit(
+                [{"day": first, "edits": 1}, {"day": last, "edits": 2}],
+                dtype=store.UPDATE_SCHEMA["days"],
+            ).alias("days")
+        )
+        damaged.write_parquet(path, metadata=metadata)
+        assert store.load(self.runtime, 7) == history
+        with self.assertRaises(ValueError):
+            store.edit_days(self.runtime, 7, head=15)
+        with self.assertLogs(
+            "data.articles.revision_timeline", level="WARNING"
+        ):
+            self._refresh(15)
+        assert store.edit_days(self.runtime, 7, head=15).rows() == [
+            (first, 2),
+            (last, 1),
+        ]
+        damaged.write_parquet(path, metadata=metadata)
+        store.invalidate_history(self.runtime, {7})
+        assert store.load(self.runtime, 7) is None
+        assert store.edit_days(self.runtime, 7, head=15) is None
 
     def test_base_restriction_expires_a_recent_prose_sample(self) -> None:
         """Drop a hidden head before its scheduled sample check."""
@@ -840,3 +1079,52 @@ class ArticleRevisionTimelineTests(TestCase):
         assert store.load(self.runtime, 7)["years"] == [
             {"year": 2011, "edits": 1},
         ]
+
+
+class ArticleTimelineSchedulingTests(_TimelineFixture):
+    """Verify bounded progress across quarter-hour cycles."""
+
+    def test_unavailable_heads_cannot_block_later_day_rebuilds(self) -> None:
+        """Rotate repair slots even when a full batch fails."""
+        members = pl.DataFrame({"page_id": range(1, 42)}).with_columns(
+            pl.lit(0).alias("page_namespace"),
+            pl.lit(value=False).alias("page_is_redirect"),
+            (pl.col("page_id") + 100).alias("rev_id"),
+        )
+        annual = members.head(16).select(
+            "page_id",
+            pl.col("rev_id").alias("head"),
+            pl.col("rev_id").alias("maximum_id"),
+            pl.lit(None, dtype=pl.Datetime(time_zone="UTC")).alias(
+                "reconciled_at"
+            ),
+            pl.lit(value=True).alias("needs_days"),
+            pl.lit(value=False).alias("aggregate"),
+        )
+        start = dt.datetime(2026, 1, 1, tzinfo=dt.UTC)
+        with (
+            patch.object(store, "heads", return_value=annual),
+            patch.object(collector, "dt", UTC=dt.UTC) as clock,
+            patch.object(
+                source_history, "prime_histories", return_value=set()
+            ) as prime,
+        ):
+            for language, grade in (("zh", "丙"), ("en", "GA")):
+                site = OfflineSite(language, "wikipedia")
+                scope = members.with_columns(pl.lit(grade).alias("pa_class"))
+                for minutes in (0, 14, 15, 120, 225):
+                    clock.datetime.now.return_value = start + dt.timedelta(
+                        minutes=minutes
+                    )
+                    collector.refresh(
+                        site, scope, runtime=self.runtime, batch_limit=1
+                    )
+                    prime.assert_called_once()
+                    pages = list(prime.call_args.args[1])
+                    assert pages[3::4] == [
+                        (minutes // 15 + index) % 16 + 1 for index in range(8)
+                    ]
+                    assert [page for page in pages if page > 16] == list(
+                        range(17, 41)
+                    )
+                    prime.reset_mock()

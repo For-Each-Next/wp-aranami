@@ -31,7 +31,11 @@ from shared.sources.quarry.revisions import (
     ARTICLE_CREATOR_BATCH_SIZE,
     ARTICLE_TIMELINE_BATCH_SIZE,
 )
-from tasks.articles.authorship import revision_contributors
+from tasks.articles.authorship import (
+    contribution_days,
+    replay_batch,
+    revision_contributors,
+)
 from tasks.articles.authorship_text import score_tokens
 from tasks.articles.local_authorship import ReplayDeferredError, replay
 from tasks.articles.source_history import (
@@ -102,6 +106,7 @@ def collect_revision(
                 "creation_timestamp": local.creation.timestamp,
                 "fetched_at": dt.datetime.now(dt.UTC),
                 "contributors": contributors.to_dicts(),
+                "contribution_days": contribution_days(scored, contributors),
             },
         ],
         schema=store.EVIDENCE_SCHEMA,
@@ -475,7 +480,8 @@ def refresh_current_versions(  # ruff: ignore[too-many-arguments]
 ) -> None:
     """Collect missing revisions for the current view.
 
-    First attempts start with the most recent saved assessments.
+    Interleave undated scores with ordinary attempts, which start with
+    the most recent saved assessments.
     Recorded failures become eligible after a delay and retain their
     retry position across process restarts.
 
@@ -528,7 +534,8 @@ def refresh_current_versions(  # ruff: ignore[too-many-arguments]
         pl.col("talk_revision_id").alias("talk_revision"),
         pl.col("listed_date").cast(pl.Datetime("us", "UTC")),
     )
-    retry_before = dt.datetime.now(dt.UTC) - _CURRENT_RETRY
+    now = dt.datetime.now(dt.UTC)
+    retry_before = now - _CURRENT_RETRY
     pending = (
         members
         .join(
@@ -563,8 +570,15 @@ def refresh_current_versions(  # ruff: ignore[too-many-arguments]
             descending=[False, True, False, False],
             nulls_last=[False, True, False, False],
         )
-        .head(max_requests)
         .select(list(store.TARGET_SCHEMA))
+    )
+    pending = replay_batch(
+        pending,
+        tables["evidence"]
+        .filter(pl.col("contribution_days").is_null())
+        .select(store.KEY),
+        limit=max_requests,
+        now=now,
     )
     if pending.is_empty() or not budget.admit():
         return

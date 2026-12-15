@@ -16,11 +16,13 @@ from binascii import Error as Base64Error
 from collections import OrderedDict
 from concurrent.futures import Future
 from dataclasses import dataclass
+from functools import partial
 from sys import getsizeof
 from threading import Lock
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from pathlib import Path
     from typing import BinaryIO
 
@@ -37,6 +39,9 @@ MAX_BYTES = 32 * 1024 * 1024
 _MODEL_SCHEMA = 4
 _MAX_RESOURCE_BYTES = 16 * 1024 * 1024
 _MAX_DIRECTORY_BYTES = 32 * 1024 * 1024
+_METADATA_SHARDS = 8
+_MAX_METADATA_BYTES = 8 * 1024 * 1024
+_MAX_PAGE_ID = (1 << 63) - 1
 _MAX_CACHED_BYTES = 64 * 1024 * 1024
 _MAX_CACHED_BUNDLES = 8
 AUTHOR_DETAIL_NAME = re.compile(
@@ -46,8 +51,10 @@ HASHED_AUTHOR_DETAIL_NAME = re.compile(
     r"author-quality-author-[1-9][0-9]*(?:-significant)?-[0-9a-f]{64}\.html",
 )
 _PACKED_RESOURCE_PREFIX = "zlib:"
+_METADATA_NAME = re.compile(r"metadata-[0-9a-f]{64}\.json")
 _RESOURCE_NAME = re.compile(
     r"(?:(?:catalog|directory)-[0-9a-f]{64}\.json|"
+    rf"{_METADATA_NAME.pattern}|"
     rf"{HASHED_AUTHOR_DETAIL_NAME.pattern}|"
     rf"{AUTHOR_DETAIL_NAME.pattern})",
 )
@@ -327,8 +334,18 @@ def read_resource(path: Path, name: str) -> str | None:
     if not _RESOURCE_NAME.fullmatch(name):
         return None
     value = _read_bundle(path)
-    if value is None:
-        return None
+    return _resource_content(value, name) if value is not None else None
+
+
+def _resource_content(value: _Bundle, name: str) -> str | None:
+    """Resolve one exact resource in a pinned preset.
+
+    Returns:
+        The verified content, or none if the generation expired.
+
+    Raises:
+        ValueError: An unpacked resource exceeds its size bound.
+    """
     content = value.resources.get(name)
     current_author = bool(AUTHOR_DETAIL_NAME.fullmatch(name))
     if content is None and not current_author:
@@ -336,8 +353,111 @@ def read_resource(path: Path, name: str) -> str | None:
     if content is not None:
         if content.startswith(_PACKED_RESOURCE_PREFIX):
             content = _unpack_resource(content, _resource_limit(name))
+        elif len(content.encode()) > _resource_limit(name):
+            message = "Oversized quality resource."
+            raise ValueError(message)
         _verify_resource(name, content)
     return content
+
+
+def _metadata_bucket(key: str, row: dict) -> int:
+    """Validate one metadata entry and locate its stable shard.
+
+    Returns:
+        The bucket for a canonical positive page ID.
+
+    Raises:
+        ValueError: The page key or metadata object is invalid.
+    """
+    if (
+        not isinstance(key, str)
+        or not re.fullmatch(r"[1-9][0-9]{0,18}", key)
+        or int(key) > _MAX_PAGE_ID
+        or not isinstance(row, dict)
+    ):
+        message = "Invalid directory metadata entry."
+        raise ValueError(message)
+    return int(key) % _METADATA_SHARDS
+
+
+def metadata_shards(metadata: dict) -> list[dict]:
+    """Group metadata by page ID without copying editor histories.
+
+    Returns:
+        One map per bucket in directory reference order.
+    """
+    shards = [{} for _ in range(_METADATA_SHARDS)]
+    for key, row in metadata.items():
+        shards[_metadata_bucket(key, row)][key] = row
+    return shards
+
+
+def _directory_data(
+    content: str,
+    resolve: Callable[[str], str | None],
+    *,
+    validate_only: bool = False,
+) -> dict:
+    """Check private references against a single generation.
+
+    Returns:
+        The directory, with metadata reassembled only for query readers.
+
+    Raises:
+        ValueError: The directory or a referenced shard is invalid.
+    """
+    saved = json.loads(content)
+    if not isinstance(saved, dict) or (
+        "metadata_shards" in saved and "article_metadata" in saved
+    ):
+        message = "Invalid private directory."
+        raise ValueError(message)
+    if "metadata_shards" not in saved:
+        return saved
+    names = saved.pop("metadata_shards")
+    message = "Invalid directory metadata shards."
+    if not isinstance(names, list) or len(names) != _METADATA_SHARDS:
+        raise ValueError(message)
+    metadata = {}
+    for bucket, name in enumerate(names):
+        if name is None:
+            continue
+        if not isinstance(name, str) or not _METADATA_NAME.fullmatch(name):
+            raise ValueError(message)
+        content = resolve(name)
+        if content is None:
+            raise ValueError(message)
+        shard = json.loads(content)
+        if (
+            not isinstance(shard, dict)
+            or not shard
+            or any(
+                _metadata_bucket(key, row) != bucket
+                for key, row in shard.items()
+            )
+        ):
+            raise ValueError(message)
+        if not validate_only:
+            metadata.update(shard)
+    saved["article_metadata"] = metadata
+    return saved
+
+
+def read_directory(path: Path, name: str) -> dict | None:
+    """Resolve a private directory and all its data in a single bundle.
+
+    Returns:
+        The full directory, or none when its generation has expired.
+    """
+    if not name.startswith("directory-") or not _RESOURCE_NAME.fullmatch(name):
+        return None
+    bundle = _read_bundle(path)
+    if bundle is None:
+        return None
+    content = _resource_content(bundle, name)
+    if content is None:
+        return None
+    return _directory_data(content, partial(_resource_content, bundle))
 
 
 def _verify_resource(name: str, content: str) -> None:
@@ -359,11 +479,11 @@ def _resource_limit(name: str) -> int:
     Returns:
         Maximum decoded bytes for the named resource.
     """
-    return (
-        _MAX_DIRECTORY_BYTES
-        if name.startswith("directory-")
-        else _MAX_RESOURCE_BYTES
-    )
+    if name.startswith("directory-"):
+        return _MAX_DIRECTORY_BYTES
+    if name.startswith("metadata-"):
+        return _MAX_METADATA_BYTES
+    return _MAX_RESOURCE_BYTES
 
 
 def _unpack_resource(content: str, limit: int) -> str:
@@ -439,6 +559,9 @@ def _pack_resources(
             packed[name] = previous.resources[name]
         else:
             packed[name] = _pack_resource(content, _resource_limit(name))
+    for name, content in resources.items():
+        if name.startswith("directory-"):
+            _directory_data(content, resources.get, validate_only=True)
     return packed
 
 

@@ -6,6 +6,7 @@ import datetime as dt
 import hashlib
 import re
 import shutil
+from collections import defaultdict
 from compression import zstd
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass
@@ -28,14 +29,21 @@ from sqlalchemy import (
     Table,
     and_,
     bindparam,
+    case,
     delete,
+    false,
     func,
     insert,
+    inspect,
+    literal,
+    or_,
     select,
+    true,
     update,
 )
 from sqlalchemy.dialects.mysql import LONGBLOB
 from sqlalchemy.exc import IntegrityError
+from sqlalchemy.schema import CreateIndex
 
 from shared.support.files import atomic_writer, read_regular, sync_directory
 from shared.support.timestamps import parse_utc_timestamp
@@ -105,7 +113,20 @@ _REVISIONS = _table(
     ),
     Index("project_revision_frame", "frame_id"),
 )
-_FRAME_TARGET = 256 * 1024
+_DAY_INDEX = Index(
+    "project_revision_day",
+    _REVISIONS.c.wiki,
+    _REVISIONS.c.timestamp,
+    _REVISIONS.c.revision_id,
+    _REVISIONS.c.page_id,
+    _REVISIONS.c.status,
+)
+_FRAME_TARGET = 1024 * 1024
+_FRAME_RECORDS = 256
+_COMPACT_RATIO = 2
+_COMPACT_FRAMES = 64
+_COMPACT_BYTES = 16 * 1024 * 1024
+_COMPACT_UPDATES = 100
 _MAX_REVISION_BYTES = 16 * 1024 * 1024
 _MAX_COMPRESSED_BYTES = _MAX_REVISION_BYTES + 128 * 1024
 _MAX_BATCH_BYTES = 64 * 1024 * 1024
@@ -113,10 +134,12 @@ _MAX_BATCH_RECORDS = 2000
 _METADATA_BATCH_SIZE = 500
 _BODY_BATCH_SIZE = 50
 _MAX_LOOKUP_LIMIT = 5000
+_DAY_CURSOR_SIZE = 2
 _MAX_ID = 2**63 - 1
 _MAX_METADATA_VALUES = 1000
 _MAX_SLOTS = 32
 _STATUSES = {"available", "hidden", "missing"}
+_STORED_STATUSES = _STATUSES | {"damaged"}
 _HIDDEN_FIELDS = {"text", "sha1", "user", "comment"}
 _PRIVATE_SLOT_FIELDS = {"offset", "byte_digest"}
 _BOOLEAN_FIELDS = ("minor", "anon", "temp", "suppressed")
@@ -195,6 +218,95 @@ def _timestamp(value: object) -> str | None:
     return stamp.isoformat()
 
 
+def _has_day_index(connection: Connection) -> bool:
+    """Check the actual covering index before and after migration.
+
+    Returns:
+        Whether the required index is present.
+
+    Raises:
+        ValueError: The existing definition has a conflicting shape.
+    """
+    for index in inspect(connection).get_indexes(_REVISIONS.name):
+        if index["name"] != _DAY_INDEX.name:
+            continue
+        options = index.get("dialect_options", {})
+        if (
+            index["column_names"] != _DAY_INDEX.columns.keys()
+            or index["unique"]
+            or index.get("column_sorting")
+            or any(key.endswith(("_length", "_where")) for key in options)
+        ):
+            message = "Conflicting project revision day index."
+            raise ValueError(message)
+        return True
+    return False
+
+
+def _create_online_index(connection: Connection) -> None:
+    """Require concurrent writes and bound waits for metadata locks."""
+    ddl = str(CreateIndex(_DAY_INDEX).compile(dialect=connection.dialect))
+    timeout = connection.exec_driver_sql(
+        "SELECT @@session.lock_wait_timeout"
+    ).scalar_one()
+    connection.exec_driver_sql("SET SESSION lock_wait_timeout = 5")
+    try:
+        connection.exec_driver_sql(ddl + " ALGORITHM=INPLACE LOCK=NONE")
+    finally:
+        if not connection.invalidated:
+            connection.exec_driver_sql(
+                "SET SESSION lock_wait_timeout = %s", (timeout,)
+            )
+
+
+def _day_window(
+    start: dt.date,
+    end: dt.date,
+    after: tuple[dt.datetime, int] | None,
+    limit: int,
+) -> Select:
+    """Seek by UTC edit time, then revision ID within a shared instant.
+
+    Returns:
+        A bounded index-only query for this window.
+
+    Raises:
+        ValueError: The day bounds or continuation are invalid.
+    """
+    if (
+        type(start) is not dt.date
+        or type(end) is not dt.date
+        or start > end
+        or _positive(limit) > _MAX_LOOKUP_LIMIT
+    ):
+        message = "Invalid archived revision day range or limit."
+        raise ValueError(message)
+    columns = _REVISIONS.c
+    stamp, revision = columns.timestamp, columns.revision_id
+    statement = select(stamp, revision, columns.page_id, columns.status)
+    if end < dt.date.max:
+        statement = statement.where(
+            stamp < (end + dt.timedelta(days=1)).isoformat()
+        )
+    if after is None:
+        statement = statement.where(stamp >= start.isoformat())
+    else:
+        if (
+            not isinstance(after, tuple)
+            or len(after) != _DAY_CURSOR_SIZE
+            or not isinstance(after[0], dt.datetime)
+            or not start <= after[0].date() <= end
+        ):
+            message = "Invalid archived revision day cursor."
+            raise ValueError(message)
+        instant, identifier = _timestamp(after[0]), _positive(after[1])
+        statement = statement.where(
+            stamp >= instant,
+            or_(stamp > instant, revision > identifier),
+        )
+    return statement.order_by(stamp, revision).limit(limit)
+
+
 def _attributes(record: dict) -> dict:
     """Select public metadata fields and apply the observed redactions.
 
@@ -247,6 +359,26 @@ def _redact_attributes(attributes: dict, fields: set[str]) -> None:
         attributes["sha1"] = None
 
 
+def _slot_fields(source: dict) -> dict:
+    """Check public fields shared by incoming and stored slots.
+
+    Returns:
+        The canonical fields without any source or private references.
+    """
+    fields = {
+        "status": source["status"],
+        "model": _string(source.get("model"), 256),
+        "format": _string(source.get("format"), 256),
+        "size": _integer(source.get("size"), nullable=True),
+        "sha1": _hash(source.get("sha1")),
+    }
+    if "origin" in source:
+        fields["origin"] = _integer(source["origin"], nullable=True)
+    if "reported_sha1" in source:
+        fields["reported_sha1"] = _hash(source["reported_sha1"])
+    return fields
+
+
 def _slot(source: dict) -> tuple[dict, bytes | None]:
     """Validate one slot and preserve its exact encoded body separately.
 
@@ -260,17 +392,7 @@ def _slot(source: dict) -> tuple[dict, bytes | None]:
     if not isinstance(status, str) or status not in _STATUSES:
         message = "Unknown archived slot status."
         raise ValueError(message)
-    fields = {
-        "status": status,
-        "model": _string(source.get("model"), 256),
-        "format": _string(source.get("format"), 256),
-        "size": _integer(source.get("size"), nullable=True),
-        "sha1": _hash(source.get("sha1")),
-    }
-    if "origin" in source:
-        fields["origin"] = _integer(source["origin"], nullable=True)
-    if "reported_sha1" in source:
-        fields["reported_sha1"] = _hash(source["reported_sha1"])
+    fields = _slot_fields(source)
     if status != "available":
         if source.get("text") is not None:
             message = "Unavailable revision slots cannot contain source text."
@@ -352,7 +474,7 @@ def _prepare(record: dict, wiki: str) -> _Revision:
         if payload is not None:
             bodies[role] = payload
     hidden = set(attributes["hidden_fields"])
-    if status == "missing" and stamp is None:
+    if status == "missing":
         hidden.update(_HIDDEN_FIELDS)
         attributes["hidden_fields"] = sorted(hidden)
         _redact_attributes(attributes, hidden)
@@ -379,7 +501,90 @@ def _prepare(record: dict, wiki: str) -> _Revision:
     )
 
 
+def _stored_slot(slot: dict, hidden: set[str]) -> int | None:
+    """Reject inconsistent visibility or incomplete byte references.
+
+    Returns:
+        Public byte length, including zero, or no available body.
+
+    Raises:
+        ValueError: The catalog slot violates the storage contract.
+    """
+    if (
+        not isinstance(slot, dict)
+        or not isinstance(status := slot.get("status"), str)
+        or status not in _STORED_STATUSES
+    ):
+        message = "Invalid stored revision slot."
+        raise ValueError(message)
+    fields = _slot_fields(slot)
+    if status in {"hidden", "missing"} or "sha1" in hidden:
+        fields["sha1"] = None
+        fields.pop("reported_sha1", None)
+    if status in {"available", "damaged"}:
+        digest = slot.get("byte_digest")
+        if (
+            "text" in hidden
+            or not isinstance(digest, str)
+            or not re.fullmatch(r"[0-9a-f]{64}", digest)
+        ):
+            message = "Invalid stored revision source visibility or digest."
+            raise ValueError(message)
+        fields["byte_digest"] = digest
+        fields["size"] = _integer(slot.get("size"))
+        if status == "available":
+            fields["offset"] = _integer(slot.get("offset"))
+    if fields != slot:
+        message = "Inconsistent stored revision slot metadata."
+        raise ValueError(message)
+    return fields["size"] if status == "available" else None
+
+
+def _stored_size(row: Mapping) -> int:
+    """Enforce redactions before any public read or frame migration.
+
+    Returns:
+        Logical bytes of all individually readable slots.
+
+    Raises:
+        ValueError: Catalog metadata or visibility is inconsistent.
+    """
+    attributes, slots = row["attributes"], row["slots"]
+    status = row["status"]
+    if (
+        not isinstance(attributes, dict)
+        or _attributes(attributes) != attributes
+        or not isinstance(slots, dict)
+        or len(slots) > _MAX_SLOTS
+        or status not in _STORED_STATUSES
+    ):
+        message = "Invalid stored revision metadata or visibility."
+        raise ValueError(message)
+    hidden = set(attributes["hidden_fields"])
+    if status == "missing" and hidden != _HIDDEN_FIELDS:
+        message = "Missing revisions must hide all restricted fields."
+        raise ValueError(message)
+    available = {}
+    for role, slot in slots.items():
+        if not _string(role, 64):
+            message = "A stored revision slot requires a role."
+            raise ValueError(message)
+        if (size := _stored_slot(slot, hidden)) is not None:
+            available[role] = size
+    length = sum(available.values())
+    if (
+        ("main" in available) != (status == "available")
+        or bool(available) != (row["frame_id"] is not None)
+        or (status == "damaged" and available)
+        or length > _MAX_REVISION_BYTES
+    ):
+        message = "Stored revision status and slot visibility disagree."
+        raise ValueError(message)
+    return length
+
+
 def _public(row: Mapping) -> dict:
+    _stored_size(row)
     return {
         "wiki": row["wiki"],
         "revision_id": row["revision_id"],
@@ -629,33 +834,43 @@ def _pack(
     wiki: str,
     files: _FrameFiles,
     group: list[_Revision],
+    *,
+    verify: bool = False,
 ) -> None:
-    """Append one frame and assign its spans to the pending rows."""
+    """Append one frame, sharing identical bytes only inside the frame.
+
+    Raises:
+        ValueError: Persisted replacement bytes differ from the source.
+    """
     raw = bytearray()
+    offsets = {}
     for revision in group:
         for role, payload in sorted(revision.bodies.items()):
-            revision.row["slots"][role]["offset"] = len(raw)
-            raw.extend(payload)
+            if payload not in offsets:
+                offsets[payload] = len(raw)
+                raw.extend(payload)
+            revision.row["slots"][role]["offset"] = offsets[payload]
     encoded = zstd.compress(
         raw,
         options={zstd.CompressionParameter.checksum_flag: 1},
     )
+    location = {"raw_size": len(raw), **files.save(encoded)}
+    if verify and files.load({"file_key": None, **location}) != raw:
+        message = "Compacted source frame failed verification."
+        raise ValueError(message)
     frame_id = connection.execute(
-        insert(_FRAMES).values(
-            wiki=wiki, raw_size=len(raw), **files.save(encoded)
-        ),
+        insert(_FRAMES).values(wiki=wiki, **location),
     ).inserted_primary_key[0]
     for revision in group:
         revision.row["frame_id"] = frame_id
 
 
-def _pack_pending(
-    connection: Connection,
-    wiki: str,
-    files: _FrameFiles,
-    pending: list[_Revision],
-) -> None:
-    """Group adjacent revisions into independent frames."""
+def _frame_groups(pending: list[_Revision]) -> Iterator[list[_Revision]]:
+    """Plan groups by logical size before deduplicating slot text.
+
+    Yields:
+        Whole revisions in deterministic page and history order.
+    """
     revisions = sorted(
         (revision for revision in pending if revision.bodies),
         key=lambda revision: (
@@ -667,13 +882,160 @@ def _pack_pending(
     group, size = [], 0
     for revision in revisions:
         length = revision.raw_size
-        if group and size + length > _FRAME_TARGET:
-            _pack(connection, wiki, files, group)
+        if group and (
+            size + length > _FRAME_TARGET or len(group) == _FRAME_RECORDS
+        ):
+            yield group
             group, size = [], 0
         group.append(revision)
         size += length
     if group:
+        yield group
+
+
+def _pack_pending(
+    connection: Connection,
+    wiki: str,
+    files: _FrameFiles,
+    pending: list[_Revision],
+) -> None:
+    """Group adjacent revisions into independent frames."""
+    for group in _frame_groups(pending):
         _pack(connection, wiki, files, group)
+
+
+def _compact_candidates(
+    connection: Connection,
+    wiki: str,
+    after: int,
+    through: int,
+    limit: int,
+) -> tuple[int, dict[int, list[Mapping]]]:
+    """Select complete frames without expanding large payloads.
+
+    Returns:
+        Last examined ID and the bounded set of slot descriptors.
+
+    Raises:
+        ValueError: A selected frame is unreferenced or over budget.
+    """
+    frames = connection.execute(
+        select(_FRAMES.c.frame_id, _FRAMES.c.raw_size)
+        .where(
+            _FRAMES.c.wiki == wiki,
+            _FRAMES.c.retired == false(),
+            _FRAMES.c.frame_id > after,
+            _FRAMES.c.frame_id <= through,
+        )
+        .order_by(_FRAMES.c.frame_id)
+        .limit(limit)
+    ).all()
+    cursor = through if len(frames) < limit else frames[-1].frame_id
+    ids = [
+        key for key, size in frames if size < _FRAME_TARGET // _COMPACT_RATIO
+    ]
+    if len(ids) < _COMPACT_RATIO:
+        return cursor, {}
+    columns = _REVISIONS.c
+    statement = (
+        select(
+            columns.revision_id,
+            columns.page_id,
+            columns.timestamp,
+            columns.frame_id,
+            columns.attributes,
+            columns.slots,
+            columns.status,
+        )
+        .where(columns.wiki == wiki, columns.frame_id.in_(ids))
+        .order_by(columns.frame_id)
+        .limit(_MAX_BATCH_RECORDS + 1)
+    )
+    selected = defaultdict(list)
+    size = 0
+    for index, row in enumerate(connection.execute(statement).mappings()):
+        key = row["frame_id"]
+        size += _stored_size(row)
+        if index == _MAX_BATCH_RECORDS or size > _COMPACT_BYTES:
+            selected.pop(key, None)
+            cursor = key - 1
+            break
+        selected[key].append(row)
+    if not selected or any(
+        key not in selected for key in ids if key <= cursor
+    ):
+        message = "Invalid source frame membership during compaction."
+        raise ValueError(message)
+    return cursor, selected
+
+
+def _compact_sources(
+    connection: Connection,
+    wiki: str,
+    files: _FrameFiles,
+    selected: dict[int, list[Mapping]],
+) -> list[_Revision]:
+    """Verify each saved slot before preparing replacement frames.
+
+    Returns:
+        Checked original payloads with their private slot descriptors.
+
+    Raises:
+        ValueError: An archived frame or revision is inconsistent.
+    """
+    statement = select(_FRAMES).where(
+        _FRAMES.c.wiki == wiki,
+        _FRAMES.c.retired == false(),
+        _FRAMES.c.frame_id.in_(selected.keys()),
+    )
+    pending = []
+    for frame in connection.execute(statement).mappings():
+        raw = files.load(frame)
+        for row in selected[frame["frame_id"]]:
+            revision = _salvage(row, raw)
+            if not revision.bodies or (
+                ("main" in revision.bodies) != (row["status"] == "available")
+            ):
+                message = "Cannot compact unverified archive source."
+                raise ValueError(message)
+            pending.append(revision)
+    if len(pending) != sum(map(len, selected.values())):
+        message = "Incomplete archive compaction batch."
+        raise ValueError(message)
+    return pending
+
+
+def _move_sources(
+    connection: Connection, wiki: str, pending: list[_Revision]
+) -> None:
+    """Move only frame references and offsets in bounded statements.
+
+    Each revision retains its canonical owner, time and visibility.
+    Limit round trips to the private database while holding its lock.
+
+    Raises:
+        ValueError: The database did not move all selected references.
+    """
+    columns = _REVISIONS.c
+    for batch in batched(pending, _COMPACT_UPDATES, strict=False):
+        rows = {item.row["revision_id"]: item.row for item in batch}
+        result = connection.execute(
+            update(_REVISIONS)
+            .where(columns.wiki == wiki, columns.revision_id.in_(rows.keys()))
+            .values({
+                field: case(
+                    {
+                        key: literal(row[field.name], type_=field.type)
+                        for key, row in rows.items()
+                    },
+                    value=columns.revision_id,
+                )
+                for field in (columns.frame_id, columns.slots)
+            })
+        )
+        if result.rowcount != len(rows):
+            message = "Incomplete move of archived source references."
+            raise ValueError(message)
 
 
 def _reuse_frame(revision: _Revision, previous: Mapping) -> int | None:
@@ -800,10 +1162,148 @@ class ProjectRevisionArchive:
                 if connection.scalar(self._writer()) is None:
                     raise
 
+    def ensure_day_index(self) -> bool:
+        """Migrate a provisioned catalog in an explicit operator pass.
+
+        Returns:
+            True when this pass installed the shared index.
+
+        Raises:
+            ValueError: The catalog dialect or index shape is invalid.
+        """
+        with self.engine.begin() as connection:
+            if _has_day_index(connection):
+                return False
+            if connection.dialect.name == "sqlite":
+                _DAY_INDEX.create(connection)
+            elif connection.dialect.name in {"mysql", "mariadb"}:
+                _create_online_index(connection)
+            else:
+                message = "Unsupported revision archive dialect."
+                raise ValueError(message)
+            if not _has_day_index(connection):
+                message = "Project revision day index was not installed."
+                raise ValueError(message)
+        return True
+
+    def day_index_stats(self) -> dict:
+        """Summarize the private catalog for the migration receipt.
+
+        Returns:
+            Total and dated counts, plus both nullable UTC boundaries.
+        """
+        stamp = _REVISIONS.c.timestamp
+        statement = select(
+            func.count().label("total"),
+            func.count(stamp).label("dated"),
+            func.min(stamp).label("first"),
+            func.max(stamp).label("last"),
+        ).where(_REVISIONS.c.wiki == self.wiki)
+        with self.engine.connect() as connection:
+            return dict(connection.execute(statement).mappings().one())
+
+    def revisions_by_day(
+        self,
+        start: dt.date,
+        end: dt.date,
+        *,
+        after: tuple[dt.datetime, int] | None = None,
+        limit: int = 1000,
+    ) -> list[tuple[dt.datetime, int, int, str]]:
+        """Read one page of article and talk edits by UTC calendar day.
+
+        Args:
+            start: First edit date, inclusive.
+            end: Last edit date, inclusive.
+            after: Last UTC instant and revision ID already read.
+            limit: Maximum rows to read, up to 5,000.
+
+        Returns:
+            UTC time, revision, page and status, without slot contents.
+
+        Raises:
+            ValueError: An indexed entry violates its stored contract.
+        """
+        statement = _day_window(start, end, after, limit).where(
+            _REVISIONS.c.wiki == self.wiki
+        )
+        rows = []
+        with self.engine.connect() as connection:
+            for value, revision, page, status in connection.execute(statement):
+                stamp = parse_utc_timestamp(value)
+                if (
+                    stamp is None
+                    or stamp.isoformat() != value
+                    or not start <= stamp.date() <= end
+                    or status not in _STORED_STATUSES
+                ):
+                    message = "Invalid indexed project revision."
+                    raise ValueError(message)
+                rows.append((
+                    stamp,
+                    _positive(revision),
+                    _positive(page),
+                    status,
+                ))
+        return rows
+
+    def frame_high_watermark(self) -> int:
+        """Return the last active frame ID for a bounded migration."""
+        with self.engine.connect() as connection:
+            return (
+                connection.scalar(
+                    select(func.max(_FRAMES.c.frame_id)).where(
+                        _FRAMES.c.wiki == self.wiki,
+                        _FRAMES.c.retired == false(),
+                    )
+                )
+                or 0
+            )
+
+    def compact_frames(
+        self, *, after: int, through: int, limit: int = _COMPACT_FRAMES
+    ) -> tuple[int, int, int]:
+        """Repack a bounded range without changing any public facts.
+
+        Args:
+            after: Last successfully examined frame, or zero to start.
+            through: Original high watermark for this wiki's pass.
+            limit: Maximum active frames to examine in one transaction.
+
+        Returns:
+            Last examined frame, input frames merged and outputs made.
+
+        Raises:
+            ValueError: A bound or source frame is invalid.
+        """
+        if (
+            _integer(after) > _integer(through)
+            or _positive(limit) > _COMPACT_FRAMES
+        ):
+            message = "Invalid archive compaction bounds."
+            raise ValueError(message)
+        if after == through:
+            return through, 0, 0
+        with self._write(recover=True, nowait=True) as (connection, files):
+            cursor, selected = _compact_candidates(
+                connection, self.wiki, after, through, limit
+            )
+            if len(selected) < _COMPACT_RATIO:
+                return cursor, 0, 0
+            pending = _compact_sources(connection, self.wiki, files, selected)
+            groups = list(_frame_groups(pending))
+            if _COMPACT_RATIO * len(groups) > len(selected):
+                return cursor, 0, 0
+            for group in groups:
+                _pack(connection, self.wiki, files, group, verify=True)
+            _move_sources(connection, self.wiki, pending)
+            self._retire_storage(connection, files, list(selected))
+        return cursor, len(selected), len(groups)
+
     def _writer(self) -> Select:
         return select(_WRITERS.c.wiki).where(_WRITERS.c.wiki == self.wiki)
 
-    def _lock(self, connection: Connection) -> None:
+    def _lock(self, connection: Connection, *, nowait: bool) -> None:
         """Serialize all revision and frame mutations within one wiki.
 
         Raises:
@@ -817,7 +1317,7 @@ class ProjectRevisionArchive:
                 .where(_WRITERS.c.wiki == self.wiki)
                 .values(wiki=self.wiki),
             )
-        if connection.scalar(writer.with_for_update()) is None:
+        if connection.scalar(writer.with_for_update(nowait=nowait)) is None:
             message = "Initialize the project revision archive before writing."
             raise RuntimeError(message)
 
@@ -826,6 +1326,7 @@ class ProjectRevisionArchive:
         self,
         *,
         recover: bool = False,
+        nowait: bool = False,
     ) -> Iterator[tuple[Connection, _FrameFiles]]:
         """Open a transaction and persist any files before its commit.
 
@@ -834,7 +1335,7 @@ class ProjectRevisionArchive:
         """
         files = _FrameFiles(self.frame_directory)
         with self.engine.begin() as connection:
-            self._lock(connection)
+            self._lock(connection, nowait=nowait)
             if recover and self.frame_directory is not None:
                 files.recover(connection, self.wiki)
                 self._purge_retired(connection, files)
@@ -842,7 +1343,7 @@ class ProjectRevisionArchive:
         files.finish()
         if files.retired:
             with self.engine.begin() as connection:
-                self._lock(connection)
+                self._lock(connection, nowait=nowait)
                 self._purge_retired(
                     connection, files, identifiers=files.retired
                 )
@@ -860,7 +1361,7 @@ class ProjectRevisionArchive:
             OSError: A source location is unsafe or unavailable.
         """
         retired = and_(
-            _FRAMES.c.wiki == self.wiki, _FRAMES.c.retired.is_(True)
+            _FRAMES.c.wiki == self.wiki, _FRAMES.c.retired == true()
         )
         query = select(_FRAMES.c.frame_id, _FRAMES.c.file_key).where(retired)
         if identifiers is not None:
@@ -963,13 +1464,20 @@ class ProjectRevisionArchive:
             self._update_rows(
                 connection, [revision.row for revision in pending]
             )
+        self._retire_storage(connection, files, [frame_id])
+
+    def _retire_storage(
+        self, connection: Connection, files: _FrameFiles, ids: list[int]
+    ) -> None:
+        """Retire storage only after all its references have moved."""
+        match = and_(_FRAMES.c.wiki == self.wiki, _FRAMES.c.frame_id.in_(ids))
         if self.frame_directory is None:
             connection.execute(delete(_FRAMES).where(match))
         else:
             connection.execute(
                 update(_FRAMES).where(match).values(retired=True)
             )
-            files.retired.append(frame_id)
+            files.retired.extend(ids)
 
     def _prepare_batch(self, records: Iterable[dict]) -> dict[int, _Revision]:
         prepared, size = {}, 0
@@ -1118,9 +1626,9 @@ class ProjectRevisionArchive:
         files = _FrameFiles(self.frame_directory)
         raw = None
         for row in connection.execute(statement).mappings():
+            result = _public(row)
             if row["frame_position"] == 1:
                 raw = files.load(row) if row["frame_id"] is not None else None
-            result = _public(row)
             for role, slot in row["slots"].items():
                 if slot["status"] == "available":
                     payload = _slot_bytes(slot, raw)

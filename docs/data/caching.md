@@ -225,6 +225,31 @@ hashed resources for in-flight requests while visibility is unchanged
 and the document fits within 32 MiB. Account-based URLs resolve only
 against the current resources.
 
+The private Chinese directory has a 32 MiB decoded limit. Store article
+metadata, including editor memberships and contribution days, separately
+in the same atomic bundle. Group pages by page ID modulo eight. The
+directory's `metadata_shards` array records the SHA-256 resource name
+for each bucket, with null for empty buckets. Each `metadata-*.json`
+resource holds up to 8 MiB decoded. The directory digest covers all
+eight references. An unchanged bucket can serve both generations.
+There is no public metadata resource route.
+
+Validate the complete set of references before replacing the selected
+bundle. Reassemble one directory from the same pinned bundle. Check
+each reference, digest, size and page's bucket before admitting the
+private snapshot to the query cache. Reject incomplete or inconsistent sets.
+Existing inline directories stay readable during turnover. A visibility
+change retires both the directory and all its metadata.
+
+Both directories bind contribution days to the same article metadata
+as the selected revision. The Chinese resource digest covers that
+metadata. The English catalog follows the saved attribution file
+identity. Apply the dates to the selected articles without changing
+the cached directory. Browser page and prefetch keys include both
+applied bounds, the article selection and the requested page controls.
+Undated requests reuse existing totals. No directory request starts a
+replay or reads revision bodies.
+
 [Prepared views](../../src/data/caching/http_views.py) publish
 `cache/http-views/current.json` after writing SHA-256-named gzip files. A
 writer lease protects selection. The writer rechecks input identities, project

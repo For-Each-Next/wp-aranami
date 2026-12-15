@@ -18,6 +18,20 @@ from webservice.pages import prepare_quality_view, render_prepared_quality
 from webservice.presentation import Interface
 
 
+def _history_labels(interface: Interface) -> dict[str, str]:
+    """Return the shared navigation and contribution date labels."""
+    return {
+        key: interface.text(f"quality_history.{key}")
+        for key in (
+            "enwiki_heading",
+            "date_from",
+            "date_to",
+            "date_separator",
+            "date_order",
+        )
+    }
+
+
 def _inline_model(document: str) -> dict:
     """Decode the bootstrap data in a complete browser preview.
 
@@ -60,9 +74,8 @@ class ArticleListBrowserPayloadTests(unittest.TestCase):
         model["context"]["quality_analysis"]["directory_url"] = "/list"
         model["context"]["t"]["article_query"] = {"heading": "舊標題"}
         saved = encode_data(model)
-        english_history = Interface("zh-hant").text(
-            "quality_history.enwiki_heading",
-        )
+        history = _history_labels(Interface("zh-hant"))
+        english_history = history["enwiki_heading"]
 
         native = render_prepared_quality(saved, None)
         assert "<h1>專題條目</h1>" in native
@@ -77,9 +90,7 @@ class ArticleListBrowserPayloadTests(unittest.TestCase):
         assert (
             vue["context"]["t"]["nav"]["enwiki_articles"] == "英語維基百科條目"
         )
-        assert vue["context"]["t"]["quality_history"] == {
-            "enwiki_heading": english_history,
-        }
+        assert vue["context"]["t"]["quality_history"] == history
         assert vue["context"]["t"]["article_query"]["created"] == "建立時間"
 
     def test_localized_page_labels_and_shared_pagers(self) -> None:
@@ -107,11 +118,9 @@ class ArticleListBrowserPayloadTests(unittest.TestCase):
                 assert messages["quality_analysis"]["go_to_page"] == (
                     interface.text("quality_analysis.go_to_page")
                 )
-                assert messages["quality_history"] == {
-                    "enwiki_heading": interface.text(
-                        "quality_history.enwiki_heading",
-                    ),
-                }
+                assert messages["quality_history"] == _history_labels(
+                    interface
+                )
                 assert messages["ops"]["close"] == interface.text(
                     "ops.close",
                 )

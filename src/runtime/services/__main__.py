@@ -22,6 +22,7 @@ from shared.toolforge.jobs import (
 )
 from shared.toolforge.state import article_data_cycle
 lazy from data.project_revision_database import activate
+lazy from runtime.backfills import revision_migration
 lazy from runtime.services import (
     hub,
     maintenance,
@@ -53,6 +54,11 @@ def _launcher_args(
         "--activate-project-revisions",
         metavar="PRIVATE_DATABASE",
         help="initialize and select the provisioned project revision database",
+    )
+    mode.add_argument(
+        "--migrate-project-revisions",
+        action="store_true",
+        help="index the selected archive and start idle frame compaction",
     )
     mode.add_argument(
         "--worker",
@@ -119,6 +125,9 @@ def main(argv: Sequence[str] | None = None) -> None:
         save_installed_schedules(Path.cwd(), json.load(sys.stdin))
     elif args.activate_project_revisions:
         activate(Path.cwd(), args.activate_project_revisions)
+    elif args.migrate_project_revisions:
+        result = revision_migration.start(Path.cwd())
+        print(json.dumps(result, indent=2))  # ruff: ignore[print]
     elif args.worker:
         workloads.run_workload(*args.worker)
     elif args.name == MAINTENANCE:

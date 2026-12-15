@@ -331,8 +331,9 @@ async function checkInterface(assetRoot) {
             try {
                 const controls = JSON.parse(Buffer.from(requestURL.searchParams.get('q'), 'base64url'));
                 const fragments = JSON.parse(fs.readFileSync(path.join(fixtureRoot, root, 'manifest.json')));
-                const entry = Object.entries(fragments).find(([, selection]) => Object.entries(selection).every(([key, value]) =>
-                    JSON.stringify(controls[key]) === JSON.stringify(value)));
+                const entry = Object.entries(fragments).find(([, selection]) =>
+                    ['contribution_from', 'contribution_to'].every(key => controls[key] === selection[key]) &&
+                    Object.entries(selection).every(([key, value]) => JSON.stringify(controls[key]) === JSON.stringify(value)));
                 if (!entry) { response.writeHead(404).end(); return; }
                 pathname = `${root}/${entry[0]}`;
             } catch { response.writeHead(400).end(); return; }
@@ -341,9 +342,11 @@ async function checkInterface(assetRoot) {
         let pagingView;
         if (directory) {
             try {
-                const {view, size, page} = JSON.parse(Buffer.from(requestURL.searchParams.get('q'), 'base64url'));
-                if (['articles', 'authors'].includes(view) && [10, 100].includes(size) && [1, 2].includes(page)) {
-                    const fragment = `/${directory[1]}/fragments/${directory[2]}/${view}-${size}-${page}.html`;
+                const {view, size, page, contribution_from: from, contribution_to: to} = JSON.parse(Buffer.from(requestURL.searchParams.get('q'), 'base64url'));
+                if (['articles', 'authors'].includes(view) && [10, 20, 100].includes(size) && [1, 2].includes(page)) {
+                    const day = view === 'authors' && from === '2026-01-02' && to === from;
+                    if ((from || to) && !day) { response.writeHead(400).end(); return; }
+                    const fragment = `/${directory[1]}/fragments/${directory[2]}/${view}-${size}-${page}${day ? "-day" : ""}.html`;
                     if (fs.existsSync(path.join(fixtureRoot, fragment))) {
                         pathname = fragment;
                         if (size === 100) pagingView = view;
@@ -370,7 +373,9 @@ async function checkInterface(assetRoot) {
             response.setHeader("Content-Security-Policy", "default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'");
             response.setHeader("Content-Type", ({ ".html": "text/html; charset=utf-8", ".json": "application/json", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".png": "image/png" })[path.extname(filename)] || "text/plain");
             const send = () => response.end(fs.readFileSync(filename));
-            if (directory && busyDirectory) {
+            // A late preload after clearing the previous page's dates must
+            // not acquire the simulated slot of the next navigation.
+            if (directory && busyDirectory && request.headers.referer?.endsWith(`?first-jump=${busyDirectory.target}`)) {
                 const slot = busyDirectory;
                 if (slot.active || pagingView === slot.target) {
                     response.writeHead(429).end(); return;
@@ -1544,6 +1549,15 @@ async function checkInterface(assetRoot) {
             await press('Escape', 27);
             await evaluate('new Promise(resolve => requestAnimationFrame(resolve))');
         };
+        const checkContributionLabels = async locale => {
+            const labels = await evaluate(`(() => {
+                const form = document.querySelector('form[data-contribution-period]');
+                return ['legend', 'button[type=submit]', '[data-contribution-clear]']
+                    .map(selector => form.querySelector(selector).textContent.trim());
+            })()`);
+            assert.deepEqual(labels, ['period', 'filter', 'clear'].map(key =>
+                interfaceMessages['quality_authorship.' + key][locale]), 'localized contribution period and actions');
+        };
         const checkEnglishDirectory = async (locale, width, scripting = true) => {
             if (scripting) await waitForQuality();
             await checkDistributionLayout(locale);
@@ -1646,7 +1660,7 @@ async function checkInterface(assetRoot) {
             assert.equal(await evaluate(`${dialog}.querySelector('.analysis-activity :is(details, table)')`), null);
             await press('Escape', 27);
             await until(`document.activeElement === ${opener}`);
-            if (locale !== 'en' || width !== 1440) return;
+            await checkContributionLabels(locale);
 
             const row = `${table}.tBodies[0].rows[0]`;
             const heading = `${table}.tHead.rows[0].cells[8]`;
@@ -1673,6 +1687,45 @@ async function checkInterface(assetRoot) {
             assert.ok(await evaluate(`window.englishDocument === document &&
                 ${row}.lastElementChild.querySelector('a').hostname === 'zh.wikipedia.org' &&
                 document.querySelector('[data-author-total] tbody tr').dataset.matrixAuthor === 'Arcade Lead'`));
+            const period = "document.querySelector('form[data-contribution-period]')";
+            const author = "document.querySelector('[data-author-total] [data-matrix-author]')";
+            const hasTotals = (words, bytes) => `${author}?.dataset.matrixAuthor === 'Arcade Lead' &&
+                ${author}.cells[3].dataset.sort === '${words}' && ${author}.cells[4].dataset.sort === '${bytes}'`;
+            assert.ok(await evaluate(hasTotals(348, 3400)));
+            assert.ok(await evaluate(`(() => {
+                const period = ${period}, details = period.closest('details');
+                if (details.open || !details.checkVisibility()) return false;
+                details.querySelector('summary').click();
+                for (const input of period.querySelectorAll('input[type=date]')) {
+                    input.value = '2026-11-17';
+                    input.dispatchEvent(new Event('input', {bubbles: true}));
+                    input.dispatchEvent(new Event('change', {bubbles: true}));
+                }
+                period.querySelector('[type=submit]').focus();
+                return [...period.querySelectorAll('input,button')].every(control => {
+                    const box = control.getBoundingClientRect();
+                    return box.width > 0 && box.left >= -1 && box.right <= innerWidth + 1;
+                });
+            })()`), 'the English contributor filter opens and fits the viewport');
+            await press('Enter', 13);
+            await until(hasTotals(48, 400));
+            assert.deepEqual(await evaluate(`[3, 4].map(index => ${author}.cells[index].textContent.trim())`),
+                [`0.048 ${interfaceMessages['enwiki_articles.words'][locale]}`, '0.4 kB'],
+                'small daily totals retain their precision and localized units');
+            assert.ok(await evaluate(`document.querySelector('[data-contribution-applied]').innerText.includes('2026-11-17') &&
+                ${table}.tBodies[0].rows.length === 1 && ${row}.dataset.pageId === '1' &&
+                document.querySelector('[data-matrix-total]').textContent.trim() === '1'`),
+                'the English contribution period narrows only the contributor measurements');
+            await evaluate(`${period}.scrollIntoView({block:'center'})`);
+            const shot = await call('Page.captureScreenshot', {format: 'png', captureBeyondViewport: false}, sessionId);
+            fs.writeFileSync(path.join(outputRoot, `${locale}-enwiki-contribution-period-${width}.png`), Buffer.from(shot.data, 'base64'));
+            await evaluate(`${period}.querySelector('[data-contribution-clear]').focus()`);
+            await press('Enter', 13);
+            await until(hasTotals(348, 3400));
+            assert.ok(await evaluate(`window.englishDocument === document && ${form}.elements.q.value === 'Arcade series 01' &&
+                !${period}.elements.contribution_from.value && !${period}.elements.contribution_to.value &&
+                ${table}.tBodies[0].rows.length === 1 && ${row}.dataset.pageId === '1'`),
+                'clearing the English contribution period preserves the selected article');
             const chart = `document.querySelector('.analysis-pie-key a[data-chart-group="grade"][data-chart-value="B"]')`;
             await evaluate(`${chart}.focus()`);
             await press('Enter', 13);
@@ -4760,7 +4813,9 @@ async function checkInterface(assetRoot) {
                 pendingQualityPages = [];
                 const loaded = wait('Page.loadEventFired', sessionId);
                 await Promise.all([call('Page.navigate', {url: `${base}/${locale}/quality-paging.html#analysis-articles-heading`}, sessionId), loaded]);
+                assert.equal(await waitForApp(), renderVue ? 'vue' : undefined, 'unexpected paging document renderer');
                 await waitForQuality();
+                await checkContributionLabels(locale);
                 const checkedViews = new Set();
                 const queuedPages = pendingQualityPages;
                 for (let index = 0; index < 2; index++) {
@@ -4952,6 +5007,60 @@ async function checkInterface(assetRoot) {
                 await press('Escape', 27);
                 await evaluate('new Promise(resolve => requestAnimationFrame(resolve))');
                 assert.equal(await evaluate("document.activeElement.matches('[data-article-query-open]')"), true, 'closing advanced filters must return focus');
+                const period = await evaluate(`(async () => {
+                    const form = document.querySelector('form[data-contribution-period]');
+                    const details = form.closest('details');
+                    const collapsed = !details.open;
+                    details.querySelector('summary').click();
+                    const from = form.elements.contribution_from, to = form.elements.contribution_to;
+                    const apply = form.querySelector('button[type=submit]');
+                    const clear = form.querySelector('[data-contribution-clear]');
+                    const error = form.querySelector('[data-contribution-error]');
+                    const frame = () => new Promise(resolve => requestAnimationFrame(resolve));
+                    await frame();
+                    const labels = [from, to].map(input => input.labels[0].textContent.trim());
+                    const labeled = labels.every(Boolean) && labels[0] !== labels[1];
+                    const fits = [from, to, apply, clear].every(control => {
+                        const box = control.getBoundingClientRect();
+                        return box.width > 0 && box.left >= -1 && box.right <= innerWidth + 1;
+                    });
+                    const articles = () => document.querySelector('[data-quality-analysis] table').innerText;
+                    const before = articles();
+                    const setDate = (input, value) => {
+                        input.value = value;
+                        for (const type of ['input', 'change']) input.dispatchEvent(new Event(type, {bubbles: true}));
+                    };
+                    setDate(from, '2026-01-02');
+                    setDate(to, '2026-01-01');
+                    apply.click();
+                    await frame();
+                    const invalid = document.activeElement === to && Boolean(error.getClientRects().length && error.textContent.trim());
+                    const rows = () => [...document.querySelectorAll('[data-author-total] [data-matrix-author]:not([hidden])')];
+                    const initial = rows().length;
+                    const waitRows = async count => {
+                        const until = performance.now() + 3000;
+                        while (rows().length !== count || document.querySelector('[data-author-total] table[aria-busy=true]')) {
+                            if (performance.now() > until) throw new Error('Expected ' + count + ' contributor rows, got ' + rows().length);
+                            await frame();
+                        }
+                    };
+                    setDate(to, from.value);
+                    apply.click();
+                    await waitRows(1);
+                    const row = rows()[0];
+                    const totals = [2, 3, 4].map(index => Number(row.cells[index].dataset.sort));
+                    const sameArticles = before === articles();
+                    clear.click();
+                    await waitRows(initial);
+                    form.scrollIntoView({block: 'center'});
+                    await frame();
+                    return {collapsed, labeled, fits, invalid, editor: row.dataset.matrixAuthor, totals,
+                        unchanged: sameArticles && before === articles(), cleared: !from.value && !to.value};
+                })()`);
+                assert.deepEqual(period, {collapsed: true, labeled: true, fits: true, invalid: true,
+                    editor: 'Paged Editor 01', totals: [2, 900, 2403], unchanged: true, cleared: true});
+                const periodShot = await call('Page.captureScreenshot', {format: 'png', captureBeyondViewport: false}, sessionId);
+                fs.writeFileSync(path.join(outputRoot, `${locale}-contribution-period-${width}.png`), Buffer.from(periodShot.data, 'base64'));
                 qualityPagingCaches++;
             } catch (error) {
                 failures.push({label, error: error.message});

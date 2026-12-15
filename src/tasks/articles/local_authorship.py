@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import datetime as dt
 import hashlib
 import logging
 from dataclasses import dataclass
@@ -31,7 +32,12 @@ if TYPE_CHECKING:
 _BATCH_SIZE = 50
 _MAX_FETCH_BATCHES = 2
 _LOG = logging.getLogger(__name__)
-TOKEN_SCHEMA = {"editor": pl.String, "origin": pl.Int64, "text": pl.String}
+TOKEN_SCHEMA = {
+    "editor": pl.String,
+    "day": pl.Date,
+    "origin": pl.Int64,
+    "text": pl.String,
+}
 
 
 class ReplayDeferredError(ValueError):
@@ -182,14 +188,17 @@ def _project(
             and row.parent_id in public
         ):
             owner = str(row.user_id) if row.user_id else f"0|{row.user}"
-            owners[row.revision_id] = owner
+            owners[row.revision_id] = (
+                owner,
+                row.timestamp.astimezone(dt.UTC).date(),
+            )
             editors[owner] = row.user
         if row.text_visible:
             public.add(row.revision_id)
         previous_visible = row.text_visible
     tokens = pl.DataFrame(
         [
-            (owners.get(origin), origin, word)
+            (*owners.get(origin, (None, None)), origin, word)
             for origin, word in tokens_at_head(state)
         ],
         schema=TOKEN_SCHEMA,

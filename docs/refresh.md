@@ -216,6 +216,26 @@ can receive a 55-second slice when at least 60 seconds remain for
 statistics, or the available window once statistics are checked. Workers
 yield before the next quarter, audit or minute 58.
 
+After an operator [starts the revision migration](administration.md#migrate-the-revision-archive),
+the same idle revision worker spends up to four seconds admitting
+small frame batches at the start of its existing slice. The shared
+article writer lease, per-wiki collection lease, archive transaction
+lock, shutdown and visibility guards still apply. One batch can finish
+after the admission cutoff. The worker leaves its ten-second checkpoint
+margin and the reserved statistics and recovery windows intact.
+Migration work is also suspended from 23:52 until 00:02 UTC.
+Compaction uses a separate connection pool with two-second database
+lock timeouts. A lock conflict defers only the affected wiki.
+While both wikis have pending frames, the first wiki alternates by
+slice. The worker saves the next turn before attempting either wiki.
+
+Each wiki stops at its original frame ID ceiling. The worker saves
+progress after a committed batch. An interrupted pass resumes from
+the last checkpoint. A busy or failed migration leaves normal revision
+collection eligible. A completed history sweep can still admit an
+unfinished migration. Finishing both ceilings ends this work without
+altering the history sweep receipts or service definitions.
+
 [Article statistics](../src/runtime/backfills/article_statistics.py)
 rotate among prose, assessment history and contributor evidence. Compare
 the cohort observation with the current Chinese source, then check
@@ -242,6 +262,15 @@ in progress can overrun its share. If rating history exhausts the window,
 the worker still saves the matching cutoff cohort and defers the lookup.
 A later pass resumes unfinished work from saved evidence and replay
 checkpoints.
+
+Both directories [interleave](../src/tasks/articles/authorship.py) due
+revisions that already have full-period credit but lack daily figures
+with the ordinary attribution queue. Each queue can use the other's
+spare capacity. Alternate which queue starts by UTC quarter hour and
+rotate the first undated revision after each pair of quarters. This
+lets another page start even if one history needs the entire time
+allowance. Continue to skip hidden heads and respect retry delays.
+An interrupted replay remains due without a failed attempt.
 
 For operational diagnostics and recovery, use the [runbook](administration.md).
 For regression cases see the [service tests](../tests/unit/services/test_toolforge_jobs.py)

@@ -4386,6 +4386,41 @@
     "zh-hans": "作者",
     "zh-hant": "作者"
   },
+  "quality_authorship.period": {
+    "en": "Contribution period",
+    "zh-hans": "贡献期间",
+    "zh-hant": "貢獻期間"
+  },
+  "quality_authorship.filter": {
+    "en": "Filter",
+    "zh-hans": "筛选",
+    "zh-hant": "篩選"
+  },
+  "quality_authorship.clear": {
+    "en": "Clear",
+    "zh-hans": "清除",
+    "zh-hant": "清除"
+  },
+  "quality_authorship.period_hint": {
+    "en": "Counts content added during these days that remains in the analyzed revision. Both dates are included (UTC).",
+    "zh-hans": "只统计期间内加入、在分析版本中仍保留的内容，含起止两天（UTC）。",
+    "zh-hant": "只統計期間內加入、在分析版本中仍保留的內容，含起訖兩天（UTC）。"
+  },
+  "quality_authorship.period_incomplete": {
+    "en": "Some contributions still lack dates. Only dated contributions are included.",
+    "zh-hans": "部分贡献尚无日期，结果只包含已确定日期的贡献。",
+    "zh-hant": "部分貢獻尚無日期，結果只包含已確定日期的貢獻。"
+  },
+  "quality_authorship.period_empty": {
+    "en": "No matching contributions were found in this period.",
+    "zh-hans": "这段期间内没有符合条件的贡献。",
+    "zh-hant": "這段期間內沒有符合條件的貢獻。"
+  },
+  "quality_authorship.period_failed": {
+    "en": "The contributor list could not be updated. Please try again.",
+    "zh-hans": "无法更新贡献者清单，请重试。",
+    "zh-hant": "無法更新貢獻者清單，請重試。"
+  },
   "quality_authorship.latest_active": {
     "en": "Latest active date",
     "zh-hans": "最后活跃日期",

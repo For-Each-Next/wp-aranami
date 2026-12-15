@@ -18,6 +18,8 @@ from data.articles.authorship_store import (
     CONTRACT,
     CONTRIBUTOR_SCHEMA,
     complete_contributor_evidence,
+    contribution_days_dtype,
+    validate_contribution_days,
 )
 from data.articles.prose_measurements import ZH_LIST_GRADES
 from data.articles.quality_authors import valid_account_name
@@ -56,7 +58,7 @@ MEMBER_SCHEMA = {
     "observed_at": pl.Datetime("us", "UTC"),
     **LISTING_SCHEMA,
 }
-EVIDENCE_SCHEMA = {
+_LEGACY_EVIDENCE_SCHEMA = {
     "page_id": pl.Int64,
     "revision_id": pl.Int64,
     "contract": pl.String,
@@ -66,6 +68,10 @@ EVIDENCE_SCHEMA = {
     "creation_timestamp": pl.Datetime("us", "UTC"),
     "fetched_at": pl.Datetime("us", "UTC"),
     "contributors": pl.List(pl.Struct(CONTRIBUTOR_SCHEMA)),
+}
+EVIDENCE_SCHEMA = {
+    **_LEGACY_EVIDENCE_SCHEMA,
+    "contribution_days": contribution_days_dtype(),
 }
 ATTEMPT_SCHEMA = {
     "page_id": pl.Int64,
@@ -317,6 +323,7 @@ def _validate(tables: dict[str, pl.DataFrame]) -> None:
                 pl.exclude(
                     "creation_revision",
                     "creation_timestamp",
+                    "contribution_days",
                 ).is_null(),
             )
             | (pl.col("creation_revision") <= 0)
@@ -367,6 +374,7 @@ def _validate(tables: dict[str, pl.DataFrame]) -> None:
     ).height:
         message = "Invalid current authorship contributor shares."
         raise ValueError(message)
+    validate_contribution_days(evidence)
 
 
 def _read(
@@ -391,6 +399,12 @@ def _read(
         message = "Incomplete current authorship tables."
         raise ValueError(message)
     evidence = tables["evidence"]
+    if evidence.schema == pl.Schema(_LEGACY_EVIDENCE_SCHEMA):
+        evidence = tables["evidence"] = evidence.with_columns(
+            pl.lit(None, dtype=contribution_days_dtype()).alias(
+                "contribution_days"
+            )
+        )
     if evidence.schema != pl.Schema(EVIDENCE_SCHEMA):
         message = "Invalid attribution evidence schema."
         raise ValueError(message)

@@ -67,7 +67,11 @@ lazy from data.project_revision_database import for_wiki as project_archive
 lazy from data.revision_invalidations import restriction_identity
 lazy from data.revision_queue import drain_pending
 lazy from data.runtime.report_inputs import load_inputs, save_inputs
-lazy from runtime.backfills import article_statistics, quality_analysis
+lazy from runtime.backfills import (
+    article_statistics,
+    quality_analysis,
+    revision_migration,
+)
 lazy from runtime.fetch import (
     article_badges,
     article_query,
@@ -415,13 +419,21 @@ def _refresh_project_revisions(runtime: Path, cycle: dt.datetime) -> None:
     if slot % 2:
         scopes.reverse()
     failures = []
-    configure_pywikibot()
 
     def should_yield(deadline: float) -> bool:
         """Return whether the collector should pause before a batch."""
         return monotonic() >= deadline or not lifecycle.enabled(runtime)
 
     epoch = restriction_identity(runtime)
+    revision_migration.advance(
+        runtime,
+        should_yield=lambda: (
+            should_yield(stop_at) or restriction_identity(runtime) != epoch
+        ),
+    )
+    if not scopes:
+        return
+    configure_pywikibot()
     for index, (language, project) in enumerate(scopes):
         if should_yield(stop_at) or restriction_identity(runtime) != epoch:
             break

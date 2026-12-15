@@ -193,6 +193,20 @@ to each directory. Group editing must preserve typed dates, title checks
 and suggestions. Keep unsupported nested expressions intact in the separate
 code editor. Only a confirmed selection changes the directory form.
 
+Both article directories have a separate **Filters** accordion under
+the contributor heading. On enhanced paged directories it contains one
+date range with **Filter** and **Clear**. The native Chinese page and
+its Vue view share the same controls as the native English directory.
+Use localized labels and errors in all three interface languages. Apply
+the range to the last confirmed article selection before sorting or
+paging contributors. Keep it on a new article search. Applying or clearing
+dates returns only the contributor table to page one and preserves its
+sort and page size. Keep invalid drafts and the last successful results.
+Show unavailable date coverage separately from an empty result.
+For an applied period, show exact contributor totals in the existing
+decimal thousands and kB units with up to three decimal places. Sort by
+the underlying counts. Clearing the dates restores the usual rounding.
+
 On the monitor, keep the visible execution history controls in place
 when changing pages or using Back and Forward. Check the entire pager
 in the viewport at narrow and wide widths after any scroll from a
@@ -290,6 +304,15 @@ Report failed table loads near the actions, separately from field errors.
   An Accept header beginning with `text/html` requests a native detail
   or table where available. A bad regular expression can return 422 with
   `regex_error`. A busy directory or preview can return 429.
+- Both directory selectors accept optional `contribution_from` and
+  `contribution_to` strings for `view=authors` and the main article
+  count link (`view=author`). Use canonical UTC calendar dates
+  `YYYY-MM-DD`, inclusive, omitting open bounds. Malformed dates,
+  reversed bounds and other views, including a project-wide profile,
+  return 400. The list uses [surviving contributions](quality-analysis.md#filter-contributions-by-date)
+  from saved evidence. An incomplete dated selection sets
+  `period_incomplete` on the table response. A failed read preserves
+  the applied range, table and controls for retry.
 - `/article-list/assessment-history/{locale}/{page_id}.json` takes a
   positive signed 64-bit subject ID and no query. It returns grade
   `spans`, `colors`, `labels` and available edit and prose trends.

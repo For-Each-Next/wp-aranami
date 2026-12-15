@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING
 
 from markupsafe import Markup
 
-from shared.support.dates import parse_iso_date
+from shared.support.dates import valid_iso_period
 from webservice.presentation import (
     assessment_rank,
     local_url,
@@ -175,18 +175,6 @@ def _checkbox_choices(
     return _checked(values, GRADES[wiki] if name == "grade" else _RESULTS)
 
 
-def _valid_scalar(name: str, value: str) -> bool:
-    """Check one calendar date or scalar query value.
-
-    Returns:
-        Whether the named control accepts the value.
-    """
-    if name in _DATE_FIELDS:
-        return not value or parse_iso_date(value) is not None
-    pattern = _PATTERNS.get(name)
-    return pattern is not None and re.fullmatch(pattern, value) is not None
-
-
 def selection(
     parameters: dict[str, list[str]], *, wiki: str = "zhwiki"
 ) -> EventSelection:
@@ -204,16 +192,22 @@ def selection(
         if name in _EVENT_CHOICE_FIELDS:
             choices[name] = _checkbox_choices(name, values, wiki)
             continue
-        if len(values) != 1 or not _valid_scalar(name, values[0]):
+        if len(values) != 1:
             raise ValueError(_INVALID_SELECTION)
-        if values[0]:
-            fields[name] = values[0]
+        value = values[0]
+        pattern = _PATTERNS.get(name)
+        if name not in _DATE_FIELDS and (
+            pattern is None or not re.fullmatch(pattern, value)
+        ):
+            raise ValueError(_INVALID_SELECTION)
+        if value:
+            fields[name] = value
     if year := fields.pop("year", None):
         if any(name in fields for name in _DATE_FIELDS):
             raise ValueError(_INVALID_SELECTION)
         fields.update(date_from=f"{year}-01-01", date_to=f"{year}-12-31")
     start, end = (fields.get(name) for name in _DATE_FIELDS)
-    if start and end and start > end:
+    if not valid_iso_period(start, end):
         raise ValueError(_INVALID_SELECTION)
     return EventSelection(
         fields, choices.get("grade", ()), choices.get("view", ())
@@ -240,17 +234,14 @@ def _article_selection(
         if len(values) != 1:
             raise ValueError(_INVALID_SELECTION)
         value = values[0]
-        valid = (
-            not value or parse_iso_date(value) is not None
-            if name in _ARTICLE_DATE_FIELDS
-            else re.fullmatch(_ARTICLE_PATTERNS[name], value) is not None
-        )
-        if not valid:
+        if name not in _ARTICLE_DATE_FIELDS and not re.fullmatch(
+            _ARTICLE_PATTERNS[name], value
+        ):
             raise ValueError(_INVALID_SELECTION)
         if value:
             fields[name] = value
     start, end = (fields.get(name) for name in _ARTICLE_DATE_FIELDS)
-    if start and end and start > end:
+    if not valid_iso_period(start, end):
         raise ValueError(_INVALID_SELECTION)
     return ArticleSelection(
         fields,

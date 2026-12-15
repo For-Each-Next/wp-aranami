@@ -1,6 +1,7 @@
 /** Sort and paginate saved editor tables without replacing their native cells. */
 import { applyPageAtCurrentScroll, fetchQualityDirectory, pageReadSignal } from "./page_fragments.js";
 import { initializeQualityActivities, prepareQualityActivities } from "./quality_activity.js";
+import { initializeDateRange } from "./quality_dates.js";
 import { createLocalPager, initializeLocalPager, pageWindow } from "./table_pager.js";
 import { createQualityPager, matchesQualitySelection, preparedArticleDialog, watchQualityCohort } from "./quality_matrix.js";
 
@@ -334,6 +335,39 @@ export function updateQualitySort(headings, column, descending) {
     }
 }
 
+/** Keep editable bounds separate from the period of the last successful table. */
+function initializeContributionPeriod(period, change) {
+    const wrapper = period.closest(".contribution-filters");
+    const applied = wrapper.querySelector("[data-contribution-applied]");
+    const separator = period.querySelector(".quality-history-date-fields > span").textContent;
+    const {start, end} = initializeDateRange(period);
+    const submit = period.querySelector("button[type=submit]");
+    const clear = period.querySelector("[data-contribution-clear]");
+    period.addEventListener("submit", event => {
+        if (event.defaultPrevented) return;
+        event.preventDefault();
+        const bounds = {};
+        if (start.value) bounds.contribution_from = start.value;
+        if (end.value) bounds.contribution_to = end.value;
+        void change(submit, bounds);
+    });
+    clear.addEventListener("click", async () => {
+        const from = start.value, to = end.value;
+        if (await change(clear, {}) && from === start.value && to === end.value) period.reset();
+    });
+    wrapper.hidden = false;
+    return {
+        setLoading(loading) {
+            submit.disabled = clear.disabled = loading;
+        },
+        show({contribution_from: from, contribution_to: to}, incomplete) {
+            const range = from || to ? `${from || "…"} ${separator} ${to || "…"} (UTC)` : "";
+            applied.textContent = incomplete ? `${range} ${period.dataset.incomplete}` : range;
+            applied.hidden = !applied.textContent;
+        },
+    };
+}
+
 /** Replace one contributor page at a time and retain its navigation controls. */
 function initializePagedAuthorship(host, table, detail, form) {
     const body = table.tBodies[0];
@@ -341,6 +375,8 @@ function initializePagedAuthorship(host, table, detail, form) {
     const columns = detail ? [0, 1, 2, 3, 4, 6, 7] : [0, 1, 2, 3, 4, 5];
     const controls = detail ? JSON.parse(detail.dataset.controls) : {};
     const dialog = detail && host.closest("dialog");
+    const period = detail ? null : host.closest("section")?.querySelector("[data-contribution-period]");
+    let applied = {};
     const remotePages = createQualityPager(form, {
         detail, controls, available: () => host.isConnected && (!dialog || dialog.open),
     });
@@ -358,9 +394,9 @@ function initializePagedAuthorship(host, table, detail, form) {
         page = target;
         void render(button);
     }, detail?.dataset.loadingPage || form?.dataset.loadingPage);
-    const requestOptions = () => ({
+    const requestOptions = (bounds = applied) => ({
         view: detail ? "author" : "authors", page, size: Number(pager.size.value),
-        column: columns[column], descending,
+        column: columns[column], descending, ...bounds,
     });
     pager.size.value = detail?.dataset.size || "10";
     let visible = {column, descending, page, size: pager.size.value};
@@ -368,31 +404,46 @@ function initializePagedAuthorship(host, table, detail, form) {
         detail.querySelector("[data-quality-native-pager]").replaceWith(nav);
         host.prepend(status);
     } else host.prepend(nav, status);
+    const filters = period && initializeContributionPeriod(period, (button, bounds) => {
+        if (form.dataset.qualityChartsLoading) return;
+        page = 1;
+        return render(button, bounds);
+    });
     showPage();
     remotePages.seed(requestOptions(), {
         rows: [...body.rows], dialogs: [...(detail?.querySelector("[data-quality-dialogs]")?.children || [])],
         page, total, html: true,
     });
 
-    function showPage() {
+    function showPage(incomplete = false) {
         const range = pageWindow(page, Number(pager.size.value), total);
-        visible = {column, descending, page: range.page, size: pager.size.value};
         page = range.page;
-        status.textContent = total ? "" : host.dataset.authorEmpty || "";
+        filters?.show(applied, incomplete);
+        const empty = applied.contribution_from || applied.contribution_to ? period.dataset.empty : host.dataset.authorEmpty;
+        status.textContent = total || incomplete ? "" : empty || "";
+        visible = {column, descending, page, size: pager.size.value, status: status.textContent};
         pager.show(range, body.rows.length, total);
         updateQualitySort(headings, column, descending);
     }
 
-    function showResponse(response) {
+    function showResponse(response, bounds) {
         applyPageAtCurrentScroll(nav, () => {
             body.replaceChildren(...response.rows);
             detail?.querySelector("[data-quality-dialogs]").replaceChildren(...response.dialogs);
             ({page, total} = response);
-            showPage();
+            applied = bounds;
+            showPage(response.period_incomplete);
         });
     }
 
-    async function render(button) {
+    function restore() {
+        ({column, descending, page} = visible);
+        pager.size.value = visible.size;
+        pager.setPage(page);
+        status.textContent = visible.status;
+    }
+
+    async function render(button, bounds = applied) {
         pending?.abort();
         const request = new AbortController();
         pending = request;
@@ -400,16 +451,16 @@ function initializePagedAuthorship(host, table, detail, form) {
         status.textContent = "";
         pager.setLoading(true, button);
         try {
-            const {response, shown} = await remotePages.load(requestOptions(), request.signal);
+            const {response, shown} = await remotePages.load(requestOptions(bounds), request.signal);
             if (request.signal.aborted || !host.isConnected || (dialog && !dialog.open)) return;
-            showResponse(response);
+            if (response.regex_error || response.query_error) throw new Error("Invalid contributor filter");
+            showResponse(response, bounds);
             shown();
+            return true;
         } catch {
             if (!request.signal.aborted && host.isConnected) {
-                ({column, descending, page} = visible);
-                pager.size.value = visible.size;
-                pager.setPage(page);
-                status.textContent = detail?.dataset.failed || form.dataset.pageFailed;
+                restore();
+                status.textContent = bounds !== applied ? period.dataset.failed : detail?.dataset.failed || form.dataset.pageFailed;
             }
         } finally {
             if (pending === request) {
@@ -425,8 +476,16 @@ function initializePagedAuthorship(host, table, detail, form) {
         page = 1;
         void render(button);
     });
+    if (filters) form.qualitySetAuthorsLoading = loading => {
+        if (loading && pending) {
+            pending.abort();
+            restore();
+        }
+        filters.setLoading(loading);
+    };
     if (!detail) form.qualityPrepareAuthors = async (selection, signal) => {
-        const options = {...requestOptions(), page: 1};
+        const bounds = applied;
+        const options = {...requestOptions(bounds), page: 1};
         const {response, shown} = await remotePages.load(options, signal, selection);
         if (response.regex_error || response.query_error) throw new Error("Invalid contributor filter");
         return () => {
@@ -434,7 +493,7 @@ function initializePagedAuthorship(host, table, detail, form) {
             column = columns.indexOf(options.column);
             descending = options.descending;
             pager.size.value = String(options.size);
-            showResponse(response);
+            showResponse(response, bounds);
             shown();
         };
     };

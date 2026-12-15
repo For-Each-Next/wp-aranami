@@ -424,6 +424,7 @@ class TestSourcePayload(TestCase):
                     "quality_analysis",
                     "quality_chart_controls",
                     "quality_coverage",
+                    "quality_dates",
                     "quality_history",
                     "quality_matrix",
                     "quality_search_characters",

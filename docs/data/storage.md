@@ -203,6 +203,67 @@ Ordinary reads reject damaged generations. A repair-enabled checkpoint read can
 use a verified predecessor or, where supported, find a validated `saved` or
 `unchanged` generation. Avoid editing selected files in place.
 
+### Daily contributions in the Chinese directory
+
+Each [authorship](../../src/data/articles/current_authorship.py) evidence
+row can include a `contribution_days` list within the existing table bounds.
+For each registered, publicly named significant editor store one entry per
+UTC origin day with the original `editor` key, `day`, nullable
+`prose_characters` and positive `raw_bytes`. Check dates against the
+recorded revision range and reconcile each editor's sums to the saved
+totals. Unknown prose remains unknown on every day. An empty list means
+there were no qualifying accounts.
+
+Read the previous evidence schema with a null list. Keep its full-period
+scores available while the bounded attribution worker fills missing days
+alongside [new measurements](../refresh.md#idle-collection). A deferred
+replay stays due. A failed attempt keeps any matching scores and waits
+one hour for a retry. Once a checkpoint writes the new column, use
+a compatible reader for rollback. A replacement, policy change or visibility
+withdrawal affects the entire evidence row. The
+[current quality projection](../../src/data/articles/current_quality.py)
+matches the exact page, revision and scoring contract before adding
+`contribution_days` to that article's metadata. Each public name maps to
+an ordered list of `[YYYY-MM-DD, prose or null, raw bytes]` entries.
+Omit the key while the breakdown is unknown. The details share the
+report's size limit and restriction epoch.
+
+Schema 3 of `current-quality.json` stores the full `articles` and `authors`
+tables once in `selection`. The all-grade preset in `defaults[1]` stores
+its summaries and uses those tables by reference on read. The narrower
+preset retains its own tables. The complete file, including both presets
+and all daily metadata, remains limited to 64 MiB. Reject duplicate
+all-grade tables in schema 3 and conflicting copies in schema 2.
+Read a complete schema 2 report during deployment until a successful
+refresh atomically selects schema 3. A visibility change invalidates
+the entire report in either format.
+
+### Daily contributions in the English directory
+
+The [English attribution table](../../src/data/articles/enwiki_directory.py)
+keeps one row per page under the current scoring contract. Version 2 of
+its Parquet cache adds `contribution_days` to each exact revision and
+list extraction policy. Each entry records the registered significant
+editor's ID, UTC origin day, English word count and positive raw byte
+count. Days cannot exceed the source observation. Check unique editor
+and day pairs and reconcile both totals with their contributor records.
+Use an empty list for a measured revision with no eligible accounts.
+Only visible, matching article heads supply dates to the directory.
+Use the same public name and day lookup as the Chinese directory,
+with English words as the prose measure. Withdrawing attribution also
+withdraws its daily measurements.
+
+Read version 1 with a null daily list and preserve the undated totals.
+The next successful checkpoint upgrades the same file atomically under
+the existing lock and 128 MiB limit. Use a compatible reader for rollback.
+The [collector](../../src/tasks/enwiki/directory.py) shares each eight-page
+batch between undated scores and other due revisions. Reuse the same
+25-second deadline and six-hour retry interval. Deferred replays leave
+existing scores and retry times intact. A failed replay updates the
+retry time while retaining undated totals only for the same page,
+revision and list policy still present under the writer lock. Preserve
+their source observation time. A withdrawal removes these totals too.
+
 ## Revision files and coverage
 
 [RevisionStore](../../src/data/revisions.py) uses `data/revisions/` for Chinese
@@ -246,6 +307,43 @@ an empty editor list. Missing history leaves the editor list unknown.
 [Attribution checkpoints](../../src/data/articles/attribution_checkpoints.py)
 use `data/attribution-checkpoints/<wiki>/<shard>/<page_id>.zst`. Both shard by
 the low byte of the page ID in lowercase hex.
+
+### Daily edit counts
+
+The [article timeline](../../src/data/articles/revision_timeline.py)
+stores one row per page and year in 32 Parquet shards per wiki. Under
+`data/parsed/`, `article-revision-timeline--NN.parquet` holds Chinese
+pages and `enwiki-` prefixes the English files. Each shard holds at most
+50,000 annual rows and 8 MiB on disk. Schema 3 adds a sparse `days` list
+of UTC dates and positive edit counts in increasing order. Each day occurs
+once. The sum and the first and last days must agree with the yearly row.
+The year and day counts include all revision IDs through the exact head,
+including same-second edits. Only public text can supply size and prose
+samples. Charts retain their first and year-end samples.
+
+Use `edit_days` with a wiki, page ID, revision head and an inclusive
+`period=(start, end)`. A completed history returns only days with edits.
+An empty result means no edits in range. An absent or changed head or
+an annual-only history returns unknown. Existing charts remain available
+while the [collector](../../src/tasks/articles/revision_timeline.py)
+rebuilds each older page from verified revision history. When both queues
+are busy, reserve a quarter of each batch for these rebuilds. Rotate the
+first pending rebuild by one page per UTC quarter hour on each wiki.
+With the same pending pages, a retry within the quarter keeps its order
+and later quarters reach other pages even if earlier heads stay unavailable.
+Keep the priority of changed heads and the existing eight-batch and
+30-second limits. For histories over 50,000 revisions, aggregate by UTC
+day on the owning Replica through the same exact head. Limit each result
+to 50,000 page-days and defer any truncated page. Never divide an annual
+total across dates.
+
+An incremental append requires an indexed baseline at the prior head.
+Merge overlapping dates before recomputing the annual totals. A changed
+history or visibility withdrawal invalidates both time scales together.
+The existing shard lock, atomic replacement and restriction epoch checks
+apply to both. Schema 3 checksums the annual columns separately so chart
+and prose scans skip the daily lists. Validate the day index in blocks
+of 2,048 annual rows, hashing page ID, year and days together.
 
 ## Revision invalidation
 
@@ -314,3 +412,26 @@ Offline checks cover [project capture](../../tests/unit/test_project_base.py),
 [scalar Parquet](../../tests/unit/test_scalar_parquet.py),
 [report storage](../../tests/unit/test_report_storage.py) and
 [revision coverage](../../tests/unit/test_revision_store.py).
+
+## Revision migration checkpoint
+
+The [revision migration](../administration.md#migrate-the-revision-archive)
+owns `state/toolforge-jobs/project-revision-migration.json`. This private
+schema 1 record is limited to 2 KiB and bound to the SHA-256 of the
+selected database name. It holds one window per project wiki with
+the fixed inclusive frame ID ceiling `through`, last examined ID `after`,
+and counts of confirmed `inputs` and `outputs` for replaced frames.
+Counters begin at zero. An empty archive starts complete.
+
+When both wikis need work, `next_wiki` names the first one for the
+next slice. The worker atomically changes that turn before starting
+the first transaction. A slow, busy or failing wiki therefore cannot
+keep the other from starting. A turn change leaves both cursors intact.
+
+The migration lease serializes activation and checkpoint updates. A
+worker publishes the next cursor atomically after the archive commits.
+On interruption after a commit, a retry skips retired inputs and leaves
+new frames above the ceiling alone. In that case confirmed counts can
+omit the interrupted batch. Keep the completion record to prevent a
+later command from starting the same migration again. A missing record
+disables compaction. An invalid or mismatched record requires review.

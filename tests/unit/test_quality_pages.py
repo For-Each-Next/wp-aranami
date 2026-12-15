@@ -194,6 +194,94 @@ class TestPreparedQualityPages(TestCase):
         ):
             pages.read_resource(self.path, name)
 
+    def test_directory_loads_bounded_metadata_from_one_bundle(self) -> None:
+        """Read large metadata across individually bounded shards."""
+        metadata = {
+            str(key): {"public_editors": ["Editor"] * 60}
+            for key in range(1, 4)
+        }
+        resources = {}
+        references = []
+        for shard in pages.metadata_shards(metadata):
+            if not shard:
+                references.append(None)
+                continue
+            content = dumps(shard)
+            name = _resource(content).replace("catalog-", "metadata-", 1)
+            resources[name] = content
+            references.append(name)
+        directory = dumps({"metadata_shards": references})
+        name = _resource(directory).replace("catalog-", "directory-", 1)
+        resources[name] = directory
+        assert len(directory) < 512 < len(dumps(metadata))
+        with patch.multiple(
+            pages, _MAX_DIRECTORY_BYTES=512, _MAX_METADATA_BYTES=768
+        ):
+            pages.save(self.path, _MODEL, (), resources=resources)
+            with patch.object(
+                pages, "_read_bundle", wraps=pages._read_bundle
+            ) as read:
+                assert pages.read_directory(self.path, name) == {
+                    "article_metadata": metadata
+                }
+                read.assert_called_once_with(self.path)
+        with (
+            patch.object(pages, "_MAX_METADATA_BYTES", 128),
+            self.assertRaisesRegex(ValueError, "Invalid compressed"),
+        ):
+            pages.read_directory(self.path, name)
+        body = dumps({"1": {"creator": "a" * 200}})
+        oversized = _resource(body).replace("catalog-", "metadata-", 1)
+        with (
+            patch.object(pages, "_MAX_METADATA_BYTES", 128),
+            self.assertRaisesRegex(ValueError, "resource exceeds"),
+        ):
+            pages.save(
+                self.path,
+                _UPDATED,
+                (),
+                resources={oversized: body},
+            )
+        assert pages.read(self.path) == _MODEL
+
+    def test_directory_rejects_invalid_metadata_references(self) -> None:
+        """Reject partial shards, misplaced pages and foreign names."""
+        content = dumps({"1": {"creator": "Editor"}})
+        name = _resource(content).replace("catalog-", "metadata-", 1)
+        catalog = _resource(content)
+        missing = _resource("{}").replace("catalog-", "metadata-", 1)
+        pages.save(self.path, _MODEL, ())
+        for references in (
+            [],
+            [None, catalog] + [None] * 6,
+            [None, missing] + [None] * 6,
+            [name] + [None] * 7,
+            [None, name, name] + [None] * 5,
+        ):
+            with self.subTest(references=references):
+                body = dumps({"metadata_shards": references})
+                directory = _resource(body).replace(
+                    "catalog-", "directory-", 1
+                )
+                resources = {
+                    directory: body,
+                    name: content,
+                    catalog: content,
+                }
+                with self.assertRaisesRegex(ValueError, "metadata shards"):
+                    pages.save(self.path, _UPDATED, (), resources=resources)
+                assert pages.read(self.path) == _MODEL
+                damaged = pages._Bundle(
+                    self.path.name, "", "", _UPDATED, resources, {}
+                )
+                with (
+                    patch.object(pages, "_read_bundle", return_value=damaged),
+                    self.assertRaisesRegex(ValueError, "metadata shards"),
+                ):
+                    pages.read_directory(self.path, directory)
+        with self.assertRaisesRegex(ValueError, "metadata entry"):
+            pages.metadata_shards({"001": {}})
+
     def test_entry_and_byte_budgets_evict_oldest_bundles(self) -> None:
         """Enforce both cache limits and favor recent entries."""
         paths = [self.root / f"{index}.json" for index in range(3)]

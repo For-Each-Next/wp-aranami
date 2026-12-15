@@ -1363,6 +1363,7 @@ export function initializeQualityMatrix() {
         delete form.dataset.qualitySelectionChanged;
         const request = new AbortController();
         form.dataset.qualityChartsLoading = "1";
+        form.qualitySetAuthorsLoading?.(true);
         apply.setAttribute("aria-disabled", "true");
         if (reset) reset.disabled = true;
         results?.setAttribute("aria-busy", "true");
@@ -1396,6 +1397,7 @@ export function initializeQualityMatrix() {
         } finally {
             request.abort();
             delete form.dataset.qualityChartsLoading;
+            form.qualitySetAuthorsLoading?.(false);
             apply.removeAttribute("aria-disabled");
             if (reset) reset.disabled = false;
             results?.removeAttribute("aria-busy");

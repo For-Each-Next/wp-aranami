@@ -93,18 +93,74 @@ tables shared by both wikis.
 | Table | Physical record |
 | --- | --- |
 | `project_revision_writers` | One `wiki` primary key per writer lock. Transactions serialize mutations within the wiki. |
-| `project_revisions` | Primary key `(wiki, revision_id)`, owner `page_id`, edit `timestamp`, request start `observed_ns`, `status`, JSON `attributes` and `slots`, nullable `frame_id`. The history index orders by wiki, page, timestamp and revision. |
+| `project_revisions` | Primary key `(wiki, revision_id)`, owner `page_id`, edit `timestamp`, request start `observed_ns`, `status`, JSON `attributes` and `slots`, nullable `frame_id`. The page history index orders by wiki, page, timestamp and revision. A second covering index orders by wiki, timestamp, revision, page and status. |
 | `project_revision_frames` | Primary key `frame_id`, `wiki`, `raw_size`, unique `file_key`, `retired` and optional `payload`. Fixtures can store compressed bytes inline. |
 
 Runtime frames live at
 `data/project-revision-bodies/<wiki>/<first-two-key-characters>/<file_key>.zst`.
 Each key combines a 32-digit hexadecimal batch ID and a six-digit hexadecimal
 sequence with a hyphen. Whole revisions group by page, timestamp and ID into
-checksummed Zstandard frames targeting 256 KiB raw. A larger revision gets its
-own frame. Writes accept up to 32 slots and 16 MiB per revision, 2,000 distinct
+independently checksummed Zstandard frames targeting 1 MiB of logical
+UTF-8 text and at most 256 revisions. A larger revision gets its own
+frame. Identical slot content, including exact reverts, shares a single
+byte span inside that frame. Each slot retains its own origin, visibility
+and digest. Decoding never requires a parent revision or another frame.
+Writes accept up to 32 slots and 16 MiB per revision, 2,000 distinct
 revisions and 64 MiB per batch. Reads check decompressed length, each available
 slot's offset and size, and its private SHA-256 digest. Metadata-only reads
-skip frame verification.
+skip frame verification. Both reads and compaction reject catalog entries
+with incomplete slot descriptors or values inconsistent with their visibility.
+Hidden editors have no public identity, and withdrawn slots retain neither
+hashes nor byte references. Hiding all text withdraws every slot. Hiding
+only the main slot can leave independently public auxiliary content.
+
+### Find revisions by day
+
+`revisions_by_day(start, end)` selects inclusive UTC edit dates across
+article and talk pages of one wiki. Use a single day for both arguments
+to read one date. Seek with the last returned UTC timestamp and revision
+ID in `after` to continue, including other edits at the same instant.
+Each call returns up to 5,000 timestamp, revision ID, page ID and status
+tuples. It reads the `project_revision_day` index directly using calendar
+boundaries on the stored ISO timestamps. Undated records stay outside
+the range. Hidden, missing and damaged statuses do not authorize access
+to source content. Check the exact owner and current visibility when
+reading bodies. A range covers saved observations and may be incomplete
+while a sweep runs.
+
+Fresh archives create both history indexes at initialization. For a
+configured archive the explicit migration calls `ensure_day_index()`
+once for the shared table. It verifies existing index columns and
+rejects a conflicting definition. MariaDB must support in-place index
+creation with concurrent writes and a five-second metadata lock wait.
+Readers and routine collection never install or replace an index.
+The migration reports the total and dated revision counts and the first
+and last UTC edit times from `day_index_stats()` for each wiki.
+
+### Compact previously written frames
+
+Capture `frame_high_watermark()` once per wiki. Keep that upper bound
+fixed while passing the last examined frame ID to `compact_frames`.
+The first cursor is zero. Each call examines up to 64 active frames
+under the wiki writer lock. Exclude frames at least half the target
+size. Admit at most 2,000 revisions and 16 MiB of logical source per
+transaction. Repack only when this reduces the number of frames by
+at least half. Verify each retained byte span before publishing any
+replacement. Keep the source metadata and observation clocks unchanged.
+Replaced frames retire after SQL commit under normal recovery rules.
+Record the returned cursor only on success. A retry with an older
+cursor skips retired frames and output beyond the original upper bound.
+An error reading or verifying source stops the batch with its original
+selection intact. Existing frames remain readable throughout migration.
+
+In MariaDB, compaction requests the writer row with `FOR UPDATE NOWAIT`
+both before selecting sources and before cleaning up retired files.
+If a foreground writer holds the row, the worker defers this wiki and
+retries from its last checkpoint. A conflict during cleanup leaves the
+committed replacements readable and the retired files for recovery under
+the next writer lock. Foreground archive writers keep their usual waits.
+
+### Recover a write or withdrawn revision
 
 -  **Interrupted write.** Files sync before SQL commit. Recovery under the
   writer lock compares `.pending/` batches with committed keys and removes

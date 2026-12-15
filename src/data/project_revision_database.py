@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 from functools import cache
+from hashlib import sha256
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -16,6 +17,8 @@ lazy from data.project_base import project_members
 lazy from data.project_revision_archive import ProjectRevisionArchive
 
 if TYPE_CHECKING:
+    from typing import Literal
+
     from sqlalchemy import Engine
 
 CONFIG_PATH = Path("state/project-revision-database.json")
@@ -54,12 +57,33 @@ def database_name(runtime: Path) -> str | None:
 
 
 @cache
-def _engine(runtime: Path, database: str) -> Engine:
+def _engine(
+    runtime: Path,
+    database: str,
+    *,
+    migration: Literal["index", "compact"] | None = None,
+) -> Engine:
     """Construct a lazy engine with existing tool credentials.
 
     Returns:
         The engine for this runtime's private database.
     """
+    options: dict[str, int | str] = {"connect_timeout": 5, "read_timeout": 15}
+    if migration == "index":
+        # The index build needs its own connection pool and time budget.
+        options.update(
+            read_timeout=300,
+            init_command="SET SESSION max_statement_time=240",
+        )
+    elif migration == "compact":
+        options.update(
+            connect_timeout=3,
+            read_timeout=6,
+            init_command=(
+                "SET SESSION lock_wait_timeout=2, "
+                "SESSION innodb_lock_wait_timeout=2"
+            ),
+        )
     return create_engine(
         URL.create(
             "mysql+pymysql",
@@ -70,12 +94,42 @@ def _engine(runtime: Path, database: str) -> Engine:
                 "read_default_file": str(runtime / ".my.cnf"),
             },
         ),
-        connect_args={"connect_timeout": 5, "read_timeout": 15},
+        connect_args=options,
         pool_pre_ping=True,
         pool_recycle=600,
-        pool_size=2,
+        pool_size=1 if migration else 2,
         max_overflow=0,
     )
+
+
+def migration_archives(
+    runtime: Path, *, build_index: bool = False
+) -> tuple[str, dict[str, ProjectRevisionArchive]]:
+    """Bind the migration and its cursors to one selected catalog.
+
+    Returns:
+        The selection digest and private archives sharing its engine.
+
+    Raises:
+        ValueError: No private project database has been selected.
+    """
+    database = database_name(runtime)
+    if database is None:
+        message = "Revision migration requires a configured database."
+        raise ValueError(message)
+    engine = _engine(
+        runtime.resolve(),
+        database,
+        migration="index" if build_index else "compact",
+    )
+    return sha256(database.encode()).hexdigest(), {
+        wiki: ProjectRevisionArchive(
+            engine,
+            wiki,
+            frame_directory=runtime / "data/project-revision-bodies",
+        )
+        for wiki in _PROJECTS
+    }
 
 
 def for_wiki(runtime: Path, wiki: str) -> ProjectRevisionArchive | None:

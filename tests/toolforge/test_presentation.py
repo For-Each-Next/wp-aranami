@@ -36,7 +36,10 @@ from status_fixtures import (
 from test_article_badges import badge_observation
 from test_consistency_presentation import consistency_snapshot
 from test_dataset_viewer import dataset_fixture
-from test_enwiki_articles import save_enwiki_fixture
+from test_enwiki_articles import (
+    _checkpoint_facts,  # ruff: ignore[import-private-name] - Shared directory fixture.
+    save_enwiki_fixture,
+)
 from test_quality_history import (
     ENGLISH_ROUTE as ENGLISH_HISTORY_ROUTE,
     save_english_quality_history,
@@ -57,7 +60,11 @@ from webservice.article_badges import (
     BadgeSelection,
     badge_context,
 )
-from webservice.browser import browser_document, read_quality_data
+from webservice.browser import (
+    browser_document,
+    fallback_url,
+    read_quality_data,
+)
 from webservice.consistency import ChecksView, history_selection
 from webservice.enwiki_articles import ROUTE as ENWIKI_ROUTE, article_context
 from webservice.pages import (
@@ -278,31 +285,46 @@ def _quality_paging_documents(
     documents = {
         "quality-paging": render_prepared_quality(
             model,
-            None,
+            fallback_url(),
             progressive=True,
         ),
     }
     fragments = destination / locale / "fragments" / name
     fragments.mkdir(parents=True, exist_ok=True)
+
+    def write_fragment(view: str, size: int, page: int, **period: str) -> None:
+        suffix = "-day" if period else ""
+        query = encode_directory_query({
+            **selection,
+            **period,
+            "view": view,
+            "page": page,
+            "size": size,
+        })
+        result = read_directory(path, name, locale, query, html=True)
+        with browser_document(None):
+            fragment = render_quality_table_page(
+                result,
+                route,
+                interface,
+                local_url("/article-list/", lang=locale),
+            )
+        (fragments / f"{view}-{size}-{page}{suffix}.html").write_text(
+            fragment,
+        )
+
     for view in ("articles", "authors"):
         for size, page in ((10, 1), (10, 2), (100, 1)):
-            query = encode_directory_query({
-                **selection,
-                "view": view,
-                "page": page,
-                "size": size,
-            })
-            result = read_directory(path, name, locale, query, html=True)
-            with browser_document(None):
-                fragment = render_quality_table_page(
-                    result,
-                    route,
-                    interface,
-                    local_url("/article-list/", lang=locale),
-                )
-            (fragments / f"{view}-{size}-{page}.html").write_text(
-                fragment,
-            )
+            write_fragment(view, size, page)
+    write_fragment("authors", 20, 1)
+    for size in (10, 20, 100):
+        write_fragment(
+            "authors",
+            size,
+            1,
+            contribution_from="2026-01-02",
+            contribution_to="2026-01-02",
+        )
     return documents
 
 
@@ -458,6 +480,14 @@ def _enwiki_fragments(
     """Record actual directory replies for the browser test actions."""
     default = {"cells": cells}
     lead = {"cells": ["B:Low"], "search": "Arcade series 01"}
+    authors = {
+        **lead,
+        "view": "authors",
+        "column": 3,
+        "descending": True,
+        "size": 10,
+        "page": 1,
+    }
     queries = {
         "next": {
             **default,
@@ -492,13 +522,11 @@ def _enwiki_fragments(
             "size": 10,
             "page": 1,
         },
-        "lead-authors": {
-            **lead,
-            "view": "authors",
-            "column": 3,
-            "descending": True,
-            "size": 10,
-            "page": 1,
+        "lead-authors": authors,
+        "lead-day": {
+            **authors,
+            "contribution_from": "2026-11-17",
+            "contribution_to": "2026-11-17",
         },
         "lead-chart": {
             **lead,
@@ -544,9 +572,46 @@ def _enwiki_documents(destination: Path) -> dict[str, dict[str, str]]:
         The shared English article-list page in each interface locale.
     """
     bundle = save_enwiki_fixture(destination)
+    created = dt.datetime(2026, 11, 16, tzinfo=dt.UTC)
+    lead = {
+        "editor": "177",
+        "name": "Arcade Lead",
+        "words": 348,
+        "raw_bytes": 3400,
+        "bytes": 3400,
+        "share": 1.0,
+    }
+    days = [
+        {
+            "editor": lead["editor"],
+            "day": dt.date(2026, 11, day),
+            "words": words,
+            "raw_bytes": size,
+        }
+        for day, words, size in ((16, 300, 3000), (17, 48, 400))
+    ]
+    total = {"editors": 1, "words": 348, "raw_bytes": 3400, "bytes": 3400}
+    _checkpoint_facts(
+        destination,
+        {
+            "details": [(1, 1001, "街机系列", "优良", created, True)],
+            "attribution": [
+                (
+                    1,
+                    1001,
+                    False,
+                    [lead],
+                    3400,
+                    total,
+                    dict.fromkeys(total, 0),
+                    days,
+                )
+            ],
+        },
+    )
     facts = {
         kind: enwiki_directory.read(destination, kind)
-        for kind in ("details", "prose", "credits")
+        for kind in ("details", "prose", "credits", "attribution")
     }
     now = dt.datetime.fromisoformat(bundle.manifest["calculated_at"])
     documents = {}
@@ -2927,6 +2992,7 @@ class PresentationTests(unittest.TestCase):
                     "quality_analysis",
                     "quality_chart_controls",
                     "quality_coverage",
+                    "quality_dates",
                     "quality_history",
                     "quality_matrix",
                     "quality_search_characters",

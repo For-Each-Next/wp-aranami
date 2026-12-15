@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% from "includes/popup_dialog.html" import popup with context %}
+{% from "includes/reader_components.html" import accordion, dates with context %}
 {% from "includes/table_pager.html" import local_pager with context %}
 {% from "includes/quality_authorship_tables.html" import table_labels, quality_article_header, quality_article_cells, article_details_dialog, article_authorship_dialog, author_statistics, author_profile, detail_info, quality_author_row, contribution_scope, checkbox, assessment_swatch, assessment_label with context %}
 {% set article_link = '#' ~ article_directory.anchor %}
@@ -228,6 +229,26 @@
 {% else %}<p class="notice">{{ t.quality_analysis.unavailable }}</p>{% endif %}</section>
 <section aria-labelledby="quality-authors">
 <h2 id="quality-authors">{{ t.quality_analysis.by_author }}</h2>
+{% if quality_authorship.available and quality_authorship.total is defined %}
+<div class="contribution-filters" hidden>
+{% call accordion(t.quality_analysis.filters, 'contribution-filter', 'h3', 'outline') %}
+  <form action="{{ article_directory.route }}#quality-authors" method="get" class="form-layout" data-contribution-period
+    data-incomplete="{{ t.quality_authorship.period_incomplete }}" data-empty="{{ t.quality_authorship.period_empty }}" data-failed="{{ t.quality_authorship.period_failed }}">
+    <fieldset class="form-fieldset" aria-describedby="contribution-period-hint">
+      <legend>{{ t.quality_authorship.period }}</legend>
+      {{ dates('contribution_from', 'contribution_to', '', '', 'contribution-period-error') }}
+      <p id="contribution-period-error" role="status" class="table-filter-error" data-contribution-error data-date-order="{{ t.quality_history.date_order }}"></p>
+      <p id="contribution-period-hint" class="context">{{ t.quality_authorship.period_hint }}</p>
+    </fieldset>
+    <div class="form-actions">
+      <button type="submit" class="cdx-button cdx-button--action-progressive">{{ t.quality_authorship.filter }}</button>
+      <button type="button" class="cdx-button" data-contribution-clear>{{ t.quality_authorship['clear'] }}</button>
+    </div>
+  </form>
+{% endcall %}
+<p class="context" data-contribution-applied role="status" hidden></p>
+</div>
+{% endif %}
 {% if not quality_authorship.available %}<p class="context">{{ t.quality_authorship.unavailable }}</p>
 {% elif not quality_authorship.authors and quality_authorship.total is undefined %}<p class="context">{{ t.quality_authorship.empty }}</p>
 {% else %}

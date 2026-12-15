@@ -29,6 +29,7 @@ from shared.sources.quarry.revisions import (
 from shared.support.timestamps import parse_utc_timestamp
 from tasks import prose
 from tasks.articles import local_authorship, revision_timeline
+from tasks.articles.authorship import contribution_days, replay_batch
 from tasks.articles.authorship_text import score_tokens
 from tasks.articles.source_history import (
     creator_observations,
@@ -75,7 +76,7 @@ def _authorship(
     """Measure contributor proof for the exact English revision.
 
     Returns:
-        Significant editors, assigned bytes, and editor summaries.
+        Significant editors, daily contributions and editor summaries.
 
     Raises:
         ValueError: Token or prose coverage is incomplete.
@@ -113,16 +114,18 @@ def _authorship(
         pl.col("bytes") > 0,
         pl.col("bytes") >= assigned * SIGNIFICANT_SHARE_THRESHOLD,
     ).sort("words", "editor", descending=[True, False])
+    contributors = significant.with_columns(
+        pl
+        .col("editor")
+        .replace_strict(local.editors, default=None, return_dtype=pl.String)
+        .alias("name"),
+        (pl.col("bytes") / assigned).alias("share"),
+    )
     return {
-        "contributors": significant.with_columns(
-            pl
-            .col("editor")
-            .replace_strict(
-                local.editors, default=None, return_dtype=pl.String
-            )
-            .alias("name"),
-            (pl.col("bytes") / assigned).alias("share"),
-        ).to_dicts(),
+        "contributors": contributors.to_dicts(),
+        "contribution_days": contribution_days(
+            scored, contributors, english=True
+        ),
         "assigned_bytes": assigned,
         "total": total,
         "other": _totals(counts.join(significant, on="editor", how="anti")),
@@ -276,7 +279,7 @@ def _measure_checkpoint(  # ruff: ignore[too-many-arguments] - The source, cohor
 ) -> None:
     """Measure counts for the exact public revision and prose policy."""
     saved = store.read(runtime, kind)
-    field = "prose_words" if kind == "prose" else "contributors"
+    field = "prose_words" if kind == "prose" else "contribution_days"
     public = scope.join(
         saved.filter(pl.col(field).is_not_null()).select(*store.KEY),
         on=store.KEY,
@@ -286,8 +289,18 @@ def _measure_checkpoint(  # ruff: ignore[too-many-arguments] - The source, cohor
         public,
         saved,
         store.KEY,
-        limit=50 if kind == "prose" else _ATTRIBUTION_LIMIT,
+        limit=50 if kind == "prose" else public.height,
     )
+    if kind == "attribution":
+        pending = replay_batch(
+            pending,
+            saved.filter(
+                pl.col("contributors").is_not_null(),
+                pl.col("contribution_days").is_null(),
+            ).select(store.KEY),
+            limit=_ATTRIBUTION_LIMIT,
+            now=dt.datetime.now(dt.UTC),
+        )
     if not pending.height or should_yield():
         return
     if kind == "prose":

@@ -1,5 +1,16 @@
 # Aranami changelog
 
+## 2026.1215.6 · 15 December 2026
+
+- Filter contributors to the selected articles in the Chinese and English
+  directories by an inclusive UTC date range. Count surviving text by the
+  day it was added. Clearing the dates keeps the article selection.
+- Store daily edit counts for article timelines and rebuild missing daily
+  measurements from revision histories in batches.
+- Index article and talk page revisions by UTC date across pages. Store
+  identical wikitext once per compressed frame and migrate existing
+  frames in small batches.
+
 ## 2026.1215.5 · 15 December 2026
 
 - Link each newsletter draft to its issue and section. Keep the feature

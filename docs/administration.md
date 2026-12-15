@@ -170,6 +170,45 @@ cycle, phase, elapsed and CPU seconds, peak worker RSS in bytes and
 source operation counts. Use run IDs to correlate failures. Lock files
 can remain on disk after a nonblocking OS lease is released.
 
+## Migrate the revision archive
+
+After deploying a build with the [daily revision index](data/project-revision-mirror.md),
+run the following once in the tool home under the tool account, with
+explicit authorization for the migration. It requires the selected
+private database and the validated generation's Python environment.
+Start between 00:02 inclusive and 23:52 exclusive UTC. The index build
+has its own database connection with a four-minute statement limit.
+
+```sh
+sh app/scripts/toolforge/run-job.sh --migrate-project-revisions
+```
+
+If the login host cannot run the installed Python environment, use
+the selected maintenance deployment's job container with the same
+tool home mounted. Run just one of these commands.
+
+```sh
+kubectl exec deployment/aranami-data-maintenance -c job --request-timeout=15m -- sh /data/project/aranami/app/scripts/toolforge/run-job.sh --migrate-project-revisions
+```
+
+The command checks or creates the shared index, reports dated and total
+revision counts and timestamp coverage for both wikis, and pins the
+existing frame ranges in a [migration checkpoint](data/storage.md#revision-migration-checkpoint).
+Ordinary reads and collectors never start an index build. A failed index
+check leaves migration disabled on first setup. Investigate the schema,
+capacity and database availability before rerunning the same command.
+Reruns verify the index and keep any committed progress.
+
+Monitor `state/toolforge-jobs/project-revision-migration.json` during
+[idle maintenance](refresh.md#idle-collection). Each wiki finishes at
+`after == through`. Frame IDs can have gaps. Inspect the confirmed
+input and replacement frame counts separately from the revision counts.
+The day index covers dated revisions as soon as it is installed. The
+background work changes only how the existing bodies are packed.
+Keep the catalog, source frames and checkpoint together across restarts.
+On interruption, keep the checkpoint for the next compatible worker.
+Do not roll back to a build that cannot read the selected frame format.
+
 ## Data recovery
 
 The command `sh app/scripts/toolforge/run-job.sh data-maintenance`

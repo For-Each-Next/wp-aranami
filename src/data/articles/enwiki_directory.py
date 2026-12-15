@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import TYPE_CHECKING, Literal
 
 import polars as pl
@@ -12,6 +13,8 @@ from data.articles.authorship_store import (
     MAIN_MIN_PROSE_CHARACTERS,
     MAIN_SHARE_THRESHOLD,
     SIGNIFICANT_SHARE_THRESHOLD,
+    contribution_days_dtype,
+    validate_contribution_days,
 )
 from data.articles.storage import DEFAULT_ROOT
 from shared.support.cache import ParquetCache
@@ -61,6 +64,7 @@ _SCHEMAS = {
         "assigned_bytes": pl.UInt64,
         "total": _TOTAL,
         "other": _TOTAL,
+        "contribution_days": contribution_days_dtype(english=True),
     },
     "creators": {**_SOURCE, "creator": pl.String},
     "editors": {**_SOURCE, "public_editors": pl.List(pl.String)},
@@ -86,7 +90,8 @@ _TABLES = {
     kind: ParquetCache(
         schema={**schema, "scope_at": STAMP, "checked_at": STAMP},
         contract=(
-            f"enwiki-video-games-directory-{kind}:1{_VERSIONS.get(kind, '')}"
+            f"enwiki-video-games-directory-{kind}:"
+            f"{2 if kind == 'attribution' else 1}{_VERSIONS.get(kind, '')}"
         ),
         max_rows=1_000_000,
         max_bytes=128 * 1024 * 1024,
@@ -94,6 +99,15 @@ _TABLES = {
     )
     for kind, schema in _SCHEMAS.items()
 }
+_LEGACY_ATTRIBUTION = replace(
+    _TABLES["attribution"],
+    contract=f"enwiki-video-games-directory-attribution:1{CONTRACT}",
+    schema={
+        name: dtype
+        for name, dtype in _TABLES["attribution"].schema.items()
+        if name != "contribution_days"
+    },
+)
 
 
 def empty(kind: Kind) -> pl.DataFrame:
@@ -220,6 +234,8 @@ def _validate(rows: pl.DataFrame, kind: Kind) -> None:
     ):
         message = "Invalid saved English article directory observations."
         raise ValueError(message)
+    if kind == "attribution":
+        validate_contribution_days(rows, english=True)
 
 
 def read(runtime: Path, kind: Kind) -> pl.DataFrame:
@@ -227,14 +243,56 @@ def read(runtime: Path, kind: Kind) -> pl.DataFrame:
 
     Returns:
         The most recent observation for each English page ID.
+
+    Raises:
+        ValueError: The table does not match a supported contract.
     """
     target = path(runtime, kind)
     try:
         rows = _TABLES[kind].read_required(target)
     except FileNotFoundError:
         return empty(kind)
+    except ValueError:
+        if kind != "attribution":
+            raise
+        rows = _LEGACY_ATTRIBUTION.read_required(target).match_to_schema(
+            _TABLES[kind].schema,
+            missing_columns={"contribution_days": "insert"},
+        )
     _validate(rows, kind)
     return rows
+
+
+def _retain_undated_scores(
+    previous: pl.DataFrame, rows: pl.DataFrame
+) -> pl.DataFrame:
+    """Keep existing scores when a replay cannot establish their days.
+
+    Returns:
+        New observations and failed attempts. A failed attempt against
+        matching undated evidence advances only its retry clock.
+    """
+    failed = rows.filter(pl.col("contributors").is_null())
+    if failed.is_empty():
+        return rows
+    retained = (
+        previous
+        .filter(
+            pl.col("contributors").is_not_null(),
+            pl.col("contribution_days").is_null(),
+        )
+        .drop("checked_at")
+        .join(
+            failed.select(
+                *KEY, "checked_at", pl.col("scope_at").alias("_scope")
+            ),
+            on=KEY,
+            how="inner",
+        )
+        .filter(pl.col("_scope") >= pl.col("scope_at"))
+        .select(rows.columns)
+    )
+    return pl.concat([rows.join(retained, on=KEY, how="anti"), retained])
 
 
 def checkpoint(runtime: Path, kind: Kind, rows: pl.DataFrame) -> None:
@@ -246,6 +304,8 @@ def checkpoint(runtime: Path, kind: Kind, rows: pl.DataFrame) -> None:
     target.parent.mkdir(parents=True, exist_ok=True)
     with exclusive_file_lock(target.with_suffix(".lock")):
         previous = read(runtime, kind)
+        if kind == "attribution":
+            rows = _retain_undated_scores(previous, rows)
         merged = (
             pl
             .concat([previous, rows])

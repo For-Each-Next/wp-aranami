@@ -24,6 +24,7 @@ from data.articles import (
 from data.articles.authorship_store import (
     MAIN_MIN_PROSE_CHARACTERS,
     MAIN_SHARE_THRESHOLD,
+    contribution_metadata,
 )
 from data.revision_invalidations import restriction_identity
 from data.revisions import RevisionStore
@@ -430,6 +431,7 @@ def _entries(
             **chinese_counterpart(
                 row["zh_title"], row["zh_class"], interface.locale
             ),
+            **contribution_metadata(row, english=True),
             "created_at": _iso(row["created_at"]),
             "latest_at": _iso(row["page_rev_timestamp"]),
             "assessment_at": _iso(row.get("assessment_at")),

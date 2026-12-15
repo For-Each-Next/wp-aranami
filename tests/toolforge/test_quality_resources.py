@@ -166,6 +166,7 @@ def _contributor_fixture() -> dict:
     """
     data = _catalog_fixture(count=13)
     selection = data["analysis"]["selection"]
+    metadata = data["analysis"].setdefault("article_metadata", {})
     articles = selection["articles"]
     authors = []
     for number, article in enumerate(articles, 1):
@@ -196,6 +197,22 @@ def _contributor_fixture() -> dict:
                 "grades": {"FA": 1},
                 "articles": [article],
             })
+        days = {}
+        for editor in article["authorship_editors"]:
+            day = (
+                "2026-01-02"
+                if number in {2, 13} and editor["editor"] == "1"
+                else "2026-01-03"
+            )
+            days[editor["name"]] = [
+                [day, editor["prose_characters"], editor["raw_bytes"]]
+            ]
+        if number == 1:
+            days["Paged Editor 01"] = [
+                ["2026-01-01", 400, 600],
+                ["2026-01-02", 200, 401],
+            ]
+        metadata.setdefault(str(number), {})["contribution_days"] = days
     articles[11]["listed_date"] = "2025-07-01"
     articles[12]["listed_date"] = "2025-02-01"
     selection["authors"] = [
@@ -2465,6 +2482,238 @@ class QualityResourceHTTPTests(unittest.TestCase):
                 length = summary["lengths"]["grade"]["FA"]
                 assert length["quartiles"] == [1000, 1000]
                 assert length["density"] == []
+
+
+class QualityDirectoryStorageTests(unittest.TestCase):
+    """Serve contributor evidence from bounded private resources."""
+
+    def _contributor_directory(
+        self, data: dict
+    ) -> tuple[TestClient, Callable[..., str]]:
+        """Serve the prepared directory with its private daily evidence.
+
+        Returns:
+            A local client and URL builder for one saved directory.
+        """
+        browser, resources = prepare_quality_view(
+            data, None, None, "en", navigation={}, resource_prefix=_PREFIX
+        )
+        assert "contribution_days" not in browser
+        runtime = Path(self.enterContext(TemporaryDirectory()))
+        quality_pages.save(
+            quality_pages.path_for(runtime, "en"),
+            browser,
+            (),
+            resources=resources,
+        )
+        model = json.loads(browser)["context"]["quality_analysis"]
+
+        def url(**options: object) -> str:
+            """Return a query against the selected high-grade pages."""
+            return directory_url(
+                model["directory_url"],
+                {"view": "authors", "cells": ["FA:High"], **options},
+            )
+
+        return self.enterContext(TestClient(create_app(runtime))), url
+
+    def test_contribution_shards_are_private_and_generation_bound(
+        self,
+    ) -> None:
+        """Keep previous URLs accurate until a visibility change."""
+        data = _contributor_fixture()
+        runtime = Path(self.enterContext(TemporaryDirectory()))
+        path = quality_pages.path_for(runtime, "en")
+        client = self.enterContext(TestClient(create_app(runtime)))
+
+        def publish() -> tuple[str, set[str]]:
+            """Publish a prepared model.
+
+            Returns:
+                Its filtered contributor URL and private shard names.
+            """
+            model, resources = prepare_quality_view(
+                data, None, None, "en", navigation={}, resource_prefix=_PREFIX
+            )
+            quality_pages.save(path, model, (), resources=resources)
+            directory = quality_pages.current_directory(path)
+            assert directory is not None
+            saved = json.loads(resources[directory])
+            assert "article_metadata" not in saved
+            assert "metadata-" not in model
+            names = set(saved["metadata_shards"]) - {None}
+            assert names
+            assert all(name in resources for name in names)
+            url = directory_url(
+                _PREFIX + directory,
+                {
+                    "view": "authors",
+                    "cells": ["FA:High"],
+                    "contribution_from": "2026-01-02",
+                    "contribution_to": "2026-01-02",
+                },
+            )
+            return url, names
+
+        old, prior = publish()
+        metadata = data["analysis"]["article_metadata"]
+        metadata["1"]["contribution_days"]["Paged Editor 01"][1][0] = (
+            "2026-01-03"
+        )
+        new, current = publish()
+        assert old != new
+        assert len(prior - current) == len(current - prior) == 1
+        assert prior & current
+        for name in prior | current:
+            assert (
+                client.get(_PREFIX + name).status_code == HTTPStatus.NOT_FOUND
+            )
+        assert 'data-contributed-prose data-sort="900"' in client.get(old).text
+        assert 'data-contributed-prose data-sort="700"' in client.get(new).text
+        notify(runtime)
+        assert client.get(old).status_code == HTTPStatus.NOT_FOUND
+        assert client.get(new).status_code == HTTPStatus.NOT_FOUND
+
+    def test_contribution_period_counts_and_main_article_links(self) -> None:
+        """Sum surviving text by day but keep whole-revision roles."""
+        client, url = self._contributor_directory(_contributor_fixture())
+        day = "2026-01-02"
+        filtered = client.get(url(contribution_from=day, contribution_to=day))
+        assert filtered.status_code == HTTPStatus.OK
+        assert "contribution_days" not in filtered.text
+        assert findall(r'<tr data-matrix-author="([^"]+)"', filtered.text) == [
+            "Paged Editor 01"
+        ]
+        # Articles 1 and 2 count. Article 13 adds only text and bytes.
+        assert 'data-sort="2" class="analysis-number"><a ' in filtered.text
+        assert 'data-contributed-prose data-sort="900"' in filtered.text
+        assert 'data-contributed-bytes data-sort="2403"' in filtered.text
+        [link] = findall(
+            r'href="([^"]+)" data-quality-detail="quality-author-user-1"',
+            filtered.text,
+        )
+        detail = client.get(unescape(link))
+        assert detail.status_code == HTTPStatus.OK
+        assert findall(r'<tr data-matrix-page="(\d+)"', detail.text) == [
+            "1",
+            "2",
+        ]
+        [profile] = findall(
+            r'href="([^"]+)"[^>]*'
+            r'data-quality-detail="quality-author-user-1-significant"',
+            filtered.text,
+        )
+        _check_contributor_detail(
+            client, unescape(profile), Interface("en"), 13
+        )
+        # The open start includes both days on article 1 only once.
+        through = client.get(url(contribution_to=day))
+        assert 'data-sort="2" class="analysis-number"><a ' in through.text
+        assert 'data-contributed-prose data-sort="1300"' in through.text
+        assert 'data-contributed-bytes data-sort="3003"' in through.text
+        cleared = client.get(url())
+        assert 'data-page="1" data-total="12"' in cleared.text
+        assert 'data-contributed-prose data-sort="7300"' in cleared.text
+        assert 'data-contributed-bytes data-sort="13013"' in cleared.text
+
+    def test_contribution_period_follows_article_search_and_order(
+        self,
+    ) -> None:
+        """Apply title and date before sorting and paging authors."""
+        client, url = self._contributor_directory(_contributor_fixture())
+        day = "2026-01-03"
+        result = client.get(
+            url(contribution_from=day, search="article 2|article 3")
+        )
+        assert result.status_code == HTTPStatus.OK
+        assert findall(r'<tr data-matrix-author="([^"]+)"', result.text) == [
+            "Paged Editor 02",
+            "Paged Editor 03",
+            "Paged Editor 01",
+        ]
+        prose = r'data-contributed-prose data-sort="(\d+)"'
+        assert findall(prose, result.text) == ["940", "910", "600"]
+        [detail] = findall(
+            r'href="([^"]+)" data-quality-detail="quality-author-user-1"',
+            result.text,
+        )
+        assert findall(
+            r'<tr data-matrix-page="(\d+)"', client.get(unescape(detail)).text
+        ) == ["3"]
+        first = client.get(url(contribution_from=day, descending=False))
+        second = client.get(_next_quality_page(first.text, Interface("en")))
+        assert findall(r'<tr data-matrix-author="([^"]+)"', second.text) == [
+            "Paged Editor 02",
+            "Paged Editor 01",
+        ]
+        assert 'data-contributed-prose data-sort="6000"' in second.text
+        empty = client.get(url(contribution_from="2026-01-04"))
+        assert 'data-page="1" data-total="0"' in empty.text
+        assert "period_incomplete" not in empty.text
+
+    def test_missing_contribution_dates_do_not_hide_unfiltered_credit(
+        self,
+    ) -> None:
+        """Report missing dates only for the applied selection."""
+        data = _contributor_fixture()
+        del data["analysis"]["article_metadata"]["2"]["contribution_days"]
+        client, url = self._contributor_directory(data)
+        day = "2026-01-02"
+        partial = client.get(url(contribution_to=day))
+        assert partial.status_code == HTTPStatus.OK
+        [details] = findall(r"data-details='([^']+)'", partial.text)
+        assert json.loads(unescape(details))["period_incomplete"] is True
+        assert 'data-contributed-prose data-sort="700"' in partial.text
+        assert "Paged Editor 02" not in partial.text
+        complete = client.get(
+            url(contribution_to=day, expression='~author("Paged Editor 02")')
+        )
+        assert 'data-contributed-prose data-sort="700"' in complete.text
+        assert "period_incomplete" not in complete.text
+        _check_filtered_contributors(client, url(search="article 2"))
+
+    def test_contribution_period_counts_surviving_reference_bytes(
+        self,
+    ) -> None:
+        """Keep a measured zero when only a reference survived."""
+        data = _contributor_fixture()
+        days = data["analysis"]["article_metadata"]["1"]["contribution_days"]
+        days["Paged Editor 01"] = [
+            ["2026-01-01", 0, 1],
+            ["2026-01-02", 600, 1000],
+        ]
+        client, url = self._contributor_directory(data)
+        result = client.get(url(contribution_to="2026-01-01"))
+        assert 'data-page="1" data-total="1"' in result.text
+        assert 'data-contributed-prose data-sort="0"' in result.text
+        assert 'data-contributed-bytes data-sort="1"' in result.text
+        assert 'class="analysis-number">0<small' in result.text
+        assert 'class="analysis-number">0.001<small' in result.text
+
+    def test_invalid_contribution_periods_are_rejected(self) -> None:
+        """Reject malformed bounds and selectors outside the list."""
+        client, url = self._contributor_directory(_contributor_fixture())
+        for invalid in (
+            {"contribution_to": "2026-01-01"},
+            {"contribution_from": "2026-02-29"},
+            {"contribution_from": "20260101"},
+            {"contribution_from": "2026-01-01T12:00:00Z"},
+            {"contribution_to": ""},
+            {"contribution_to": 20260102},
+            {"view": "articles"},
+            {"view": "summary"},
+            {"view": "coverage", "value": "length"},
+            {"view": "chart", "group": "grade", "value": "FA"},
+            {
+                "view": "author",
+                "significant": True,
+                "value": "quality-author-user-1",
+            },
+        ):
+            with self.subTest(invalid=invalid):
+                query = {"contribution_from": "2026-01-02", **invalid}
+                result = client.get(url(**query))
+                assert result.status_code == HTTPStatus.BAD_REQUEST
 
     @staticmethod
     def test_contributor_pages_keep_off_page_rows_and_dialogs_private() -> (

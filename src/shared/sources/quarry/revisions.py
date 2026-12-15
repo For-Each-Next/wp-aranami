@@ -11,7 +11,6 @@ from typing import TYPE_CHECKING
 import polars as pl
 import pywikibot
 from sqlalchemy import (
-    Integer,
     String,
     case,
     cast,
@@ -48,13 +47,12 @@ _MAX_DATED_SOURCES = 100_000
 _TIMESTAMP_WIDTH = 14
 _REVISION_WIDTH = 20
 _SIZE_WIDTH = 10
-_EARLIEST_YEAR = 1900
 _HIDDEN_TEXT = 1
 _HIDDEN_COMMENT = 2
 _HIDDEN_USER = 4
-_ANNUAL_COLUMNS = {
+_DAILY_COLUMNS = {
     "page_id": pl.Int64,
-    "year": pl.Int32,
+    "day": pl.String,
     "edits": pl.Int64,
     "first_edit": pl.String,
     "last_edit": pl.String,
@@ -276,12 +274,11 @@ def _timeline_selection(heads: Mapping[int, tuple[int, int, int]]) -> Select:
             ),
         ),
     )
-    max_year = dt.datetime.now(dt.UTC).year
-    year = cast(func.substr(revision.rev_timestamp, 1, 4), Integer)
+    day = cast(func.substr(revision.rev_timestamp, 1, 8), String)
     return (
         select(
             revision.rev_page.label("page_id"),
-            year.label("year"),
+            day.label("day"),
             func.count().label("edits"),
             func.min(revision.rev_timestamp).label("first_edit"),
             func.max(revision.rev_timestamp).label("last_edit"),
@@ -321,8 +318,9 @@ def _timeline_selection(heads: Mapping[int, tuple[int, int, int]]) -> Select:
             page.page_namespace == 0,
             page.page_is_redirect == 0,
         )
-        .group_by(revision.rev_page, year, selected.c.head, prior.c.rev_id)
-        .limit(len(heads) * (max_year - _EARLIEST_YEAR + 1) + 1)
+        .group_by(revision.rev_page, day, selected.c.head, prior.c.rev_id)
+        .order_by(revision.rev_page, day)
+        .limit(_MAX_ARTICLE_HISTORY + 1)
     )
 
 
@@ -338,9 +336,9 @@ def article_revision_years(
             ID per article. Two zeroes request a full history.
 
     Returns:
-        Annual counts for all editors, UTC timestamps and nullable first
-        and last measurable sizes. Pages missing the target revision are
-        omitted. The returned lower anchor is zero for a full scan.
+        Daily and annual counts, UTC timestamps and nullable first
+        and last measurable sizes. Omit a missing head or a page cut
+        short by the day limit. A zero anchor indicates a full scan.
 
     Raises:
         ValueError: Batch limits or selected revision IDs are invalid.
@@ -354,12 +352,12 @@ def article_revision_years(
     ):
         message = "Article timeline reads require bounded, valid heads."
         raise ValueError(message)
-    return (
+    days = (
         _replica(site.dbName())
         .query(
             _timeline_selection(heads),
             schema_overrides={
-                **_ANNUAL_COLUMNS,
+                **_DAILY_COLUMNS,
                 "head": pl.Int64,
                 "after": pl.Int64,
                 "maximum_id": pl.Int64,
@@ -368,6 +366,27 @@ def article_revision_years(
             },
         )
         .collect()
+    )
+    if days.height > _MAX_ARTICLE_HISTORY:
+        # One more row proves the preceding page IDs are complete.
+        # The last page stays due with its old cursor.
+        days = days.filter(pl.col("page_id") != days["page_id"][-1])
+    return (
+        days
+        .with_columns(pl.col("day").str.to_date("%Y%m%d"))
+        .group_by(
+            "page_id",
+            pl.col("day").dt.year().alias("year"),
+            "head",
+            "after",
+            maintain_order=True,
+        )
+        .agg(
+            pl.col("edits").sum(),
+            pl.struct("day", pl.col("edits").cast(pl.UInt32)).alias("days"),
+            pl.col("first_edit", "first_size").min(),
+            pl.col("last_edit", "size", "maximum_id").max(),
+        )
         .with_columns(
             pl.col("maximum_id").max().over("page_id"),
             pl.col("first_edit", "last_edit").str.to_datetime(

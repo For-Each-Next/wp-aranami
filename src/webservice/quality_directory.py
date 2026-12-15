@@ -6,6 +6,7 @@ import json
 import unicodedata
 from base64 import b64decode, urlsafe_b64encode
 from binascii import Error as Base64Error
+from bisect import bisect_left, bisect_right
 from functools import lru_cache, partial
 from operator import itemgetter
 from time import monotonic
@@ -30,9 +31,11 @@ from shared.article_query import (
     uses_wiki,
     values,
 )
+from shared.support.dates import valid_iso_period
 from webservice.presentation import (
     Interface,
     display_title,
+    grouped_number,
     kilobyte_label,
     timestamp,
 )
@@ -73,6 +76,7 @@ _VIEWS = {
 }
 _ARTICLE_DETAIL_KINDS = {"details", "authorship"}
 _MAX_PAGE_ID = (1 << 63) - 1
+_PERIOD_FIELDS = ("contribution_from", "contribution_to")
 _FIELD_TYPES = {
     **dict.fromkeys(
         (
@@ -84,6 +88,7 @@ _FIELD_TYPES = {
             "value",
             "expression",
             "query_generation",
+            *_PERIOD_FIELDS,
         ),
         str,
     ),
@@ -142,6 +147,8 @@ _CONTRIBUTORS_COLUMN = _COLUMNS.index("authors")
 COUNTERPART_COLUMN = len(_COLUMNS)
 _COHORT_FILTERS = (
     "cells",
+    "year",
+    *_PERIOD_FIELDS,
     "search",
     "author",
     "role",
@@ -278,11 +285,10 @@ def _snapshot(path: Path, name: str, identity: tuple) -> dict:
     Raises:
         LookupError: The requested generation is no longer available.
     """
-    content = quality_pages.read_resource(path, name)
-    if content is None:
+    saved = quality_pages.read_directory(path, name)
+    if saved is None:
         message = "The article directory has expired."
         raise LookupError(message)
-    saved = json.loads(content)
     return directory_record(saved, (path, name, identity))
 
 
@@ -346,6 +352,13 @@ def _validate_query(value: object, *, counterpart: bool = False) -> dict:
         or value.get("role", "main") not in {"main", "significant", "all"}
     ):
         message = "Invalid directory search controls."
+        raise ValueError(message)
+    if any(key in value for key in _PERIOD_FIELDS) and (
+        value["view"] not in {"authors", "author"}
+        or value.get("significant")
+        or not valid_iso_period(*(value.get(key) for key in _PERIOD_FIELDS))
+    ):
+        message = "Invalid contribution period."
         raise ValueError(message)
     if value["view"] == "article":
         history = counterpart and value.get("value") == "history"
@@ -768,9 +781,67 @@ def _page(rows: list, query: dict) -> dict:
     }
 
 
+def _period_measurement(
+    days: list, start: str | None, end: str | None
+) -> tuple[int | None, int] | None:
+    """Seek the selected part of one editor's sorted daily index.
+
+    Returns:
+        Prose and raw bytes or no surviving work in this period.
+    """
+    by_day = itemgetter(0)
+    first = bisect_left(days, start, key=by_day) if start else 0
+    stop = bisect_right(days, end, key=by_day) if end else len(days)
+    if first >= stop:
+        return None
+    # A failed prose alignment applies to the entire revision.
+    prose = None if days[first][1] is None else 0
+    size = 0
+    for index in range(first, stop):
+        _, units, raw = days[index]
+        if prose is not None:
+            prose += units
+        size += raw
+    return prose, size
+
+
+def _selected_contributions(
+    saved: dict,
+    name: str,
+    ids: set[int],
+    query: dict,
+) -> tuple[set[int], list[tuple[int, int | None, int | None]], bool]:
+    """Select one editor's surviving work within the article set.
+
+    Returns:
+        Main page IDs, significant measurements and whether dates
+        were missing for any of the selected contributions.
+    """
+    main = ids.intersection(saved["authors"][name])
+    contributions = saved["contributions"][name]
+    start, end = (query.get(key) for key in _PERIOD_FIELDS)
+    if not (start or end):
+        return main, contributions, False
+    metadata = saved.get("article_metadata", {})
+    dated = []
+    incomplete = False
+    for page_id, _, _ in contributions:
+        if page_id not in ids:
+            continue
+        breakdown = metadata.get(str(page_id), {}).get("contribution_days")
+        days = (breakdown or {}).get(name)
+        if not days:
+            incomplete = True
+            continue
+        if measurement := _period_measurement(days, start, end):
+            dated.append((page_id, *measurement))
+    return main.intersection(row[0] for row in dated), dated, incomplete
+
+
 def _author_totals(
     author: dict,
-    saved: dict,
+    credit: int,
+    contributions: list[tuple[int, int | None, int | None]],
     ids: set[int],
     interface: Interface,
 ) -> dict:
@@ -779,14 +850,24 @@ def _author_totals(
     Returns:
         The profile with selected counts and display labels.
     """
-    name = author["name"]
-    credit = len(ids.intersection(saved["authors"][name]))
     return {
         **author,
         "credit": credit,
         **article_count_label(credit, interface),
-        **author_contribution_measurements(saved["contributions"][name], ids),
+        **author_contribution_measurements(contributions, ids),
     }
+
+
+def _exact_thousands(value: int | None) -> str:
+    """Display even a single unit in the period's thousands column.
+
+    Returns:
+        Exact decimal thousands or the unknown marker.
+    """
+    if value is None:
+        return "—"
+    whole, fraction = divmod(value, 1000)
+    return f"{grouped_number(whole)}.{fraction:03d}".rstrip("0").rstrip(".")
 
 
 def _authors_page(
@@ -807,11 +888,19 @@ def _authors_page(
     if summaries is None:
         message = "The contributor directory has expired."
         raise LookupError(message)
-    authors = [
-        _author_totals(author, saved, ids, interface)
-        for author in sorted(summaries.values(), key=itemgetter("number"))
-        if ids.intersection(saved["authors"][author["name"]])
-    ]
+    authors = []
+    incomplete = False
+    for author in sorted(summaries.values(), key=itemgetter("number")):
+        main, contributions, missing = _selected_contributions(
+            saved, author["name"], ids, query
+        )
+        incomplete |= missing
+        if main:
+            authors.append(
+                _author_totals(
+                    author, len(main), contributions, ids, interface
+                )
+            )
     key = _AUTHOR_COLUMNS[query.get("column", 3)]
     keys = {
         "name": lambda author: author["name"].casefold(),
@@ -819,7 +908,7 @@ def _authors_page(
             "value",
         ),
     }
-    return _page(
+    result = _page(
         _sort_rows(
             authors,
             keys.get(key, itemgetter(key)),
@@ -827,6 +916,13 @@ def _authors_page(
         ),
         query,
     )
+    if any(key in query for key in _PERIOD_FIELDS):
+        for row in result["rows"]:
+            for key in ("contributed_prose", "contributed_bytes"):
+                row[f"{key}_label"] = _exact_thousands(row[key])
+    if incomplete:
+        result["period_incomplete"] = True
+    return result
 
 
 def _author_page(
@@ -848,12 +944,14 @@ def _author_page(
     if author is None:
         message = "The contributor is unavailable."
         raise LookupError(message)
-    name = author["name"]
+    ids = {row["page_id"] for row in cohort}
+    main, measurements, _ = _selected_contributions(
+        saved, author["name"], ids, query
+    )
     contributions = {}
     if query.get("significant"):
         contributions = {
-            page_id: (prose, size)
-            for page_id, prose, size in saved["contributions"][name]
+            page_id: (prose, size) for page_id, prose, size in measurements
         }
         measured = [
             {
@@ -865,17 +963,17 @@ def _author_page(
             if row["page_id"] in contributions
         ]
     else:
-        main = set(saved["authors"][name])
         measured = [row for row in cohort if row["page_id"] in main]
     result = _page(_sort_articles(measured, record, query, interface), query)
-    original = {row["page_id"]: row for row in cohort}
     kind = "significant_" if query.get("significant") else ""
     dialog = author[f"{kind}popup_id"]
-    article_metadata = saved.get("article_metadata", {})
     articles = article_rows(
         {
-            "articles": [original[row["page_id"]] for row in result["rows"]],
-            "article_metadata": article_metadata,
+            "articles": [
+                record["articles_by_id"][row["page_id"]]
+                for row in result["rows"]
+            ],
+            "article_metadata": saved.get("article_metadata", {}),
         },
         interface,
     )
@@ -896,7 +994,9 @@ def _author_page(
     return {
         **result,
         "rows": articles,
-        "author": _author_totals(author, saved, set(original), interface),
+        "author": _author_totals(
+            author, len(main), measurements, ids, interface
+        ),
     }
 
 

@@ -2101,6 +2101,47 @@ class TestMaintenance(_ServiceRuntime):
             stopped=stop,
         )
 
+    def test_migration_can_outlive_a_sweep_and_fail_independently(
+        self,
+    ) -> None:
+        """Keep statistics eligible after an unreadable checkpoint."""
+        self.enable()
+        stop = Event()
+        record_completion(self.runtime, f"fetch-{PROJECT_REFRESH}", self.cycle)
+        record_fetch(self.runtime, self.cycle, "succeeded")
+        for wiki in ("enwiki", "zhwiki"):
+            record_completion(
+                self.runtime,
+                f"{PROJECT_REVISIONS}-sweep-{wiki}",
+                self.cycle - dt.timedelta(hours=1),
+            )
+        migration = maintenance.revision_migration
+        with (
+            mock.patch.object(maintenance, "run_worker") as worker,
+            mock.patch.object(
+                maintenance, "backfill_complete", return_value=False
+            ),
+            mock.patch.object(maintenance, "database_name", return_value="db"),
+            mock.patch.object(migration, "_admitted", return_value=True),
+        ):
+            with mock.patch.object(migration, "pending", return_value=True):
+                _run_backfill(stop)
+            assert [call.args[1] for call in worker.call_args_list] == [
+                PROJECT_REVISIONS,
+                ARTICLE_STATISTICS,
+            ]
+            worker.reset_mock()
+            with (
+                mock.patch.object(
+                    migration, "read_json_object", side_effect=OSError
+                ),
+                self.assertLogs(migration.__name__, level="WARNING"),
+            ):
+                _run_backfill(stop)
+            assert [call.args[1] for call in worker.call_args_list] == [
+                ARTICLE_STATISTICS
+            ]
+
     def test_revision_backfill_preserves_the_statistics_window(self) -> None:
         """Keep both workers eligible when statistics is also due."""
         self.enable()

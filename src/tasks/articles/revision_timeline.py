@@ -21,6 +21,7 @@ from data.articles.prose_measurements import ZH_LIST_GRADES
 from data.collection_leases import collection_lease
 from data.revisions import RevisionStore
 from shared.assessment_profiles import ZHWIKI_VIDEO_GAMES, assessment_profile
+from shared.config import REFRESH_SECONDS
 from shared.sources.quarry.revisions import (
     ARTICLE_TIMELINE_BATCH_SIZE,
     ArticleHistoryLimitError,
@@ -96,13 +97,14 @@ def _scope(membership: pl.DataFrame, wiki: str) -> pl.DataFrame:
 
 
 def _pending(runtime: Path, scope: pl.DataFrame, wiki: str) -> pl.DataFrame:
-    """Select changed heads and rotate full scans through older pages.
+    """Select changed heads, due scans and missing day indexes.
 
     Returns:
         Ordered targets with their exact head and revision anchors.
         Full scans also detect imports or removals with an unchanged
         head. Unchanged recent histories require no source query.
     """
+    now = dt.datetime.now(dt.UTC)
     joined = (
         scope
         .join(
@@ -114,7 +116,8 @@ def _pending(runtime: Path, scope: pl.DataFrame, wiki: str) -> pl.DataFrame:
         .with_columns(
             pl.col("previous", "maximum_id").fill_null(0),
             pl.col("aggregate").fill_null(value=False),
-            (pl.col("reconciled_at") <= dt.datetime.now(dt.UTC) - _RECONCILE)
+            pl.col("needs_days").fill_null(value=False),
+            (pl.col("reconciled_at") <= now - _RECONCILE)
             .fill_null(value=False)
             .alias("due"),
         )
@@ -122,9 +125,16 @@ def _pending(runtime: Path, scope: pl.DataFrame, wiki: str) -> pl.DataFrame:
             (pl.col("head") != pl.col("previous")).alias("changed"),
         )
     )
+    # Give one of every four positions to rebuilding annual-only
+    # histories. Either queue can use all slots if the other runs out.
+    migrate = pl.col("needs_days") & ~pl.col("changed")
+    position = pl.int_range(pl.len()).over(migrate)
+    # Rotate even if the previous quarter verified no rebuilds.
+    quarter = int(now.timestamp()) // REFRESH_SECONDS
+    rebuild_position = (position - quarter) % pl.len().over(migrate)
     return (
         joined
-        .filter(pl.col("changed") | pl.col("due"))
+        .filter(pl.col("changed") | pl.col("due") | pl.col("needs_days"))
         .sort(
             "changed",
             "reconciled_at",
@@ -134,12 +144,21 @@ def _pending(runtime: Path, scope: pl.DataFrame, wiki: str) -> pl.DataFrame:
             descending=[True, False, True, False, False],
             nulls_last=[False, False, True, True, True],
         )
+        .sort(
+            pl
+            .when(migrate)
+            .then(rebuild_position * 4 + 3)
+            .otherwise(position * 4 // 3)
+        )
         .select(
             "page_id",
             "head",
             *(
                 pl
-                .when(pl.col("due") & (pl.col("previous") <= pl.col("head")))
+                .when(
+                    (pl.col("due") | pl.col("needs_days"))
+                    & (pl.col("previous") <= pl.col("head"))
+                )
                 .then(0)
                 .otherwise(pl.col(name))
                 .alias(name)
@@ -277,7 +296,7 @@ def _annual(
     """Summarize only the new suffix of a verified local history.
 
     Returns:
-        Ordered public samples and annual edit counts. A missing or
+        Ordered public samples, daily and annual counts. A missing or
         altered anchor requests replacement of the entire series.
     """
     head = history["revision_id"][-1]
@@ -296,6 +315,13 @@ def _annual(
         .group_by(pl.col("timestamp").dt.year().alias("year"))
         .agg(
             pl.len().alias("edits"),
+            pl
+            .col("timestamp")
+            .dt.date()
+            .alias("day")
+            .value_counts(name="edits")
+            .sort()
+            .alias("days"),
             pl.col("timestamp").first().alias("first_edit"),
             pl.col("timestamp").last().alias("last_edit"),
             *(
