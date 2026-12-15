@@ -1894,10 +1894,10 @@ async function checkInterface(assetRoot) {
                 ? {through: '2026-12-31', aligned: true, marked: ['2025', '2026'], vertices: [8], years: 2}
                 : {through: '2026-03-01', aligned: true, marked: ['2020', '2021', '2022', '2023', '2024', '2025'], vertices: [25], years: 7},
             'Use quarter samples with dots aligned to completed year ends only');
-            if (locale === 'zh-hans' && width === 1440) {
+            if (locale === 'zh-hans' && geometry.viewport === 1440) {
                 await evaluate('document.getElementById("quality-history-annual").scrollIntoView({block: "start", behavior: "instant"})');
                 const shot = await call('Page.captureScreenshot', {format: 'png', captureBeyondViewport: false}, sessionId);
-                fs.writeFileSync(path.join(outputRoot, `${locale}-${surface}-quarters-${width}.png`), Buffer.from(shot.data, 'base64'));
+                fs.writeFileSync(path.join(outputRoot, `${locale}-${surface}-quarters-${geometry.viewport}.png`), Buffer.from(shot.data, 'base64'));
             }
             if (geometry.viewport === 320) {
                 assert.ok(geometry.documentFits, `${locale} ${surface} fits the page at 320px`);
