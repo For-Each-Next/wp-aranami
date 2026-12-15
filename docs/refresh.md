@@ -65,7 +65,13 @@ The website fetch checks introductions for the saved ranking within
 the same bounded pass as the live sections. Before changing the update
 time the publisher matches the selected ranking to the saved introductions
 for this cycle's public article heads. It can use either collector's
-verified text without waiting for another daily download.
+verified text without waiting for another daily download. Keep a new
+ranking private until every public article has its original introduction.
+While waiting, recheck the previously published ranking against the
+current heads. Keep its date, traffic source and successful observation
+together if it still qualifies. Otherwise leave the ranking unavailable
+and publish the other sections. Retry missing text on the next live pass.
+Confirmed restrictions and redirects allow metrics only.
 Badges join fresh assessments to the available Wikidata coverage and can
 defer a new external title until a later base query. A successful worker
 can therefore leave a prior observation selected.

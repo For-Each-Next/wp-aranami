@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "includes/quality_authorship_tables.html" import assessment_label %}
+{% from "includes/quality_authorship_tables.html" import assessment_label, chinese_article_link %}
 {% from "includes/reader_components.html" import accordion %}
 {% from "includes/table_pager.html" import pager, pager_fields with context %}
 {% set directory = history.directory | default({}) %}
@@ -161,7 +161,7 @@
           <td>{% if article.listed_date %}<time datetime="{{ article.listed_date }}">{{ article.listed_date_label }}</time>{% else %}<span class="context">{{ article.listed_date_label }}</span>{% endif %}</td>
           <td>{{ article.workgroups | join(list_separator) }}</td>
           <td>{{ article.notes | join(list_separator) }}</td>
-          {% if directory.english %}<td>{% if article.zh_article %}<bdi lang="zh">{{ article.zh_article }}</bdi>{% endif %}</td>{% endif %}
+          {% if directory.english %}<td>{{ chinese_article_link(article) }}</td>{% endif %}
         </tr>
         {% endfor %}
       </tbody>

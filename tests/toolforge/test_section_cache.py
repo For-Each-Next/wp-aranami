@@ -19,6 +19,7 @@ from pywikibot.exceptions import NoPageError
 from wiki_fixtures import offline_site
 
 from data.articles.milestone_store import SCHEMA as MILESTONE_SCHEMA
+from data.caching.dashboard_visibility import ranking_cards
 from data.newsletter.schema import read_newsletter_data
 from data.website import (
     REPORT_KEYS,
@@ -1009,6 +1010,145 @@ class TestDashboardCapture(DashboardFixture):
         assert card["views"] == 1234
         assert "旧介绍" not in output.read_text()
         self.popularity.assert_called_once()
+
+    def test_live_pass_prioritizes_empty_ranked_original(self) -> None:
+        """Complete a saved candidate before fetching optional text."""
+        runtime = self.cache
+        self.cache /= "data/parsed"
+        title = "酒鬼女神的酒诡"
+        members = self.membership.return_value.with_columns(
+            page_namespace=pl.lit(0),
+            full_title=pl.Series(["Game", title]),
+            page_title=pl.Series(["Game", title]),
+        )
+        self.membership.return_value = members
+        self.popularity.return_value["items"] = [
+            {
+                "title": title,
+                "url": f"https://zh.wikipedia.org/wiki/{title}",
+                "views": 1234,
+                "rank": 1,
+                "site_rank": 6,
+            }
+        ]
+        self.collectors["good"].return_value = [
+            {
+                "title": "Game",
+                "url": "https://zh.wikipedia.org/wiki/Game",
+                "date": self.clock.date().isoformat(),
+            }
+        ]
+        first = self._collect(only_reports=frozenset({"pageviews"}))
+        assert first["pageviews"]["items"][0]["extract_zh"] is None
+        ranking = self.cache / "pageviews.json"
+        original = ranking.read_bytes()
+        self.reader.summary.reset_mock()
+        self.reader.summary.return_value = "恢复的导语。"
+        elapsed = dt.timedelta(minutes=15)
+        cycle = self.clock + elapsed
+        with (
+            patch.object(
+                website.project_base,
+                "project_members",
+                return_value=(cycle, members),
+            ),
+            patch("data.caching.extracts._MAX_REQUESTS", 1),
+        ):
+            assert (
+                ranking_cards(runtime, first, cycle=cycle, observed=cycle)
+                is None
+            )
+            self._collect(elapsed, only_reports=LIVE_REPORTS)
+            ready = ranking_cards(runtime, first, cycle=cycle, observed=cycle)
+        assert ready
+        assert ready[0]["extract_zh"] == "恢复的导语。"
+        assert ready[0]["extract"] is None
+        self.reader.summary.assert_called_once_with(title, "zh", 22, 102)
+        assert ranking.read_bytes() == original
+        self.popularity.assert_called_once()
+
+    def test_pending_ranking_retains_only_reverified_observations(
+        self,
+    ) -> None:
+        """Wait for all leads while keeping traffic and news dates."""
+        self.cache /= "data/parsed"
+        output = self.cache / "dashboard.json"
+        self.popularity.return_value = self._pageviews(age=2)
+        previous = self._game_ranking()
+        save_snapshot(output, previous)
+        elapsed = dt.timedelta(minutes=15)
+        cycle = self.clock + elapsed
+        candidate = self._collect(elapsed, only_reports=LIVE_REPORTS)
+        incoming = self._pageviews()
+        incoming["items"] = [
+            *previous["pageviews"]["items"],
+            {
+                "title": "Next",
+                "url": "https://zh.wikipedia.org/wiki/Next",
+                "rank": 2,
+                "views": 900,
+            },
+        ]
+        candidate["pageviews"] = incoming
+        candidate["reports"]["pageviews"].update(
+            last_success_at=cycle.isoformat(),
+            last_attempt_at=cycle.isoformat(),
+            source_config_id="a" * 64,
+        )
+        for source in candidate["sources"]:
+            if source["url"] == previous["pageviews"]["source_url"]:
+                source["url"] = incoming["source_url"]
+        members = self.membership.return_value.with_columns(
+            page_title=pl.col("full_title"),
+        )
+        with (
+            patch.object(website, "DEFAULT_OUTPUT", output),
+            patch.object(website, "collection_run"),
+            patch.object(
+                website,
+                "collect_dashboard",
+                side_effect=lambda *_a, **_kw: deepcopy(candidate),
+            ),
+            patch.object(
+                website.project_base, "observed_at", return_value=cycle
+            ),
+            patch.object(
+                website.project_base,
+                "project_members",
+                return_value=(cycle, members),
+            ) as selected,
+            self.assertLogs("runtime.reporting.website", level="WARNING"),
+        ):
+            website.publish(cycle)
+            retained = read_dashboard(output)
+            assert retained["updated_at"] == cycle.isoformat()
+            assert retained["pageviews"] == previous["pageviews"]
+            report = retained["reports"]["pageviews"]
+            assert report["last_attempt_at"] == cycle.isoformat()
+            for field in ("last_success_at", "source_config_id"):
+                assert report[field] == previous["reports"]["pageviews"][field]
+            assert previous["sources"][0] in retained["sources"]
+            assert incoming["source_url"] not in output.read_text()
+
+            # A new revision makes even the previous ranking incomplete.
+            selected.return_value = (
+                cycle,
+                members.with_columns(
+                    page_revision=pl.lit(103, dtype=pl.Int64)
+                ),
+            )
+            website.publish(cycle)
+            unavailable = read_dashboard(output)
+            assert unavailable["pageviews"] is None
+            assert (
+                unavailable["reports"]["pageviews"]["last_success_at"] is None
+            )
+            assert (
+                unavailable["reports"]["pageviews"]["source_config_id"] is None
+            )
+            assert previous["sources"][0] not in unavailable["sources"]
+            assert incoming["source_url"] not in output.read_text()
+            assert "旧介绍" not in output.read_text()
 
     def test_saved_ranking_switches_only_after_introductions(
         self,

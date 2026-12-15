@@ -108,6 +108,28 @@ def assessment_color(code: str, dimension: str) -> str:
     return _PROFILE.color(code, dimension)
 
 
+def chinese_counterpart(
+    title: str | None, raw: str | None, locale: str
+) -> dict:
+    """Present a saved Chinese link using the Chinese project scale.
+
+    Returns:
+        A localized link with a swatch for a recognized assessment.
+    """
+    if not title:
+        return {}
+    chinese = Interface(locale)
+    grade = _PROFILE.resolve(raw, "class")
+    return {
+        "zh_title": article_title(title, chinese),
+        "zh_url": title_url(title),
+        "zh_grade": grade_label(grade.code, chinese) if grade else None,
+        "zh_grade_color": assessment_color(grade.code, "class")
+        if grade
+        else None,
+    }
+
+
 def assessment_ranks(codes: tuple[str, ...] | list[str]) -> dict[str, int]:
     """Rank the first declared assessment highest, omitting unknowns.
 

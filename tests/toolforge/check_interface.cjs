@@ -1890,12 +1890,16 @@ async function checkInterface(assetRoot) {
             const details = await evaluate(`(() => {
                 const directory = document.querySelector('.quality-history-article-table');
                 const counterpart = directory.tBodies[0].rows[0].lastElementChild.querySelector('a');
+                const swatch = counterpart.previousElementSibling;
+                const ungraded = directory.tBodies[0].rows[2].lastElementChild;
                 const events = document.querySelector('[aria-labelledby="quality-history-events"]');
                 const heading = document.querySelector('h1');
                 return {
                     heading: heading.getAttribute('aria-label') ?? heading.textContent.trim(),
                     counterpartHeading: directory.tHead.rows[0].lastElementChild.textContent.trim(),
                     link: [counterpart.hostname, decodeURIComponent(counterpart.pathname), counterpart.textContent.trim()],
+                    grade: [swatch.getAttribute('aria-label'), swatch.title, swatch.querySelector('rect').getAttribute('fill')],
+                    plainLink: Boolean(ungraded.querySelector(':scope > a[lang="zh"]')) && !ungraded.querySelector('.analysis-swatch'),
                     noCounterpart: !directory.tBodies[0].rows[1].lastElementChild.textContent.trim(),
                     charts: [...document.querySelectorAll('[data-quality-recognition-chart], [data-quality-history-chart]')].length,
                     eventGrades: [...events.querySelectorAll('input[name=grade]')].map(input => input.value),
@@ -1903,10 +1907,12 @@ async function checkInterface(assetRoot) {
                     catalog: document.querySelector('main a[href^="/article-list-enwiki/"]').pathname,
                 };
             })()`);
+            const label = interfaceMessages['assessment.short_class.BL'][locale];
             assert.deepEqual(details, {
                 heading: interfaceMessages['quality_history.enwiki_heading'][locale],
                 counterpartHeading: interfaceMessages['enwiki_articles.zh_article'][locale],
                 link: ['zh.wikipedia.org', '/wiki/街機冒險', locale === 'zh-hans' ? '街机冒险' : '街機冒險'],
+                grade: [label, label, '#B2FF66'], plainLink: true,
                 noCounterpart: true, charts: 2, eventGrades: ['FA', 'FL', 'GA'],
                 eventSources: ['en.wikipedia.org'], catalog: '/article-list-enwiki/',
             }, 'the English history shares the charts and directory with English evidence and optional Chinese counterparts');

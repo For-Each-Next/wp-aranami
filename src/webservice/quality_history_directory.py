@@ -48,6 +48,7 @@ class QualityArticle(TypedDict):
     workgroups: list[str]
     notes: list[str]
     zh_title: str | None
+    zh_class: str | None
 
 
 def workgroups(wiki: str) -> tuple[str, ...]:
@@ -225,6 +226,7 @@ def _chinese_articles(
                 ],
                 notes=notes,
                 zh_title=None,
+                zh_class=None,
             ),
         )
     return articles
@@ -285,7 +287,7 @@ def _english_cohort(
             enwiki_directory
             .read(runtime, "details")
             .filter(pl.col("scope_at") <= stamp)
-            .select("page_id", "zh_title")
+            .select("page_id", "zh_title", "zh_class")
         )
         rows = rows.join(links, on="page_id", how="left", validate="1:1")
     return stamp, rows
@@ -319,6 +321,7 @@ def _english_articles(
                 workgroups=[key for key in groups if key in labels],
                 notes=[key for key in labels if key not in groups],
                 zh_title=row.get("zh_title"),
+                zh_class=row.get("zh_class"),
             ),
         )
     return articles

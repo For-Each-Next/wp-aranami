@@ -89,6 +89,13 @@
 <a href="{{ article.url }}"{% if article.source_wiki == 'enwiki' %} lang="en" dir="auto"{% endif %}>{{ article.title_label }}</a>
 {%- endmacro %}
 
+{% macro chinese_article_link(article) -%}
+{%- if article.zh_url -%}
+  {% set zh_link %}<a hreflang="zh" lang="zh" dir="auto" href="{{ article.zh_url }}"{% if article.zh_grade %} title="{{ article.zh_grade }}"{% endif %}>{{ article.zh_title }}</a>{% endset %}
+  {{ assessment_label(zh_link, article.zh_grade_color, description=article.zh_grade) if article.zh_grade_color else zh_link }}
+{%- endif -%}
+{%- endmacro %}
+
 {% macro quality_article_cells(article, number, show_contributors=true, show_counterpart=false, show_daily_views=false) -%}
 <td class="analysis-number">{{ number }}</td>
 <td data-sort="{{ article.title_label }}">{{ quality_article_link(article) }}{{ detail_info(article.article_popup_id, article.article_popup_title, article.article_detail_url) }}{% if article.counterpart_url %}<a href="{{ article.counterpart_url }}" class="article-query-counterpart" lang="en">{{ article.counterpart_label }}</a>{% endif %}</td>
@@ -107,10 +114,7 @@
 <td data-sort="{{ article.prose_characters if article.prose_characters is not none else '' }}" class="analysis-number">{{ prose_measurement(article.characters_label, article.prose_characters) }}</td>
 <td data-sort="{{ article.source_bytes if article.source_bytes is not none else '' }}" class="analysis-number">{{ size_measurement(article.source_label, article.source_bytes) }}</td>
 {% if show_counterpart %}
-<td class="enwiki-counterpart" data-sort="{{ article.zh_title or '' }}">{%- if article.zh_url -%}
-  {% set zh_link %}<a hreflang="zh" lang="zh" dir="auto" href="{{ article.zh_url }}"{% if article.zh_grade %} title="{{ article.zh_grade }}"{% endif %}>{{ article.zh_title }}</a>{% endset %}
-  {{ assessment_label(zh_link, article.zh_grade_color, description=article.zh_grade) if article.zh_grade_color else zh_link }}
-{%- endif -%}</td>
+<td class="enwiki-counterpart" data-sort="{{ article.zh_title or '' }}">{{ chinese_article_link(article) }}</td>
 {% elif show_daily_views %}
 {% set views = article.daily_views | default(none) %}
 <td data-sort="{{ views if views is not none else '' }}" class="analysis-number">{{ article.daily_views_label | default('—') }}{% if views is not none %}{{ measurement_unit(t.quality_analysis.daily_views_unit_one if views == 1 else t.quality_analysis.daily_views_unit) }}{% endif %}</td>

@@ -22,8 +22,8 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
 
-class TestArticleExtractCache(TestCase):
-    """Reuse article text across reports, restarts, and failures."""
+class ExtractFixture(TestCase):
+    """Provide a controlled source and disposable checkpoint."""
 
     def setUp(self) -> None:
         """Prepare a disposable cache and fake summary source."""
@@ -80,6 +80,10 @@ class TestArticleExtractCache(TestCase):
             max_bytes=8 * 1024 * 1024,
         ).write(self.path, frame)
 
+
+class TestArticleExtractCache(ExtractFixture):
+    """Reuse article text across reports, restarts, and failures."""
+
     def test_reuses_duplicate_titles_across_reports_and_restarts(self) -> None:
         """Fetch once while preserving repeated appearances."""
         cache = self._cache()
@@ -114,14 +118,45 @@ class TestArticleExtractCache(TestCase):
         assert self.fetch.call_count == 10
         self.fetch.assert_called_with("Game", "zh-hk", 1, 12)
 
-    def test_empty_extracts_are_cached_without_repeated_requests(self) -> None:
-        """Reuse a verified empty lead until its dependencies change."""
+    def test_empty_original_recovers_without_an_edit(self) -> None:
+        """Retry only the original after a day of empty responses."""
         self.fetch.return_value = None
         cache = self._cache()
         assert cache.enrich(self.records)[0]["extract"] is None
         cache.save()
-        assert self._cache(hours=40).enrich(self.records)[0]["extract"] is None
+        assert self._cache(hours=23).enrich(self.records)[0]["extract"] is None
         assert self.fetch.call_count == 5
+        self.fetch.reset_mock()
+        self.fetch.return_value = "恢复。"
+        [row] = self._cache(hours=24).enrich(self.records)
+        assert row["extract_zh"] == "恢复。"
+        assert row["extract"] is None
+        self.fetch.assert_called_once_with("Game", "zh", 1, 11)
+
+    def test_ranked_original_retries_empty_once_per_quarter(self) -> None:
+        """Respect deadlines and give other ranked articles a turn."""
+        self.fetch.return_value = None
+        self._cache().enrich(self.records, ranked=["Game"])
+        self.fetch.reset_mock()
+        self._cache(hours=0.1).enrich(self.records, ranked=["Game"])
+        self.fetch.assert_not_called()
+        rows = [*self.records, {"title": "Other"}]
+        self.fetch.return_value = "恢复。"
+        with patch("data.caching.extracts._MAX_REQUESTS", 1):
+            first = self._cache(hours=0.25).enrich(
+                rows, ranked=["Game", "Other"]
+            )
+            assert first[0]["extract_zh"] is None
+            assert first[1]["extract_zh"] == "恢复。"
+            second = self._cache(hours=0.5).enrich(
+                rows, ranked=["Game", "Other"]
+            )
+            assert second[0]["extract_zh"] == "恢复。"
+            assert second[1] == first[1]
+        assert self.fetch.call_args_list == [
+            call("Other", "zh", 2, 22),
+            call("Game", "zh", 1, 11),
+        ]
 
     def test_only_partial_empty_variants_retry_after_a_day(self) -> None:
         """Retry an empty script only when its own article has text."""
@@ -143,9 +178,12 @@ class TestArticleExtractCache(TestCase):
         self.fetch.return_value = None
         assert self._cache(hours=23.75).enrich(records) == first
         self.fetch.assert_not_called()
-        with patch("data.caching.extracts._MAX_REQUESTS", 1):
+        with patch("data.caching.extracts._MAX_REQUESTS", 2):
             assert self._cache(hours=24).enrich(records) == first
-        self.fetch.assert_called_once_with("Game", "zh-hans", 1, 11)
+        assert self.fetch.call_args_list == [
+            call("Other", "zh", 2, 22),
+            call("Game", "zh-hans", 1, 11),
+        ]
         self.fetch.return_value = "新介紹。"
         refreshed = self._cache(hours=24.25).enrich(records)
         assert refreshed[0]["extract_hant"] == "新介紹。"
@@ -157,8 +195,11 @@ class TestArticleExtractCache(TestCase):
             self._cache(hours=48).enrich(records)[0]["extract"] == "新介绍。"
         )
         assert self.fetch.call_args_list == [
-            call("Game", variant, 1, 11)
-            for variant in ("zh-hans", "zh-hant", "zh-hans")
+            call("Other", "zh", 2, 22),
+            call("Game", "zh-hans", 1, 11),
+            call("Game", "zh-hant", 1, 11),
+            call("Other", "zh", 2, 22),
+            call("Game", "zh-hans", 1, 11),
         ]
 
     def test_original_variant_reuses_cached_scripts(self) -> None:
@@ -427,6 +468,10 @@ class TestArticleExtractCache(TestCase):
         assert [call.args[0] for call in self.fetch.call_args_list] == [
             "Other"
         ] * 5
+
+
+class TestExtractBudget(ExtractFixture):
+    """Check request limits across repeated calls and restarts."""
 
     def test_deadline_checkpoints_completed_variants(self) -> None:
         """Save partial progress before the next worker resumes."""

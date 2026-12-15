@@ -199,15 +199,16 @@ class TestDashboardVisibility(TestCase):
         )
         cache.enrich(self.snapshot["pageviews"]["items"])
 
-        def cards() -> list[dict]:
+        def cards() -> list[dict] | None:
             """Return the publisher's selected traffic cards."""
             return dashboard_visibility.ranking_cards(
                 self.runtime, self.snapshot, cycle=_NOW, observed=_NOW
             )
 
-        assert cards()[0]["extract"] == "Current."
+        current = cards()
+        assert current
+        assert current[0]["extract"] == "Current."
         for change in (
-            {"page_deleted": 1},
             {"page_revision": 51},
             {"page_id": 17},
             {"page_touched": _NOW + dt.timedelta(seconds=1)},
@@ -217,7 +218,16 @@ class TestDashboardVisibility(TestCase):
                     _NOW,
                     self.members.with_columns(**change),
                 )
-                [card] = cards()
+                assert cards() is None
+        for change in ({"page_deleted": 1}, {"page_is_redirect": 1}):
+            with self.subTest(change=change):
+                self.selection.return_value = (
+                    _NOW,
+                    self.members.with_columns(**change),
+                )
+                redacted = cards()
+                assert redacted
+                [card] = redacted
                 assert card["extract"] is None
                 assert card["extract_zh"] is None
                 assert card["rank"] == 1
@@ -227,6 +237,53 @@ class TestDashboardVisibility(TestCase):
         )
         with self.assertRaisesRegex(ValueError, "same project observation"):
             cards()
+
+    def test_every_public_rank_requires_a_verified_original(self) -> None:
+        """Check both caches and wait for the last missing article."""
+        rows = []
+        self.snapshot["pageviews"] = {"items": rows}
+
+        def cards() -> list[dict] | None:
+            """Return the selected ranking without a network read."""
+            return dashboard_visibility.ranking_cards(
+                self.runtime, self.snapshot, cycle=_NOW, observed=_NOW
+            )
+
+        assert cards() == []
+        self.selection.assert_not_called()
+        rows.extend([
+            {"title": "Game", "rank": 1, "extract_zh": "Obsolete."},
+            {"title": "Other Game", "rank": 2},
+        ])
+        assert cards() is None
+        members = self.members.with_columns(
+            full_title=pl.col("page_title").str.replace_all("_", " ")
+        )
+        hourly = ExtractCache(
+            self.path.parent / "pageview-extracts",
+            _NOW,
+            lambda title, variant, *_: (
+                None
+                if title == "Other Game" and variant == "zh"
+                else "Verified."
+            ),
+            membership=members,
+        )
+        assert hourly.enrich(rows)[1]["extract"] == "Verified."
+        assert cards() is None
+        with patch("data.caching.extracts._MAX_REQUESTS", 1):
+            live = ExtractCache(
+                self.path.parent / "article-extracts",
+                _NOW,
+                lambda *_: "New.",
+                membership=members,
+            )
+            live.enrich(rows[1:])
+        ready = cards()
+        assert ready
+        assert [row["extract_zh"] for row in ready] == ["Verified.", "New."]
+        assert ready[1]["extract"] == "Verified."
+        assert rows[0]["extract_zh"] == "Obsolete."
 
     def test_historical_sources_require_verified_evidence(self) -> None:
         """Respect independent ranking dates and permanent links."""

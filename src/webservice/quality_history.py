@@ -14,7 +14,6 @@ from markupsafe import Markup
 from shared.support.dates import parse_iso_date
 from webservice.presentation import (
     assessment_rank,
-    display_title,
     local_url,
     maintenance_page,
     title_url,
@@ -25,6 +24,7 @@ from webservice.quality_analysis import (
     ARTICLE_PAGE_SIZES,
     article_pager,
     assessment_color,
+    chinese_counterpart,
 )
 from webservice.quality_authorship import grade_label, importance_label
 from webservice.quality_directory import (
@@ -635,7 +635,6 @@ def _article_entry(
     english = wiki == "enwiki"
     importance = row["importance"] or "Unknown"
     date = row["listed_date"]
-    counterpart = row["zh_title"]
     return {
         "number": number,
         "article": wiki_link(title_url(row["title"], wiki), label),
@@ -658,12 +657,9 @@ def _article_entry(
             )
             for key in row["notes"]
         ],
-        "zh_article": wiki_link(
-            title_url(counterpart),
-            display_title(counterpart.replace("_", " "), interface.locale),
-        )
-        if counterpart and english
-        else "",
+        **chinese_counterpart(
+            row["zh_title"], row["zh_class"], interface.locale
+        ),
     }
 
 

@@ -1074,8 +1074,9 @@ def _refresh_introductions(
         plan, pending, include_ranking=check_ranking or live
     )
     rows = [row for _, row in cards]
+    ranked = [row["title"] for name, row in cards if name == "pageviews"]
     try:
-        updated = extracts.enrich(rows)
+        updated = extracts.enrich(rows, ranked=ranked)
         extracts.save()
     except Exception:
         _LOGGER.exception("Could not refresh introductions. Using saved text.")

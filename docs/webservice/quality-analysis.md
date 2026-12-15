@@ -170,6 +170,12 @@ input. You can also filter by grade, listing date or task force. Listing
 dates refer to recorded review outcomes. A different banner assessment date
 can appear in the project directory.
 
+On the English history page, **Article list** uses the same Chinese
+assessment swatch as the English project directory. The saved Chinese
+title and grade must come from the same counterpart record for that
+English page. A missing or unrecognized Chinese grade leaves the title
+link alone. A missing counterpart leaves the cell empty.
+
 Filter **Event records** independently by recorded grade, recognition or
 withdrawal, and inclusive dates. Clear date bounds to include undated events.
 The [annual charts](../../src/data/articles/quality_history.py) use the full

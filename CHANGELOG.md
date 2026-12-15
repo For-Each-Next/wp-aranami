@@ -1,5 +1,12 @@
 # Aranami changelog
 
+## 2026.1215.1 · 15 December 2026
+
+- Wait for verified introductions before publishing popular articles.
+  Recheck the last ranking while missing introductions are retried.
+- Show Chinese project grades next to Chinese counterparts in the
+  English Wikipedia quality history article list.
+
 ## 2026.1215.0 · 15 December 2026
 
 - Publish dashboard introductions with their update times. Add activity

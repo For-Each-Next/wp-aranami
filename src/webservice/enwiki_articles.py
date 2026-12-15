@@ -30,11 +30,11 @@ from data.revisions import RevisionStore
 from shared.article_query import MAX_QUERY_BYTES
 from shared.assessment_profiles import assessment_profile
 from shared.support.files import file_identity
-from webservice.presentation import Interface, display_title, title_url
 from webservice.quality_analysis import (
     ARTICLE_PAGE_SIZE,
     ARTICLE_PAGE_SIZES,
     assessment_color,
+    chinese_counterpart,
     prepare_author_summaries,
     quality_analysis_context,
 )
@@ -63,14 +63,13 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from data.reports import ReportBundle
-    from webservice.presentation import Record
+    from webservice.presentation import Interface, Record
 
 ROUTE = "/article-list-enwiki/"
 ANCHOR = "enwiki-directory"
 QUERY_ROUTE = ROUTE + "query/"
 DIRECTORY_ROUTE = ROUTE + "directory/"
 _PROFILE = assessment_profile("enwiki", "Video games")
-_ZH = assessment_profile("zhwiki", "电子游戏")
 _CLASS_CODES = {
     label.raw_value: label.code
     for label in _PROFILE.classes
@@ -378,26 +377,6 @@ def _proof(row: dict) -> dict | None:
     }
 
 
-def _counterpart(row: dict, interface: Interface) -> dict:
-    """Carry the recorded Chinese title and its assessment swatch.
-
-    Returns:
-        Link and grade display data for a saved counterpart.
-    """
-    if not (title := row["zh_title"]):
-        return {}
-    raw = row["zh_class"]
-    grade = _ZH.resolve(raw, "class") if raw is not None else None
-    return {
-        "zh_title": display_title(title, interface.locale),
-        "zh_url": title_url(title),
-        "zh_grade": grade_label(grade.code, interface) if grade else raw,
-        "zh_grade_color": assessment_color(grade.code, "class")
-        if grade
-        else None,
-    }
-
-
 def _entries(
     rows: pl.DataFrame, interface: Interface, observed_year: int
 ) -> tuple[list[dict], dict]:
@@ -408,7 +387,6 @@ def _entries(
     """
     articles = []
     metadata = {}
-    chinese = Interface(interface.locale)
     for row in rows.iter_rows(named=True):
         created_year = row["created_at"].year if row["created_at"] else None
         assessment = _iso(row.get("assessment_date"))
@@ -449,7 +427,9 @@ def _entries(
         }
         articles.append(article)
         metadata[str(row["page_id"])] = {
-            **_counterpart(row, chinese),
+            **chinese_counterpart(
+                row["zh_title"], row["zh_class"], interface.locale
+            ),
             "created_at": _iso(row["created_at"]),
             "latest_at": _iso(row["page_rev_timestamp"]),
             "assessment_at": _iso(row.get("assessment_at")),

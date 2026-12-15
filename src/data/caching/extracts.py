@@ -332,8 +332,8 @@ class ExtractCache:
             if len(updates) < len(batch):
                 return
 
-    def _visit(self, subjects: pl.DataFrame) -> None:
-        """Refresh unique titles in the caller's priority order."""
+    def _visit(self, subjects: pl.DataFrame, ranked: Sequence[str]) -> None:
+        """Refresh ranked originals ahead of other missing text."""
         used = pl.col("title").is_in(subjects["title"].implode()) & (
             pl.col("used_at") <= self.now - _DAY
         )
@@ -349,14 +349,13 @@ class ExtractCache:
             self._heads, on="title", how="inner", maintain_order="left"
         ).join(_VARIANTS, how="cross")
         attempted = pl.col("attempted_at")
-        missing = pl.col("observed_at").is_null() & (
-            attempted.is_null()
-            | (attempted // REFRESH_SECONDS < self.now // REFRESH_SECONDS)
+        original = pl.col("variant") == "zh"
+        required = original & pl.col("title").is_in(ranked)
+        retry = attempted.is_null() | (
+            attempted // REFRESH_SECONDS < self.now // REFRESH_SECONDS
         )
-        empty_variant = (
-            pl.col("extract").is_null()
-            & (attempted <= self.now - _DAY)
-            & pl.col("extract").is_not_null().any().over(*_HEAD)
+        recheck = (attempted <= self.now - _DAY) & (
+            original | pl.col("extract").is_not_null().any().over(*_HEAD)
         )
         pending = (
             identities
@@ -366,11 +365,13 @@ class ExtractCache:
                 how="left",
                 maintain_order="left",
             )
-            .filter(missing | empty_variant)
-            # One original per title can serve every display script.
-            .sort(
-                pl.col("variant") != "zh", "attempted_at", maintain_order=True
+            .filter(
+                pl.col("extract").is_null()
+                & retry
+                & (pl.col("observed_at").is_null() | required | recheck)
             )
+            # One original per title can serve every display script.
+            .sort(~required, ~original, "attempted_at", maintain_order=True)
         )
         if pending.height:
             self._refresh(pending)
@@ -378,14 +379,20 @@ class ExtractCache:
     def enrich(
         self,
         records: Sequence[Mapping[str, object]],
+        *,
+        ranked: Sequence[str] = (),
     ) -> list[dict[str, object]]:
         """Refresh missing leads within the shared request budget.
+
+        Args:
+            records: Cards from the selected dashboard sections.
+            ranked: Titles whose originals gate ranking publication.
 
         Returns:
             Updated cards in their original order.
         """
         if records:
-            self._visit(_titles(records).unique(maintain_order=True))
+            self._visit(_titles(records).unique(maintain_order=True), ranked)
         return self.cached(records)
 
     def cached(

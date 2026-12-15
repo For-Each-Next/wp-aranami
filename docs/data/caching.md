@@ -82,30 +82,38 @@ checks.
 
 The live collector stages article cards in memory until it has checked the
 introductions against the selected page, public revision and touched time.
-It first requests the original Chinese text across sections, forecasts
-and the saved traffic ranking, one title per list in each round. That
-text lets every interface show an introduction while more specific
-variants are pending. Within each priority, missing variants precede
-failed attempts, with the oldest attempts retried first.
-When one variant returned an empty lead and another
-has verified text for the same revision and touched time, recheck the
-empty variant at most once per 24 hours, within the same request, time
-and throttle limits. If all variants are empty, await an input change.
+It first requests original Chinese introductions for the saved traffic
+ranking, then for other sections and forecasts, one title per list in each
+round. That text serves every interface while other variants are pending.
+Within each priority, missing variants precede failed attempts, with the
+oldest attempts retried first. Retry an empty ranked original from the
+next quarter hour, as for a failed request. For other cards, recheck an
+empty original once per 24 hours even if every variant was empty. Recheck
+other empty variants daily when the same article has verified text.
+All retries share the same request, time and throttle limits.
 A deadline stops new requests and keeps completed variants. Each section
 switches to the new observation and its verified text in one write.
 Interrupted passes can reuse the separate introduction checkpoints. A
 failed section write leaves the other sections eligible to save their
 new introductions.
 
-The hourly Pageviews collector owns the saved ranking and its traffic
-date, success and attempt timestamps. Updates to introductions alone
-preserve these fields. The live collector can fill gaps after an edit
-between hourly runs using its own introduction cache. It reads the
-hourly cache without writing to the hourly collector's files. At
-publication, match the selected ranking against both caches using the
+The hourly Pageviews collector owns the private candidate ranking and
+its traffic date, success and attempt timestamps. Updates to introductions
+alone preserve these fields. The live collector fills gaps between hourly
+runs using its own introduction cache. It reads the hourly cache without
+writing to the hourly collector's files.
+
+At publication, match all ranked titles against both caches and the
 current Chinese observation, even when an hourly update is in flight.
-A changed or hidden revision cannot inherit the previous text.
-Assembly of a saved dashboard performs no source requests.
+Each public article requires a verified, nonempty original introduction.
+If any is pending, check the last published ranking in the same way and
+keep its original traffic observation only if it still qualifies. Without
+a complete ranking, publish other sections independently and leave
+Pageviews unavailable. A measured empty list is complete. A changed
+article cannot inherit its earlier introduction. Continue to withhold
+text for restricted or transferred heads. The next live pass can finish
+the private candidate without another traffic download. Assembly of a
+saved dashboard performs no source requests.
 
 After a revision restriction, the
 [page worker](../../src/data/caching/dashboard_visibility.py) checks

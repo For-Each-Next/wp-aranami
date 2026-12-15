@@ -306,13 +306,18 @@ def _save_english_members(runtime: Path) -> None:
         pl.DataFrame(
             [
                 {
-                    "page_id": 201,
-                    "rev_id": 1201,
-                    "zh_title": "街機冒險",
+                    "page_id": page,
+                    "rev_id": 1000 + page,
+                    "zh_title": title,
+                    "zh_class": grade,
                     "scope_at": _DIRECTORY_OBSERVED,
                     "checked_at": _DIRECTORY_OBSERVED,
                     "text_visible": True,
                 }
+                for page, title, grade in (
+                    (201, "街機冒險", "乙级列表"),
+                    (203, "冒險外傳", None),
+                )
             ],
             schema=enwiki_directory.empty("details").schema,
         ),
@@ -1086,10 +1091,16 @@ class QualityHistoryDirectoryTests(TestCase):
             rows = re.findall(r"<tr>(.*?)</tr>", articles, flags=re.DOTALL)[1:]
             assert "https://en.wikipedia.org/wiki/Arcade_Quest" in rows[0]
             assert '<th scope="row" lang="en">' in rows[0]
-            assert '<bdi lang="zh">' in rows[0]
-            assert "https://zh.wikipedia.org/wiki/街機冒險" in unquote(rows[0])
+            chinese = rows[0].rsplit("<td>", 1)[1]
+            assert 'role="img" aria-label="BL" title="BL"' in chinese
+            assert 'fill="#B2FF66"' in chinese
+            assert 'hreflang="zh" lang="zh" dir="auto"' in chinese
+            assert "https://zh.wikipedia.org/wiki/街機冒險" in unquote(chinese)
             assert rows[1].rstrip().endswith("<td></td>")
-            assert rows[2].rstrip().endswith("<td></td>")
+            ungraded = rows[2].rsplit("<td>", 1)[1]
+            assert ">冒險外傳</a>" in ungraded
+            assert "analysis-swatch" not in ungraded
+            assert "title=" not in ungraded
             assert 'datetime="2026-02-14"' in rows[0]
             assert 'datetime="2022-04-02"' in rows[1]
             assert "Date unknown" in rows[2]
@@ -1108,6 +1119,48 @@ class QualityHistoryDirectoryTests(TestCase):
             assert "Promoted from good article status" in events
             assert "Reinstated article" not in events
             assert "Previously listed game" not in client.get(_ZH_ROUTE).text
+
+    @staticmethod
+    def test_chinese_counterpart_uses_current_saved_evidence() -> None:
+        """Refresh the swatch only from eligible counterpart details."""
+        with TemporaryDirectory() as directory:
+            runtime = Path(directory)
+            save_english_quality_history(runtime)
+            client = TestClient(create_app(runtime))
+
+            def counterpart() -> str:
+                """Return the Chinese cell for the selected article."""
+                response = client.get(
+                    ENGLISH_ROUTE,
+                    params={
+                        "lang": "en",
+                        "title": "^Arcade Quest$",
+                        "regex": "1",
+                    },
+                )
+                article = _section(response.text, _ARTICLE_ANCHOR)
+                return article.rsplit("<td>", 1)[1].split("</td>")[0]
+
+            assert 'aria-label="BL"' in counterpart()
+            details = enwiki_directory.read(runtime, "details").filter(
+                page_id=201
+            )
+            enwiki_directory.checkpoint(
+                runtime,
+                "details",
+                details.with_columns(zh_class=pl.lit("Unrecognized")),
+            )
+            plain = counterpart()
+            assert ">街機冒險</a>" in plain
+            assert "analysis-swatch" not in plain
+            assert "Unrecognized" not in plain
+            future = _DIRECTORY_OBSERVED + dt.timedelta(days=1)
+            enwiki_directory.checkpoint(
+                runtime,
+                "details",
+                details.with_columns(scope_at=future, checked_at=future),
+            )
+            assert not counterpart().strip()
 
     @staticmethod
     def test_english_filters_and_localized_counterpart() -> None:
@@ -1141,6 +1194,7 @@ class QualityHistoryDirectoryTests(TestCase):
             ]
             articles = _section(response.text, _ARTICLE_ANCHOR)
             assert _titles(articles) == ["Arcade Quest"]
+            assert 'role="img" aria-label="乙表" title="乙表"' in articles
             assert ">街机冒险</a>" in articles
             assert "https://zh.wikipedia.org/wiki/街機冒險" in unquote(
                 articles

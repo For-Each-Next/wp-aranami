@@ -65,17 +65,21 @@ late. Traffic has its own daily data date.
   shows up to 12 project articles from the site's daily top 1,000.
   `website-pageviews` checks hourly. Missing lists permit a search back
   through seven completed UTC days. A valid list with no matches is an
-  observed empty result. Every dashboard refresh also checks the ranked
-  articles against the latest project observation. An edit can change a
-  summary without changing the traffic date, ranks or counts.
+  observed empty result. Every dashboard refresh checks the ranked
+  articles against the latest project observation. Publish the ranking
+  and its success time together once every public article has a verified
+  original introduction. While waiting, retain the last complete ranking
+  if its text remains verifiable. Otherwise leave the panel unavailable
+  and continue updating the other sections. An edit can change a summary
+  without changing the traffic date, ranks or counts.
 - Article cards use the [saved introductions](../data/caching.md#dashboard-and-parser-checkpoints)
   for the selected Chinese variant. The dashboard switches the update time
   and the verified introductions together. When a script is missing, the page
   can convert the original introduction or another verified variant of
-  that revision locally. If
-  the text is unavailable, the card still shows its title and metadata.
-  A later collection can fill the gap. The website never requests text
-  during a page view.
+  that revision locally. Other sections can show a title and metadata
+  while a later collection fills the gap. Restricted introductions
+  remain hidden in every section. The website never requests text during
+  a page view.
 
 ## Locate an automatic report
 

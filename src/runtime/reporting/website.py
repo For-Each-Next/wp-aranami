@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import datetime as dt
+import logging
 
 from data import project_base
 from data.caching.dashboard_visibility import ranking_cards
 from data.newsletter.archive import DEFAULT_PATH, NewsletterDraftArchive
 from data.website import (
+    read_dashboard,
     read_report_cache,
     read_timestamp,
     validate_dashboard_snapshot,
@@ -18,6 +20,8 @@ from runtime.observability.collection_status import collection_run
 from tasks.website.collect import LIVE_REPORTS, collect_dashboard
 lazy from webservice.newsletter_charts import prepare_newsletter_charts
 
+_LOGGER = logging.getLogger(__name__)
+
 
 def _completed(report: object, observed: dt.datetime) -> bool:
     """Return whether a live report matches the selected capture."""
@@ -26,6 +30,63 @@ def _completed(report: object, observed: dt.datetime) -> bool:
         and report.get("failed") is False
         and read_timestamp(report.get("last_success_at")) == observed
     )
+
+
+def _complete_ranking(
+    snapshot: dict, cycle: dt.datetime, observed: dt.datetime
+) -> dict | None:
+    """Return a ranking with this cycle's verified introductions."""
+    ranking = snapshot.get("pageviews")
+    if not ranking or not ranking["items"]:
+        return ranking
+    cards = ranking_cards(
+        DEFAULT_OUTPUT.parents[2], snapshot, cycle=cycle, observed=observed
+    )
+    return {**ranking, "items": cards} if cards is not None else None
+
+
+def _select_ranking(
+    snapshot: dict, cycle: dt.datetime, observed: dt.datetime
+) -> None:
+    """Publish traffic, its source and its introductions together."""
+    candidate = snapshot.get("pageviews")
+    if not candidate:
+        return
+    ready = _complete_ranking(snapshot, cycle, observed)
+    if ready is not None:
+        snapshot["pageviews"] = ready
+        return
+
+    _LOGGER.warning("Deferring a ranking with pending introductions.")
+    try:
+        previous = read_dashboard(DEFAULT_OUTPUT)
+    except OSError, ValueError:
+        previous = None
+    report = snapshot["reports"]["pageviews"]
+    previous_report = {}
+    snapshot["sources"] = [
+        source
+        for source in snapshot["sources"]
+        if source["url"] != candidate["source_url"]
+    ]
+    if (
+        previous
+        and read_timestamp(previous["updated_at"]) <= observed
+        and previous["pageviews"] is not None
+        and read_timestamp(previous["reports"]["pageviews"]["last_success_at"])
+        <= read_timestamp(report["last_attempt_at"])
+    ):
+        ready = _complete_ranking(previous, cycle, observed)
+        if ready is not None:
+            previous_report = previous["reports"]["pageviews"]
+            snapshot["sources"].extend(
+                source
+                for source in previous["sources"]
+                if source["url"] == ready["source_url"]
+            )
+    snapshot["pageviews"] = ready
+    for field in ("source_config_id", "last_success_at"):
+        report[field] = previous_report.get(field)
 
 
 def publish(now: dt.datetime) -> None:
@@ -57,14 +118,10 @@ def publish(now: dt.datetime) -> None:
         if not validate_dashboard_snapshot(snapshot):
             message = "Dashboard inputs did not produce a valid snapshot."
             raise ValueError(message)
-        ranking = snapshot.get("pageviews")
-        if isinstance(ranking, dict) and ranking.get("items"):
-            ranking["items"] = ranking_cards(
-                DEFAULT_OUTPUT.parents[2],
-                snapshot,
-                cycle=now,
-                observed=observed,
-            )
+        _select_ranking(snapshot, now, observed)
+        if not validate_dashboard_snapshot(snapshot):
+            message = "Selected dashboard ranking is invalid."
+            raise ValueError(message)
         save_dashboard_snapshot(DEFAULT_OUTPUT, snapshot)
 
 

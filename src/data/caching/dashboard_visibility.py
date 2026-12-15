@@ -113,28 +113,36 @@ def _saved_cards(
 
 def ranking_cards(
     runtime: Path, snapshot: dict, *, cycle: dt.datetime, observed: dt.datetime
-) -> list[dict]:
+) -> list[dict] | None:
     """Bind today's selected traffic rows to this dashboard's articles.
 
     Returns:
-        Ranked cards including the latest verified introductions.
+        Complete cards, or none while an original is unverified.
+        Restricted and redirected heads retain public metrics only.
 
     Raises:
         ValueError: The project selection changed during assembly.
     """
+    rows = snapshot["pageviews"]["items"]
+    if not rows:
+        return []
     selected = project_base.project_members(
         "zhwiki", "电子游戏", cycle=cycle, runtime=runtime
     )
     if selected is None or selected[0] != observed:
         message = "Dashboard ranking requires the same project observation."
         raise ValueError(message)
-    return _saved_cards(
-        runtime,
-        snapshot["pageviews"]["items"],
-        observed,
-        _subjects(snapshot, selected[1]),
-        ranking=True,
-    )
+    members = _subjects(snapshot, selected[1])
+    cards = _saved_cards(runtime, rows, observed, members, ranking=True)
+    missing = {row["title"] for row in cards if not row["extract_zh"]}
+    if missing:
+        withheld = members.filter(
+            ((pl.col("page_deleted") & 1) != 0)
+            | (pl.col("page_is_redirect") == 1)
+        )
+        if missing.difference(withheld["full_title"]):
+            return None
+    return cards
 
 
 def _subjects(snapshot: dict, members: pl.DataFrame) -> pl.DataFrame:
