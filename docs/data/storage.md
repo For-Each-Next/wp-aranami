@@ -65,6 +65,21 @@ column declarations and digest of ordered source rows. Schema 2 stores
 redirect flag. [Report provenance](../../src/data/observations.py) records the
 selected snapshot and consumed page and revision keys.
 
+## Quality history projections
+
+The [history writer](../../src/data/articles/quality_history.py) prepares
+`data/parsed/quality-history.json` and `data/parsed/enwiki-quality-history.json`
+from the corresponding retained Article history archives. Each file contains
+at most 4 MiB and 200 calendar years. Schema 4 keeps the event rows and annual
+totals from schema 3 and adds `quarterly` rows. Each row pairs an ISO `date`
+with an `active` count for every supported grade of that wiki.
+
+Start in the first quarter of the first usable event year. Include every
+31 March, 30 June, 30 September and 31 December through the latest observation
+date, then append that date if it falls between quarter ends. Every December
+and final sample must match the corresponding annual active totals. Both
+series are empty when no events have [usable dates](assessments.md#count-historical-grades).
+
 ## Physical Parquet tables
 
 The [storage envelope](../../src/shared/support/parquet.py) in

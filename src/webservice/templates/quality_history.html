@@ -76,7 +76,7 @@
 {% if history.chart %}
 <section class="section-flat" aria-labelledby="quality-history-annual">
   <h3 id="quality-history-annual" data-heading-link>{{ t.quality_history.annual }}</h3>
-  <p>{{ t.quality_history.chart_description }}</p>
+  <p>{{ t.quality_history.quarterly_description if history.quarterly else t.quality_history.chart_description }}</p>
   <div class="quality-history-figure">
     <div class="table-scroll" tabindex="0" role="region" aria-labelledby="quality-history-annual">{{ history.chart }}</div>
     <span class="quality-history-tooltip" aria-hidden="true" hidden></span>

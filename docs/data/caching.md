@@ -200,6 +200,13 @@ when investigating unknown results.
 
 ## Shared HTTP responses
 
+The [quality history directories](storage.md#quality-history-projections)
+remain readable at schemas 2 and 3 with annual samples only. The next
+preparation rebuilds either older schema or a changed archive from the saved
+talk observations. It rechecks the archive identity before publication.
+An interrupted rebuild leaves the previous directory in place. HTTP requests
+read the selected directory without reopening the archive.
+
 The [badge report](../../src/data/articles/badges.py) is optional during page
 preparation. A missing, incompatible or damaged selection produces the
 localized unavailable notice on `/badges/`. Other pages refresh independently.

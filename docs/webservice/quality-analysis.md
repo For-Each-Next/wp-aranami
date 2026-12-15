@@ -178,12 +178,22 @@ link alone. A missing counterpart leaves the cell empty.
 
 Filter **Event records** independently by recorded grade, recognition or
 withdrawal, and inclusive dates. Clear date bounds to include undated events.
-The [annual charts](../../src/data/articles/quality_history.py) use the full
-dated history available from retained talk observations. Each article has at
-most one active grade at year end. A withdrawal of its latest recognition
-clears that grade. New recognitions count the latest grade gained that year and
-still held at year end. The latest year ends at the saved observation. Missing
-talk records limit historical coverage.
+The [history charts](../../src/data/articles/quality_history.py) on both
+editions use all dated events in retained talk observations, independently
+of the two table filters. Each article has at most one active grade.
+Withdrawing its latest recognition clears that grade.
+
+The quality history line shows the number of articles at each grade at
+the end of March, June, September and December. An unfinished quarter
+ends at the saved observation. Show one year label per year. Only completed
+December 31 observations with a positive count have a marker, keyboard
+focus and a tooltip. Use all quarters for the scale and legend so a grade
+held only during the year remains visible. Older annual snapshots keep
+their annual chart until the next projection replaces them.
+
+The new recognitions columns count the last grade gained that year and
+still held at year end. The latest year ends at the saved observation.
+Missing talk records limit historical coverage.
 
 ## Compare badges across editions
 

@@ -475,26 +475,182 @@ class QualityHistoryTests(TestCase):
             }
 
     @staticmethod
-    def test_preparation_refreshes_a_legacy_directory() -> None:
-        """Serve the old directory until preparation adds the chart."""
+    def test_quarters_match_annual_counts_and_partial_observation() -> None:
+        """Carry grades through the latest UTC observation."""
         with TemporaryDirectory() as directory:
             runtime = Path(directory)
             _prepare(runtime)
             data = quality_history.read_directory(runtime)
             assert data is not None
-            for row in data["annual"]:
-                del row["recognitions"]
-            write_values(
-                runtime / quality_history.DIRECTORY_PATH, {**data, "schema": 2}
-            )
-            client = TestClient(create_app(runtime))
-            before = client.get("/quality-history/?lang=en").text
-            assert 'data-quality-history-chart=""' in before
-            assert 'data-quality-recognition-chart=""' not in before
+            series = data["quarterly"]
+            assert [row["date"] for row in series] == [
+                f"{year}-{suffix}"
+                for year in range(2018, 2026)
+                for suffix in ("03-31", "06-30", "09-30", "12-31")
+            ] + ["2026-03-01"]
+            assert [row["active"] for row in series[3::4]] == [
+                row["active"] for row in data["annual"][:-1]
+            ]
+            assert series[-1]["active"] == data["annual"][-1]["active"]
+            featured = [row["active"]["FA"] for row in series[8:12]]
+            assert featured == [1, 1, 2, 2]
+            assert all(row["active"]["GA"] == 1 for row in series[-5:])
 
+    @staticmethod
+    def test_quarters_keep_temporary_grades_and_page_cutoffs() -> None:
+        """Track promotions and withdrawals that vanish by year end."""
+        with TemporaryDirectory() as directory:
+            runtime = Path(directory)
+            events = [
+                _snapshot(
+                    10,
+                    110,
+                    "Promoted_then_withdrawn",
+                    _event("GA", "added", "2026-04-01"),
+                    _event("FA", "added", "2026-07-01"),
+                    _event("GA", "removed", "2026-08-01"),
+                    _event("FA", "removed", "2026-10-01"),
+                    _event("FL", "added", "2026-12-01"),
+                ),
+                _snapshot(
+                    11,
+                    111,
+                    "Remains_listed",
+                    _event("FL", "added", "2026-06-30"),
+                    _event("GA", "removed", "2026-09-30"),
+                ),
+            ]
+            for row in events:
+                row["observed_at"] = _DIRECTORY_OBSERVED
+            events.append({
+                **_snapshot(12, 112, "Latest_empty_snapshot"),
+                "observed_at": _OBSERVED.replace(month=12, day=31),
+            })
+            history_store.merge_save(
+                runtime / ENGLISH_HISTORY_PATH,
+                pl.DataFrame(events, schema=history_store.SCHEMA),
+            )
+            quality_history.prepare_directory(runtime, wiki="enwiki")
+            data = quality_history.read_directory(runtime, wiki="enwiki")
+            assert data is not None
+            assert data["events"][0]["date"] == "2026-12-01"
+            assert data["quarterly"] == [
+                {"date": "2026-03-31", "active": {"FA": 0, "FL": 0, "GA": 0}},
+                {"date": "2026-06-30", "active": {"FA": 0, "FL": 1, "GA": 1}},
+                {"date": "2026-09-30", "active": {"FA": 1, "FL": 1, "GA": 0}},
+                {"date": "2026-12-31", "active": {"FA": 0, "FL": 1, "GA": 0}},
+            ]
+            assert data["annual"] == [
+                {
+                    "year": 2026,
+                    "active": {"FA": 0, "FL": 1, "GA": 0},
+                    "withdrawn": {"FA": 1, "FL": 0, "GA": 0},
+                    "recognitions": {"FA": 0, "FL": 1, "GA": 0},
+                }
+            ]
+            page = TestClient(create_app(runtime)).get(ENGLISH_ROUTE)
+            assert page.status_code == HTTPStatus.OK
+            chart = page.text.split('data-quality-history-chart=""', 1)[1]
+            trend = chart.split("</svg>", 1)[0]
+            assert set(
+                re.findall(r'<g data-history-grade="(\w+)"', trend)
+            ) == {
+                "FA",
+                "FL",
+                "GA",
+            }
+            assert re.findall(
+                r'<circle\b[^>]*data-history-grade="(\w+)"', trend
+            ) == ["FL"]
+
+    @staticmethod
+    def test_unplaced_events_leave_both_series_empty() -> None:
+        """Keep unusable dates only in the event records."""
+        with TemporaryDirectory() as directory:
+            runtime = Path(directory)
+            page = _snapshot(
+                10,
+                110,
+                "Unplaced",
+                _event("FA", "added", None),
+                _event("GA", "added", "2000-12-31"),
+                _event("FL", "added", "2026-03-02"),
+            )
+            history_store.merge_save(
+                runtime / HISTORY_PATH,
+                pl.DataFrame([page], schema=history_store.SCHEMA),
+            )
             quality_history.prepare_directory(runtime)
-            after = client.get("/quality-history/?lang=en").text
-            assert 'data-quality-recognition-chart=""' in after
+            data = quality_history.read_directory(runtime)
+            assert data is not None
+            assert data["annual"] == data["quarterly"] == []
+            assert [event["date"] for event in data["events"]] == [
+                "2026-03-02",
+                "2000-12-31",
+                None,
+            ]
+
+    def test_preparation_refreshes_a_legacy_directory(self) -> None:
+        """Read older annual charts until the next preparation."""
+        with TemporaryDirectory() as directory:
+            runtime = Path(directory)
+            _prepare(runtime)
+            current = quality_history.read_directory(runtime)
+            assert current is not None
+            for schema, recognitions in ((2, False), (3, True)):
+                with self.subTest(schema=schema):
+                    data = quality_history.read_directory(runtime)
+                    assert data is not None
+                    del data["quarterly"]
+                    if not recognitions:
+                        for row in data["annual"]:
+                            del row["recognitions"]
+                    write_values(
+                        runtime / quality_history.DIRECTORY_PATH,
+                        {**data, "schema": schema},
+                    )
+                    client = TestClient(create_app(runtime))
+                    before = client.get("/quality-history/?lang=en").text
+                    assert 'data-quality-history-chart=""' in before
+                    assert (
+                        'data-quality-recognition-chart=""' in before
+                    ) is recognitions
+                    quality_history.prepare_directory(runtime)
+                    assert quality_history.read_directory(runtime) == current
+                    after = client.get("/quality-history/?lang=en").text
+                    assert 'data-quality-recognition-chart=""' in after
+
+    def test_reject_incomplete_or_inconsistent_quarters(self) -> None:
+        """Reject gaps, invalid counts and annual mismatches."""
+        with TemporaryDirectory() as directory:
+            runtime = Path(directory)
+            _prepare(runtime)
+            data = quality_history.read_directory(runtime)
+            assert data is not None
+            series = data["quarterly"]
+            first = series[0]["active"]
+            path = runtime / quality_history.DIRECTORY_PATH
+            for index, change in (
+                (0, {"date": "2018-03-30"}),
+                (0, {"active": {"FA": 1}}),
+                (0, {"active": {**first, "Bplus": True}}),
+                (0, {"active": {**first, "Bplus": -1}}),
+                (0, {"active": {**first, "Bplus": 2}}),
+                (3, {"active": {**first, "Bplus": 0}}),
+                (-1, {"active": first}),
+                (-1, {"date": "2026-02-30"}),
+            ):
+                with self.subTest(index=index, change=change):
+                    altered = series.copy()
+                    altered[index] = {**series[index], **change}
+                    write_values(path, {**data, "quarterly": altered})
+                    with self.assertRaises(ValueError):
+                        quality_history.read_directory(runtime)
+            write_values(path, {**data, "quarterly": series[1:]})
+            with self.assertRaises(ValueError):
+                quality_history.read_directory(runtime)
+            quality_history.prepare_directory(runtime)
+            assert quality_history.read_directory(runtime) == data
 
     def test_rejected_source_preserves_directory(self) -> None:
         """Keep the prior directory when the source cannot be read."""

@@ -41,9 +41,9 @@ from webservice.quality_site import EnglishArticleInterface, article_title
 
 if TYPE_CHECKING:
     from data.articles.quality_history import (
-        AnnualStanding,
         Directory,
         HistoryEvent,
+        QuarterStanding,
     )
     from webservice.presentation import Interface
     from webservice.quality_history_directory import QualityArticle
@@ -282,15 +282,21 @@ def page_selection(
 
 
 def _annual(
-    annual: list[AnnualStanding], grades: dict[str, str], interface: Interface
+    data: Directory, grades: dict[str, str], interface: Interface
 ) -> dict:
-    """Render saved annual standings and new recognitions.
+    """Render quarterly standings and annual new recognitions.
 
     Returns:
         Charts and their grade legends, or an empty view.
     """
+    annual = data["annual"]
     if not annual:
         return {}
+    # Older published directories contain only the annual observations.
+    samples: list[QuarterStanding] = data.get("quarterly") or [
+        {"date": f"{row['year']}-12-31", "active": row["active"]}
+        for row in annual
+    ]
     entries = [
         {
             "grade": grade,
@@ -299,15 +305,19 @@ def _annual(
         }
         for grade, label in grades.items()
     ]
-    legend, recognition_legend = (
-        [
-            entry
-            for entry in entries
-            if any(row.get(kind, {}).get(entry["grade"]) for row in annual)
-        ]
-        for kind in ("active", "recognitions")
-    )
-    chart = quality_history_chart(annual, legend, interface)
+    legend = [
+        entry
+        for entry in entries
+        if any(row["active"][entry["grade"]] for row in samples)
+    ]
+    recognition_legend = [
+        entry
+        for entry in entries
+        if any(
+            row.get("recognitions", {}).get(entry["grade"]) for row in annual
+        )
+    ]
+    chart = quality_history_chart(samples, legend, interface)
     recognition_chart = (
         quality_recognition_chart(annual, recognition_legend, interface)
         if recognition_legend
@@ -315,6 +325,7 @@ def _annual(
     )
     return {
         "chart": Markup(chart),  # ruff: ignore[unsafe-markup-use] - ElementTree output.
+        "quarterly": bool(data.get("quarterly")),
         "legend": legend,
         "recognition_chart": Markup(recognition_chart),  # ruff: ignore[unsafe-markup-use] - ElementTree output.
         "recognition_legend": recognition_legend,
@@ -794,7 +805,7 @@ def history_context(
             lang=interface.message_locale,
         ),
         "directory": _article_table(articles, filters, interface),
-        **(_annual(data["annual"], grades, interface) if data else {}),
+        **(_annual(data, grades, interface) if data else {}),
         **_event_table(
             data["events"] if data else [],
             filters,

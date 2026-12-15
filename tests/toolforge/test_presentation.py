@@ -611,7 +611,7 @@ def _badge_documents(locale: str) -> dict[str, str]:
 def _quality_history_document(
     locale: str, runtime: Path, filters: dict[str, list[str]] | None = None
 ) -> str:
-    """Render annual quality counts with a synthetic promotion.
+    """Render quarterly totals and annual recognition counts.
 
     Returns:
         A localized native document for the browser audit.
@@ -638,6 +638,24 @@ def _quality_history_document(
                 },
             }
             for year in (2025, 2026)
+        ],
+        "quarterly": [
+            {
+                "date": f"{year}-{end}",
+                "active": {
+                    grade: {
+                        "FA": (1, 2, 3, 4),
+                        "FL": (0, 1, 1, 2),
+                        "AL": (0, 0, 0, 1),
+                        "GA": (2, 3, 8, 5),
+                    }.get(grade, (0, 0, 0, 0))[quarter]
+                    if year == 2026
+                    else int(grade == "FA")
+                    for grade in QUALITY_GRADES
+                },
+            }
+            for year in (2025, 2026)
+            for quarter, end in enumerate(("03-31", "06-30", "09-30", "12-31"))
         ],
         "events": [
             {

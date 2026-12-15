@@ -9,7 +9,9 @@ Their links open the same bounded article lists as filtered charts.
 
 from __future__ import annotations
 
+import datetime as dt
 import math
+from calendar import monthrange
 from typing import TYPE_CHECKING
 from xml.etree import ElementTree as ET
 
@@ -21,7 +23,7 @@ from webservice.quality_analysis import assessment_color, prose_length_position
 from webservice.quality_site import CHINESE_PROSE_LINEAR, DIRECTORY_IMPORTANCE
 
 if TYPE_CHECKING:
-    from data.articles.quality_history import AnnualStanding
+    from data.articles.quality_history import AnnualStanding, QuarterStanding
     from webservice.presentation import Interface
 
 _MAX_YEARS = 200
@@ -348,7 +350,7 @@ def _history_line(
 
 
 def _history_year_label(svg: ET.Element, year: int, x: float) -> None:
-    """Label a year at the center of its position on either chart."""
+    """Label the year-end tick or the center of an annual column."""
     _mark(
         svg,
         "text",
@@ -360,17 +362,30 @@ def _history_year_label(svg: ET.Element, year: int, x: float) -> None:
     )
 
 
+def _quarter_position(day: dt.date) -> float:
+    """Return the elapsed fraction of a year in equal quarter slots."""
+    index = (day.month - 1) // 3
+    month = (index + 1) * 3
+    start = day.replace(month=month - 2, day=1)
+    end = day.replace(month=month, day=monthrange(day.year, month)[1])
+    fraction = ((day - start).days + 1) / ((end - start).days + 1)
+    return (index + fraction) / 4
+
+
 def quality_history_chart(
-    years: list[AnnualStanding],
+    samples: list[QuarterStanding],
     grades: list[dict[str, str]],
     interface: Interface,
 ) -> str:
-    """Draw the grade totals still held at each year end.
+    """Connect quarter-end standings and mark completed year ends.
 
     Returns:
-        A line chart with individually labeled grade points.
+        One vertex per observation and one label per calendar year.
     """
-    width = max(420, 54 + len(years) * 44)
+    dates = [dt.date.fromisoformat(row["date"]) for row in samples]
+    first, last = dates[0].year, dates[-1].year
+    years = range(first, last + 1)
+    width = max(420, 72 + len(years) * 44)
     svg = _figure(
         width,
         300,
@@ -378,27 +393,31 @@ def quality_history_chart(
         interface.text("quality_history.annual"),
     )
     svg.set("data-quality-history-chart", "")
+    svg.set("data-history-through", samples[-1]["date"])
     baseline, scale = _history_axis(
         svg,
         width,
-        max(max(row["active"].values()) for row in years),
+        max(max(row["active"].values()) for row in samples),
     )
-    step = (width - 54) / len(years)
+    step = (width - 72) / len(years)
     positions = [
-        round(48 + step * (index + 0.5), 2) for index in range(len(years))
+        round(48 + step * (day.year - first + _quarter_position(day)), 2)
+        for day in dates
     ]
     series = [
         [
             (x, round(baseline - row["active"][grade["grade"]] * scale, 2))
-            for x, row in zip(positions, years, strict=True)
+            for x, row in zip(positions, samples, strict=True)
         ]
         for grade in grades
     ]
     for grade, points in zip(grades, series, strict=True):
         _history_line(svg, grade, points)
-    for index, (x, row) in enumerate(zip(positions, years, strict=True)):
-        year = row["year"]
-        _history_year_label(svg, year, x)
+    for index, year in enumerate(years, start=1):
+        _history_year_label(svg, year, 48 + step * index)
+    for index, (day, row) in enumerate(zip(dates, samples, strict=True)):
+        if day != day.replace(month=12, day=31):
+            continue
         for grade, points in zip(grades, series, strict=True):
             count = row["active"][grade["grade"]]
             if count:
@@ -406,10 +425,10 @@ def quality_history_chart(
                     svg,
                     "circle",
                     grade,
-                    year,
+                    day.year,
                     count,
                     css="quality-history-dot",
-                    cx=x,
+                    cx=positions[index],
                     cy=points[index][1],
                     r=4,
                 )

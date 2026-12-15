@@ -104,6 +104,21 @@ an unreviewed grade the cutoff is the banner edit timestamp. Treat these
 reconstructed versions as estimates. Current credit always targets the selected
 article head.
 
+## Count historical grades
+
+The [history projection](../../src/data/articles/quality_history.py) takes the
+latest saved talk observation per subject page, breaking ties by revision ID.
+The event table retains undated actions, actions before 2001 and actions after
+that page's UTC observation date. Exclude them from both charts.
+
+Each quarter carries forward one active grade per page. The latest recognition
+wins, with the highest grade first on a shared date. Withdrawing that grade on
+or after the recognition date clears it until a later recognition. A withdrawal
+of a different grade leaves the active grade in place. At each year end, count
+new recognitions only for pages still holding a grade gained that year.
+The latest UTC observation in the archive closes the final quarter and year,
+even if the calendar period is incomplete.
+
 ## Measure surviving contributions
 
 [Local replay](../../src/tasks/articles/local_authorship.py) follows ordered

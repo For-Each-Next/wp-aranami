@@ -4930,6 +4930,11 @@
     "zh-hans": "只统计当年入选或晋级、到年底仍保留该级别的条目。每篇按当年最后获得的级别计一次。最近一年统计至上次更新。",
     "zh-hant": "只統計當年入選或晉級、到年底仍保留該級別的條目。每篇依當年最後取得的級別計一次。最近一年統計至上次更新。"
   },
+  "quality_history.quarterly_description": {
+    "en": "The lines show article counts by grade at the end of each quarter, based on dated Article history records. Dots mark year-end counts. The current quarter runs through the latest update.",
+    "zh-hans": "根据 Article history 中注明日期的记录，按季末评级统计条目数。圆点仅标示年末数据。本季度统计至上次更新。",
+    "zh-hant": "根據 Article history 中註明日期的記錄，依季末評級統計條目數。圓點僅標示年末資料。本季統計至上次更新。"
+  },
   "quality_history.chart_description": {
     "en": "The chart uses dated Article history records to count articles by grade at year end. The latest year covers records through the last update.",
     "zh-hans": "根据 Article history 中注明日期的记录，按每年年底的级别统计条目数。最近一年统计至上次更新。",

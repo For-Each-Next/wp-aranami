@@ -1875,6 +1875,30 @@ async function checkInterface(assetRoot) {
             assert.ok(geometry.eventLabels.every(([, width]) => width <= 1), 'only assistive technology reads the individual date labels');
             assert.ok(geometry.stackedTitle, `${locale} ${surface} puts title options below the input`);
             assert.ok(geometry.stackedFilters, `${locale} ${surface} puts article filter labels above their controls`);
+            const quarters = await evaluate(`(() => {
+                const svg = document.querySelector('[data-quality-history-chart]');
+                const lines = [...svg.querySelectorAll('polyline.quality-history-line')];
+                const dots = [...svg.querySelectorAll('circle.quality-history-dot')];
+                const years = [...svg.querySelectorAll('text.analysis-axis-label:not(.analysis-year-count-label)')];
+                const aligned = dots.every(dot => {
+                    const year = years.findIndex(label => label.textContent === dot.dataset.historyYear);
+                    const line = lines.find(node => node.parentElement.dataset.historyGrade === dot.dataset.historyGrade);
+                    const point = line.points[4 * year + 3];
+                    return point && point.x === dot.cx.baseVal.value && point.y === dot.cy.baseVal.value
+                        && point.x === years[year].x.baseVal[0].value;
+                });
+                return {through: svg.dataset.historyThrough, aligned, marked: [...new Set(dots.map(dot => dot.dataset.historyYear))],
+                    vertices: [...new Set(lines.map(line => line.points.length))], years: years.length};
+            })()`);
+            assert.deepEqual(quarters, surface === 'quality-history'
+                ? {through: '2026-12-31', aligned: true, marked: ['2025', '2026'], vertices: [8], years: 2}
+                : {through: '2026-03-01', aligned: true, marked: ['2020', '2021', '2022', '2023', '2024', '2025'], vertices: [25], years: 7},
+            'Use quarter samples with dots aligned to completed year ends only');
+            if (locale === 'zh-hans' && width === 1440) {
+                await evaluate('document.getElementById("quality-history-annual").scrollIntoView({block: "start", behavior: "instant"})');
+                const shot = await call('Page.captureScreenshot', {format: 'png', captureBeyondViewport: false}, sessionId);
+                fs.writeFileSync(path.join(outputRoot, `${locale}-${surface}-quarters-${width}.png`), Buffer.from(shot.data, 'base64'));
+            }
             if (geometry.viewport === 320) {
                 assert.ok(geometry.documentFits, `${locale} ${surface} fits the page at 320px`);
                 for (const [table, {header, firstRow, scrollable}] of Object.entries(geometry.tables)) {

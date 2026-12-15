@@ -1,5 +1,11 @@
 # Aranami changelog
 
+## 2026.1215.4 · 15 December 2026
+
+- Draw quality history for both Wikipedia editions at quarterly
+  intervals. Mark completed year ends only and extend the lines to the
+  latest observation. Keep the new recognition columns annual.
+
 ## 2026.1215.3 · 15 December 2026
 
 - Date substub tags from verified revision text. Keep category-only

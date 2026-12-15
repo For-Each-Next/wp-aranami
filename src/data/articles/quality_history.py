@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import datetime as dt
 import re
 from contextlib import suppress
 from typing import TYPE_CHECKING, NotRequired, TypedDict, cast
@@ -36,8 +37,9 @@ _GRADES = {"zhwiki": QUALITY_GRADES, "enwiki": ENGLISH_GRADES}
 _ARCHIVES = {"zhwiki": HISTORY_PATH, "enwiki": ENGLISH_HISTORY_PATH}
 _DIRECTORIES = {"zhwiki": DIRECTORY_PATH, "enwiki": ENGLISH_DIRECTORY_PATH}
 _COUNTS_SCHEMA = 1
-_DIRECTORY_SCHEMA = 3
-_PREVIOUS_DIRECTORY_SCHEMA = 2
+_DIRECTORY_SCHEMA = 4
+_RECOGNITIONS_SCHEMA = 3
+_ANNUAL_SCHEMA = 2
 _COUNT_BYTES = 1024
 _DIRECTORY_BYTES = 4 * 1024 * 1024
 _SOURCE_FIELDS = 6
@@ -46,6 +48,7 @@ _MAX_ID = (1 << 63) - 1
 _FIRST_WIKIPEDIA_YEAR = 2001
 _LAST_CALENDAR_YEAR = 9999
 _MAX_CHART_YEARS = 200
+_QUARTER_ENDS = ((3, 31), (6, 30), (9, 30), (12, 31))
 _UNSAFE_TITLE = re.compile(r"[\[\]{}|<>\x00-\x1f\x7f\ud800-\udfff]")
 STANDINGS = ("active", "withdrawn")
 _ACTIONS = ("added", "removed")
@@ -72,6 +75,13 @@ class AnnualStanding(TypedDict):
     recognitions: NotRequired[dict[str, int]]
 
 
+class QuarterStanding(TypedDict):
+    """Active grades at a quarter end or the latest observation."""
+
+    date: str
+    active: dict[str, int]
+
+
 class Directory(TypedDict):
     """Validated history prepared from one archived generation."""
 
@@ -79,6 +89,7 @@ class Directory(TypedDict):
     source: list[int]
     events: list[HistoryEvent]
     annual: list[AnnualStanding]
+    quarterly: NotRequired[list[QuarterStanding]]
 
 
 def save_counts(
@@ -189,7 +200,7 @@ def _valid_counts(counts: object, grades: tuple[str, ...]) -> bool:
 
 def _valid_annual(
     annual: object, limit: int, grades: tuple[str, ...], *, recognitions: bool
-) -> bool:
+) -> TypeGuard[list[AnnualStanding]]:
     """Check yearly boundaries and counts of distinct articles.
 
     Returns:
@@ -231,6 +242,57 @@ def _valid_annual(
     return True
 
 
+def _sample_dates(first_year: int, through: dt.date) -> list[dt.date]:
+    """Return each completed quarter followed by any partial quarter."""
+    ends = (
+        dt.date(year, month, day)
+        for year in range(first_year, through.year + 1)
+        for month, day in _QUARTER_ENDS
+    )
+    return [*(day for day in ends if day < through), through]
+
+
+def _valid_quarterly(
+    quarterly: object,
+    annual: list[AnnualStanding],
+    grades: tuple[str, ...],
+) -> bool:
+    """Check consecutive dates and agreement with annual counts.
+
+    Returns:
+        Whether the active series spans the saved observation period.
+    """
+    if not annual:
+        return quarterly == []
+    fields = {"date", "active"}
+    if (
+        not isinstance(quarterly, list)
+        or not quarterly
+        or not _record(quarterly[-1], fields)
+        or (through := parse_iso_date(quarterly[-1]["date"])) is None
+        or through.year != annual[-1]["year"]
+    ):
+        return False
+    first_year = annual[0]["year"]
+    dates = _sample_dates(first_year, through)
+    if len(quarterly) != len(dates):
+        return False
+    for row, day in zip(quarterly, dates, strict=True):
+        if not _record(row, fields) or row["date"] != day.isoformat():
+            return False
+        year = annual[day.year - first_year]
+        closing = day == through or (day.month, day.day) == _QUARTER_ENDS[-1]
+        active = row["active"]
+        articles = sum(sum(year[side].values()) for side in STANDINGS)
+        if (
+            not _valid_counts(active, grades)
+            or sum(active.values()) > articles
+            or (closing and active != year["active"])
+        ):
+            return False
+    return True
+
+
 def _validated_directory(data: dict, wiki: str) -> Directory:
     """Validate the saved event list and chart at the storage boundary.
 
@@ -245,21 +307,30 @@ def _validated_directory(data: dict, wiki: str) -> Directory:
     )
     schema = data.get("schema")
     grades = _GRADES[wiki]
+    valid_schema = type(schema) is int and schema in {
+        _ANNUAL_SCHEMA,
+        _RECOGNITIONS_SCHEMA,
+        _DIRECTORY_SCHEMA,
+    }
     valid_source = (
         isinstance(source, list)
         and len(source) == _SOURCE_FIELDS
         and all(type(value) is int for value in source)
     )
     if (
-        type(schema) is not int
-        or schema not in {_PREVIOUS_DIRECTORY_SCHEMA, _DIRECTORY_SCHEMA}
+        not valid_schema
         or not valid_source
         or not _valid_events(events, grades)
         or not _valid_annual(
             annual,
             len({row["page_id"] for row in events}),
             grades,
-            recognitions=schema == _DIRECTORY_SCHEMA,
+            recognitions=schema >= _RECOGNITIONS_SCHEMA,
+        )
+        or (
+            not _valid_quarterly(data.get("quarterly"), annual, grades)
+            if schema == _DIRECTORY_SCHEMA
+            else "quarterly" in data
         )
     ):
         message = "Invalid quality history directory."
@@ -271,7 +342,7 @@ def read_directory(runtime: Path, *, wiki: str = "zhwiki") -> Directory | None:
     """Read the directory from one wiki's retained talk snapshots.
 
     Returns:
-        Saved events and annual standings, or none before publication.
+        Saved events and standings, or none before publication.
     """
     try:
         data = read_json_object(
@@ -282,27 +353,27 @@ def read_directory(runtime: Path, *, wiki: str = "zhwiki") -> Directory | None:
     return _validated_directory(data, wiki)
 
 
-def _yearly_states(
+def _quarterly_states(
     events: pl.DataFrame, grades: tuple[str, ...]
 ) -> pl.DataFrame:
-    """Select each article's standing in years with a dated event.
+    """Select each article's standing in quarters with a dated event.
 
     The latest recognition picks one grade. Withdrawals of that grade
     clear it, and the latest recorded withdrawal can then stand alone.
 
     Returns:
-        One state per article and year where its evidence changed.
+        One state per article and quarter where its evidence changed.
     """
     added = pl.col("action") == "added"
     removed = pl.col("action") == "removed"
     grade = pl.col("grade")
     day = pl.col("date")
-    identity = ("page_id", "year")
+    identity = ("page_id", "quarter")
     rank = {code: index for index, code in enumerate(reversed(grades))}
     return (
         events
         .with_columns(
-            day.dt.year().alias("year"),
+            day.dt.truncate("1q").alias("quarter"),
             grade.replace_strict(rank).alias("rank"),
         )
         .sort("date", "rank")
@@ -320,7 +391,7 @@ def _yearly_states(
             pl
             .exclude(*identity)
             .forward_fill()
-            .over("page_id", order_by="year")
+            .over("page_id", order_by="quarter")
         )
         .with_columns(
             pl.coalesce(
@@ -341,7 +412,10 @@ def _yearly_states(
             *identity,
             (
                 pl.col("active")
-                & pl.col("recognized_on").dt.year().eq(pl.col("year"))
+                & pl
+                .col("recognized_on")
+                .dt.year()
+                .eq(pl.col("quarter").dt.year())
             ).alias("recognized_this_year"),
             pl
             .when("active")
@@ -357,41 +431,26 @@ def _yearly_states(
     )
 
 
-def _annual_history(
-    events: pl.DataFrame, last_year: int | None, grades: tuple[str, ...]
-) -> list[dict]:
-    """Count standings and surviving recognitions by year.
+def _quarterly_totals(
+    states: pl.DataFrame, dates: list[dt.date], grades: tuple[str, ...]
+) -> pl.DataFrame:
+    """Accumulate the changes in each page's standing.
 
     Returns:
-        Exact counts for all years from the first usable dated event.
-
-    Raises:
-        ValueError: The chart's year range exceeds its bound.
+        Active and withdrawn counts at every sample date.
     """
-    dated = events.filter(
-        (pl.col("date").dt.year() >= _FIRST_WIKIPEDIA_YEAR)
-        & (pl.col("date") <= pl.col("observed_at").dt.date()),
-    ).select("page_id", "date", "grade", "action")
-    if dated.is_empty() or last_year is None:
-        return []
-    first_year = dated.select(pl.col("date").dt.year().min()).item()
-    if last_year - first_year >= _MAX_CHART_YEARS:
-        message = "Quality history exceeds the chart's year bound."
-        raise ValueError(message)
-    years = pl.DataFrame(
-        {"year": range(first_year, last_year + 1)}, schema={"year": pl.Int32}
-    )
-    states = _yearly_states(dated, grades)
     deltas = pl.concat([
-        states.select("year", "grade", "standing", pl.lit(1).alias("delta")),
+        states.select(
+            "quarter", "grade", "standing", pl.lit(1).alias("delta")
+        ),
         states
         .with_columns(
-            pl.col("year").shift(-1).over("page_id", order_by="year")
+            pl.col("quarter").shift(-1).over("page_id", order_by="quarter")
         )
-        .filter(pl.col("year").is_not_null())
-        .select("year", "grade", "standing", pl.lit(-1).alias("delta")),
+        .filter(pl.col("quarter").is_not_null())
+        .select("quarter", "grade", "standing", pl.lit(-1).alias("delta")),
     ])
-    counts = deltas.group_by("year").agg(
+    counts = deltas.group_by("quarter").agg(
         pl
         .col("delta")
         .filter((pl.col("standing") == standing) & (pl.col("grade") == grade))
@@ -400,20 +459,15 @@ def _annual_history(
         for standing in STANDINGS
         for grade in grades
     )
-    recognitions = states.group_by("year").agg(
-        (pl.col("recognized_this_year") & pl.col("grade").eq(grade))
-        .sum()
-        .alias(grade)
-        for grade in grades
-    )
     return (
-        years
-        .join(counts, on="year", how="left")
-        .sort("year")
-        .with_columns(pl.exclude("year").fill_null(0).cum_sum())
-        .join(recognitions, on="year", how="left", maintain_order="left")
+        pl
+        .DataFrame({"date": dates})
+        .with_columns(pl.col("date").dt.truncate("1q").alias("quarter"))
+        .join(counts, on="quarter", how="left", maintain_order="left")
+        .with_columns(pl.exclude("quarter", "date").fill_null(0).cum_sum())
         .select(
-            "year",
+            pl.col("date").dt.year().alias("year"),
+            pl.col("date").cast(pl.String),
             *(
                 pl.struct(
                     pl.col(f"{standing}_{grade}").alias(grade)
@@ -421,14 +475,64 @@ def _annual_history(
                 ).alias(standing)
                 for standing in STANDINGS
             ),
-            pl.struct(pl.col(*grades).fill_null(0)).alias("recognitions"),
         )
-        .to_dicts()
     )
 
 
+def _history_series(
+    events: pl.DataFrame, through: dt.date | None, grades: tuple[str, ...]
+) -> tuple[list[dict], list[dict]]:
+    """Count quarterly standings and surviving recognitions by year.
+
+    Returns:
+        Annual totals and quarterly samples through the observation.
+
+    Raises:
+        ValueError: The chart's year range exceeds its bound.
+    """
+    dated = events.filter(
+        (pl.col("date").dt.year() >= _FIRST_WIKIPEDIA_YEAR)
+        & (pl.col("date") <= pl.col("observed_at").dt.date()),
+    ).select("page_id", "date", "grade", "action")
+    if dated.is_empty() or through is None:
+        return [], []
+    first_year = dated.select(pl.col("date").dt.year().min()).item()
+    if through.year - first_year >= _MAX_CHART_YEARS:
+        message = "Quality history exceeds the chart's year bound."
+        raise ValueError(message)
+    states = _quarterly_states(dated, grades)
+    totals = _quarterly_totals(
+        states, _sample_dates(first_year, through), grades
+    )
+    recognitions = (
+        states
+        .with_columns(pl.col("quarter").dt.year().alias("year"))
+        .sort("quarter")
+        .unique(["page_id", "year"], keep="last")
+        .group_by("year")
+        .agg(
+            (pl.col("recognized_this_year") & pl.col("grade").eq(grade))
+            .sum()
+            .alias(grade)
+            for grade in grades
+        )
+    )
+    annual = (
+        totals
+        .group_by("year", maintain_order=True)
+        .agg(pl.col(*STANDINGS).last())
+        .join(recognitions, on="year", how="left", maintain_order="left")
+        .select(
+            "year",
+            *STANDINGS,
+            pl.struct(pl.col(*grades).fill_null(0)).alias("recognitions"),
+        )
+    )
+    return annual.to_dicts(), totals.select("date", "active").to_dicts()
+
+
 def prepare_directory(runtime: Path, *, wiki: str = "zhwiki") -> None:
-    """Publish one wiki's recorded Article history and annual counts."""
+    """Publish one wiki's recorded Article history and grade counts."""
     source = flat_path(runtime / _ARCHIVES[wiki])
     if file_identity(source) is None:
         return
@@ -463,17 +567,17 @@ def prepare_directory(runtime: Path, *, wiki: str = "zhwiki") -> None:
                 & pl.col("action").is_in(_ACTIONS),
             )
         )
+        annual, quarterly = _history_series(
+            events,
+            history.select(pl.col("observed_at").max().dt.date()).item(),
+            grades,
+        )
         directory = _validated_directory(
             {
                 "schema": _DIRECTORY_SCHEMA,
                 "source": list(identity),
-                "annual": _annual_history(
-                    events,
-                    history.select(
-                        pl.col("observed_at").dt.year().max()
-                    ).item(),
-                    grades,
-                ),
+                "annual": annual,
+                "quarterly": quarterly,
                 "events": events
                 .select(*_EVENT_COLUMNS)
                 .sort(
