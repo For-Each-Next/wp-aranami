@@ -61,12 +61,11 @@ function NewsletterQuery(context) {
         t,
     } = context;
     return (
-        <fieldset id="newsletter-issue" class="newsletter-query form-module">
-            <legend class="form-label">{t.newsletter.query}</legend>
-            <div class="form-fields form-columns">
+        <Accordion class="newsletter-query" label={t.newsletter.query} headingLevel="h2" separation="outline" expanded>
+            <div class="form-fields">
                 <form class="newsletter-controls form-layout" action="/newsletter/" method="get" data-newsletter-issue-form="">
-                    <div class="form-field">
-                        <span class="form-label" id="newsletter-issue-label">{t.newsletter.issue}</span>
+                    <fieldset id="newsletter-issue" class="form-fieldset">
+                        <legend id="newsletter-issue-label">{t.newsletter.issue}</legend>
                         <div class="form-fields" data-newsletter-issue-options="">
                             {hasContent(archived_issue) ? (
                                 <p class="context" data-newsletter-archived-issue={attribute(selected_issue)}>
@@ -76,23 +75,25 @@ function NewsletterQuery(context) {
                                     {")"}
                                 </p>
                             ) : null}
-                            <div class="newsletter-issue-selection form-options" role="radiogroup" aria-labelledby="newsletter-issue-label">
-                                {(issue_choices ?? []).map((choice, choiceIndex) => (
-                                    <label key={choiceIndex}>
-                                        <input
-                                            type="radio"
-                                            name="issue"
-                                            value={attribute(choice?.value)}
-                                            checked={hasContent(choice?.checked)}
-                                            required
-                                        />
-                                        <span>
-                                            {display(choice?.value)}
-                                            {" ("}
-                                            {display(choice?.label)}
-                                            {")"}
-                                        </span>
-                                    </label>
+                            <div class="newsletter-issue-selection form-options">
+                                {(issue_choices ?? []).map(choice => (
+                                    <div class="cdx-radio cdx-radio--inline" key={choice.value}>
+                                        <div class="cdx-radio__wrapper">
+                                            <input
+                                                id={`newsletter-choice-${choice.value}`}
+                                                class="cdx-radio__input"
+                                                type="radio"
+                                                name="issue"
+                                                value={attribute(choice.value)}
+                                                checked={hasContent(choice.checked)}
+                                                required
+                                            />
+                                            <span class="cdx-radio__icon" aria-hidden="true"></span>
+                                            <label class="cdx-radio__label" for={`newsletter-choice-${choice.value}`}>
+                                                {display(choice.value)}{" ("}{display(choice.label)}{")"}
+                                            </label>
+                                        </div>
+                                    </div>
                                 ))}
                             </div>
                             {hasContent(archive_choices) ? (
@@ -110,7 +111,7 @@ function NewsletterQuery(context) {
                                 </nav>
                             ) : null}
                         </div>
-                    </div>
+                    </fieldset>
                     <noscript>
                         <button type="submit" class="ui-button ui-button--action-progressive ui-button--weight-primary">
                             {t.newsletter.issue_view}
@@ -167,7 +168,7 @@ function NewsletterQuery(context) {
                     ) : null}
                 </div>
             </div>
-        </fieldset>
+        </Accordion>
     );
 }
 

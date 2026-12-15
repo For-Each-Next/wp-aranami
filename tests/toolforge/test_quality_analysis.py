@@ -240,7 +240,7 @@ class QualityAnalysisPresentationTests(unittest.TestCase):
         )
         row = quality_analysis_context(source, Interface("en"))[
             "quality_analysis"
-        ]["articles"][0]
+        ]["articles"][-1]
         assert row["title_label"] == "PlayStation 5"
         assert "PlayStation_5" in row["url"]
         assert row["listed_oldid"] == 456
@@ -275,7 +275,7 @@ class QualityAnalysisPresentationTests(unittest.TestCase):
             "quality_analysis"
         ]
         assert result["median"] == "—"
-        assert result["articles"][0]["characters_label"] == "—"
+        assert result["articles"][-1]["characters_label"] == "—"
 
     @staticmethod
     def test_context_uses_precomputed_totals_and_retains_unknowns() -> None:
@@ -288,27 +288,28 @@ class QualityAnalysisPresentationTests(unittest.TestCase):
             "quality_analysis"
         ]
         assert context["median"] == "9\N{THIN SPACE}876"
+        assert [row["page_id"] for row in context["articles"]] == [3, 2, 1]
         assert context["articles"][1]["characters_label"] == "—"
-        assert context["articles"][2]["characters_label"] == "0.0"
+        assert context["articles"][0]["characters_label"] == "0.0"
         assert [row["source_label"] for row in context["articles"]] == [
-            "13",
-            "—",
             "0",
+            "—",
+            "13",
         ]
-        assert context["articles"][0]["source_bytes"] == 12345
+        assert context["articles"][-1]["source_bytes"] == 12345
         assert context["articles"][1]["date_label"] is None
-        assert context["articles"][0]["review_url"] is None
-        assert context["articles"][0]["source_url"].endswith("oldid=124")
+        assert context["articles"][-1]["review_url"] is None
+        assert context["articles"][-1]["source_url"].endswith("oldid=124")
         source["articles"][0]["listed_oldid"] = 999999
         evidence = quality_analysis_context(source, Interface("en"))[
             "quality_analysis"
-        ]["articles"][0]
+        ]["articles"][-1]
         assert evidence["review_url"] is None
         source["articles"][0]["listed_oldid"] = None
         assert (
             quality_analysis_context(source, Interface("en"))[
                 "quality_analysis"
-            ]["articles"][0]["review_url"]
+            ]["articles"][-1]["review_url"]
             is None
         )
         assert context["years"][0]["segments"][0]["grade"] == "Bplus"
@@ -454,8 +455,13 @@ class QualityAnalysisPresentationTests(unittest.TestCase):
                 )
                 == "#72989c"
             )
-            assert result["articles"][0]["grade_color"] == "#72989c"
-            assert result["articles"][0]["importance_color"] == "#72989c"
+            unassessed = result["articles"][-1]
+            assert unassessed["grade_color"] == "#72989c"
+            assert unassessed["importance_color"] == "#72989c"
+            assert (
+                unassessed["grade_order"],
+                unassessed["importance_order"],
+            ) == ("", "")
             assert result["lengths"][0]["color"] == "#72989c"
             assert result["years"][1]["segments"][0]["color"] == "#72989c"
             catalog = result["matrix"]
@@ -477,7 +483,7 @@ class QualityAnalysisPresentationTests(unittest.TestCase):
                     "assessment.importance.Unknown",
                 )
             )
-            assert result["articles"][0]["importance_label"] == unknown
+            assert unassessed["importance_label"] == unknown
             assert importance["label"] == unknown
             if locale == "en":
                 assert result["grade_groups"][0]["label"] == "FC"
@@ -528,7 +534,7 @@ class QualityAnalysisPresentationTests(unittest.TestCase):
             "Low",
             "Unknown",
         ]
-        assert context["articles"][0]["grade_color"] == profile.color(
+        assert context["articles"][-1]["grade_color"] == profile.color(
             "FA",
             "class",
         )
@@ -744,21 +750,27 @@ class QualityAnalysisHTTPTests(unittest.TestCase):
             assert "<!doctype html>" not in model.text
 
     @staticmethod
-    def test_daily_views_follow_complete_coverage_and_sort() -> None:
-        """Project the latest sixty measured days into the directory."""
+    def test_daily_views_follow_measured_days_and_sort() -> None:
+        """Sort full and partial averages, zero and unknown values."""
         frame = _article_frame()
+        frame = frame.vstack(
+            frame.head(1).with_columns(
+                pl.col("page_id", "talk_page_id") + 3,
+                pl.col("article_revision_id", "talk_revision_id") + 3,
+                pl.lit("Outside window").alias("title"),
+            )
+        )
         stop = _NOW.date()
         start = stop - dt.timedelta(days=61)
         days = [start + dt.timedelta(days=index) for index in range(61)]
-        titles = frame["title"].to_list()
-        values = ([1_000, *([1] * 59), 31], [5] * 60, [0] * 61)
+        values = ([1_000, *([1] * 59), 31], [1_000, 0, 9], [0] * 60, [100])
         observations = {
             title: (
                 start,
                 stop,
                 pl.DataFrame({"date": days[: len(views)], "pageview": views}),
             )
-            for title, views in zip(titles, values, strict=True)
+            for title, views in zip(frame["title"], values, strict=True)
         }
         with TemporaryDirectory() as directory:
             root = Path(directory)
@@ -783,6 +795,7 @@ class QualityAnalysisHTTPTests(unittest.TestCase):
                     "page_id"
                 ).rows() == [
                     (1, 2),
+                    (2, 5),
                     (3, 0),
                 ]
                 read.assert_not_called()
@@ -795,17 +808,20 @@ class QualityAnalysisHTTPTests(unittest.TestCase):
             assert "篇幅</th>" in table
             link = re.search(r'data-directory-url="([^"]+)"', response.text)
             assert link is not None
-            params = {
-                "q": encode_directory_query({
-                    "view": "articles",
-                    "column": 8,
-                    "descending": False,
-                    "cells": ["FA:High", "FA:Unknown", "Bplus:Low"],
-                })
+            query = {
+                "view": "articles",
+                "column": 8,
+                "descending": False,
+                "cells": ["FA:High", "FA:Unknown", "Bplus:Low"],
             }
+            params = {"q": encode_directory_query(query)}
             rows = client.get(link[1], params=params).json()["rows"]
-            assert [row[0] for row in rows] == [3, 1, 2]
-            assert [row[21] for row in rows[:2]] == [0, 2]
+            assert [row[0] for row in rows] == [3, 1, 2, 4]
+            assert [row[21] for row in rows[:3]] == [0, 2, 5]
+            query["descending"] = True
+            params = {"q": encode_directory_query(query)}
+            rows = client.get(link[1], params=params).json()["rows"]
+            assert [row[0] for row in rows] == [2, 1, 3, 4]
             native = client.get(
                 link[1], params=params, headers={"Accept": "text/html"}
             )
@@ -816,6 +832,10 @@ class QualityAnalysisHTTPTests(unittest.TestCase):
             )
             assert (
                 '>2<small class="analysis-unit" data-unit="次"> 次'
+                in native.text
+            )
+            assert (
+                '>5<small class="analysis-unit" data-unit="次"> 次'
                 in native.text
             )
             assert 'data-sort="" class="analysis-number">—' in native.text

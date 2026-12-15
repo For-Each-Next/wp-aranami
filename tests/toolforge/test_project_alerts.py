@@ -154,7 +154,8 @@ class TestAlertSources(TestCase):
             day,
             500,
             501,
-            "== [[:New member]] ==\n[[User:One]] 2026年11月28日 08:00 (UTC)\n",
+            "== [[:New member]] ==\n[[User:One]] 2026年11月28日 08:00 (UTC)\n"
+            "{{Relist}}\n",
         )
         tag = _source("Game", 1, 102, "{{Notability}}", parent_id=101)
         stamp = _NOW - dt.timedelta(days=1)
@@ -232,6 +233,7 @@ class TestAlertSources(TestCase):
             clock += dt.timedelta(minutes=15)
             assert refresh() == first
             updated = refresh("New member")
+            assert updated["items"][0]["relisted"]
             assert {row["nominator"] for row in updated["items"]} == {
                 "Tagger",
                 "One",
@@ -319,6 +321,7 @@ class TestAlertSources(TestCase):
             5105,
             "== [[:Game]] ==\n理由。[[User:First]] "
             "2026年11月29日 00:01 (UTC)\n"
+            "{{Template:Relist}}\n"
             "* {{刪除}} [[User:Voter]] 2026年11月29日 00:02 (UTC)\n"
             "== [[:Game]] ==\n理由。[[User:Second]] "
             "2026年11月29日 01:01 (UTC)\n"
@@ -338,6 +341,12 @@ class TestAlertSources(TestCase):
             "Second",
         }
         assert {row["delete_count"] for row in data["items"]} == {0, 1}
+        assert [
+            row["nominator"] for row in data["items"] if row.get("relisted")
+        ] == ["First"]
+        for invalid in (1, "relisted"):
+            row = {**data["items"][0], "relisted": invalid}
+            assert not valid_report_data("project_alerts", {"items": [row]}, 1)
         assert {
             urlsplit(row["discussion_url"]).fragment for row in data["items"]
         } == {
@@ -355,6 +364,7 @@ class TestAlertSources(TestCase):
             5105,
             "== [[:Removed game]] ==\n{{delh|d}}\n"
             ":[[User:First]] 2026年11月18日 00:01 (UTC)\n"
+            '<div class="xfd_relist">Relisted</div>\n'
             "<hr>\n:删除。--[[User:Closer]] 2026年11月28日 03:00 (UTC)\n"
             "{{delf}}\n",
         )
@@ -379,6 +389,7 @@ class TestAlertSources(TestCase):
         (decision,) = data["closed_items"]
         assert decision["page_id"] == prior["page_id"]
         assert decision["result"] == "deleted"
+        assert decision["relisted"]
         assert decision["closed_at"] == "2026-11-28T03:00:00+00:00"
         assert decision["source_url"].endswith("oldid=5105#Removed_game")
         assert valid_report_data("project_alerts", data, 1)
@@ -675,7 +686,7 @@ class TestAlertSources(TestCase):
             author="Tagger",
             comment="Added split tag",
         )
-        for edits in ([tagged], []):
+        for edits in ([tagged], [replace(tagged, comment="Restored")], []):
             with (
                 self.subTest(verified_tagger=bool(edits)),
                 patch.object(
@@ -792,6 +803,70 @@ class TestAlertSources(TestCase):
         assert tagged["nominator"] == "Tagger"
         assert tagged["source_revision_id"] == prior.revision.revision_id
         assert not {"started_at", "started_on", "nominator"} & unknown.keys()
+
+    def test_notability_restoration_dates_the_current_mark(self) -> None:
+        """Use the visible restoration in diff 93083029 to 93083192."""
+        title = "The Grimoire of Marisa"
+        placed = dt.datetime(2026, 6, 16, 2, 48, 2, tzinfo=dt.UTC)
+        parent = _source(
+            title,
+            1,
+            93083029,
+            "{{Infobox Book}}",
+            stamp=placed - dt.timedelta(minutes=25),
+        ).revision
+        head = _source(
+            title,
+            1,
+            93083192,
+            "{{Notability|time=2026-06-15T13:12:39+00:00}}\n{{Infobox Book}}",
+            stamp=placed,
+            parent_id=parent.revision_id,
+        )
+        self._sources(
+            [head], _marks((1, "所有主題不滿足收錄標準的條目", placed))
+        )
+        edit = PageRevision(
+            1,
+            head.revision.revision_id,
+            parent.revision_id,
+            placed,
+            100,
+            text_visible=True,
+            author="MonoFinet",
+            comment="回退先前的編輯",
+        )
+        with (
+            patch.object(
+                alert_history,
+                "bounded_page_revisions",
+                side_effect=lambda _site, windows, **_opts: {
+                    window: [edit] for window in windows
+                },
+            ),
+            patch.object(
+                alert_history,
+                "read_revision_contents",
+                return_value={parent.revision_id: parent},
+            ) as read,
+        ):
+            site, membership = offline_site(), _cohort(title)
+            (row,) = project_alerts.collect_alerts(site, membership, now=_NOW)[
+                "items"
+            ]
+            assert row["started_at"] == placed.isoformat()
+            assert row["source_revision_id"] == edit.revision_id
+            assert row["nominator"] == edit.author
+            for comment in ("", None, "Undid revision", "加入模板"):
+                edit = replace(edit, comment=comment)
+                assert project_alerts.collect_alerts(
+                    site, membership, now=_NOW
+                )["items"] == [row]
+            read.return_value = {parent.revision_id: None}
+            (missing,) = project_alerts.collect_alerts(
+                site, membership, now=_NOW
+            )["items"]
+            assert not {"started_at", "nominator"} & missing.keys()
 
     def test_old_split_uses_adjacent_tag_revision_despite_category_update(
         self,

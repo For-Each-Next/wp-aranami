@@ -52,8 +52,12 @@ exclude old counts for omitted dates. The collector saves active titles after
 availability and ranking checks, normally retaining 800 days plus temporary
 catch-up allowance. Preview writes go under `dry-run/cache/`. The
 [durable snapshot](../../src/data/pageviews.py) separately feeds
-`cache/directory-pageviews.parquet`, whose averages require 60 distinct daily
-measurements and whose contract tracks the selected source files.
+`cache/directory-pageviews.parquet`. Its contract tracks the selected source
+files, window length and averaging rule. For each Chinese page ID, use the
+observed dates in the 60 days before the earlier of the coverage stop and the
+UTC calculation date. Count measured zeros, skip gaps and round the mean to
+the nearest integer with halves rounded up. Omit pages with no dates or
+duplicate dates. Rebuild older complete-coverage caches on the next projection.
 
 ## Dashboard and parser checkpoints
 
@@ -76,27 +80,32 @@ six live sections to succeed against the same Chinese observation before
 replacing `dashboard.json`. Pageviews and newsletter have separate daily
 checks.
 
-The live collector checkpoints each section with introductions that still
-match the selected page, visible revision and touched time. It shares the
-remaining introduction work across sections and forecasts in rounds, one
-title per list at a time. A large list cannot take every request before the
-other lists get a turn. Missing variants precede failed attempts. Oldest
-attempts retry first. When one variant returned an empty lead and another
+The live collector stages article cards in memory until it has checked the
+introductions against the selected page, public revision and touched time.
+It first requests the original Chinese text across sections, forecasts
+and the saved traffic ranking, one title per list in each round. That
+text lets every interface show an introduction while more specific
+variants are pending. Within each priority, missing variants precede
+failed attempts, with the oldest attempts retried first.
+When one variant returned an empty lead and another
 has verified text for the same revision and touched time, recheck the
 empty variant at most once per 24 hours, within the same request, time
 and throttle limits. If all variants are empty, await an input change.
-A deadline stops new requests and keeps completed variants. If
-enrichment fails, the original checkpoints remain usable. A failed section
-write leaves the other sections eligible to save their new introductions.
+A deadline stops new requests and keeps completed variants. Each section
+switches to the new observation and its verified text in one write.
+Interrupted passes can reuse the separate introduction checkpoints. A
+failed section write leaves the other sections eligible to save their
+new introductions.
 
-The hourly Pageviews collector also checks introductions for a saved,
-nonempty ranking when the project observation advances. Before requesting
-any new text it checkpoints the ranking with only verified introductions.
-A changed or hidden revision cannot inherit the previous text, even if
-later requests or the follow-up write fail. An unchanged ranking needs
-no rewrite. The check preserves the ranking's traffic date, success and
-attempt timestamps. Assembly of a saved dashboard performs no source
-requests.
+The hourly Pageviews collector owns the saved ranking and its traffic
+date, success and attempt timestamps. Updates to introductions alone
+preserve these fields. The live collector can fill gaps after an edit
+between hourly runs using its own introduction cache. It reads the
+hourly cache without writing to the hourly collector's files. At
+publication, match the selected ranking against both caches using the
+current Chinese observation, even when an hourly update is in flight.
+A changed or hidden revision cannot inherit the previous text.
+Assembly of a saved dashboard performs no source requests.
 
 After a revision restriction, the
 [page worker](../../src/data/caching/dashboard_visibility.py) checks
@@ -109,8 +118,8 @@ For hidden or transferred article heads, withhold introductions in every
 script and keep article links, traffic and dates. Daily rankings and
 retained review results can predate the capture, so older introductions
 must match the same public head, touched time and saved script text.
-Check the Pageviews cache first and accept the shared article cache for
-older rankings collected there. Withdraw affected discussions, reviews
+For each ranked article and script, select the latest verified text
+from either cache. Withdraw affected discussions, reviews
 and maintenance alerts including closed cases. Check tag attribution
 separately from article text. Repair proposals retain their own
 ownership checks.
@@ -145,7 +154,7 @@ headings that already have display labels.
 | --- | --- |
 | `data/parsed/article-extracts/`, `pageview-extracts/` | [Introductions](../../src/data/caching/extracts.py) match visible title, script variant, page ID, revision and touched time. Keep up to 10,000 rows used within 30 days. Retry unsuccessful variants in a later quarter subject to throttling. Checkpoint every ten attempts within a 120-request, 60-second budget. |
 | `data/parsed/review-sources-anchors/`, `discussion-sources-30d-v4/`, `review-comment-links/` | [Review parses](../../src/tasks/zhwiki/review_cache.py) match source, kind and verified head. On reuse, nomination checks retain the board's explicit workflow and reclassify other entries using current talk banners and grades. Reply anchors match the exact revision, including confirmed empty lookups. Partial passes checkpoint successes. Complete passes prune inactive keys. |
-| `data/parsed/project-alerts.parquet` | [Alert facts](../../src/data/alert_metadata.py) bind wiki, page, revision, parser and source. Mutable dependencies rotate in staggered six-hour windows and expire on a restriction change. |
+| `data/parsed/project-alerts.parquet` | [Alert facts](../../src/data/alert_metadata.py) bind wiki, page, revision, parser and source. Deletion facts include the relist flag for each section. Mutable dependencies rotate in staggered six-hour windows and expire on a restriction change. |
 | `data/parsed/game-title-conversions.parquet` | [Taiwan game labels](../../src/tasks/zhwiki/game_titles.py) carry dependency revisions. A fully covered quarter skips another lookup. Recheck dependencies around conversion batches and retain previous labels on failure. |
 | `data/parsed/zhwiki-homepage-subjects.parquet`, `cache/today-in-history/` | [Homepage parses](../../src/data/homepage_metadata.py) check the selected source, revision and input digest. [Anniversary rows](../../src/tasks/articles/history_archive.py) retain completed dates, redirects, target revisions and separately timed subject observations. |
 | `cache/zhwiki-article-density.json`, `cache/article-assessment-backfill.parquet` | [Density samples](../../src/data/caching/quality_density.py) match algorithm and weighted histogram inputs. The [backfill index](../../src/data/articles/assessment_history.py) tracks article and talk IDs, head, parser checks and visibility version. |

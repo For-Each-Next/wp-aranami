@@ -1,5 +1,6 @@
 /** Plot annual edits, prose lengths, and assessment history from saved observations. */
 import { groupedNumber } from "./number_format.js";
+import { fetchQualityDirectory } from "./page_fragments.js";
 
 const charts = new WeakMap();
 const activityLayouts = new WeakMap();
@@ -59,12 +60,15 @@ function historyLocale(language) {
     return /^zh(-|$)/i.test(language) ? "zh-hans" : "en";
 }
 
-async function fetchHistory(locale, pageId) {
-    const url = `/article-list/assessment-history/${locale}/${pageId}.json`;
-    const response = await fetch(url, {
-        credentials: "same-origin", redirect: "error", signal: AbortSignal.timeout(15000),
-        headers: {Accept: "application/json"},
-    });
+async function fetchHistory(url, directory) {
+    if (directory && new URL(url, location.href).origin !== location.origin)
+        throw new Error("Invalid assessment history URL");
+    const response = directory
+        ? await fetchQualityDirectory(url, undefined, false, "application/json")
+        : await fetch(url, {
+            credentials: "same-origin", redirect: "error", signal: AbortSignal.timeout(15000),
+            headers: {Accept: "application/json"},
+        });
     if (!response.ok || (response.url && new URL(response.url).origin !== location.origin) ||
             !response.headers.get("content-type")?.startsWith("application/json")) {
         throw new Error("Assessment history unavailable");
@@ -93,8 +97,7 @@ function decodeHistory(result) {
 }
 
 /** Keep successful observations for the open page and retry temporary errors. */
-function assessmentHistory(locale, pageId) {
-    const key = `${locale}/${pageId}`;
+function assessmentHistory(key, directory) {
     const cached = histories.get(key);
     histories.delete(key);
     if (cached && (cached.pending || Date.now() < cached.expires)) {
@@ -106,7 +109,7 @@ function assessmentHistory(locale, pageId) {
         if (!oldest) return null;
         histories.delete(oldest[0]);
     }
-    const request = fetchHistory(locale, pageId);
+    const request = fetchHistory(key, directory);
     const entry = {request, pending: true};
     histories.set(key, entry);
     function settled(lifetime) {
@@ -187,7 +190,7 @@ function proseTick(count) {
 }
 
 /** Center annual bars on July 1 UTC and retain zeroes within edit coverage. */
-function editBars(svg, series, x, baseline, plotHeight, tooltip) {
+function editBars(svg, series, x, baseline, plotHeight, tooltip, readings) {
     const {first, totals, heights, peakYear} = series;
     for (const [index, height] of heights.entries()) {
         const year = first + index;
@@ -199,7 +202,9 @@ function editBars(svg, series, x, baseline, plotHeight, tooltip) {
             ...(totals ? {"data-edit-count": totals[index]} : {}),
             class: year === peakYear ? "analysis-edit-bar is-peak" : "analysis-edit-bar",
         });
-        bar.append(mark("title", {}, totals ? activityTooltip(tooltip, year, groupedNumber(totals[index])) : year));
+        const label = totals ? activityTooltip(tooltip, year, groupedNumber(totals[index])) : year;
+        if (totals) readings.push(label);
+        bar.append(mark("title", {}, label));
         svg.append(bar);
     }
 }
@@ -217,7 +222,8 @@ function smoothPath(points) {
 }
 
 /** Center one measured length per year within the saved prose history. */
-function proseObservations(prose, annual, created) {
+function proseObservations(prose, created) {
+    const annual = new Map(prose.map(sample => [utcYear(sample.time), sample]));
     const first = prose[0], last = prose.at(-1);
     const start = Math.max(first.time, Number.isFinite(created) ? created : first.time);
     const points = new Map([[first.time, first], [last.time, last]]);
@@ -230,43 +236,6 @@ function proseObservations(prose, annual, created) {
     }
     if (points.size === 1 && !markers.length) markers.push({midpoint: first.time, sample: first});
     return {points: [...points].sort(([left], [right]) => left - right), markers};
-}
-
-/** Share the plot's exact counts with keyboard, touch and screen reader users. */
-function addAnnualValues(host, series, annualProse) {
-    const {annualValues, yearLabel, activityLabel, proseLabel} = host.dataset;
-    const totals = series?.totals;
-    if (!annualValues || !yearLabel || (!totals && !annualProse.size)) return;
-
-    function add(parent, tag, text, className) {
-        const element = document.createElement(tag);
-        if (text !== undefined) element.textContent = text;
-        if (className) element.className = className;
-        parent.append(element);
-        return element;
-    }
-    const details = add(host, "details", undefined, "cdx-accordion cdx-accordion--separation-minimal");
-    const header = add(add(details, "summary"), "strong", undefined, "cdx-accordion__header");
-    add(header, "span", annualValues, "cdx-accordion__header__title");
-    const table = add(add(details, "div", undefined, "cdx-accordion__content"), "table");
-    table.setAttribute("aria-label", annualValues);
-    table.setAttribute("data-no-pagination", "");
-    table.setAttribute("data-no-sort", "");
-    const headings = add(add(table, "thead"), "tr");
-    add(headings, "th", yearLabel).scope = "col";
-    if (totals) add(headings, "th", activityLabel).scope = "col";
-    if (annualProse.size) add(headings, "th", proseLabel).scope = "col";
-
-    const body = add(table, "tbody");
-    const years = new Set(annualProse.keys());
-    if (totals) totals.forEach((_, index) => years.add(series.first + index));
-    const value = count => count === undefined ? "—" : groupedNumber(count);
-    for (const year of [...years].sort((a, b) => a - b)) {
-        const row = add(body, "tr");
-        add(row, "th", year).scope = "row";
-        if (totals) add(row, "td", value(totals[year - series.first]));
-        if (annualProse.size) add(row, "td", value(annualProse.get(year)?.count));
-    }
 }
 
 /** Plot all available observations against one UTC year axis and independent vertical scales. */
@@ -298,7 +267,7 @@ function drawActivity(host, series, language, history = {}) {
         ...(series ? {"data-yearly-edits-chart": ""} : {}),
         ...(prose.length ? {"data-revision-prose-chart": ""} : {}),
     });
-    const scales = [];
+    const scales = [], readings = [];
     if (series || prose.length) {
         for (const y of [top, (top + baseline) / 2]) {
             svg.append(mark("line", {x1: left, y1: y, x2: right, y2: y, class: "analysis-activity-gridline"}));
@@ -310,13 +279,12 @@ function drawActivity(host, series, language, history = {}) {
         const maximum = series.largest === undefined ? null : activityMaximum(series.largest);
         const barHeight = maximum === null ? plotHeight : plotHeight * series.largest / maximum;
         scales.push(activityScale(svg, left, top, baseline, editsLabel, maximum, groupedNumber, "edits", language));
-        editBars(svg, series, x, baseline, barHeight, host.dataset.editTooltip || "Edits in {year} · {value}");
+        editBars(svg, series, x, baseline, barHeight, host.dataset.editTooltip || "Edits in {year} · {value}", readings);
     }
-    const annualProse = new Map(prose.map(sample => [utcYear(sample.time), sample]));
     if (prose.length) {
         const maximum = activityMaximum(Math.max(...prose.map(sample => sample.count)));
         scales.push(activityScale(svg, right, top, baseline, proseLabel, maximum, proseTick, "prose", language));
-        const {points: observations, markers} = proseObservations(prose, annualProse, created);
+        const {points: observations, markers} = proseObservations(prose, created);
         const y = count => baseline - plotHeight * count / maximum;
         const points = observations.map(([time, sample]) => ({x: x(time), y: y(sample.count)}));
         const tooltip = host.dataset.proseTooltip || (chinese ? "{year}年 {value}" : "{year} · {value}");
@@ -328,14 +296,17 @@ function drawActivity(host, series, language, history = {}) {
         for (const {midpoint, sample} of markers) {
             const marker = mark("circle", {cx: x(midpoint), cy: y(sample.count), r: 2.5, "data-revision-prose": sample.count});
             const value = `${groupedNumber(sample.count)} ${proseUnit}`;
-            marker.append(mark("title", {}, activityTooltip(tooltip, utcYear(sample.time), value)));
+            const label = activityTooltip(tooltip, utcYear(sample.time), value);
+            readings.push(label);
+            marker.append(mark("title", {}, label));
             svg.append(marker);
         }
     }
+    if (readings.length) svg.append(mark("desc", {}, readings.join(" · ")));
     const yearWidth = (right - left) * shortestYear / (until - from);
     const years = axisYears(svg, first, last, yearX, baseline + (spans.length ? 24 : 21), yearWidth);
     activityLayouts.set(svg, {scales, years});
-    return {svg, annualProse};
+    return svg;
 }
 
 /** Place a vertical heading outside the numeric ticks on its own side. */
@@ -422,10 +393,9 @@ function prepareActivity(host, dialog, language) {
     const series = savedActivity(host.qualityEditActivity ?? JSON.parse(host.dataset.qualityEditActivity || "null"));
     function draw(history) {
         const edits = history?.annual ?? series;
-        const chart = drawActivity(host, edits, language, history);
-        if (!chart) return;
-        host.replaceChildren(chart.svg);
-        addAnnualValues(host, edits, chart.annualProse);
+        const svg = drawActivity(host, edits, language, history);
+        if (!svg) return;
+        host.replaceChildren(svg);
         if (dialog.open) watchActivity(host);
     }
     const embedded = host.dataset.qualityHistory;
@@ -435,8 +405,11 @@ function prepareActivity(host, dialog, language) {
         charts.set(host, undefined);
         return;
     }
-    const pageId = host.dataset.pageId;
-    const history = /^[1-9]\d*$/.test(pageId) && assessmentHistory(historyLocale(language), pageId);
+    const {pageId, historyUrl} = host.dataset;
+    const history = historyUrl ? assessmentHistory(historyUrl, true)
+        : /^[1-9]\d*$/.test(pageId) && assessmentHistory(
+            `/article-list/assessment-history/${historyLocale(language)}/${pageId}.json`, false,
+        );
     if (!history) {
         draw();
         return;

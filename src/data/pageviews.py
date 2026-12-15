@@ -52,6 +52,7 @@ COVERAGE_SCHEMA = {
 }
 _MAX_DAILY_ROWS = 20_000_000
 _DIRECTORY_DAYS = 60
+_DIRECTORY_CACHE_BYTES = 8 * 1024 * 1024
 _DIRECTORY_SCHEMA = {"page_id": pl.Int64, "daily_views": pl.Int64}
 
 
@@ -194,8 +195,8 @@ def directory_averages(runtime: Path) -> pl.DataFrame:
     """Prepare rounded daily views for the Chinese article directory.
 
     Returns:
-        Page IDs and their means over sixty measured days ending at the
-        accepted Pageviews boundary. Missing coverage leaves no row.
+        Page IDs and means over measured dates in the last sixty days.
+        Omit pages with no measurements or ambiguous dates.
     """
     site, project = "zhwiki", "电子游戏"
     store = _store(runtime, dry=False)
@@ -207,9 +208,11 @@ def directory_averages(runtime: Path) -> pl.DataFrame:
         return empty
     cache = ParquetCache(
         schema=_DIRECTORY_SCHEMA,
-        contract=cache_key("directory-pageviews", repr(source)),
-        max_rows=_MAX_DAILY_ROWS // _DIRECTORY_DAYS,
-        max_bytes=8 * 1024 * 1024,
+        contract=cache_key(
+            "directory-pageviews", f"observed-{_DIRECTORY_DAYS}", repr(source)
+        ),
+        max_rows=_DIRECTORY_CACHE_BYTES // 16,  # Two Int64 columns.
+        max_bytes=_DIRECTORY_CACHE_BYTES,
     )
     path = runtime / "cache" / "directory-pageviews.parquet"
     with suppress(OSError, ValueError):
@@ -236,16 +239,19 @@ def directory_averages(runtime: Path) -> pl.DataFrame:
             pl.col("date").n_unique().alias("days"),
             pl.col("pageview").cast(pl.Int128).sum().alias("views"),
         )
-        .filter(pl.all_horizontal(pl.col("rows", "days") == _DIRECTORY_DAYS))
+        .filter(pl.col("rows") == pl.col("days"))
         .select(
             "page_id",
-            ((pl.col("views") + _DIRECTORY_DAYS // 2) // _DIRECTORY_DAYS)
+            ((pl.col("views") + pl.col("days") // 2) // pl.col("days"))
             .cast(pl.Int64)
             .alias("daily_views"),
         )
         .collect()
     )
-    if store.current_identity(key, *artifacts) == source:
+    if (
+        averages.height <= cache.max_rows
+        and store.current_identity(key, *artifacts) == source
+    ):
         with suppress(OSError):
             cache.write(path, averages)
     return averages

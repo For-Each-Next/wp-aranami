@@ -20,6 +20,7 @@ import operator
 from functools import partial
 from itertools import batched, takewhile
 from typing import TYPE_CHECKING
+from urllib.parse import urlsplit
 
 import mwparserfromhell
 import polars as pl
@@ -27,8 +28,9 @@ from mwparserfromhell.nodes import Heading
 from mwparserfromhell.wikicode import Wikicode
 from pywikibot import Page
 from pywikibot.exceptions import Error
+from pywikibot.site import Namespace
 
-from data.website import read_timestamp
+from data.website import read_timestamp, recent_project_closure
 from shared.assessment_profiles import assessment_profile
 from shared.config import PROJECT_TALK_PAGES
 from shared.review_sources import (
@@ -54,6 +56,7 @@ from tasks.zhwiki.reviews import (
     _signed_comments,
     _url,
     _username,
+    archived_gar,
 )
 
 if TYPE_CHECKING:
@@ -111,22 +114,22 @@ def _topics(code: Wikicode, talk: str) -> Iterator[Wikicode]:
             yield section
 
 
-def _archived_community_review(section: Wikicode) -> bool:
+def _archive_boards(section: Wikicode) -> set[str]:
     """Recognize reviews moved from a community review page.
 
     Returns:
-        Whether the move notice links to a configured review source.
+        The configured review boards linked in the move notice.
     """
-    return any(
-        tag.tag.matches("p")
+    return {
+        kind
+        for tag in section.filter_tags(recursive=False)
+        if tag.tag.matches("p")
         and tag.has("class")
         and "metadata" in str(tag.get("class").value).split()
-        and any(
-            link.title.matches(COMMUNITY_SOURCES.values())
-            for link in tag.contents.filter_wikilinks()
-        )
-        for tag in section.filter_tags(recursive=False)
-    )
+        for link in tag.contents.filter_wikilinks()
+        for kind, title in COMMUNITY_SOURCES.items()
+        if link.title.matches(title)
+    }
 
 
 def talk_topics(
@@ -134,6 +137,7 @@ def talk_topics(
     *,
     talk: str,
     url: Callable[[str], str],
+    include_results: bool = False,
 ) -> list[dict]:
     """Extract signed topics while omitting community review archives.
 
@@ -141,6 +145,7 @@ def talk_topics(
         text: Current source wikitext at a verified revision.
         talk: Canonical talk-page title.
         url: URL builder bound to the same wiki client.
+        include_results: Also return signed GARs for separate retention.
 
     Returns:
         Topic identities and observed activity. Opening prose remains
@@ -150,7 +155,11 @@ def talk_topics(
     anchors = _section_anchors(code)
     result = []
     for section in _topics(code, talk):
-        if _archived_community_review(section):
+        if boards := _archive_boards(section):
+            if include_results and boards == {"gan"}:
+                link = _url(talk, anchors[id(section.nodes[0])], url)
+                if decision := archived_gar(section, link):
+                    result.append(decision)
             continue
         comments = _signed_comments(section)
         opening = min(comments, key=operator.itemgetter(1), default=None)
@@ -283,7 +292,8 @@ def _convert_topics(
     active = (
         row
         for row in rows
-        if start <= row["replied_at"] <= end
+        if row["review_type"] == "discussion"
+        and start <= row["replied_at"] <= end
         and not all(
             (row.get("title_variants") or {}).get(code)
             for code in DISCUSSION_VARIANTS
@@ -510,14 +520,12 @@ def _rendered_topics(
     Raises:
         ValueError: A rendered comment reports a different revision.
     """
-    active = (
-        [
-            row
-            for row in rows
-            if row["replied_at"] >= active_since.isoformat(timespec="seconds")
-        ]
-        if active_since is not None
-        else rows
+    boundary = (
+        active_since.isoformat(timespec="seconds") if active_since else ""
+    )
+    active = any(
+        row["review_type"] == "discussion" and row["replied_at"] >= boundary
+        for row in rows
     )
     if not active:
         return [{**row, "extract": None, "replied_url": None} for row in rows]
@@ -532,6 +540,9 @@ def _rendered_topics(
     enriched = []
     for original in rows:
         row = {**original, "extract": None, "replied_url": None}
+        if row["review_type"] != "discussion":
+            enriched.append(row)
+            continue
         opening = identities.get((row["nominator"], row["started_at"]), [])
         if len(opening) == 1:
             # Leave room for longer regional wording before summarizing.
@@ -647,6 +658,49 @@ def _active_heads(
     return recent
 
 
+def _recent_gars(
+    site: BaseSite,
+    frame: pl.DataFrame,
+    now: dt.datetime,
+) -> Iterator[dict]:
+    """Match archived decisions to the article owning the source.
+
+    Yields:
+        Recent GAR results with their exact talk revision and anchor.
+    """
+    decisions = frame.filter(pl.col("board_kind") == "gar").unique(
+        subset=("source_title", "title", "started_at"),
+        keep="none",
+        maintain_order=True,
+    )
+    for row in decisions.iter_rows(named=True):
+        if not recent_project_closure(row["closed_at"], now):
+            continue
+        talk = Page(site, row["source_title"])
+        if (
+            talk.namespace() != Namespace.TALK
+            or talk.toggleTalkPage().title() != row["title"]
+        ):
+            continue
+        revision = row["source_revision"]
+        anchor = urlsplit(row["review_url"]).fragment
+        if not revision or not anchor:
+            continue
+        permalink = page_url(site, f"Special:PermanentLink/{revision}")
+        yield {
+            "title": row["title"],
+            "url": page_url(site, row["title"]),
+            "review_type": "gan",
+            "activity_kind": "gar",
+            "review_url": row["review_url"],
+            "source_url": f"{permalink}#{anchor}",
+            "started_at": row["started_at"],
+            "nominator": row["nominator"],
+            "closed_at": row["closed_at"],
+            "result": row["result"],
+        }
+
+
 def collect_discussions(  # ruff: ignore[too-many-arguments]
     site: BaseSite,
     membership: pl.DataFrame,
@@ -655,6 +709,7 @@ def collect_discussions(  # ruff: ignore[too-many-arguments]
     cache_directory: Path | None = None,
     observed: Mapping[str, int] | None = None,
     should_yield: Callable[[], bool] | None = None,
+    closed_reviews: list[dict] | None = None,
 ) -> list[dict]:
     """Collect active topics across all current project namespaces.
 
@@ -665,6 +720,7 @@ def collect_discussions(  # ruff: ignore[too-many-arguments]
         cache_directory: Disposable parser cache root, or none.
         observed: Verified recent talk heads for the complete project.
         should_yield: Leave time to checkpoint before expiry.
+        closed_reviews: Destination for signed, recently archived GARs.
 
     Returns:
         Complete topics active within 30 days, ordered by grade and
@@ -703,6 +759,7 @@ def collect_discussions(  # ruff: ignore[too-many-arguments]
                 talk_topics,
                 talk=talk,
                 url=partial(page_url, site),
+                include_results=True,
             )
             for talk in recent
         },
@@ -717,7 +774,10 @@ def collect_discussions(  # ruff: ignore[too-many-arguments]
         rows,
         schema=DISCUSSION_SCHEMA
         | {"source_title": pl.String, "source_revision": pl.Int64},
-    ).filter(
+    )
+    if closed_reviews is not None:
+        closed_reviews.extend(_recent_gars(site, frame, now))
+    frame = frame.filter(
         pl.col("replied_at").is_between(pl.lit(start), pl.lit(end)),
     )
     public = _ordered_topics(_with_subjects(frame, membership, site), site)

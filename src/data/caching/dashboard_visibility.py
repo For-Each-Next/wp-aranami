@@ -90,35 +90,51 @@ def _review_source(row: dict, talk: int | None) -> int | None:
     return None
 
 
-def _confirmed(
+def _saved_cards(
     runtime: Path,
     rows: list[dict],
     observed: dt.datetime,
     members: pl.DataFrame,
     *,
     ranking: bool,
-) -> list[bool]:
-    """Return matches for older cards without collecting new text."""
-    result = [False] * len(rows)
-    directories = ["article-extracts"]
+) -> list[dict]:
+    """Return introductions for the selected public heads only."""
+    root = runtime / "data/parsed"
+    extracts = ExtractCache(
+        root / "article-extracts",
+        observed,
+        lambda *_: None,
+        membership=members,
+    )
     if ranking:
-        directories.insert(0, "pageview-extracts")
-    for name in directories:
-        saved = ExtractCache(
-            runtime / "data/parsed" / name,
-            observed,
-            lambda *_: None,
-            membership=members,
-        ).cached(rows)
-        for index, row in enumerate(rows):
-            if all(
-                not row.get(field) or row[field] == saved[index].get(field)
-                for field in _LEADS
-            ):
-                result[index] = True
-        if all(result):
-            break
-    return result
+        extracts.use_ranking(root / "pageview-extracts")
+    return extracts.cached(rows)
+
+
+def ranking_cards(
+    runtime: Path, snapshot: dict, *, cycle: dt.datetime, observed: dt.datetime
+) -> list[dict]:
+    """Bind today's selected traffic rows to this dashboard's articles.
+
+    Returns:
+        Ranked cards including the latest verified introductions.
+
+    Raises:
+        ValueError: The project selection changed during assembly.
+    """
+    selected = project_base.project_members(
+        "zhwiki", "电子游戏", cycle=cycle, runtime=runtime
+    )
+    if selected is None or selected[0] != observed:
+        message = "Dashboard ranking requires the same project observation."
+        raise ValueError(message)
+    return _saved_cards(
+        runtime,
+        snapshot["pageviews"]["items"],
+        observed,
+        _subjects(snapshot, selected[1]),
+        ranking=True,
+    )
 
 
 def _subjects(snapshot: dict, members: pl.DataFrame) -> pl.DataFrame:
@@ -196,13 +212,20 @@ def _evidence(
             continue
         verified = [True] * len(rows)
         if selected is not None and not current:
-            verified = _confirmed(
+            saved = _saved_cards(
                 runtime,
                 rows,
                 observed,
                 members,
                 ranking=section == "pageviews",
             )
+            verified = [
+                all(
+                    not row.get(field) or row[field] == card[field]
+                    for field in _LEADS
+                )
+                for row, card in zip(rows, saved, strict=True)
+            ]
         for row, confirmed in zip(rows, verified, strict=True):
             lead = articles.get(row["title"], 0) if confirmed else 0
             yield _Evidence(

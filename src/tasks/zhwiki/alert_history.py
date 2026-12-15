@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import datetime as dt
-import re
 from dataclasses import dataclass
 from itertools import zip_longest
 from typing import TYPE_CHECKING
@@ -38,11 +37,6 @@ _DEEP_OFFSETS = (16, 32, 64, 128, 256, 512)
 _MAX_HISTORY_BODIES = 320
 _MAX_HISTORY_BYTES = 12 * 1024 * 1024
 _UNKNOWN_REVISION_SIZE = 64 * 1024
-_RESTORED = re.compile(
-    r"^(?:revert(?:ed|ing)?\b|undid\b|restor(?:e|ed)\b|import(?:ed)?\b|"
-    r"已?回退|已?撤[銷销]|已?[還还]原|[導导]入)",
-    re.IGNORECASE,
-)
 
 
 @dataclass(frozen=True, slots=True)
@@ -208,9 +202,6 @@ class _History:
                         row.size,
                         row.text_visible,
                         row.author if row.text_visible else None,
-                        restored=bool(
-                            _RESTORED.match((row.comment or "").strip())
-                        ),
                     )
                     for row in fresh[window]
                 ]
@@ -351,7 +342,7 @@ def _revision_ids(
     return list(pending)
 
 
-def _trace_tag(  # ruff: ignore[complex-structure,too-many-return-statements]
+def _trace_tag(  # ruff: ignore[too-many-return-statements]
     tag: ActiveTag,
     history: list[TagRevision],
     selected: _History,
@@ -362,8 +353,8 @@ def _trace_tag(  # ruff: ignore[complex-structure,too-many-return-statements]
 
     Returns:
         Introducing edit if verified, and whether earlier evidence may
-        still establish the opening. An observed gap or a restored tag
-        makes an older candidate ambiguous.
+        still establish the opening. A restoration dates the active
+        placement when its parent lacks the mark.
     """
     if not history:
         return None, True
@@ -400,8 +391,6 @@ def _trace_tag(  # ruff: ignore[complex-structure,too-many-return-statements]
             expected = parent_id
             continue
         if any(item.section == mark.section for item in previous):
-            return None, False
-        if row.restored:
             return None, False
         return row, False
     return None, True

@@ -13,22 +13,29 @@
 {% block content %}
 <div data-newsletter-content>
 <p class="page-description">{{ introduction }}</p>
-<fieldset id="newsletter-issue" class="newsletter-query form-module">
-  <legend class="form-label">{{ t.newsletter.query }}</legend>
-  <div class="form-fields form-columns">
+{% call accordion(t.newsletter.query, "newsletter-query", "h2", "outline", expanded=true) %}
+  <div class="form-fields">
     <form class="newsletter-controls form-layout" action="/newsletter/" method="get" data-newsletter-issue-form>
-      <div class="form-field">
-        <span class="form-label" id="newsletter-issue-label">{{ t.newsletter.issue }}</span>
+      <fieldset id="newsletter-issue" class="form-fieldset">
+        <legend id="newsletter-issue-label">{{ t.newsletter.issue }}</legend>
         <div class="form-fields" data-newsletter-issue-options>
           {% if archived_issue %}<p class="context" data-newsletter-archived-issue="{{ selected_issue }}">{{ selected_issue }} ({{ t.newsletter.choice.archived }})</p>{% endif %}
-          <div class="newsletter-issue-selection form-options" role="radiogroup" aria-labelledby="newsletter-issue-label">
-            {% for choice in issue_choices %}<label><input type="radio" name="issue" value="{{ choice.value }}"{% if choice.checked %} checked{% endif %} required><span>{{ choice.value }} ({{ choice.label }})</span></label>{% endfor %}
+          <div class="newsletter-issue-selection form-options">
+            {% for choice in issue_choices %}
+            <div class="cdx-radio cdx-radio--inline">
+              <div class="cdx-radio__wrapper">
+                <input id="newsletter-choice-{{ choice.value }}" class="cdx-radio__input" type="radio" name="issue" value="{{ choice.value }}"{% if choice.checked %} checked{% endif %} required>
+                <span class="cdx-radio__icon" aria-hidden="true"></span>
+                <label class="cdx-radio__label" for="newsletter-choice-{{ choice.value }}">{{ choice.value }} ({{ choice.label }})</label>
+              </div>
+            </div>
+            {% endfor %}
           </div>
           {% if archive_choices %}
           <nav class="newsletter-archives" aria-label="{{ t.newsletter.archives }}"><span>{{ t.newsletter.archives }}</span><ul>{% for archive in archive_choices %}<li><a href="{{ archive.url }}"{% if archive.current %} aria-current="page"{% endif %}>{{ archive.value }}</a></li>{% endfor %}</ul></nav>
           {% endif %}
         </div>
-      </div>
+      </fieldset>
       {{ native_submit(t.newsletter.issue_view) }}
       <input type="hidden" name="lang" value="{{ locale }}">
     </form>
@@ -49,7 +56,7 @@
       {% endif %}
     </div>
   </div>
-</fieldset>
+{% endcall %}
 <div class="ui-message ui-message--warning ui-message--inline" role="status" hidden data-newsletter-load-status data-failure="{{ t.newsletter.load_failed }}"><svg class="ui-icon ui-message__icon" viewBox="0 0 20 20" aria-hidden="true"><use href="{{ asset_url('assets/icons/report-icons.svg') }}#message-notice"></use></svg><div class="ui-message__content"></div></div>
 <div data-newsletter-result>
 {% if draft_history.selected and available %}<p class="context newsletter-observation">{{ t.newsletter.history.through }} <time datetime="{{ draft_history.selected }}">{{ draft_history.selected }}</time> · {{ t.newsletter.history.generated }} {% with time=draft_history.generated %}{% include "includes/time.html" %}{% endwith %}</p>

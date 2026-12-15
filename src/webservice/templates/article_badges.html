@@ -2,7 +2,11 @@
 {% from "includes/popup_dialog.html" import popup with context %}
 {% from "includes/quality_authorship_tables.html" import assessment_swatch %}
 {% from "includes/reader_components.html" import accordion %}
-{% macro choices(name, options, selected, titles={}) -%}
+{% macro choices(name, heading, options, selected, titles={}) -%}
+  <fieldset class="form-fieldset">
+    <legend>{{ heading }}</legend>
+    <input type="hidden" name="{{ name }}" value="none">
+    <div class="form-options">
     {% for value in options %}
       {% set label = options[value] if options is mapping else value %}
       {% set title = titles.get(value) %}
@@ -11,6 +15,13 @@
         <span class="cdx-checkbox__icon" aria-hidden="true"></span><bdi class="cdx-checkbox__label">{{ label }}</bdi>
       </span></label>
     {% endfor %}
+    </div>
+    <div class="form-options badge-actions" data-choice-actions data-requires-script>
+      <button class="cdx-button" type="button" value="all">{{ t.quality_analysis.select_all }}</button>
+      <button class="cdx-button" type="button" value="clear">{{ t.article_badges.clear_all }}</button>
+      <button class="cdx-button" type="button" value="invert">{{ t.article_badges.invert_selection }}</button>
+    </div>
+  </fieldset>
 {%- endmacro %}
 {% from "includes/table_pager.html" import pager, pager_fields with context %}
 {% macro property_link(code) -%}
@@ -32,20 +43,10 @@
 {% call accordion(t.quality_analysis.filters, 'badge-filter-panel', 'h2', 'outline', expanded=true) %}
   <form class="form-layout" action="{{ badges.url }}" method="get" role="search" aria-label="{{ t.quality_analysis.filters }}" data-paged-search="badge zh_status edition">
     {{ pager_fields({'lang': badges.fields.lang, 'size': badges.paging.size}) }}
-    <input type="hidden" name="badge" value="none">
     <div class="form-fields badge-filters">
-      <fieldset class="form-fieldset">
-        <legend>{{ t.article_badges.badge }}</legend>
-        <div class="form-options">{{ choices('badge', badges.labels, badges.selected_badges) }}</div>
-      </fieldset>
-      <fieldset class="form-fieldset">
-        <legend>{{ t.article_badges.project_assessment }}</legend>
-        <div class="form-options">{{ choices('zh_status', badges.zh_status_labels, badges.selected_statuses, badges.zh_status_titles) }}</div>
-      </fieldset>
-      <fieldset class="form-fieldset">
-        <legend>{{ t.article_badges.limit_language }}</legend>
-        <div class="form-options">{{ choices('edition', badges.editions, badges.selected_editions) }}</div>
-      </fieldset>
+      {{ choices('badge', t.article_badges.badge, badges.labels, badges.selected_badges) }}
+      {{ choices('zh_status', t.article_badges.project_assessment, badges.zh_status_labels, badges.selected_statuses, badges.zh_status_titles) }}
+      {% if badges.editions %}{{ choices('edition', t.article_badges.limit_language, badges.editions, badges.selected_editions) }}{% endif %}
     </div>
     <div class="form-actions"><button class="cdx-button cdx-button--action-progressive cdx-button--weight-primary" type="submit">{{ t.quality_analysis.apply_filters }}</button></div>
     <p class="table-filter-error" role="status" data-paged-search-error data-failed="{{ t.reports.page_failed }}"></p>

@@ -136,40 +136,40 @@ _SHOWCASE_TYPES = {
     "history": "OTD",
 }
 _LONG_TITLE_WORD_LENGTH = 40
-_PROJECT_ACTIVITY_ORDER = (
+_PROJECT_ACTIVITY_GROUPS = {
     # Deletion and key issues.
-    "afd",
-    "mfd",
-    "copyvio",
-    "llmprod",
-    "speedy",
-    "notability",
-    "substub",
-    "rfc",
-    "edit_request",
+    "afd": "AfD",
+    "mfd": "XfD",
+    "copyvio": "COPYVIO",
+    "llmprod": "LLM",
+    "speedy": "CSD",
+    "notability": "N",
+    "substub": "SUBSTUB",
+    "rfc": "RfC",
+    "edit_request": "ER",
     # Changes to scope and drafts.
-    "split",
-    "merge",
-    "move",
-    "afc",
+    "split": "SPL",
+    "merge": "MRG",
+    "move": "RM",
+    "afc": "AFC",
     # Article reviews, related topic reviews, and main-page appearances.
-    "fac",
-    "far",
-    "flc",
-    "flrc",
-    "acc",
-    "gan",
-    "gar",
-    "bpan",
-    "pr",
-    "ppr",
-    "dykc",
-    "reassess",
-    "ftc",
-    "ftrc",
-    "gtc",
-    "tfa",
-)
+    "fac": "FAC",
+    "far": "FAR",
+    "flc": "FLC",
+    "flrc": "FLRC",
+    "acc": "ACR",
+    "gan": "GAN",
+    "gar": "GAR",
+    "bpan": "BPAN",
+    "pr": "PR",
+    "ppr": "PPR",
+    "dykc": "DYKN",
+    "reassess": "ASSESS",
+    "ftc": "FTC",
+    "ftrc": "FTRC",
+    "gtc": "GTC",
+    "tfa": "TFA",
+}
 _LOCALLY_OPENED_REVIEWS = frozenset({"acc", "bpan", "ppr", "reassess"})
 _REMOVAL_REVIEWS = frozenset({"far", "flrc", "gar"})
 _PAGE_DELETION_ACTIVITY = frozenset({"cfd", "tfd", "rfd", "ffd", "mfd"})
@@ -1546,12 +1546,19 @@ class _Page:
                 entry=sentence,
                 source=wiki_link(discussion_url, label),
             )
+        details = []
         if not review_url and (
             participants := self._activity_participants(item, tooltip_id)
         ):
+            details.append(participants)
+        if kind in _DELETION_ACTIVITY and item.get("relisted"):
+            details.append(self.text("activity.relisted"))
+        if details:
             sentence = escape(self.text("activity.result")).format(
                 entry=sentence,
-                status=participants,
+                status=escape(self.text("activity.position_separator")).join(
+                    details
+                ),
             )
         if kind == "tfa" and (source_url := item.get("source_url")):
             sentence = escape(self.text("activity.see")).format(
@@ -1818,6 +1825,8 @@ class _Page:
             "groups": [
                 {
                     "key": kind,
+                    "anchor": f"project-activity-{kind.replace('_', '-')}",
+                    "abbreviation": abbreviation,
                     "title": self.text(
                         f"reviews.{kind}"
                         if kind in REVIEW_TYPES
@@ -1825,7 +1834,7 @@ class _Page:
                     ),
                     "entries": groups[kind],
                 }
-                for kind in _PROJECT_ACTIVITY_ORDER
+                for kind, abbreviation in _PROJECT_ACTIVITY_GROUPS.items()
                 if kind in groups
             ],
             "empty": None

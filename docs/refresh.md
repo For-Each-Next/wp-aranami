@@ -61,6 +61,11 @@ enough time to finish any transition.
 | Other scheduled wiki reports | Each report's own input bundle. Pageviews waits for the current project capture and daily snapshot outside worker slots. |
 
 A slow daily traffic or badge source can finish after the dashboard.
+The website fetch checks introductions for the saved ranking within
+the same bounded pass as the live sections. Before changing the update
+time the publisher matches the selected ranking to the saved introductions
+for this cycle's public article heads. It can use either collector's
+verified text without waiting for another daily download.
 Badges join fresh assessments to the available Wikidata coverage and can
 defer a new external title until a later base query. A successful worker
 can therefore leave a prior observation selected.

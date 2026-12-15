@@ -30,7 +30,7 @@ from data.revisions import RevisionStore
 from shared.article_query import MAX_QUERY_BYTES
 from shared.assessment_profiles import assessment_profile
 from shared.support.files import file_identity
-from webservice.presentation import display_title, title_url
+from webservice.presentation import Interface, display_title, title_url
 from webservice.quality_analysis import (
     ARTICLE_PAGE_SIZE,
     ARTICLE_PAGE_SIZES,
@@ -54,6 +54,7 @@ from webservice.quality_directory import (
 )
 from webservice.quality_site import (
     DIRECTORY_IMPORTANCE,
+    ENGLISH_GRADES as GRADES,
     ENGLISH_PROSE_LINEAR,
     EnglishArticleInterface,
 )
@@ -62,13 +63,12 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from data.reports import ReportBundle
-    from webservice.presentation import Interface, Record
+    from webservice.presentation import Record
 
 ROUTE = "/article-list-enwiki/"
 ANCHOR = "enwiki-directory"
 QUERY_ROUTE = ROUTE + "query/"
 DIRECTORY_ROUTE = ROUTE + "directory/"
-GRADES = ("FA", "FL", "GA", "B", "C", "Start", "Stub", "List", "Unassessed")
 _PROFILE = assessment_profile("enwiki", "Video games")
 _ZH = assessment_profile("zhwiki", "电子游戏")
 _CLASS_CODES = {
@@ -90,6 +90,7 @@ _OBSERVATIONS = ("details", *_MEASUREMENTS, *_DETAILS)
 _HIDDEN_TEXT = 1
 _HIDDEN_USER = 4
 _SORTS = {
+    "page_id": (0, True),
     "title": (1, False),
     "grade": (2, True),
     "importance": (3, True),
@@ -156,7 +157,7 @@ def selection(parameters: dict[str, list[str]]) -> dict:
         or len(form.get("expression", "").encode()) > MAX_QUERY_BYTES
     ):
         raise ValueError(error)
-    column, descending = _SORTS[form.get("sort", "date")]
+    column, descending = _SORTS[form.get("sort", "page_id")]
     options = {
         "column": column,
         "descending": form.get("order", "desc" if descending else "asc")
@@ -407,6 +408,7 @@ def _entries(
     """
     articles = []
     metadata = {}
+    chinese = Interface(interface.locale)
     for row in rows.iter_rows(named=True):
         created_year = row["created_at"].year if row["created_at"] else None
         assessment = _iso(row.get("assessment_date"))
@@ -447,7 +449,7 @@ def _entries(
         }
         articles.append(article)
         metadata[str(row["page_id"])] = {
-            **_counterpart(row, interface),
+            **_counterpart(row, chinese),
             "created_at": _iso(row["created_at"]),
             "latest_at": _iso(row["page_rev_timestamp"]),
             "assessment_at": _iso(row.get("assessment_at")),
@@ -728,7 +730,7 @@ def article_context(  # ruff: ignore[too-many-arguments] - Shared page inputs an
         "cells": list(_DEFAULT_CELLS),
         "page": 1,
         "size": ARTICLE_PAGE_SIZE,
-        "column": 4,
+        "column": 0,
         "descending": True,
         **filters,
     }
@@ -921,8 +923,22 @@ def directory_view(
 
     Returns:
         Rows, chart summaries or contributor and article details.
+
+    Raises:
+        LookupError: The selected article revision is unavailable.
     """
     interface = EnglishArticleInterface(interface.locale)
+    if query["view"] == "article" and query["value"] == "history":
+        article = record["articles_by_id"].get(query["page_id"])
+        if (
+            not article
+            or article["article_revision_id"] != query["revision_id"]
+        ):
+            message = "The selected English article revision is unavailable."
+            raise LookupError(message)
+        return _article_history(record, article, runtime, interface) or {
+            "spans": []
+        }
     if query["view"] == "coverage" and query["value"] == "total":
         saved = record["data"]
         record = {

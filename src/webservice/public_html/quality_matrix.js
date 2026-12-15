@@ -1,7 +1,7 @@
 /** Combine saved matrix statistics and keep every report view in one cohort. */
 import { groupedNumber, kilobyteLabel } from "./number_format.js";
 import { prepareQualityActivities } from "./quality_activity.js";
-import { createAdjacentPageCache, fetchQualityDirectory, qualityPageURL, siblingPageNumbers } from "./page_fragments.js";
+import { createAdjacentPageCache, fetchQualityDirectory, qualityPageURL, tablePageWindow } from "./page_fragments.js";
 export { qualityPageURL } from "./page_fragments.js";
 import { pageWindow } from "./table_pager.js";
 
@@ -218,21 +218,21 @@ export function createQualityPager(form, {detail, controls, available} = {}) {
         finishPrefetch: true,
     });
 
-    function remember(entry, result) {
+    function remember(entry, result, initial = false) {
         const {page, total} = result;
         const {size} = entry.options;
         const current = qualityPageTarget(entry, page);
         const batchSize = hasDirectoryBuffer(entry.options) ? directoryBatchSize : size;
-        const batches = siblingPageNumbers(page, size, total, batchSize)
-            .map(number => qualityPageTarget(entry, number, batchSize));
-        cache.show(current, result, batches);
+        const {neighbors, keep} = tablePageWindow(page, size, total, batchSize, initial);
+        const targetPage = item => qualityPageTarget(entry, item.page, item.size);
+        cache.show(current, result, neighbors.map(targetPage), keep.map(targetPage));
     }
 
     return {
         pause: cache.pause,
         clear: cache.clear,
         seed(options, result) {
-            if (result.total > options.size) remember(target(options), copyQualityPage(result));
+            if (result.total > options.size) remember(target(options), copyQualityPage(result), true);
         },
         async load(options, signal, selection) {
             const entry = target(options, selection);
@@ -748,7 +748,7 @@ function catalogRecord(values, data, gradeOrder, importanceOrder) {
     const assessmentYear = article.assessment_year === undefined
         ? article.listed_date?.slice(0, 4) : article.assessment_year;
     const year = article.creation_year === undefined ? assessmentYear : article.creation_year;
-    const cells = [null, article.title_label, gradeOrder.get(article.grade) ?? -1, importanceOrder.get(article.importance) ?? -1, date, (article.main_contributors || []).map(author => author.label).join(", "), article.prose_characters, article.source_bytes];
+    const cells = [null, article.title_label, gradeOrder.get(article.grade) ?? null, importanceOrder.get(article.importance) ?? null, date, (article.main_contributors || []).map(author => author.label).join(", "), article.prose_characters, article.source_bytes];
     if (data.labels?.daily_views_unit) cells.push(article.daily_views ?? null);
     return {
         article, metadata: data,
@@ -759,7 +759,8 @@ function catalogRecord(values, data, gradeOrder, importanceOrder) {
 
 /** Reuse the assessment ordering for every row decoded from one catalog. */
 function catalogDecoder(data) {
-    const order = items => new Map(items.map(({value, order}, index) => [value, order ?? index]));
+    const order = items => new Map(items.map(({value, order}, index) =>
+        [value, value === "Unassessed" || value === "Unknown" ? null : -(order ?? index)]));
     const grades = order(data.grades), importance = order(data.importance);
     return values => catalogRecord(values, data, grades, importance);
 }
@@ -824,7 +825,10 @@ export function articleElement(record, chart = false) {
     }
     renderAssessmentDate(row.cells[4], article, metadata);
     if (!chart) renderMainContributors(row.cells[5], article, labels);
-    row.cells[1].append(document.createTextNode(" "), articleDetailLink(article, metadata, {chart}));
+    const info = article.details || article;
+    if (article.authorship?.available || info.created || info.latest || info.activity || info.history ||
+            info.prose_characters != null || info.source_bytes != null)
+        row.cells[1].append(document.createTextNode(" "), articleDetailLink(article, metadata, {chart}));
     if (record.counterpart) {
         const counterpart = node("a", record.counterpart.replaceAll("_", " "), "article-query-counterpart");
         counterpart.href = "https://en.wikipedia.org/wiki/" + encodeURIComponent(record.counterpart);
@@ -894,34 +898,16 @@ export function articleDetailLink(article, metadata, {more = false, chart = fals
     const labels = metadata.labels;
     const suffix = more ? "authorship" : comparison ? "comparison-details" : chart ? "chart-details" : "details";
     const popupId = `quality-article-${article.page_id}-${suffix}`;
-    const details = node("a", undefined, "analysis-authorship-info");
+    const link = node("a", undefined, "analysis-authorship-info");
     const title = (more ? labels.authorship_details : labels.article_details) || "{title}";
-    details.href = `#${popupId}`;
-    details.title = title.replace("{title}", article.title_label);
-    details.setAttribute("aria-label", details.title);
-    details.setAttribute("aria-haspopup", "dialog");
-    details.setAttribute("aria-controls", popupId);
+    link.href = `#${popupId}`;
+    link.title = title.replace("{title}", article.title_label);
+    link.setAttribute("aria-label", link.title);
+    link.setAttribute("aria-haspopup", "dialog");
+    link.setAttribute("aria-controls", popupId);
     const icon = articleIcon(metadata, "circle-ellipsis");
     if (more) icon.setAttribute("class", "analysis-more-authors");
-    details.append(icon);
-    bindArticleDialog(details, more, labels.close, body => {
-        if (!more) renderArticleDetails(body, article, labels);
-        if (comparison) {
-            const fields = node("dl", undefined, "analysis-detail-fields analysis-source-comparison");
-            for (const [label, content] of comparison) detailField(fields, label, content);
-            body.append(fields);
-        }
-        const proof = more ? body : node("section", undefined, "analysis-article-contributors");
-        if (!more) {
-            proof.append(node("h4", labels.significant_contributors));
-            body.append(proof);
-        }
-        renderAuthorshipDetails(proof, article.authorship, labels);
-    });
-    return details;
-}
-
-function bindArticleDialog(link, authorshipOnly, closeLabel, render) {
+    link.append(icon);
     link.addEventListener("click", async event => {
         if (event.button || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
         const id = link.getAttribute("aria-controls");
@@ -934,22 +920,8 @@ function bindArticleDialog(link, authorshipOnly, closeLabel, render) {
             dialog.setAttribute("data-catalog-authorship", "");
             document.body.append(dialog);
         }
-        const kind = authorshipOnly ? "analysis-authorship-dialog" : "analysis-article-dialog";
-        dialog.className = `ui-dialog page-updates ${kind}`;
-        dialog.id = id;
-        dialog.setAttribute("aria-labelledby", `${id}-heading`);
-        const header = node("header", undefined, "ui-dialog__header");
-        const heading = node("h3", link.title, "ui-dialog__header__title");
-        heading.id = `${id}-heading`;
-        const close = node("button", "×", "ui-button ui-dialog__header__close-button");
-        close.type = "button";
-        close.setAttribute("aria-label", closeLabel || "Close");
-        close.addEventListener("click", () => dialog.close());
-        header.append(heading, close);
-        const body = node("div", undefined, "ui-dialog__body");
-        render(body);
-        dialog.replaceChildren(header, body);
-        if (!authorshipOnly) {
+        const body = fillArticleDialog(dialog, link, article, labels, more, comparison);
+        if (!more) {
             const preparation = prepareQualityActivities(dialog);
             if (preparation) await preparation;
             if (!link.isConnected || dialog.lastElementChild !== body) return;
@@ -957,6 +929,53 @@ function bindArticleDialog(link, authorshipOnly, closeLabel, render) {
         link.focus();
         dialog.showModal();
     });
+    return link;
+}
+
+/** Open the exact public evidence carried by the current row, including a prefetched page. */
+export function preparedArticleDialog(link) {
+    const row = link.closest("tr[data-article-popup]");
+    if (!row) return null;
+    const {articlePopup, pageId, title} = row.dataset;
+    const labels = qualityMetadata()?.labels;
+    const more = link.dataset.qualityDetail === `quality-article-${pageId}-authorship`;
+    if (!labels || (!more && link.dataset.qualityDetail !== `quality-article-${pageId}-details`)) return null;
+    const article = {...JSON.parse(articlePopup), page_id: pageId, title, title_label: row.cells[1].dataset.sort};
+    const dialog = node("dialog");
+    fillArticleDialog(dialog, link, article, labels, more);
+    dialog.dataset.qualityDetailUrl = link.href.split("#", 1)[0];
+    return dialog;
+}
+
+function fillArticleDialog(dialog, link, article, labels, more, comparison) {
+    const id = link.getAttribute("aria-controls");
+    const kind = more ? "analysis-authorship-dialog" : "analysis-article-dialog";
+    dialog.className = `ui-dialog page-updates ${kind}`;
+    dialog.id = id;
+    dialog.setAttribute("aria-labelledby", `${id}-heading`);
+    const header = node("header", undefined, "ui-dialog__header");
+    const heading = node("h3", link.title, "ui-dialog__header__title");
+    heading.id = `${id}-heading`;
+    const close = node("button", "×", "ui-button ui-dialog__header__close-button");
+    close.type = "button";
+    close.setAttribute("aria-label", labels.close || "Close");
+    close.addEventListener("click", () => dialog.close());
+    header.append(heading, close);
+    const body = node("div", undefined, "ui-dialog__body");
+    if (!more) renderArticleDetails(body, article, labels);
+    if (comparison) {
+        const fields = node("dl", undefined, "analysis-detail-fields analysis-source-comparison");
+        for (const [label, content] of comparison) detailField(fields, label, content);
+        body.append(fields);
+    }
+    const proof = more ? body : node("section", undefined, "analysis-article-contributors");
+    if (!more) {
+        proof.append(node("h4", labels.significant_contributors));
+        body.append(proof);
+    }
+    renderAuthorshipDetails(proof, article.authorship, labels);
+    dialog.replaceChildren(header, body);
+    return body;
 }
 
 function detailTime(stamp, unknown) {
@@ -987,14 +1006,13 @@ function renderArticleDetails(body, article, labels) {
     detailField(fields, labels.source_size, size);
     grid.append(fields);
     const english = article.source_wiki === "enwiki" || document.querySelector("[data-quality-matrix]")?.dataset.querySite === "en";
-    if (details.activity || details.history || (!english && article.page_id)) {
+    if (details.activity || details.history || details.history_url || (!english && article.page_id)) {
         const activity = node("div", undefined, "analysis-activity");
         activity.setAttribute("data-quality-edit-activity", "");
         activity.qualityEditActivity = details.activity;
         activity.dataset.activityLabel = labels.edit_history;
         if (labels.edit_tooltip) activity.dataset.editTooltip = labels.edit_tooltip;
-        if (labels.annual_values) activity.dataset.annualValues = labels.annual_values;
-        if (labels.year) activity.dataset.yearLabel = labels.year;
+        if (details.history_url) activity.dataset.historyUrl = details.history_url;
         if (!english && article.page_id) activity.dataset.pageId = String(article.page_id);
         if (details.history) activity.dataset.qualityHistory = JSON.stringify(details.history);
         if (labels.assessment_history) activity.dataset.assessmentLabel = labels.assessment_history;
@@ -1004,6 +1022,18 @@ function renderArticleDetails(body, article, labels) {
         grid.append(activity);
     }
     body.append(grid);
+    if (article.talk_url) {
+        const links = node("p");
+        const talk = node("a", labels.talk);
+        talk.href = article.talk_url;
+        links.append(talk);
+        if (article.revision_url) {
+            const revision = node("a", labels.revision.replace("{value}", article.revision_id));
+            revision.href = article.revision_url;
+            links.append(" · ", revision);
+        }
+        body.append(links);
+    }
 }
 
 /** Show qualified main contributors without turning missing evidence into none. */

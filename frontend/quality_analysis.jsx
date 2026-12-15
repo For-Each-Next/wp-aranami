@@ -811,7 +811,6 @@ function EditActivity({ chart, labels, pageId }) {
     return chart || pageId ? (
         <div class="analysis-activity" data-quality-edit-activity="" data-activity-label={labels.edit_history}
             data-edit-tooltip={labels.edit_tooltip}
-            data-annual-values={labels.annual_values} data-year-label={labels.year}
             data-page-id={pageId} data-assessment-label={pageId ? labels.assessment_history : undefined}
             data-prose-label={pageId ? labels.prose_axis : undefined}
             data-prose-unit={pageId ? labels.prose_unit : undefined}
@@ -962,6 +961,7 @@ function ArticleDirectory(context) {
                                                     key={articleIndex}
                                                     data-analysis-row={""}
                                                     data-page-id={attribute(article?.page_id)}
+                                                    data-article-popup={article.popup ? JSON.stringify(article.popup) : undefined}
                                                     data-coverage-authorship={attribute(
                                                         hasContent(article?.authorship?.available)
                                                             ? 1

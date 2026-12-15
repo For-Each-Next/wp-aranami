@@ -132,6 +132,9 @@ class PageviewDataTests(TestCase):
         bundle = pageview_data.read_snapshot("zhwiki", _PROJECT)
         assert bundle.tables["daily"]["pageview"].to_list() == [7]
         assert not bundle.tables["coverage"]["complete"].item()
+        assert pageview_data.directory_averages(self.root).rows() == [(1, 7)]
+        self._save(offset=1)
+        assert pageview_data.directory_averages(self.root).rows() == [(1, 4)]
 
     def test_preview_never_selects_production_data(self) -> None:
         """Keep preview traffic under the preview runtime subtree."""

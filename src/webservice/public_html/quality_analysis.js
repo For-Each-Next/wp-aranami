@@ -46,8 +46,10 @@ function initializeQualityResults(form) {
     const complete = rows => {
         // Server-paged tables need the initial selection; inline selection needs the full catalog.
         if (remote) initializeQualityMatrix();
-        if (remote) initializeQualityAuthorship();
+        const authorsFirst = remote && location.hash === "#quality-authors";
+        if (authorsFirst) initializeQualityAuthorship();
         initializeQualityAnalysis(rows);
+        if (remote && !authorsFirst) initializeQualityAuthorship();
         if (form && !remote) initializeQualityMatrix();
         if (document.querySelector("[data-quality-coverage]")) initializeQualityCoverage();
         if (form) form.dataset.qualityReady = "1";
@@ -88,10 +90,11 @@ function initializeQualityResults(form) {
     else requestAnimationFrame(() => requestAnimationFrame(() => void load()));
 }
 
-const articleSortTypes = {2: "number", 3: "number", 4: "date", 6: "number", 7: "number"};
+const articleSortTypes = {2: "number", 3: "number", 4: "date", 6: "number", 7: "number", 8: "number"};
 
 /** Compare article and chart rows using their full source values. */
 export function compareAnalysisRows(left, right, column, descending, locale) {
+    if (column === 0) return compareValues(left.dataset.pageId, right.dataset.pageId, descending, locale, "number");
     return compareValues(
         left.cells[column].dataset.sort,
         right.cells[column].dataset.sort,
@@ -195,7 +198,7 @@ export function initializeQualityAnalysis(extraRows = []) {
     const remotePages = remote ? createQualityPager(form, {available: () => host.isConnected}) : null;
     suggestContributors();
     const initialPage = form?.qualityInitialPage;
-    let column = initialPage?.column ?? 4;
+    let column = initialPage?.column ?? 0;
     let descending = initialPage?.descending ?? true;
     let page = initialPage?.page ?? 1;
     const pager = initializeLocalPager(nav, () => page, (target, _byButton, button) => {
@@ -379,7 +382,7 @@ export function initializeQualityAnalysis(extraRows = []) {
     search?.addEventListener("input", () => showSearchError(false));
     regex?.addEventListener("change", () => showSearchError(false));
     initializeQualitySort(headings, host.dataset.sortCaption, (index, button) => {
-        descending = column === index ? !descending : false;
+        descending = column === index ? !descending : Boolean(headings[index].dataset.sortType);
         column = index;
         page = 1;
         render({button});

@@ -84,6 +84,19 @@ class InterfaceLocaleTests(unittest.TestCase):
         assert negotiated.headers["Content-Language"] == "zh-Hant-TW"
         assert "set-cookie" not in negotiated.headers
 
+    def test_about_credits_the_advanced_condition_design(self) -> None:
+        """Name PetScan as the interface reference in each language."""
+        for locale, label in (
+            ("en", "Design reference for the advanced condition dialog"),
+            ("zh-hans", "高级条件界面参考"),
+            ("zh-hant", "進階條件介面參考"),
+        ):
+            output = self.client.get(f"/about/?lang={locale}").text
+            assert (
+                f'<li>{label} · <a href="https://petscan.toolforge.org/">'
+                "PetScan</a> · Magnus Manske</li>"
+            ) in output
+
     def test_regional_chinese_keeps_native_ui_and_converts_content(
         self,
     ) -> None:
@@ -131,6 +144,23 @@ class InterfaceLocaleTests(unittest.TestCase):
                 )
                 partial["extract_zh"] = None
                 assert article_extract(partial, variant) == (variant, None)
+                partial["extract"] = "里面游戏。"
+                assert article_extract(partial, variant) == (
+                    variant,
+                    f"{expected}面遊戲。",
+                )
+                assert article_extract(partial, "zh") == ("zh", None)
+
+    @staticmethod
+    def test_partial_introduction_can_supply_other_scripts() -> None:
+        """Prefer the original over a different saved script."""
+        partial = {"extract": None, "extract_hant": "遊戲與音樂。"}
+        assert article_extract(partial, "en") == (
+            "zh-hans",
+            "游戏与音乐。",
+        )
+        partial["extract_zh"] = "原文。"
+        assert article_extract(partial, "zh-hans") == ("zh-hans", "原文。")
 
     def test_language_links_retain_route_and_query(self) -> None:
         """Keep filters and page number when changing script."""

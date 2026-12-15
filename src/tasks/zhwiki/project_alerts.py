@@ -642,6 +642,10 @@ def _deletion_evidence(
         "delete_count": discussion.delete_count,
         "keep_count": discussion.keep_count,
     }
+    if discussion.relisted:
+        row["relisted"] = True
+    else:
+        row.pop("relisted", None)
     if discussion.started_at is not None:
         row.pop("started_on", None)
         if row.pop("opening_kind", None) == "tag":

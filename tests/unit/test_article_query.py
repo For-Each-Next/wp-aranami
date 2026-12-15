@@ -671,23 +671,23 @@ class TestSavedDirectoryQueries(TestCase):
             "unknown": 1,
         }
         assert first["total"] == 12
-        assert len(first["rows"]) == 10
+        assert [row[0] for row in first["rows"]] == list(range(14, 4, -1))
         second = self._page(page=2).json()
-        assert [row[0] for row in second["rows"]] == [13, 14]
+        assert [row[0] for row in second["rows"]] == [2, 1]
         assert second["counterparts"] == {
-            "13": "English_13",
-            "14": "English_14",
+            "2": "Second_game",
+            "1": "First_game",
         }
-        sorted_page = self._page(page=2, column=1, descending=True).json()
-        assert [row[0] for row in sorted_page["rows"]] == [2, 1]
+        sorted_page = self._page(page=2, column=1, descending=False).json()
+        assert [row[0] for row in sorted_page["rows"]] == [13, 14]
         assert (
             sorted_page["advanced"] == second["advanced"] == first["advanced"]
         )
         assert self._page(size=20).json()["total"] == 12
         fragment = self._page(page=2, html=True)
         assert fragment.status_code == HTTPStatus.OK
-        assert 'data-page-id="13"' in fragment.text
-        assert "English 13" in fragment.text
+        assert 'data-page-id="2"' in fragment.text
+        assert "Second game" in fragment.text
         assert self._page().json() == first
 
     def test_readers_see_the_previous_index_during_publication(self) -> None:
@@ -702,7 +702,7 @@ class TestSavedDirectoryQueries(TestCase):
                         name,
                         frame.with_columns(
                             pl
-                            .when(pl.col("page_id") == 1013)
+                            .when(pl.col("page_id") == 1002)
                             .then(pl.lit("Moved_game"))
                             .otherwise("title")
                             .alias("title")
@@ -719,7 +719,7 @@ class TestSavedDirectoryQueries(TestCase):
             english_observed_at=_EN_NOW + _QUARTER,
         )
         current = self._page(page=2).json()
-        assert current["counterparts"]["13"] == "Moved_game"
+        assert current["counterparts"]["2"] == "Moved_game"
         assert (
             current["advanced"]["observed_at"] == (_NOW + _QUARTER).isoformat()
         )
@@ -760,7 +760,7 @@ class TestSavedDirectoryQueries(TestCase):
         ):
             assert self._page(**options).json()["total"] == 12
         other = self._page(cells=["Stub:High"]).json()
-        assert [row[0] for row in other["rows"]] == [15, 16]
+        assert [row[0] for row in other["rows"]] == [16, 15]
         assert self._page(search="Game 01").json()["total"] == 1
         assert self._page(translated).json()["total"] == 12
         assert self._page(expanded).json()["total"] == 12

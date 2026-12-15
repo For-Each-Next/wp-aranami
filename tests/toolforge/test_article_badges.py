@@ -459,6 +459,45 @@ class ArticleBadgesPageTests(TestCase):
                 assert "Location" not in response.headers
             read.assert_not_called()
 
+    def test_native_groups_start_checked_and_clear_independently(self) -> None:
+        """Keep empty, partial and full groups distinct on submit."""
+        badges.save(self.runtime, badge_observation())
+        page = self.client.get(_ROUTE + "?lang=zh-hans&size=20").text
+        assert "<legend>中文条目专题评级</legend>" in page
+        assert "<legend>语言版本</legend>" in page
+        assert '<bdi class="cdx-checkbox__label">其他</bdi>' in page
+        groups = {}
+        for name in ("badge", "zh_status", "edition"):
+            checkboxes = re.findall(
+                rf'type="checkbox" name="{name}" value="([^"]+)"( checked)?',
+                page,
+            )
+            assert checkboxes
+            assert all(checked for _, checked in checkboxes)
+            assert f'type="hidden" name="{name}" value="none"' in page
+            groups[name] = ["none", *(value for value, _ in checkboxes)]
+        full = self.client.get(_ROUTE, params={**groups, "size": "20"})
+        _assert_editions(full.text, "Q200", [])
+        for name in groups:
+            cleared = self.client.get(
+                _ROUTE, params={**groups, name: "none", "lang": "en"}
+            )
+            assert cleared.status_code == HTTPStatus.OK
+            assert "No articles or lists match" in cleared.text
+            assert not re.search(
+                rf'type="checkbox" name="{name}" value="[^"]+" checked',
+                cleared.text,
+            )
+        subset = self.client.get(
+            _ROUTE,
+            params={
+                "edition": ["none", "en"],
+                "zh_status": ["none", "B"],
+            },
+        )
+        _assert_editions(subset.text, "Q101", ["en", "ja"])
+        assert "wikidata.org/wiki/Q200" not in subset.text
+
     def test_project_assessments_and_edition_order(self) -> None:
         """Match article grades, list grades and banner states."""
         observation = badge_observation()

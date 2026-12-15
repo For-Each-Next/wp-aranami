@@ -94,7 +94,7 @@ DISCUSSION_SCHEMA = ITEM_SCHEMA | {
 _DISCUSSION_CACHE = replace(
     _CACHE,
     schema=_SCHEMA | {"items": pl.List(pl.Struct(DISCUSSION_SCHEMA))},
-    contract="review-sources:discussion-variants:1",
+    contract="review-sources:discussion-variants:2:archived-gar",
 )
 
 _LINK_SCHEMA = {
@@ -225,19 +225,32 @@ def _valid_items(frame: pl.DataFrame) -> bool:
         .filter(pl.col("items").is_not_null())
         .unnest("items")
     )
-    if (
-        "title_variants" in items.columns
-        and not items.filter(
-            (pl.col("review_type") != "discussion")
-            | pl.col("replied_at").is_null()
+    if "title_variants" in items.columns:
+        archive = (
+            (pl.col("review_type") == "gan")
+            & (pl.col("board_kind") == "gar")
+            & pl.col("started_at").is_not_null()
+            & pl.col("closed_at").is_not_null()
+            & pl.col("result").is_not_null()
+            & pl.col("replied_at").is_null()
+        ).fill_null(value=False)
+        if not items.filter(
+            (pl.col("kind") != "discussion")
+            | (~archive & pl.col("replied_at").is_null())
             | (pl.col("extract").str.len_chars() > DISCUSSION_TEXT_LIMIT // 2)
             | pl.col("extract").str.contains(r"^\s*$|[\x00-\x1f\x7f]")
             | pl.any_horizontal(
                 _invalid_variant(code) for code in DISCUSSION_VARIANTS
             )
-        ).is_empty()
-    ):
-        return False
+        ).is_empty():
+            return False
+        items = items.with_columns(
+            pl
+            .when(archive)
+            .then(pl.lit("gan"))
+            .otherwise("kind")
+            .alias("kind")
+        )
     return items.filter(
         pl.any_horizontal(
             pl.col("title", "review_type", "review_url").is_null(),

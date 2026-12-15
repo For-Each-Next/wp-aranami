@@ -10,6 +10,7 @@ presentation values without acquiring sources or recalculating metrics.
 from __future__ import annotations
 
 from collections import defaultdict
+from heapq import nlargest
 from ipaddress import ip_address
 from math import floor, log, log10
 from operator import itemgetter
@@ -40,6 +41,7 @@ from webservice.quality_authorship import (
 from webservice.quality_site import (
     CHINESE_PROSE_LINEAR,
     DIRECTORY_IMPORTANCE,
+    ENGLISH_GRADES,
     article_title,
     project_url,
     source_wiki,
@@ -104,6 +106,19 @@ def assessment_color(code: str, dimension: str) -> str:
     }:
         return "#72989c"
     return _PROFILE.color(code, dimension)
+
+
+def assessment_ranks(codes: tuple[str, ...] | list[str]) -> dict[str, int]:
+    """Rank the first declared assessment highest, omitting unknowns.
+
+    Returns:
+        Numerical keys for known grades or importance levels.
+    """
+    return {
+        code: -index
+        for index, code in enumerate(codes)
+        if code not in {"Unassessed", "Unknown"}
+    }
 
 
 def _number(value: float | None) -> str:
@@ -188,6 +203,7 @@ def _years(data: dict, interface: Interface) -> dict:
         Annual chart values and the selected nonempty legend categories.
     """
     coverage = data.get("coverage", {})
+    grades = data.get("grade_codes", _GRADES)
     missing = coverage.get("total", 0) - coverage.get(
         "created",
         coverage.get("dated", 0),
@@ -202,7 +218,7 @@ def _years(data: dict, interface: Interface) -> dict:
                     "color": assessment_color(code, "class"),
                     "label": grade_label(code, interface),
                 }
-                for code in _GRADES
+                for code in grades
                 if row.get("grades", {}).get(code, 0)
             ],
         }
@@ -217,7 +233,7 @@ def _years(data: dict, interface: Interface) -> dict:
                 "label": grade_label(code, interface),
                 "color": assessment_color(code, "class"),
             }
-            for code in _GRADES
+            for code in grades
             if any(
                 segment["grade"] == code
                 for year in years
@@ -582,7 +598,8 @@ def article_rows(
     Args:
         data: Saved article rows and their metadata.
         interface: Negotiated interface language.
-        details: Include evidence for inline dialogs and filtering.
+        details: Include full inline dialogs and filter evidence.
+            Paged rows carry just the display data for their popups.
 
     Returns:
         Article table rows with missing observations preserved.
@@ -590,7 +607,8 @@ def article_rows(
     articles = []
     metadata = data.get("article_metadata", {})
     wiki = source_wiki(interface)
-    importance_codes = (
+    grades = assessment_ranks(ENGLISH_GRADES if wiki == "enwiki" else _GRADES)
+    priorities = assessment_ranks(
         DIRECTORY_IMPORTANCE if wiki == "enwiki" else _IMPORTANCE
     )
     for row in data.get("articles", []):
@@ -598,7 +616,7 @@ def article_rows(
         listed = row.get("listed_date")
         saved = metadata.get(str(page_id), {})
         importance = row.get("importance") or "Unknown"
-        authorship = _authorship(row, interface, details=details)
+        authorship = _authorship(row, interface)
         contributors = _main_contributors(authorship, interface)
         title = article_title(row["title"], interface)
         article = {
@@ -623,14 +641,12 @@ def article_rows(
             "grade_label": row.get("grade_label")
             or grade_label(row["grade"], interface),
             "grade_color": assessment_color(row["grade"], "class"),
-            "grade_order": _GRADES.index(row["grade"]),
+            "grade_order": grades.get(row["grade"], ""),
             "importance": importance,
             "importance_label": row.get("importance_label")
             or importance_label(importance, interface),
             "importance_color": assessment_color(importance, "importance"),
-            "importance_order": importance_codes.index(importance)
-            if importance in importance_codes
-            else len(importance_codes),
+            "importance_order": priorities.get(importance, ""),
             "characters_label": prose_thousands(row.get("prose_characters")),
             "contributors": contributors,
             "authorship_popup_id": f"quality-article-{page_id}-authorship",
@@ -684,12 +700,55 @@ def article_rows(
                     revision_url=article["source_url"],
                 )
         else:
+            article["popup"] = _page_popup(row, saved, authorship, interface)
             article["authorship"] = {
                 "available": authorship["available"],
                 "main_available": authorship["main_available"],
             }
         articles.append(article)
     return articles
+
+
+def _page_popup(
+    row: dict, saved: dict, proof: dict, interface: Interface
+) -> dict | None:
+    """Keep one row's measured values and public editor display data.
+
+    Returns:
+        The data shared by both detail links, or none if unmeasured.
+    """
+    popup = _detail_measurements(row, saved)
+    if not proof["available"] and all(item is None for item in popup.values()):
+        return None
+    if proof["available"]:
+        columns = (
+            "name",
+            "url",
+            "prose_characters",
+            "raw_bytes",
+            "bytes_title",
+            "share_label",
+        )
+        popup["authorship"] = {
+            "available": True,
+            "range_end": {"url": end["url"]}
+            if (end := proof["range_end"])
+            else None,
+            "editors": [
+                {key: editor[key] for key in columns}
+                for editor in proof["editors"]
+            ],
+            "summary_rows": proof["summary_rows"],
+        }
+    if source_wiki(interface) == "enwiki":
+        revision = row.get("article_revision_id")
+        popup.update(
+            source_wiki="enwiki",
+            talk_url=title_url("Talk:" + row["title"], "enwiki"),
+            revision_id=revision,
+            revision_url=_revision_url(revision, "enwiki"),
+        )
+    return popup
 
 
 def _edit_activity(years: list[dict]) -> dict | None:
@@ -734,14 +793,30 @@ def article_edit_times(
     return created, latest
 
 
+def _detail_measurements(row: dict, saved: dict) -> dict:
+    """Return the measured fields shared by inline and paged dialogs."""
+    created, latest = article_edit_times(row, saved)
+    return {
+        "created": {"value": created, "label": utc_time(created)}
+        if created
+        else None,
+        "latest": {"value": latest, "label": utc_time(latest)}
+        if latest
+        else None,
+        "activity": _edit_activity(saved.get("years", [])),
+        "prose_characters": row.get("prose_characters"),
+        "source_bytes": row.get("source_bytes"),
+    }
+
+
 def _article_details(row: dict, saved: dict, interface: Interface) -> dict:
     """Localize full-article measurements and edit metadata.
 
     Returns:
         Available timestamps, lengths, and editing activity.
     """
-    created, latest = article_edit_times(row, saved)
     return {
+        **_detail_measurements(row, saved),
         "date_status": saved.get("date_status"),
         "date_diagnostic_url": coverage_diagnostic_url(row, saved, "dates"),
         "authorship_status": saved.get("authorship_status"),
@@ -751,16 +826,7 @@ def _article_details(row: dict, saved: dict, interface: Interface) -> dict:
             "authorship",
         ),
         "length_status": saved.get("length_status"),
-        "created": {"value": created, "label": utc_time(created)}
-        if created
-        else None,
-        "latest": {"value": latest, "label": utc_time(latest)}
-        if latest
-        else None,
-        "activity": _edit_activity(saved.get("years", [])),
-        "prose_characters": row.get("prose_characters"),
         "characters_label": prose_thousands(row.get("prose_characters")),
-        "source_bytes": row.get("source_bytes"),
         "source_label": kilobyte_label(row.get("source_bytes")),
         "unknown": interface.text("data.unknown"),
     }
@@ -1375,7 +1441,24 @@ def _matrix_grade_groups(
     return list(groups.values())
 
 
-def quality_analysis_context(  # ruff: ignore[too-many-locals] - One localized view with independent figures and controls.
+def _initial_articles(data: dict) -> list[dict]:
+    """Select the same page IDs as the directory's first page.
+
+    Returns:
+        The requested page or the preset's highest subject IDs.
+    """
+    if "initial_rows" in data:
+        return data["initial_rows"]
+    rows = data.get("articles", [])
+    if selection := data.get("selection"):
+        preset = selection["defaults"][int(bool(data.get("all_grades")))]
+        ids = (row["page_id"] for row in preset["articles"])
+        first_page = set(nlargest(ARTICLE_PAGE_SIZE, ids))
+        rows = [row for row in rows if row["page_id"] in first_page]
+    return sorted(rows, key=itemgetter("page_id"), reverse=True)
+
+
+def quality_analysis_context(
     data: dict,
     interface: Interface,
     *,
@@ -1427,43 +1510,10 @@ def quality_analysis_context(  # ruff: ignore[too-many-locals] - One localized v
     ]
     selection = data.get("selection")
     matrix = None
-    shown = data.get("articles", [])
     comparison = data.get("assessment_comparison")
-    if selection and "initial_rows" not in data:
-        ordered = selection["defaults"][int(bool(data.get("all_grades")))][
-            "articles"
-        ]
-        if paged:
-            ordered = sorted(
-                ordered,
-                key=lambda row: (
-                    article_assessment_date(
-                        row,
-                        data.get("article_metadata", {}).get(
-                            str(row["page_id"]),
-                            {},
-                        ),
-                    )[0]
-                    or ""
-                ),
-                reverse=True,
-            )
-            positions = {
-                row["page_id"]: index
-                for index, row in enumerate(ordered[:ARTICLE_PAGE_SIZE])
-            }
-            shown = sorted(
-                (row for row in shown if row["page_id"] in positions),
-                key=lambda row: positions[row["page_id"]],
-            )
-        else:
-            default_ids = {
-                row["page_id"] for row in ordered[:ARTICLE_PAGE_SIZE]
-            }
-            shown = [row for row in shown if row["page_id"] in default_ids]
-    elif "initial_rows" in data:
-        shown = data["initial_rows"]
+    shown = _initial_articles(data)
     if selection:
+        default_ids = {row["page_id"] for row in shown}
         if comparison and not paged:
             comparison = {
                 **comparison,
@@ -1546,8 +1596,6 @@ def quality_analysis_context(  # ruff: ignore[too-many-locals] - One localized v
                         "last_edited",
                         "edit_history",
                         "edit_tooltip",
-                        "annual_values",
-                        "year",
                         "assessment_history",
                         "prose",
                         "prose_axis",
@@ -1576,6 +1624,8 @@ def quality_analysis_context(  # ruff: ignore[too-many-locals] - One localized v
                 },
                 "unknown": interface.text("data.unknown"),
                 "article": interface.text("quality_authorship.article"),
+                "talk": interface.text("activity.link.talk"),
+                "revision": interface.text("reports.source.revision"),
                 "close": interface.text("ops.close"),
                 "article_count_unit": interface.text(
                     "quality_authorship.articles",
@@ -1596,7 +1646,7 @@ def quality_analysis_context(  # ruff: ignore[too-many-locals] - One localized v
                     "value": code,
                     "label": grade_label(code, interface),
                     "article_label": grade_label(code, interface),
-                    "order": _GRADES.index(code),
+                    "order": data.get("grade_codes", _GRADES).index(code),
                     "distribution_order": _DISTRIBUTION_GRADES.index(code),
                     "color": assessment_color(code, "class"),
                     "checked": code

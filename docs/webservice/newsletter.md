@@ -7,6 +7,14 @@ wikitext from saved observations and leaves the wiki and archive unchanged.
 
 ## Select the evidence
 
+The **Query** [accordion](https://doc.wikimedia.org/codex/latest/components/demos/accordion.html)
+starts open in both the native and Vue views. Its **Issue** radio buttons
+sit below the group label, side by side where space permits. The current
+draft is marked in the choice text. **Data date** and its date input
+follow on separate lines at every width when the issue has saved dates
+or a date has been requested. Collapsing the panel keeps both selections.
+Without JavaScript each form has its own submit button.
+
 1. Choose the publication month under **Issue**. Switching issues clears
    the previous date. From January 2027 the default favors the oldest
    pending managed issue whose quarter has started. A new quarter can

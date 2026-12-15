@@ -19,7 +19,13 @@ from wiki_fixtures import OfflineSite
 from shared.project_base import CATEGORY_SCHEMA, DISCOVERY_SCHEMA, ProjectBase
 from shared.sources import wiki
 from shared.sources.cycle import source_cycle
-from shared.sources.quarry import Replica, discovery, projects, tables
+from shared.sources.quarry import (
+    Replica,
+    discovery,
+    projects,
+    revisions,
+    tables,
+)
 
 
 class TestProjectTags(TestCase):
@@ -74,6 +80,35 @@ class TestProjectTags(TestCase):
 
 class TestProjectStatements(TestCase):
     """Verify actual QueryFrame bindings and metadata restrictions."""
+
+    @staticmethod
+    def test_tag_history_skips_edit_summaries() -> None:
+        """Read the revision pair, placement time and public editor."""
+        site = OfflineSite("zh", "wikipedia")
+        stamp = datetime(2026, 6, 16, 2, 48, 2, tzinfo=UTC)
+        window = revisions.RevisionWindow(1, stamp)
+        columns = (
+            "window",
+            "page_id",
+            "revision_id",
+            "parent_id",
+            "timestamp",
+            "size",
+            "text_visible",
+            "author",
+        )
+        values = (0, 1, 10, 9, "20260616024802", 140, True, "Editor")
+        with patch(
+            "shared.sources.quarry.query._fetch",
+            return_value=(columns, [values]),
+        ) as fetch:
+            (row,) = revisions.bounded_page_revisions(site, [window], limit=1)[
+                window
+            ]
+        assert "comment" not in str(fetch.call_args.args[1].compile())
+        assert (row.revision_id, row.parent_id) == (10, 9)
+        assert row.timestamp == stamp
+        assert row.author == "Editor"
 
     @staticmethod
     def test_category_members_apply_explicit_main_namespace_filter() -> None:

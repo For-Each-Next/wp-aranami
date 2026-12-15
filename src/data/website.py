@@ -167,6 +167,7 @@ class ProjectAlert(TypedDict):
     participant_count: NotRequired[int | None]
     delete_count: NotRequired[int | None]
     keep_count: NotRequired[int | None]
+    relisted: NotRequired[bool]
     closed_at: NotRequired[str]
     closed_observed_at: NotRequired[str]
     result: NotRequired[str]
@@ -925,6 +926,15 @@ def _valid_alert_details(row: dict[str, object]) -> bool:
     return (
         _valid_alert_opening(row)
         and _valid_alert_links(row)
+        and (
+            "relisted" not in row
+            or (
+                row["kind"] in _DELETION_DISCUSSIONS
+                and row["relisted"] is True
+                and row.get("discussion_kind") == "discussion"
+                and row.get("source_revision_id") is not None
+            )
+        )
         and _valid_alert_tag_placement(row)
         and _valid_alert_targets(row.get("targets"))
         and _valid_alert_counts(row)

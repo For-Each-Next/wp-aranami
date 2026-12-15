@@ -95,9 +95,9 @@ class TestArticleExtractCache(TestCase):
         cache.save()
         assert self._cache(hours=23).enrich(self.records) == enriched[:1]
         assert self.fetch.call_args_list == [
+            call("Game", "zh", 1, 11),
             call("Game", "zh-hans", 1, 11),
             call("Game", "zh-hant", 1, 11),
-            call("Game", "zh", 1, 11),
             call("Game", "zh-tw", 1, 11),
             call("Game", "zh-hk", 1, 11),
         ]
@@ -127,12 +127,13 @@ class TestArticleExtractCache(TestCase):
         """Retry an empty script only when its own article has text."""
         records = [*self.records, {"title": "Other"}]
         self.fetch.side_effect = [
-            None,
-            None,
             "原文。",
+            None,
+            None,
+            None,
             "臺灣。",
             "香港。",
-            *([None] * 5),
+            *([None] * 4),
         ]
         first = self._cache().enrich(records)
         assert first[0]["extract"] is None
@@ -281,14 +282,18 @@ class TestArticleExtractCache(TestCase):
     def test_one_failure_does_not_discard_other_article_text(self) -> None:
         """Retain successful articles despite another failed request."""
         self.fetch.side_effect = [
-            *[OSError("offline") for _ in range(5)],
-            *(["Other article."] * 5),
+            OSError("offline"),
+            "Other article.",
+            *[OSError("offline") for _ in range(4)],
+            *(["Other article."] * 4),
         ]
         cache = self._cache()
         records = [*self.records, {"title": "Other"}]
         enriched = cache.enrich(records)
         assert enriched[0]["extract"] is None
+        assert enriched[0]["extract_zh"] is None
         assert enriched[1]["extract"] == "Other article."
+        assert enriched[1]["extract_zh"] == "Other article."
         cache.save()
         assert self._cache(hours=0.1).enrich(records) == enriched
         assert self.fetch.call_count == 10
@@ -317,9 +322,9 @@ class TestArticleExtractCache(TestCase):
                 self.fetch.reset_mock()
                 self._cache().enrich(self.records)
                 assert self.fetch.call_args_list == [
+                    call("Game", "zh", 1, 11),
                     call("Game", "zh-hans", 1, 11),
                     call("Game", "zh-hant", 1, 11),
-                    call("Game", "zh", 1, 11),
                     call("Game", "zh-tw", 1, 11),
                     call("Game", "zh-hk", 1, 11),
                 ]
@@ -345,9 +350,9 @@ class TestArticleExtractCache(TestCase):
             page_touched=pl.lit(self.clock + dt.timedelta(hours=1))
         )
         self.fetch.side_effect = [
+            OSError("original offline"),
             OSError("simplified offline"),
             "更新的遊戲與音樂。",
-            OSError("original offline"),
             OSError("Taiwan offline"),
             OSError("Hong Kong offline"),
         ]
@@ -428,20 +433,20 @@ class TestArticleExtractCache(TestCase):
         partial = self._cache(should_yield=lambda: self.fetch.call_count >= 2)
         row = partial.enrich(self.records)[0]
         assert row["extract"]
-        assert row["extract_hant"]
-        assert row["extract_zh"] is None
+        assert row["extract_zh"]
+        assert row["extract_hant"] is None
         assert pl.read_parquet(self.path).height == 2
         complete = self._cache(hours=0.25).enrich(self.records)[0]
-        assert complete["extract_zh"] == row["extract"]
+        assert complete["extract_hant"] == row["extract"]
         assert self.fetch.call_count == 5
 
     def test_optional_pass_has_a_cumulative_time_budget(self) -> None:
         """Slow calls stop further requests across all reports."""
         with patch("data.caching.extracts.monotonic", side_effect=[10, 72]):
             partial = self._cache()
-            assert partial.enrich(self.records)[0]["extract"]
+            assert partial.enrich(self.records)[0]["extract_zh"]
             assert partial.enrich([{"title": "Other"}])[0]["extract"] is None
-        self.fetch.assert_called_once_with("Game", "zh-hans", 1, 11)
+        self.fetch.assert_called_once_with("Game", "zh", 1, 11)
 
     def test_retry_after_survives_restart(self) -> None:
         """Pause every script and article through a server throttle."""

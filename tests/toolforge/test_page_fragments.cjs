@@ -2,7 +2,7 @@
 const assert = require("node:assert/strict");
 const test = require("node:test");
 const {setImmediate: flush} = require("node:timers/promises");
-const {createAdjacentPageCache, fetchQualityDirectory, runQualityDirectoryRequest, siblingPageNumbers} = require("../../src/webservice/public_html/page_fragments.js");
+const {createAdjacentPageCache, fetchQualityDirectory, runQualityDirectoryRequest, siblingPageNumbers, tablePageWindow} = require("../../src/webservice/public_html/page_fragments.js");
 const {createQualityPager} = require("../../src/webservice/public_html/quality_matrix.js");
 
 function browserClock(t) {
@@ -12,6 +12,35 @@ function browserClock(t) {
         await flush();
     };
 }
+
+test("each displayed table gets an immediate low-priority read before more distant pages", async t => {
+    const advance = browserClock(t);
+    const calls = [];
+    const makeTable = name => {
+        const pager = createAdjacentPageCache((page, signal, speculative) =>
+            new Promise(resolve => calls.push({name, page, speculative, resolve})));
+        t.after(() => pager.clear());
+        pager.show(1, {page: 1}, [2, 3]);
+        return pager;
+    };
+    const articles = makeTable("articles");
+    const authors = makeTable("authors");
+    const closed = makeTable("closed");
+    await advance(0);
+    assert.equal(calls.length, 1);
+    closed.clear();
+    calls[0].resolve({page: 2});
+    await flush();
+    assert.deepEqual(calls.map(({name, page, speculative}) => [name, page, speculative]),
+        [["articles", 2, true], ["authors", 2, true]]);
+    calls[1].resolve({page: 2});
+    await flush();
+    for (const pager of [articles, authors]) {
+        assert.deepEqual(await pager.read(2, new AbortController().signal), {page: 2});
+    }
+    await advance();
+    assert.equal(calls.length, 2);
+});
 
 test("only the displayed page and its immediate neighbors survive navigation", async t => {
     const advance = browserClock(t);
@@ -137,6 +166,36 @@ test("the sibling window stops at the first and last available rows", () => {
     assert.deepEqual(siblingPageNumbers(3, 10, 57324), [4, 2, 5, 1, ...Array.from({length: 18}, (_, i) => i + 6)]);
     assert.deepEqual(siblingPageNumbers(5, 100, 415), [4, 3]);
     assert.deepEqual(siblingPageNumbers(1, 10, 0, 100), []);
+});
+
+test("the first two page turns can reuse small reads while wider batches load", async t => {
+    const advance = browserClock(t);
+    const calls = [];
+    const pager = createAdjacentPageCache(async (target, signal, speculative) => {
+        calls.push({...target, speculative});
+        return target;
+    }, {key: ({page, size}) => page + "/" + size});
+    t.after(() => pager.clear());
+    const show = (page, initial) => {
+        const {neighbors, keep} = tablePageWindow(page, 10, 57324, 100, initial);
+        const target = {page, size: 10};
+        pager.show(target, target, neighbors, keep);
+    };
+    show(1, true);
+    await advance(0);
+    await advance();
+    await advance();
+    assert.deepEqual(calls, [2, 3].map(page => ({page, size: 10, speculative: true})));
+    const read = page => pager.read({page, size: 10}, new AbortController().signal);
+    assert.equal((await read(2)).page, 2);
+    show(2, false);
+    await advance();
+    assert.deepEqual(calls[2], {page: 1, size: 100, speculative: true});
+    assert.equal((await read(3)).page, 3);
+    assert.equal((await read(1)).page, 1);
+    assert.equal(calls.length, 3);
+    assert.deepEqual(tablePageWindow(1, 10, 10, 100, true).neighbors, []);
+    assert.deepEqual(tablePageWindow(1, 10, 13, 100, true).neighbors, [{page: 1, size: 100}]);
 });
 
 test("both directories warm the batches covering 200 results on each side of the visible page", async t => {

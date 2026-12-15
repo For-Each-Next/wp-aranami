@@ -36,7 +36,7 @@
 {% endfor %}
 {% else %}
 {% for article in rows %}
-<tr{% if view == 'chart' %} data-chart-article="{{ article.title }}"{% else %} data-analysis-row data-page-id="{{ article.page_id }}" data-title="{{ article.title }}"{% endif %}>
+<tr{% if view == 'chart' %} data-chart-article="{{ article.title }}"{% else %} data-analysis-row data-page-id="{{ article.page_id }}" data-title="{{ article.title }}"{% if article.popup %} data-article-popup='{{ article.popup | tojson }}'{% endif %}{% endif %}>
   {{ quality_article_cells(article, start + loop.index, view == 'articles', view == 'articles' and english_directory, view == 'articles' and not english_directory) }}
 </tr>
 {% endfor %}

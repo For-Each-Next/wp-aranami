@@ -1107,7 +1107,7 @@ def homepage_sections(
 
 
 def article_extract(item: Record, locale: str) -> tuple[str, str | None]:
-    """Prefer the saved variant and convert a matching original.
+    """Prefer the saved variant and convert verified alternatives.
 
     Returns:
         The introduction language and display text, possibly None.
@@ -1122,11 +1122,16 @@ def article_extract(item: Record, locale: str) -> tuple[str, str | None]:
         return language, regional
     field = "extract" if language == "zh-hans" else "extract_hant"
     text = item.get(field)
-    if not text and (original := item.get("extract_zh")):
-        return language, _script_converter(language).convert(original)
-    if field not in item:
-        # Legacy cards predate separate script observations.
-        text = item.get("extract")
+    if not text:
+        fallback = (
+            item.get("extract_zh")
+            or item.get("extract")
+            or item.get("extract_hant")
+            or item.get("extract_tw")
+            or item.get("extract_hk")
+        )
+        if fallback:
+            return language, _script_converter(language).convert(fallback)
     if text and regional_field:
         text = _regional_converter(language).convert(text)
     return language, text

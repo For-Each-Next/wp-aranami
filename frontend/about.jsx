@@ -88,6 +88,18 @@ export function About(context) {
                         {" · "}
                         <a href="https://github.com/shizhao/alertlive">{"Alertlivebot"}</a>
                     </li>
+                    <li>
+                        {t.about.authorship_method}
+                        {" · "}
+                        <a href="https://doi.org/10.1145/2566486.2568026">{"WikiWho"}</a>
+                        {" · Fabian Flöck & Maribel Acosta (2014)"}
+                    </li>
+                    <li>
+                        {t.about.advanced_condition_design}
+                        {" · "}
+                        <a href="https://petscan.toolforge.org/">{"PetScan"}</a>
+                        {" · Magnus Manske"}
+                    </li>
                 </ul>
             </section>
         </div>

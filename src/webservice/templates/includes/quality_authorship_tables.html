@@ -77,8 +77,8 @@
 <span class="analysis-swatch-prefix{% if description %} badge-assessment{% endif %}"{% if description %} role="img" aria-label="{{ description }}" title="{{ description }}"{% endif %}><svg viewBox="0 0 12 12" width="12" height="12" class="analysis-swatch" aria-hidden="true"><rect width="12" height="12" fill="{{ color }}"{% if grade %} class="analysis-grade-{{ grade }}"{% endif %}/></svg></span>
 {%- endmacro %}
 
-{% macro assessment_label(label, color, grade=none) -%}
-<span class="analysis-assessment-label">{{ assessment_swatch(color, grade=grade) }}{{ label }}</span>
+{% macro assessment_label(label, color, grade=none, description=none) -%}
+<span class="analysis-assessment-label">{{ assessment_swatch(color, description, grade) }}{{ label }}</span>
 {%- endmacro %}
 
 {% macro contributor_links(article) -%}
@@ -109,7 +109,7 @@
 {% if show_counterpart %}
 <td class="enwiki-counterpart" data-sort="{{ article.zh_title or '' }}">{%- if article.zh_url -%}
   {% set zh_link %}<a hreflang="zh" lang="zh" dir="auto" href="{{ article.zh_url }}"{% if article.zh_grade %} title="{{ article.zh_grade }}"{% endif %}>{{ article.zh_title }}</a>{% endset %}
-  {{ assessment_label(zh_link, article.zh_grade_color) if article.zh_grade_color else zh_link }}
+  {{ assessment_label(zh_link, article.zh_grade_color, description=article.zh_grade) if article.zh_grade_color else zh_link }}
 {%- endif -%}</td>
 {% elif show_daily_views %}
 {% set views = article.daily_views | default(none) %}
@@ -146,7 +146,6 @@
 {% if chart or page_id %}
 <div class="analysis-activity" data-quality-edit-activity='{{ chart | tojson }}'
   data-activity-label="{{ t.quality_analysis.edit_history }}" data-edit-tooltip="{{ t.quality_analysis.edit_tooltip }}"
-  data-annual-values="{{ t.quality_analysis.annual_values }}" data-year-label="{{ t.quality_analysis.year }}"
   {% if page_id %}data-page-id="{{ page_id }}" data-assessment-label="{{ t.quality_analysis.assessment_history }}"
   data-prose-label="{{ t.quality_analysis.prose_axis }}" data-prose-unit="{{ t.quality_analysis.prose_unit }}" data-prose-tooltip="{{ t.quality_analysis.prose_tooltip }}"{% endif %}
   {% if history is defined %}data-quality-history='{{ history | tojson }}'{% endif %}>

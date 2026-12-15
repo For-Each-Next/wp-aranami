@@ -274,6 +274,48 @@ def _board_closure(section: Wikicode, kind: str) -> dict[str, str | None]:
     return {"board_kind": board_kind, "result": result, "closed_at": closed}
 
 
+def archived_gar(section: Wikicode, review_url: str) -> dict | None:
+    """Read a signed GAR copied from the nomination board to talk.
+
+    Returns:
+        One archived decision with a named subject and voting period.
+        The caller verifies its subject against the talk page owner.
+    """
+    blocks = [
+        tag.contents
+        for tag in section.filter_tags(recursive=False)
+        if tag.tag.matches("div")
+        and tag.has("class")
+        and "mw-archivedtalk" in str(tag.get("class").value).split()
+    ]
+    if len(blocks) != 1:
+        return None
+    (body,) = blocks
+    closure = _board_closure(body, "gan")
+    if closure.get("board_kind") != "gar" or not closure.get("closed_at"):
+        return None
+    articles = [
+        str(node.get("1").value).strip()
+        for node in body.filter_templates(recursive=False)
+        if node.name.matches(("Article", "Template:Article")) and node.has("1")
+    ]
+    if len(articles) != 1 or not articles[0]:
+        return None
+    text = body.strip_code()
+    period = _PERIOD.search(text)
+    match = _SIGNATURE.match(text, period.end()) if period else None
+    started = _timestamp(match) if match else None
+    if not started or started > closure["closed_at"]:
+        return None
+    return _row(
+        articles[0],
+        "gan",
+        review_url,
+        started,
+        closure | {"nominator": _opening_nominator(body, started)},
+    )
+
+
 def _dyk_result(values: dict[str, str], discussion: Wikicode) -> str | None:
     """Read an explicit DYK closure without promoting bot qualification.
 
@@ -1088,14 +1130,27 @@ def retain_review_results(
     result and a signed closing date takes precedence when it appears.
     """
     previous = previous or {}
-    identity = operator.itemgetter(
-        "review_type", "title", "review_url", "started_at"
-    )
+
+    def identity(row: dict) -> tuple:
+        """Match a GAR by subject and opening across its move to talk.
+
+        Returns:
+            A round identity, retaining the section for other workflows.
+        """
+        moved = row.get("activity_kind") == "gar" and row["started_at"]
+        return (
+            row["review_type"],
+            row["title"],
+            None if moved else row["review_url"],
+            row["started_at"],
+        )
+
     closed = {
         identity(row): row
         for rows in (
             previous.get("items", ()),
             previous.get("closed_items", ()),
+            data.pop("closed_items", ()),
         )
         for row in rows
         if row.get("closed_at") or row.get("closed_observed_at")

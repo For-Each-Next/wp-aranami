@@ -129,7 +129,9 @@ requested variant. English, Singapore and Malaysia use Simplified Chinese.
 Macau uses the Hong Kong text. Taiwan and Hong Kong can also use a
 regionally converted Traditional Chinese introduction. If the target
 text is missing, render the original Chinese lead from that card in the
-requested script using the local dictionary. Generic Chinese (`zh`) shows
+requested script using the local dictionary. If the original is also
+missing, convert another verified variant of the same revision, preferring
+the general scripts to regional variants. Generic Chinese (`zh`) shows
 only the original, with its spelling unchanged. Native pages, their
 conditional updates and the Vue model share this selection. The raw
 `/api/dashboard` fields retain missing values for unobserved variants.
@@ -172,7 +174,7 @@ Retry with `render=html` to inspect the server response.
 | `/article-list/` | Saved Chinese project analysis. `all_grades=1` is the default, `0` selects high-quality grades. Missing presets show an unavailable view. Legacy `/quality-authorship/` and accepted `listing_authors` selections redirect with 301. |
 | `/article-list-enwiki/` | Native English project directory. Use title `q`, `author`, `contribution-role`, `creator_only`, `expression`, `year`, `grade`, `importance` or repeated `cell` selections. See the [form parser](../../src/webservice/enwiki_articles.py) for flags and sort fields. |
 | `/quality-history/`, `/quality-history-enwiki/` | Current counts by grade and independent event and article tables. Events use `grade`, `view` (added or removed), `date_from`, `date_to`, `article`, `year`, `sort`, `order`, `page` and `size`. The current list uses `title`, `case_sensitive`, `script_sensitive` (Chinese articles only), `regex`, `article_grade`, `workgroup`, `listed_from`, `listed_to`, `article_page` and `article_size`. |
-| `/badges/` | Repeat `badge` with [badge QIDs](../../src/shared/wiki_badges.py), `edition` with language codes and `zh_status` with project grades, `Other`, `NoBanner` or `Missing`. Omitted badges select all, `badge=none` alone selects none. |
+| `/badges/` | Repeat `badge` with [badge QIDs](../../src/shared/wiki_badges.py), `edition` with language codes and `zh_status` with project grades, `Other`, `NoBanner` or `Missing`. Each group defaults to all. A lone `none` value clears that group. When checked values accompany the native form's `none` marker, only the checked values count. |
 | `/checks/` | [Maintenance filters, worklists, comparison and repair responses](maintenance.md). |
 | `/newsletter/` | [Newsletter drafts](newsletter.md) by `issue=YYYY-MM` and optional `date=YYYY-MM-DD`. The alternative `feature_date` applies to January issues. Out-of-period selections return 400 and retired issues return 404. |
 | `/newsletter/charts/{generation}/{name}`, `/newsletter/charts/{name}` | Follow generated links. The [chart registry](../../src/webservice/newsletter_charts.py) limits names to published chart images, plotting source, file-page text, legacy files and specific fonts or notices. |
@@ -183,6 +185,40 @@ Retry with `render=html` to inspect the server response.
 Article, history, badge and dataset pagers offer 10, 20, 50 or 100 rows
 and default to ten. See [article analysis](quality-analysis.md) for the
 meaning of each measure and the search controls.
+
+Both article directories use the same advanced query dialog. Its numbered
+Codex accordions collect alternatives (OR) made of required or excluded
+filters (AND). The underlying expression and preview endpoint stay specific
+to each directory. Group editing must preserve typed dates, title checks
+and suggestions. Keep unsupported nested expressions intact in the separate
+code editor. Only a confirmed selection changes the directory form.
+
+On the monitor, keep the visible execution history controls in place
+when changing pages or using Back and Forward. Check the entire pager
+in the viewport at narrow and wide widths after any scroll from a
+heading link has finished. Each control must retain its position and
+size within one CSS pixel.
+
+At startup each server-paged table queues its nearest page immediately
+at low priority. On a large first page, read the next two display pages
+before the reader turns a page, leaving wider batches for navigation.
+Small results can fit in one read. Prefer the linked table when opening
+an article directory, otherwise start with the article rows. Tables
+inside dialogs start when opened. Local tables already have their rows.
+
+The browser shares one background read across tables, pauses while
+hidden and reuses matching in-flight work. Each table retains its
+selection, ordering and source identity. After navigation it can read
+batches covering up to 200 surrounding rows in each direction. Expire
+saved responses after 30 seconds for changing fragments and 60 seconds
+for directories, history tables and badges. A failed background read
+leaves the current view intact and can be retried on demand.
+
+Both article tables use descending page ID before any heading is selected.
+The directory selector for `view=articles` uses `column=0` for page ID.
+The English directory also accepts `sort=page_id`. The ordinal header
+stays outside the sort controls and the first click on any data heading
+starts that column's own order.
 
 In both article directories, each grade or importance table reserves more
 than half its width for the prose length distribution. In narrow panels
@@ -200,8 +236,10 @@ before filtering or paging. Show zero for empty grades, including when the
 whole catalog is empty. Omit the cards when the catalog is unavailable.
 A separate notice identifies unavailable historical charts and event records.
 Each article filter has a label above its controls. Title matching options
-follow the input and wrap as needed. Both listing dates must remain readable
-on narrow screens. In the Chinese project directory,
+follow the input and wrap as needed. At widths below 480 pixels, put both
+date range labels above their controls. Keep each pair of dates on one
+line with room for the four-digit year and calendar icon in each input,
+including at 320 pixels with a scrollbar. In the Chinese project directory,
 both the native and Vue article lists leave talk-page repairs to **Checks**.
 
 Use the [Codex form guidance](https://doc.wikimedia.org/codex/latest/style-guide/constructing-forms.html)
@@ -243,6 +281,12 @@ Report failed table loads near the actions, separately from field errors.
   [URL-safe base64 JSON selection](../../src/webservice/quality_directory.py).
   Use the generated links to retain the correct cohort and digest.
   Results include tables, summaries, coverage, charts and details.
+  Both article directories include the visible rows' saved edit times,
+  measurements and contributor details in the initial document and paged
+  HTML. The same bounded page cache holds these details for adjacent rows.
+  Open an article or its contributors from that row immediately. Keep the
+  native link for direct navigation and older documents. Foreground
+  directory reads retry a busy response within the 15 second deadline.
   An Accept header beginning with `text/html` requests a native detail
   or table where available. A bad regular expression can return 422 with
   `regex_error`. A busy directory or preview can return 429.
@@ -252,11 +296,14 @@ Report failed table loads near the actions, separately from field errors.
   In article dialogs, the source wiki sets the prose axis to character
   count for Chinese or word count for English. The interface locale sets
   the wording. Only prose ticks at or above 1,000 use a lowercase `k`.
-  Marker tooltips keep the full counts and units. A native **Annual values**
-  disclosure presents the available yearly counts in the same dialog,
-  including the last measured prose length each year. It uses the chart's
-  saved values and makes no additional requests. Omit columns without
-  measurements and the disclosure when neither series has exact counts.
+  Marker tooltips and the chart description keep the full counts and
+  units. Show the chart once in the dialog. History loads on demand
+  and a failed chart request leaves the other details readable.
+  The English directory's `article` selector also accepts `value=history`
+  with positive signed 64-bit `page_id` and `revision_id`. It returns
+  chart JSON for that saved English revision, empty spans when unmeasured
+  or 404 if the page or revision has changed. Cache histories separately
+  by source, locale and page, including the English revision.
 
 ### Inspect logs and data
 
@@ -287,8 +334,23 @@ Omit `file` for selection help.
 
 ## Keep a page current
 
+On the dashboard, **Quick links** at the top of **Project activity** jump
+to the visible workflow headings in their display order. Use the same
+abbreviations and fragment IDs for all languages, including AfD for
+articles and XfD for the combined page deletion group. Each link also
+names its destination in the interface language. Links wrap at narrow
+widths. An empty section has no quick links. The native document, reader
+updates and Vue view use the same saved groups.
+
+Closed cases keep their original opening date in red alongside a written
+outcome. Keep the unknown-date message when there is no opening date.
+Show a saved relist notice for open and closed deletion discussions beside
+the participant count, or on its own when that count is unavailable.
+A relist leaves the original nomination date and credit intact.
+
 On `/discussions/`, the native document, its updates and the Vue view show
-one column in every language and at every width. Both contents menus follow
+one column in every language and at every width. Each opening uses the
+full width of that column. Both contents menus follow
 the two section levels. **Article discussions** groups the four weeks.
 **Non-article discussions** groups projects and portals, drafts,
 categories and templates, then other topics. Each subsection lists topics
@@ -364,7 +426,10 @@ The `#` sits in the leading gutter, 0.87 em before the first line when
 space permits. It inherits the heading size and line height. Hovering the
 heading or focusing its link reveals it without moving the text. The
 current fragment alone does not reveal it. On touch screens it stays
-visible.
+visible. When a browser switches input modes, use the currently reported
+hover and pointer capabilities after the change. In the single-column
+layout, reserve equal margins on both sides
+of the main content with enough space for the link on the leading side.
 
 Activating a section link navigates to its fragment and copies the
 Toolforge wikilink. The page title copies a link to the current page.

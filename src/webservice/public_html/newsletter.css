@@ -4,8 +4,12 @@
     margin: var(--spacing-150) 0;
 }
 
-.newsletter-query > legend {
-    padding-inline: var(--spacing-25);
+[data-newsletter-date-controls]:not(:has(form)) {
+    display: none;
+}
+
+.newsletter-date-selection .ui-text-input {
+    max-inline-size: 16rem;
 }
 
 .newsletter-controls,
@@ -21,17 +25,10 @@
     padding-block: 0;
 }
 
-.newsletter-issue-selection label {
-    display: inline-flex;
-    align-items: center;
-    gap: var(--spacing-50);
-    min-inline-size: 0;
-    cursor: pointer;
-}
-
-.newsletter-issue-selection input {
-    flex: none;
-    margin: 0;
+.newsletter-issue-selection .cdx-radio--inline {
+    margin-inline-end: 0;
+    line-height: var(--line-height-small);
+    white-space: normal;
 }
 
 [data-newsletter-archived-issue] {

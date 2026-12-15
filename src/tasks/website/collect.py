@@ -296,9 +296,9 @@ def _report_plan(  # ruff: ignore[too-many-arguments]
     due = []
     for name in REPORT_KEYS:
         source_id = (
-            "nomination-sources:discussions:recent-outcomes:16:variants"
+            "nomination-sources:discussions:recent-outcomes:17:archived-gar"
             if name == "reviews"
-            else "zhwiki-project-alert-discussions-and-recent-closures:5"
+            else "zhwiki-project-alert-discussions-and-recent-closures:6"
             if name == "project_alerts"
             else (
                 "zhwiki-video-games-consistency:article-history-projection:"
@@ -834,11 +834,11 @@ def _collect_report(  # ruff: ignore[complex-structure,too-many-arguments]
             ),
         )
         data["items"] = enrich_project_assessments(_items(data), membership)
-        reviews.retain_review_results(data, previous_data, now)
         data["discussions"] = discussions.collect_discussions(
             read.site,
             membership,
             now=now,
+            closed_reviews=data.setdefault("closed_items", []),
             cache_directory=cache_directory,
             should_yield=read.should_yield
             if review_sources is not None
@@ -847,6 +847,7 @@ def _collect_report(  # ruff: ignore[complex-structure,too-many-arguments]
             if review_sources is not None
             else None,
         )
+        reviews.retain_review_results(data, previous_data, now)
     elif name == "project_alerts":
         data = project_alerts.collect_alerts(
             read.site,
@@ -1009,60 +1010,93 @@ def _card_lists(name: str, data: dict[str, object]) -> list[list[dict]]:
     ]
 
 
-def _checkpoint_ranking(
-    path: Path | None, record: dict, extracts: ExtractCache
-) -> None:
-    """Withdraw stale introductions before optional source reads."""
-    rows = _items(record["data"])
-    verified = extracts.cached(rows)
-    if rows != verified:
-        rows[:] = verified
-        save_report_cache(path, record)
+def _save_section(path: Path | None, name: str, record: dict) -> None:
+    """Commit a section together with its completed introductions."""
+    save_report_cache(path, record)
+    _LOGGER.info(
+        "Updated website %s: %d records.",
+        _REPORT_LABELS[name],
+        _report_record_count(name, record["data"]),
+    )
 
 
-def _refresh_introductions(
+def _checkpoint_failure(plan: _ReportPlan, name: str, record: dict) -> None:
+    """Keep the previous result and record the failed attempt."""
+    plan["caches"][name] = record
+    try:
+        save_report_cache(plan["paths"][name], record)
+    except OSError, ValueError:
+        _LOGGER.warning(
+            "Dashboard retry state could not be saved: %s",
+            name,
+            exc_info=True,
+        )
+
+
+def _ordered_cards(
     plan: _ReportPlan,
-    extracts: ExtractCache,
+    pending: dict[str, dict],
     *,
-    check_ranking: bool,
-) -> None:
-    """Share a bounded pass across the first cards in every list."""
+    include_ranking: bool,
+) -> list[tuple[str, dict]]:
+    """Return the first cards of every list before later entries."""
     lists = []
     for name in REPORT_KEYS:
         record = plan["caches"][name]
         if not record or not record["data"]:
             continue
-        if name not in plan["attempted"] or record["failed"]:
-            if name != "pageviews" or not check_ranking:
-                continue
-            _checkpoint_ranking(plan["paths"][name], record, extracts)
+        if name not in pending and not (
+            name == "pageviews" and include_ranking
+        ):
+            continue
         lists.extend(
             [(name, row) for row in rows]
             for rows in _card_lists(name, record["data"])
         )
-    cards = [
+    return [
         card
         for batch in zip_longest(*lists)
         for card in batch
         if card is not None
     ]
+
+
+def _refresh_introductions(
+    plan: _ReportPlan,
+    extracts: ExtractCache,
+    pending: dict[str, dict],
+    *,
+    check_ranking: bool,
+    live: bool,
+) -> None:
+    """Finish staged cards before advancing their saved observations."""
+    cards = _ordered_cards(
+        plan, pending, include_ranking=check_ranking or live
+    )
+    rows = [row for _, row in cards]
     try:
-        updated = extracts.enrich([row for _, row in cards])
+        updated = extracts.enrich(rows)
         extracts.save()
     except Exception:
-        _LOGGER.exception(
-            "Could not refresh introductions. Saved sections retained."
-        )
-        return
-    changed = set()
+        _LOGGER.exception("Could not refresh introductions. Using saved text.")
+        updated = extracts.cached(rows)
+    changed = set(pending)
     for (name, row), fresh in zip(cards, updated, strict=True):
         if row != fresh:
             row.update(fresh)
-            changed.add(name)
+            # A live pass can enrich the ranking in its own cache, but
+            # only the hourly collector can replace the traffic report.
+            if name == "pageviews" and check_ranking:
+                changed.add(name)
     for name in sorted(changed):
+        record = plan["caches"][name]
+        if record is None:
+            continue
         try:
-            save_report_cache(plan["paths"][name], plan["caches"][name])
+            _save_section(plan["paths"][name], name, record)
         except OSError, ValueError:
+            if name in pending:
+                _checkpoint_failure(plan, name, pending[name])
             _LOGGER.exception(
                 "Could not save %s introductions. Saved section retained.",
                 name,
@@ -1221,6 +1255,7 @@ def collect_dashboard(  # ruff: ignore[too-many-arguments,too-many-statements,to
         if only_reports == {"pageviews"}
         else "article-extracts"
     )
+    live = only_reports == LIVE_REPORTS
     extracts = (
         ExtractCache(
             cache_directory / extract_directory if cache_directory else None,
@@ -1233,6 +1268,9 @@ def collect_dashboard(  # ruff: ignore[too-many-arguments,too-many-statements,to
         and (check_ranking or plan["due"] != ["newsletter"])
         else None
     )
+    if live and extracts is not None and cache_directory:
+        extracts.use_ranking(cache_directory / "pageview-extracts")
+    pending = {}
     article_history_cache = {}
     for name in plan["due"]:
         plan["attempted"].append(name)
@@ -1257,15 +1295,7 @@ def collect_dashboard(  # ruff: ignore[too-many-arguments,too-many-statements,to
         ):
             # A failed shared acquisition has one diagnosis; each output
             # retains its own good data and failed-attempt checkpoint.
-            try:
-                save_report_cache(plan["paths"][name], record)
-            except OSError, ValueError:
-                _LOGGER.warning(
-                    "Dashboard retry state could not be saved: %s",
-                    name,
-                    exc_info=True,
-                )
-            plan["caches"][name] = record
+            _checkpoint_failure(plan, name, record)
             continue
         try:  # ruff: ignore[too-many-statements-in-try-clause]
             with progress_work("website-" + name.replace("_", "-")):
@@ -1293,27 +1323,22 @@ def collect_dashboard(  # ruff: ignore[too-many-arguments,too-many-statements,to
                     else None,
                 )
                 report_progress("preparing")
-                if extracts is not None:
-                    # Checkpoint each source before optional HTTP reads.
-                    for rows in _card_lists(name, data):
-                        rows[:] = extracts.cached(rows)
                 if name == "newsletter":
                     NewsletterDraftArchive(draft_archive_path).save(
                         data,
                         generated_at=observed,
                     )
-                record.update(
-                    data=data,
-                    config_id=plan["identities"][name],
-                    observed_at=stamp,
-                    failed=False,
-                )
-                save_report_cache(plan["paths"][name], record)
-                _LOGGER.info(
-                    "Updated website %s: %d records.",
-                    _REPORT_LABELS[name],
-                    _report_record_count(name, data),
-                )
+                complete = {
+                    **record,
+                    "data": data,
+                    "config_id": plan["identities"][name],
+                    "observed_at": stamp,
+                    "failed": False,
+                }
+                if extracts is not None and any(_card_lists(name, data)):
+                    pending[name] = record
+                else:
+                    _save_section(plan["paths"][name], name, complete)
         except Exception as error:
             _LOGGER.log(
                 logging.ERROR,
@@ -1323,25 +1348,15 @@ def collect_dashboard(  # ruff: ignore[too-many-arguments,too-many-statements,to
                 type(error).__name__,
                 exc_info=True,
             )
-            record.update(
-                data=previous["data"] if previous else None,
-                config_id=previous["config_id"]
-                if previous
-                else plan["identities"][name],
-                observed_at=previous["observed_at"] if previous else None,
-                failed=True,
-            )
-            try:
-                save_report_cache(plan["paths"][name], record)
-            except OSError, ValueError:
-                _LOGGER.warning(
-                    "Dashboard retry state could not be saved: %s",
-                    name,
-                )
-        plan["caches"][name] = record
+            pending.pop(name, None)
+            _checkpoint_failure(plan, name, record)
+        else:
+            plan["caches"][name] = complete
     if extracts is not None:
         with progress_work("website-introductions"):
-            _refresh_introductions(plan, extracts, check_ranking=check_ranking)
+            _refresh_introductions(
+                plan, extracts, pending, check_ranking=check_ranking, live=live
+            )
     time_left = should_yield is None or not should_yield()
     if (
         read is not None

@@ -5,7 +5,6 @@ const pagePredicates = ["cat", "tl", "link", "backlink"];
 const sitePredicates = [...pagePredicates, "wp", "class", "imp"];
 const datePredicates = ["created", "last_edit"];
 const predicates = [...sitePredicates, "has_wiki", ...datePredicates, "author"];
-const operators = ["and", "or", "not"];
 
 function element(tag, text, className) {
     const item = document.createElement(tag);
@@ -55,13 +54,43 @@ function input(value, change, type = "text") {
     return item;
 }
 
-function checkbox(label) {
-    const item = element("input");
+function checkbox(label, checked = true) {
+    const item = element("input", undefined, "cdx-checkbox__input");
     item.type = "checkbox";
-    item.checked = true;
-    const wrapper = element("label", undefined, "article-query-toggle");
-    wrapper.append(item, document.createTextNode(label));
+    item.checked = checked;
+    const wrapper = element("label", undefined, "cdx-checkbox cdx-checkbox--inline");
+    const inner = element("span", undefined, "cdx-checkbox__wrapper");
+    const icon = element("span", undefined, "cdx-checkbox__icon");
+    icon.setAttribute("aria-hidden", "true");
+    inner.append(item, icon, element("span", label, "cdx-checkbox__label"));
+    wrapper.append(inner);
     return {item, wrapper};
+}
+
+function accordion(title, content, expanded = false) {
+    const panel = element("details", undefined, "cdx-accordion cdx-accordion--separation-outline");
+    panel.open = expanded;
+    const summary = element("summary");
+    const heading = element("h4", undefined, "cdx-accordion__header");
+    heading.append(element("span", title, "cdx-accordion__header__title"));
+    summary.append(heading);
+    content.classList.add("cdx-accordion__content");
+    panel.append(summary, content);
+    return panel;
+}
+
+/** Read only ORs of ANDs of individual filters. Keep other expressions in the code editor. */
+function queryGroups(tree) {
+    if (!tree) return [[]];
+    const split = (node, op) => node.op === op ? node.children.flatMap(child => split(child, op)) : [node];
+    const groups = split(tree, "or").map(node => split(node, "and"));
+    const term = node => node.op === "term" || (node.op === "not" && node.children[0].op === "term");
+    return groups.every(group => group.every(term)) ? groups : null;
+}
+
+function groupExpression(groups) {
+    const join = (op, children) => children.length > 1 ? {op, children} : children[0] ?? null;
+    return join("or", groups.filter(group => group.length).map(group => join("and", group)));
 }
 
 function argument(value) {
@@ -127,14 +156,6 @@ export function initializeArticleQuery(host, form, changed, initial = {}) {
     const workspace = element("div", undefined, "article-query-workspace");
     const builder = element("fieldset", undefined, "form-fields form-fieldset");
     const footer = element("div", undefined, "article-query-footer form-fields");
-    const functions = element("div", undefined, "article-query-actions article-query-functions");
-    functions.setAttribute("role", "group");
-    functions.setAttribute("aria-label", labels.functions || labels.add);
-    for (const name of predicates) {
-        const shortcut = button(labels[name], () => insertFunction(name));
-        shortcut.append(" ", element("code", name + "()"));
-        functions.append(shortcut);
-    }
     const blocks = element("div", undefined, "article-query-blocks");
     const code = element("textarea", undefined, "cdx-text-area__textarea article-query-code");
     code.rows = 3;
@@ -149,6 +170,9 @@ export function initializeArticleQuery(host, form, changed, initial = {}) {
     const sourceCode = element("code");
     highlighted.append(sourceCode);
     editor.append(highlighted, code);
+    const codeField = element("label", undefined, "article-query-code-field");
+    codeField.append(element("span", labels.code, "visually-hidden"), editor);
+    const sourcePanel = accordion(labels.code, codeField);
     const feedback = element("p", undefined, "context article-query-feedback");
     feedback.setAttribute("role", "status");
     const observed = element("p", undefined, "context article-query-observed");
@@ -161,6 +185,8 @@ export function initializeArticleQuery(host, form, changed, initial = {}) {
     const fix = checkbox(labels.fix);
     const redirects = checkbox(labels.redirects);
     let tree = null;
+    let groups = queryGroups(tree);
+    const collapsed = new WeakSet();
     let results = [];
     let applied = initial.expression ? {
         expression: initial.expression,
@@ -186,8 +212,8 @@ export function initializeArticleQuery(host, form, changed, initial = {}) {
     const run = button(labels.run, () => void apply(), true);
     choices.append(fix.wrapper, redirects.wrapper);
     actions.append(button(labels.clear, () => clear()), preview, run);
-    builder.append(element("legend", labels.blocks, "visually-hidden"), functions, blocks, checks);
-    footer.append(field(labels.code, editor), choices, feedback, actions);
+    builder.append(element("legend", labels.blocks, "context"), blocks);
+    footer.append(sourcePanel, choices, feedback, checks, actions);
     workspace.append(builder, footer);
     panel.append(workspace);
     if (dialog && trigger) {
@@ -217,8 +243,14 @@ export function initializeArticleQuery(host, form, changed, initial = {}) {
         checks.replaceChildren();
         renderSource();
         code.removeAttribute("aria-invalid");
+        for (const control of blocks.querySelectorAll('[aria-invalid="true"]')) {
+            control.removeAttribute("aria-invalid");
+            control.removeAttribute("aria-errormessage");
+        }
+        blocks.querySelector(".article-query-error")?.remove();
         for (const item of blocks.querySelectorAll("[data-query-missing]")) {
             item.removeAttribute("data-query-missing");
+            item.removeAttribute("title");
         }
     }
 
@@ -255,43 +287,96 @@ export function initializeArticleQuery(host, form, changed, initial = {}) {
     }
 
     function edited(render = false) {
+        if (groups) tree = groupExpression(groups);
         code.value = serializeArticleQuery(tree);
         discardChecks();
         if (render) renderBlocks();
     }
 
-    function focusValue(term, name = "value", index = 0) {
+    function focusValue(term, name = "value", index = 0, invalid = false) {
         const item = blocks.querySelectorAll(".article-query-term")[leaves(tree).indexOf(term)];
-        const inputs = item?.querySelectorAll('[data-query-values="' + name + '"] input');
-        (inputs?.[index] ?? item?.querySelector("select"))?.focus();
+        const inputs = item?.querySelectorAll('[data-query-values="' + name + '"] :is(input, textarea)');
+        const control = inputs?.[index] ?? item?.querySelectorAll("select")[1];
+        if (!control) return;
+        const panel = item.closest("details");
+        panel.open = true;
+        if (invalid) {
+            let error = item.querySelector(".article-query-error");
+            if (!error) {
+                error = element("p", labels.incomplete, "article-query-error");
+                error.id = "article-query-error";
+                error.setAttribute("role", "alert");
+                item.append(error);
+            }
+            control.setAttribute("aria-invalid", "true");
+            control.setAttribute("aria-errormessage", error.id);
+        }
+        control.focus();
     }
 
     function condition(name = "cat") {
         return {op: "term", name, value: name === "has_wiki" ? otherSite : "", options: {}};
     }
 
-    /** Add a function to the builder and update the code. */
-    function insertFunction(name) {
-        const term = condition(name);
-        if (!tree) tree = term;
-        else if (tree.op === "and") tree.children.push(term);
-        else tree = {op: "and", children: [tree, term]};
-        edited(true);
-        focusValue(term);
+    function predicateSelect(label, name, change) {
+        const picker = select(label, name ? [] : [["", label]], "", change);
+        for (const [title, keys] of [
+            [labels.pages, pagePredicates],
+            [labels.projects, ["wp", "class", "imp", "has_wiki"]],
+            [labels.history, [...datePredicates, "author"]],
+        ]) {
+            const section = element("optgroup");
+            section.label = title;
+            for (const key of keys) {
+                const option = element("option", labels[key]);
+                option.value = key;
+                section.append(option);
+            }
+            picker.append(section);
+        }
+        picker.value = name;
+        return picker;
     }
 
-    function groupSelector(node, replace) {
-        return select(labels.wrap, [["", labels.wrap], ...operators.map(key => [key, labels[key]])],
-            "", op => {
-                if (op) replace({op, children: op === "not" ? [node] : [node, condition()]});
-            });
+    function markMissing(control, term, value) {
+        if (results.some(result => result.start === term.start && result.status === "missing"
+            && (value === undefined || result.entered === value))) {
+            control.dataset.queryMissing = "";
+            control.title = labels.missing;
+        }
     }
 
-    function stringField(label, value, change) {
-        return field(label, input(value, text => { change(text); edited(); }));
+    /** A title list is one predicate with alternative values. */
+    function titleField(term, site) {
+        const container = element("div", undefined, "article-query-values");
+        container.dataset.queryValues = "value";
+        const control = element("textarea", undefined, "cdx-text-area__textarea");
+        control.rows = 2;
+        control.spellcheck = false;
+        control.autocapitalize = "off";
+        control.maxLength = 2048;
+        control.value = Array.isArray(term.value) ? term.value.join("\n") : term.value;
+        const examples = {
+            cat: site === "en" ? "Nintendo Switch games\nPlayStation 5 games" : "任天堂Switch游戏\nPlayStation 5游戏",
+            tl: "Infobox video game\nVideo game reviews",
+            link: "Nintendo Switch\nPlayStation 5",
+            backlink: "Nintendo Switch\nPlayStation 5",
+        };
+        control.placeholder = examples[term.name];
+        control.addEventListener("input", () => {
+            const names = control.value.split(/\r\n?|\n/u).map(line => line.trim()).filter(Boolean);
+            term.value = names.length > 1 ? names : names[0] ?? "";
+            edited();
+        });
+        markMissing(control, term);
+        const hint = element("p", labels.match_lines, "context");
+        hint.id = "article-query-lines-" + leaves(tree).indexOf(term);
+        control.setAttribute("aria-describedby", hint.id);
+        container.append(field(labels[term.name + "_names"], control), hint);
+        return container;
     }
 
-    function valueFields(term, name, label, item, set, showMissing = false) {
+    function valueFields(term, name, label, item, set, placeholder = "") {
         const container = element("div", undefined, "article-query-values");
         const values = Array.isArray(item) ? item : [item ?? ""];
         values.forEach((current, index) => {
@@ -300,11 +385,8 @@ export function initializeArticleQuery(host, form, changed, initial = {}) {
                 set(values.length > 1 ? values : value);
                 edited();
             });
-            if (showMissing && results.some(result => result.start === term.start
-                && result.entered === current && result.status === "missing")) {
-                control.dataset.queryMissing = "";
-                control.title = labels.missing;
-            }
+            control.placeholder = placeholder;
+            if (term.name === "wp" && name === "value") markMissing(control, term, current.trim());
             const row = element("div", undefined, "article-query-value-row");
             row.append(field(label, control));
             if (values.length > 1) row.append(button(labels.remove, () => {
@@ -379,7 +461,7 @@ export function initializeArticleQuery(host, form, changed, initial = {}) {
     function termBlock(term) {
         const form = element("div", undefined, "article-query-term");
         const {name, options} = term;
-        const choose = select(labels.predicate, predicates.map(key => [key, labels[key]]), name, next => {
+        const choose = predicateSelect(labels.predicate, name, next => {
             term.name = next;
             if (name === "has_wiki" || next === "has_wiki" || datePredicates.includes(name) !== datePredicates.includes(next)) {
                 term.value = condition(next).value;
@@ -393,7 +475,7 @@ export function initializeArticleQuery(host, form, changed, initial = {}) {
             return field(labels[key], select(labels[key], choices, options[key] ?? initial, value => {
                 if (value === initial) delete options[key];
                 else options[key] = value;
-                edited();
+                edited(key === "site");
             }));
         }
         if (datePredicates.includes(name)) {
@@ -413,87 +495,125 @@ export function initializeArticleQuery(host, form, changed, initial = {}) {
             return form;
         }
         form.append(optionField("site", sites));
+        const site = options.site ?? defaultSite;
         if (pagePredicates.includes(name)) {
             form.append(optionField("on", ["main", "talk"].map(page => [page, labels[page]])));
+            if (name === "cat") {
+                form.append(field(labels.depth, input(options.depth ?? 0, depth => {
+                    options.depth = Number(depth);
+                    edited();
+                }, "number")));
+            }
+            form.append(titleField(term, site));
+            return form;
         }
-        if (name === "cat") {
-            form.append(field(labels.depth, input(options.depth ?? 0, depth => {
-                options.depth = Number(depth);
-                edited();
-            }, "number")));
-        }
-        form.append(valueFields(term, "value", labels.value, term.value, value => { term.value = value; }, true));
+        const examples = {wp: site === "en" ? "Video games" : "电子游戏", class: "FA", imp: "High"};
+        form.append(valueFields(term, "value", labels[name + "_value"], term.value,
+            value => { term.value = value; }, examples[name]));
         if (name === "class" || name === "imp") {
-            const project = stringField(labels.wp, options.project, value => {
+            const project = input(options.project, value => {
                 if (value.trim()) options.project = value;
                 else delete options.project;
+                edited();
             });
-            if (results.some(result => result.start === term.start && result.status === "missing")) {
-                project.dataset.queryMissing = "";
-                project.title = labels.missing;
-            }
-            form.append(project);
+            project.placeholder = examples.wp;
+            markMissing(project, term);
+            form.append(field(labels.optional_wp, project));
         }
         if (name === "wp") {
-            for (const [key, label] of [["class", labels.class], ["importance", labels.imp]]) {
-                form.append(valueFields(term, key, label, options[key], value => {
+            for (const [key, type] of [["class", "class"], ["importance", "imp"]]) {
+                form.append(valueFields(term, key, labels["optional_" + type], options[key], value => {
                     if (value === "") delete options[key];
                     else options[key] = value;
-                }));
+                }, examples[type]));
             }
         }
         return form;
     }
 
-    function block(node, replace) {
-        const item = element("div", undefined, "article-query-block");
-        item.dataset.queryOp = node.op;
-        const toolbar = element("div", undefined, "article-query-actions");
-        if (node.op !== "term") {
-            toolbar.append(select(labels.edit_group, operators.map(key => [key, labels[key]]), node.op, op => {
-                if (op === "not" && node.children.length > 1) {
-                    replace({op, children: [node]});
-                } else {
-                    node.op = op;
-                    if (op !== "not" && node.children.length === 1) node.children.push(condition());
-                    edited(true);
-                }
-            }));
-        }
-        toolbar.append(groupSelector(node, replace), button(labels.remove, () => replace(null)));
-        item.append(toolbar);
-        if (node.op === "term") item.append(termBlock(node));
-        else {
-            for (const [index, child] of node.children.entries()) {
-                item.append(block(child, value => {
-                    if (value) node.children[index] = value;
-                    else node.children.splice(index, 1);
-                    if (node.children.length) edited(true);
-                    else replace(null);
-                }));
-            }
-            if (node.op !== "not") item.append(button(labels.add, () => {
-                node.children.push(condition());
+    function filterRow(group, index) {
+        const node = group[index];
+        const term = node.op === "not" ? node.children[0] : node;
+        const row = element("div", undefined, "article-query-block");
+        const controls = element("div", undefined, "article-query-actions");
+        const exclude = checkbox(labels.exclude, node.op === "not");
+        exclude.item.addEventListener("change", () => {
+            group[index] = exclude.item.checked ? {op: "not", children: [term]} : term;
+            edited();
+        });
+        const remove = button(labels.remove_filter, () => {
+            group.splice(index, 1);
+            edited(true);
+            focusPicker(groups.indexOf(group));
+        });
+        remove.classList.add("cdx-button--weight-quiet");
+        controls.append(exclude.wrapper, remove);
+        row.append(termBlock(term), controls);
+        return row;
+    }
+
+    function focusPicker(index) {
+        const picker = blocks.querySelectorAll("[data-add-filter]")[index];
+        if (!picker) return;
+        picker.closest("details").open = true;
+        picker.focus();
+    }
+
+    function conditionGroup(group, index) {
+        const content = element("div", undefined, "article-query-group");
+        const controls = element("div", undefined, "article-query-actions");
+        const picker = predicateSelect(labels.add_filter, "", name => {
+            if (!name) return;
+            const term = condition(name);
+            group.push(term);
+            edited(true);
+            focusValue(term);
+        });
+        picker.dataset.addFilter = "";
+        controls.append(picker);
+        if (groups.length > 1) {
+            const remove = button(labels.remove_group, () => {
+                groups.splice(index, 1);
                 edited(true);
-            }));
+                focusPicker(Math.min(index, groups.length - 1));
+            });
+            remove.classList.add("cdx-button--weight-quiet", "cdx-button--action-destructive");
+            controls.append(remove);
         }
-        return item;
+        group.forEach((_, i) => content.append(filterRow(group, i)));
+        content.append(controls);
+        const title = labels.group.replace("{number}", String(index + 1));
+        const panel = accordion(title, content, !collapsed.has(group));
+        panel.addEventListener("toggle", () => {
+            if (panel.open) collapsed.delete(group);
+            else collapsed.add(group);
+        });
+        return panel;
     }
 
     function renderBlocks() {
-        const interactive = "input, select, button";
-        const focus = [...blocks.querySelectorAll(interactive)].indexOf(document.activeElement);
-        const startsCondition = focus === 0 && blocks.firstElementChild?.tagName === "BUTTON";
-        if (tree) {
-            blocks.replaceChildren(block(tree, next => { tree = next; edited(true); }));
-        } else {
-            blocks.replaceChildren(button(labels.add, () => { tree = condition(); edited(true); }));
+        if (!groups) {
+            blocks.replaceChildren(element("p", labels.nested, "context"));
+            sourcePanel.open = true;
+            return;
         }
+        const interactive = "summary, input, textarea, select, button";
+        const focus = [...blocks.querySelectorAll(interactive)].indexOf(document.activeElement);
+        blocks.replaceChildren();
+        groups.forEach((group, index) => {
+            if (index) blocks.append(element("strong", labels.or, "article-query-or"));
+            blocks.append(conditionGroup(group, index));
+        });
+        const add = button(labels.add, () => {
+            groups.push([]);
+            renderBlocks();
+            focusPicker(groups.length - 1);
+        });
+        add.dataset.addCondition = "";
+        blocks.append(add);
         if (focus >= 0) {
             const controls = blocks.querySelectorAll(interactive);
-            const next = (startsCondition && blocks.querySelector('input[type="text"]'))
-                || controls[Math.min(focus, controls.length - 1)];
-            next?.focus();
+            controls[Math.min(focus, controls.length - 1)]?.focus();
         }
     }
 
@@ -523,6 +643,19 @@ export function initializeArticleQuery(host, form, changed, initial = {}) {
     async function inspect(precheck) {
         clearTimeout(timer);
         pending?.abort();
+        if (!builder.disabled && groups) {
+            for (const term of leaves(tree)) {
+                for (const name of ["value", "class", "importance"]) {
+                    const value = name === "value" ? term.value : term.options[name];
+                    if (value === undefined) continue;
+                    const empty = [value].flat().findIndex(text => !text.trim());
+                    if (empty >= 0 || (datePredicates.includes(term.name) && value === "..")) {
+                        focusValue(term, name, Math.max(0, empty), true);
+                        return null;
+                    }
+                }
+            }
+        }
         const request = new AbortController();
         pending = request;
         const expression = code.value;
@@ -547,6 +680,7 @@ export function initializeArticleQuery(host, form, changed, initial = {}) {
             if (request.signal.aborted || !panel.isConnected) return null;
             if (response.status === 422 && result.query_error) {
                 code.setAttribute("aria-invalid", "true");
+                sourcePanel.open = true;
                 feedback.textContent = labels.syntax.replace("{position}", String(result.offset + 1));
                 if (document.documentElement.lang === "en") feedback.textContent += " " + result.query_error;
                 return null;
@@ -554,6 +688,11 @@ export function initializeArticleQuery(host, form, changed, initial = {}) {
             if (!response.ok) throw new Error("Article query unavailable");
             code.removeAttribute("aria-invalid");
             tree = result.tree;
+            const parsed = queryGroups(tree);
+            parsed?.forEach((group, i) => {
+                if (collapsed.has(groups?.[i])) collapsed.add(group);
+            });
+            groups = parsed;
             if (precheck) results = result.checks ?? [];
             feedback.textContent = precheck && tree && !results.length ? labels.valid : "";
             builder.disabled = false;
@@ -591,6 +730,7 @@ export function initializeArticleQuery(host, form, changed, initial = {}) {
 
     function clear(notify = true) {
         tree = null;
+        groups = queryGroups(tree);
         applied = null;
         builder.disabled = false;
         observed.textContent = "";

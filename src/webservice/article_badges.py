@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 from collections import defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 
 import polars as pl
@@ -64,6 +64,7 @@ _STATUS_MESSAGES = {
     "NoBanner": "article_badges.status_NoBanner",
     "Missing": "article_badges.status_Missing",
 }
+_ALL_STATUSES = tuple(_STATUS_MESSAGES)
 
 
 @dataclass(frozen=True, slots=True)
@@ -71,18 +72,18 @@ class BadgeSelection:
     """Hold the badge, edition, assessment and pagination choices."""
 
     badges: tuple[str, ...] = _ALL_BADGES
-    editions: tuple[str, ...] = ()
+    editions: tuple[str, ...] | None = None
     page: int = 1
     size: int = ARTICLE_PAGE_SIZE
-    zh_status: tuple[str, ...] = ()
+    zh_status: tuple[str, ...] = _ALL_STATUSES
 
 
 def selection(parameters: dict[str, list[str]]) -> BadgeSelection:
     """Validate badge, edition, assessment and pagination choices.
 
     Returns:
-        The selected codes and page. A missing or blank badge field
-        selects all types. A lone none marker clears the selection.
+        The selected codes and page. Omitted groups select all choices.
+        A lone none marker clears its group.
 
     Raises:
         ValueError: The route has an unknown or invalid query field.
@@ -111,9 +112,10 @@ def selection(parameters: dict[str, list[str]]) -> BadgeSelection:
         and re.fullmatch(r"[1-9][0-9]{0,8}", page[0]) is not None
     )
     valid_size = len(size) == 1 and size[0] in map(str, ARTICLE_PAGE_SIZES)
-    valid_status = len(set(statuses)) == len(statuses) and set(
-        statuses
-    ).issubset(_STATUS_MESSAGES)
+    valid_status = len(set(statuses)) == len(statuses) and set(statuses) <= {
+        *_ALL_STATUSES,
+        "none",
+    }
     unknown = parameters.keys() - {
         "badge",
         "edition",
@@ -134,10 +136,12 @@ def selection(parameters: dict[str, list[str]]) -> BadgeSelection:
         badges=_ALL_BADGES
         if badges == [""]
         else tuple(badge for badge in _ALL_BADGES if badge in badges),
-        editions=tuple(sorted(editions)),
+        editions=tuple(sorted(editions - {"none"})) if editions else None,
         page=int(page[0]),
         size=int(size[0]),
-        zh_status=tuple(code for code in _STATUS_MESSAGES if code in statuses),
+        zh_status=tuple(code for code in _ALL_STATUSES if code in statuses)
+        if statuses
+        else _ALL_STATUSES,
     )
 
 
@@ -156,7 +160,7 @@ def _topic_sitelinks(
         has_badge = badges.list.eval(
             pl.element().is_in(filters.badges)
         ).list.any()
-    if filters.editions:
+    if filters.editions is not None:
         qualifying = sitelinks.filter(
             pl.col("edition").is_in(filters.editions) & has_badge
         )
@@ -265,6 +269,14 @@ def badge_context(
         return context
 
     frame = observation.sitelinks
+    recognized = set(
+        frame.filter(pl.col("badges").list.len() > 0)["edition"].unique()
+    ) - {"zh"}
+    if filters.editions and set(filters.editions) == recognized:
+        filters = replace(filters, editions=None)
+    editions = sorted(
+        recognized | (set(filters.editions or ()) - {"zh"}), key=_edition_order
+    )
     links = _topic_sitelinks(frame, filters)
     topics = links.group_by("qid").agg(
         pl.col("matching_foreign").sum().alias("edition_count"),
@@ -276,9 +288,9 @@ def badge_context(
         .fill_null("Missing")
         .alias("zh_status"),
     )
-    if filters.zh_status:
+    if filters.zh_status != _ALL_STATUSES:
         topics = topics.filter(pl.col("zh_status").is_in(filters.zh_status))
-    if not filters.editions and filters.badges != _ALL_BADGES:
+    if filters.editions is None and filters.badges != _ALL_BADGES:
         topics = topics.filter(pl.col("edition_count") > 0)
     topics = topics.sort("edition_count", "qid", descending=[True, False])
     labels = {
@@ -288,17 +300,14 @@ def badge_context(
     fields: dict[str, str | tuple[str, ...]] = {
         "lang": interface.message_locale
     }
-    if filters.editions:
-        fields["edition"] = ",".join(filters.editions)
+    if filters.editions is not None:
+        fields["edition"] = ",".join(filters.editions) or "none"
     if filters.badges != _ALL_BADGES:
         fields["badge"] = filters.badges or ("none",)
-    if filters.zh_status:
-        fields["zh_status"] = filters.zh_status
+    if filters.zh_status != _ALL_STATUSES:
+        fields["zh_status"] = filters.zh_status or ("none",)
     paging = _paging(topics, filters, fields, interface)
     _add_sitelinks(paging["items"], links, observation.languages, labels)
-    recognized = frame.filter(pl.col("badges").list.len() > 0)[
-        "edition"
-    ].unique()
     status_titles = {
         code: interface.text(message)
         for code, message in _STATUS_MESSAGES.items()
@@ -308,11 +317,10 @@ def badge_context(
         "fields": fields,
         "paging": paging,
         "selected_badges": filters.badges,
-        "selected_editions": filters.editions,
-        "editions": sorted(
-            (set(recognized) | set(filters.editions)) - {"zh"},
-            key=_edition_order,
-        ),
+        "selected_editions": editions
+        if filters.editions is None
+        else filters.editions,
+        "editions": editions,
         "zh_status_labels": {
             code: grade_label(code, interface)
             if interface.locale.startswith("zh")

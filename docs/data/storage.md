@@ -134,6 +134,15 @@ the topic and `extract` holds the default excerpt. Older rows without
 either map remain readable. HTML and intermediate opening text stay out
 of both reports.
 
+The private discussion parser cache can also hold a signed GAR decision
+alongside the topics from the same verified talk revision. Rebuild older
+discussion and alert parser caches on the next collection. Readers keep
+accepting existing dashboard snapshots. Publish recent GAR decisions in
+`reviews.closed_items` with `review_type=gan`, `activity_kind=gar`, a
+signed `closed_at` and a section permalink. Deletion alerts in
+`project_alerts.items` and `project_alerts.closed_items` can carry
+`relisted: true` when a verified log section has a relist notice.
+
 Mutable public tables can have a baseline under
 `cache/dataset-updates/<run>/<restriction-digest>/<filename-digest>.parquet`.
 The digests use SHA-256 over the current restriction identity and original

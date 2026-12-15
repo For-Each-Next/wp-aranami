@@ -36,9 +36,15 @@
   {% if project_activity.empty %}
   <p class="reader-empty">{{ project_activity.empty }}</p>
   {% else %}
+  <nav class="project-activity-links" aria-labelledby="project-activity-quick-links">
+    <span id="project-activity-quick-links">{{ t.activity.quick_links }}</span>
+    {% for group in project_activity.groups %}
+    <a href="#{{ group.anchor }}" title="{{ group.title }}" aria-label="{{ group.abbreviation }} · {{ group.title }}">{{ group.abbreviation }}</a>
+    {% endfor %}
+  </nav>
   {% if project_activity.notice %}<p class="reader-empty">{{ project_activity.notice }}</p>{% endif %}
   {% for group in project_activity.groups %}
-  <h3>{{ group.title }}</h3>
+  <h3 id="{{ group.anchor }}">{{ group.title }}</h3>
   <ul>
     {% for entry in group.entries %}
     <li{% if entry.get('closed') %} class="project-activity-closed"{% endif %}>{% if entry.date %}<time datetime="{{ entry.date }}">{{ entry.date_label }}</time>{% else %}<span class="project-activity-date">{{ entry.date_label }}</span>{% endif %}{{ t.activity.date_separator }}{{ entry.sentence }}</li>

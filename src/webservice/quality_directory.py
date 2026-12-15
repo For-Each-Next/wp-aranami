@@ -42,6 +42,7 @@ from webservice.quality_analysis import (
     article_assessment_date,
     article_edit_times,
     article_rows,
+    assessment_ranks,
     author_contribution_measurements,
     author_contribution_totals,
     catalog_article,
@@ -103,7 +104,16 @@ _FIELD_TYPES = {
         bool,
     ),
     **dict.fromkeys(
-        ("first", "last", "page", "size", "column", "year", "page_id"),
+        (
+            "first",
+            "last",
+            "page",
+            "size",
+            "column",
+            "year",
+            "page_id",
+            "revision_id",
+        ),
         int,
     ),
     "cells": list,
@@ -111,7 +121,7 @@ _FIELD_TYPES = {
 _MAX_SEARCH = 200
 _MAX_PAGE = 30_000
 _COLUMNS = (
-    "",
+    "page_id",
     "title",
     "grade",
     "importance",
@@ -219,6 +229,8 @@ def link_article(article: dict, path: str) -> dict:
     Returns:
         The article row with native links for its available popups.
     """
+    if "popup" in article and article["popup"] is None:
+        return {**article, "article_popup_id": None}
     options = {"view": "article", "page_id": article["page_id"]}
     linked = {
         **article,
@@ -229,6 +241,16 @@ def link_article(article: dict, path: str) -> dict:
         + "#"
         + article["article_popup_id"],
     }
+    popup = article.get("popup")
+    if popup and (revision := popup.get("revision_id")):
+        linked["popup"] = {
+            **popup,
+            "revision_id": str(revision),
+            "history_url": directory_url(
+                path,
+                {**options, "value": "history", "revision_id": revision},
+            ),
+        }
     if article["authorship"]["available"]:
         linked["authorship_detail_url"] = (
             directory_url(
@@ -326,26 +348,28 @@ def _validate_query(value: object, *, counterpart: bool = False) -> dict:
         message = "Invalid directory search controls."
         raise ValueError(message)
     if value["view"] == "article":
+        history = counterpart and value.get("value") == "history"
+        ids = {"page_id", "revision_id"} if history else {"page_id"}
         if (
-            set(value) != {"view", "page_id", "value"}
-            or not 1 <= value["page_id"] <= _MAX_PAGE_ID
-            or value["value"] not in _ARTICLE_DETAIL_KINDS
+            set(value) != {"view", "value", *ids}
+            or not all(1 <= value[key] <= _MAX_PAGE_ID for key in ids)
+            or (not history and value["value"] not in _ARTICLE_DETAIL_KINDS)
         ):
             message = "Invalid article detail controls."
             raise ValueError(message)
         return value
-    if "page_id" in value:
-        message = "Page IDs apply to article details."
+    if "page_id" in value or "revision_id" in value:
+        message = "Page and revision IDs apply to article details."
         raise ValueError(message)
     view = value["view"]
-    default_column = 3 if view == "authors" else 4
+    first_column = 0 if view == "articles" else 1
     columns = _AUTHOR_COLUMNS if view == "authors" else _COLUMNS
     if view == "articles":
         columns += ("zh_title" if counterpart else "daily_views",)
     if (
         not 1 <= value.get("page", 1) <= _MAX_PAGE
         or value.get("size", ARTICLE_PAGE_SIZE) not in ARTICLE_PAGE_SIZES
-        or not 1 <= value.get("column", default_column) < len(columns)
+        or not first_column <= value.get("column", first_column) < len(columns)
         or (view == "author" and value.get("column") == _CONTRIBUTORS_COLUMN)
     ):
         message = "Invalid article directory controls."
@@ -637,29 +661,15 @@ def _sort_articles(
     Returns:
         The requested article order before pagination.
     """
-    column = query.get("column", 4)
+    default_column = 4 if query.get("view") in {"chart", "author"} else 0
+    column = query.get("column", default_column)
     english = source_wiki(interface) == "enwiki"
     columns = (*_COLUMNS, "zh_title" if english else "daily_views")
     key = columns[column]
     saved = record["data"]
     metadata = saved.get("article_metadata", {})
-    grade_order = {
-        code: index for index, code in enumerate(saved.get("grades", ()))
-    }
-    importance_order = {
-        code: index for index, code in enumerate(saved.get("importance", ()))
-    }
-    if english:
-        grade_order = {
-            code: -rank
-            for code, rank in grade_order.items()
-            if code != "Unassessed"
-        }
-        importance_order = {
-            code: -rank
-            for code, rank in importance_order.items()
-            if code != "Unknown"
-        }
+    grade_order = assessment_ranks(saved.get("grades", ()))
+    importance_order = assessment_ranks(saved.get("importance", ()))
     keys = {
         "title": lambda row: _display_title(row, interface).casefold(),
         "grade": lambda row: grade_order.get(row["grade"]),
@@ -688,7 +698,9 @@ def _sort_articles(
     return _sort_rows(
         rows,
         keys.get(key, lambda row: row.get(key)),
-        descending=query.get("descending", True),
+        descending=query.get(
+            "descending", key not in {"title", "authors", "zh_title"}
+        ),
     )
 
 

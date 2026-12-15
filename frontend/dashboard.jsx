@@ -25,26 +25,35 @@ export function DashboardContents(context) {
     );
 }
 
-function ProjectActivity({ activity, title, dateSeparator, updatedLabel }) {
+function ProjectActivity({ activity, title, labels, updatedLabel }) {
     return (
         <section class="reader-section reader-panel project-activity" id="project-activity" aria-labelledby="project-activity-heading">
             <header class="reader-section-header">
                 <h2 id="project-activity-heading">{title}</h2>
                 <SectionUpdated updated={activity.updated} label={updatedLabel} />
             </header>
+            {!activity.empty ? (
+                <nav class="project-activity-links" aria-labelledby="project-activity-quick-links">
+                    <span id="project-activity-quick-links">{labels.quick_links}</span>
+                    {activity.groups.map((group) => (
+                        <a key={group.key} href={"#" + group.anchor} title={group.title}
+                            aria-label={group.abbreviation + " · " + group.title}>{group.abbreviation}</a>
+                    ))}
+                </nav>
+            ) : null}
             {activity.empty || activity.notice ? (
                 <p class="reader-empty">{display(activity.empty || activity.notice)}</p>
             ) : null}
             {!activity.empty ? activity.groups.map((group) => (
                 <Fragment key={group.key}>
-                    <h3>{display(group.title)}</h3>
+                    <h3 id={group.anchor}>{display(group.title)}</h3>
                     <ul>
                         {group.entries.map((entry) => (
                             <li key={entry.key} class={entry.closed ? "project-activity-closed" : undefined}>
                                 {entry.date ? (
                                     <time datetime={entry.date}>{display(entry.date_label)}</time>
                                 ) : <span class="project-activity-date">{display(entry.date_label)}</span>}
-                                {dateSeparator}
+                                {labels.date_separator}
                                 {display(entry.sentence)}
                             </li>
                         ))}
@@ -77,7 +86,7 @@ export function Dashboard(context) {
                 </div>
                 <Highlights {...context} />
             </div>
-            <ProjectActivity activity={project_activity} title={t.page.project_activity} dateSeparator={t.activity.date_separator} updatedLabel={t.page.updated} />
+            <ProjectActivity activity={project_activity} title={t.page.project_activity} labels={t.activity} updatedLabel={t.page.updated} />
         </>
     );
 }

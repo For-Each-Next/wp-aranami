@@ -97,6 +97,8 @@ class TestDeletionDiscussions(TestCase):
 :再次建議{{刪除}}。--[[U:Nominee]] 2026年11月28日 (六) 04:00 (UTC)
 <!-- {{删除}}。--[[User:Ghost]] 2026年11月28日 (六) 04:01 (UTC) -->
 == [[:Game]] ==
+<!-- {{Relist}} --><blockquote>{{Relist}}</blockquote>
+<s><div class="xfd_relist">Older</div></s>
 新一輪提案。--[[User:Later]] 2026年11月28日 (六) 04:03 (UTC)
 """)
         sections, closed = inspect_deletion_log(
@@ -108,6 +110,7 @@ class TestDeletionDiscussions(TestCase):
         assert closed == {"Game"}
         assert earlier.discussion_url.endswith("#Game_2")
         assert earlier.nominator == "Nominee"
+        assert earlier.relisted
         assert earlier.started_at == "2026-11-05T08:00:00+00:00"
         assert (
             earlier.participant_count,
@@ -116,6 +119,7 @@ class TestDeletionDiscussions(TestCase):
         ) == (5, 1, 1)
         assert later.discussion_url.endswith("#Game_3")
         assert later.nominator == "Later"
+        assert not later.relisted
 
     @staticmethod
     def test_batch_with_shared_byline_and_individual_replies() -> None:
@@ -233,11 +237,13 @@ class TestDeletionDiscussions(TestCase):
         assert not active
         (kept,) = closed["Game"]
         assert kept.result == "kept"
+        assert kept.relisted
         assert kept.closed_at == "2026-11-28T05:00:00+00:00"
         assert kept.nominator == "Proposer"
         assert kept.participant_count == kept.keep_count == 1
         (deleted,) = closed["Undated"]
         assert deleted.result == "deleted"
+        assert not deleted.relisted
         assert deleted.closed_at is None
 
     @staticmethod

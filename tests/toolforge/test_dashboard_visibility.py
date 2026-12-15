@@ -184,6 +184,50 @@ class TestDashboardVisibility(TestCase):
         assert first["extract"] is None
         assert second["extract_zh"] is None
 
+    def test_ranking_publication_requires_current_visible_heads(self) -> None:
+        """Do not copy obsolete traffic excerpts across a refresh."""
+        self.snapshot["pageviews"] = {
+            "items": [{"title": "Game", "rank": 1, "extract": "Obsolete."}]
+        }
+        cache = ExtractCache(
+            self.path.parent / "pageview-extracts",
+            _NOW,
+            lambda *_: "Current.",
+            membership=self.members.with_columns(
+                full_title=pl.col("page_title").str.replace_all("_", " ")
+            ),
+        )
+        cache.enrich(self.snapshot["pageviews"]["items"])
+
+        def cards() -> list[dict]:
+            """Return the publisher's selected traffic cards."""
+            return dashboard_visibility.ranking_cards(
+                self.runtime, self.snapshot, cycle=_NOW, observed=_NOW
+            )
+
+        assert cards()[0]["extract"] == "Current."
+        for change in (
+            {"page_deleted": 1},
+            {"page_revision": 51},
+            {"page_id": 17},
+            {"page_touched": _NOW + dt.timedelta(seconds=1)},
+        ):
+            with self.subTest(change=change):
+                self.selection.return_value = (
+                    _NOW,
+                    self.members.with_columns(**change),
+                )
+                [card] = cards()
+                assert card["extract"] is None
+                assert card["extract_zh"] is None
+                assert card["rank"] == 1
+        self.selection.return_value = (
+            _NOW + dt.timedelta(minutes=15),
+            self.members,
+        )
+        with self.assertRaisesRegex(ValueError, "same project observation"):
+            cards()
+
     def test_historical_sources_require_verified_evidence(self) -> None:
         """Respect independent ranking dates and permanent links."""
         articles = [

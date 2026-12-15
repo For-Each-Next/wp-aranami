@@ -31,7 +31,7 @@ const source = [numbers, activity, fragments, pagination, shared, matrix, charac
 vm.runInNewContext(source, context);
 const compare = context.compareAnalysisRows;
 const row = (column, value) => ({
-    cells: Array.from({ length: 8 }, (_, index) => ({ dataset: index === column ? { sort: value } : {} })),
+    cells: Array.from({ length: 9 }, (_, index) => ({ dataset: index === column ? { sort: value } : {} })),
 });
 
 test("source sizes round up to whole kB while preserving zero and unknown", () => {
@@ -64,12 +64,30 @@ test("query highlighting keeps literal input and colors syntax independently", (
     assert.equal(incomplete.map(token => token.text).join(""), 'cat("Unclosed');
 });
 
-test("numeric prose and source sizes sort as observations, including measured zero", () => {
-    for (const column of [2, 3, 6, 7]) {
+test("numeric prose, source sizes and daily views sort as observations, including measured zero", () => {
+    for (const column of [2, 3, 6, 7, 8]) {
         assert.ok(compare(row(column, "9"), row(column, "100"), column, false, "en") < 0);
         assert.ok(compare(row(column, "0"), row(column, "9"), column, false, "en") < 0);
         assert.ok(compare(row(column, "9"), row(column, "100"), column, true, "en") > 0);
     }
+});
+
+test("the inline catalog uses numeric page IDs and ranks with unknown grades last", () => {
+    const metadata = {
+        grades: ["FA", "FL", "A", "Unassessed"].map(value => ({value})),
+        importance: ["Top", "High", "Low", "Unknown"].map(value => ({value})),
+    };
+    const rows = context.directoryRows(metadata, [
+        [9, "A", "Unassessed", "Low"], [10, "B", "A", "Top"],
+        [2, "C", "FL", "High"], [11, "D", "FA", "Unknown"],
+    ]);
+    const ids = (column, descending = true) => [...rows]
+        .sort((a, b) => compare(a, b, column, descending, "en")).map(row => row.article.page_id);
+    assert.deepEqual(ids(0), [11, 10, 9, 2]);
+    assert.deepEqual(ids(2), [11, 2, 10, 9]);
+    assert.deepEqual(ids(2, false), [10, 2, 11, 9]);
+    assert.deepEqual(ids(3), [10, 2, 9, 11]);
+    assert.deepEqual(ids(3, false), [9, 2, 10, 11]);
 });
 
 test("source byte keys keep their full integer precision", () => {
@@ -167,7 +185,7 @@ function loaderContext(overrides = {}) {
         document: {querySelector: () => null, getElementById: () => null},
         initializeQualityChartControls() {},
         location: {href: "https://aranami.example/article-list/", origin: "https://aranami.example"},
-        URL, AbortController, setTimeout, clearTimeout, Event,
+        URL, AbortController, AbortSignal, setTimeout, clearTimeout, Event,
         ...overrides,
     };
     vm.runInNewContext(source, context);
@@ -521,7 +539,7 @@ test("detail loading is deduplicated, opens only the latest intent and restores 
     assert.equal(view.attempts.length, 2);
 });
 
-test("article and attribution details load only by activation and survive replacing the row", async () => {
+test("older article and attribution links share requests and survive replacing the row", async () => {
     const view = detailFixture();
     const link = (kind, generation = "directory-a") => {
         const control = view.link(`quality-article-7-${kind}`);
@@ -569,6 +587,24 @@ test("article and attribution details load only by activation and survive replac
     view.attempts[2].reject(new Error("fixture offline"));
     await updated.complete;
     assert.equal(view.dialogs.size, 0);
+});
+
+test("one activation retries a busy directory and opens the requested detail", async () => {
+    const view = detailFixture();
+    const link = view.link("quality-article-7-details");
+    link.href = "/article-list/resources/directory-a.json?q=details";
+    view.context.setTimeout = callback => setImmediate(callback);
+    const click = view.click(link);
+    view.attempts[0].resolve({status: 429});
+    await new Promise(setImmediate);
+    await new Promise(setImmediate);
+    assert.equal(view.attempts.length, 2);
+    assert.equal(view.attempts[1].options.headers.Accept, "text/html");
+    const dialog = new view.Dialog(link.dataset.qualityDetail, false, "analysis-article-dialog");
+    view.attempts[1].resolve(response(dialog, "text/html"));
+    await click.complete;
+    assert.equal(dialog.open, true);
+    assert.equal(link.qualityDetailStatus.textContent, "");
 });
 
 test("invalid detail HTML stays out of the document and the original link retries", async () => {
@@ -707,7 +743,7 @@ function queryFixture(parse, locale = "en") {
     panel.dataset.articleQuery = JSON.stringify(labels);
     panel.isConnected = true;
     context.document.createElement = tag => Object.assign(new Element(tag), {
-        querySelectorAll: () => [], scrollIntoView() {},
+        querySelector: () => null, querySelectorAll: () => [], scrollIntoView() {},
     });
     context.document.createDocumentFragment = () => new Element("fragment");
     const reads = [];
@@ -727,12 +763,53 @@ function queryFixture(parse, locale = "en") {
     const editor = context.initializeArticleQuery(host, form, () => changed());
     const descendants = node => [node, ...(node.childNodes ?? []).flatMap(descendants)];
     const nodes = () => descendants(panel);
-    const code = nodes().find(node => node.tagName === "textarea");
+    const code = nodes().find(node => node.tagName === "textarea" && node.className.includes("article-query-code"));
     const checks = nodes().find(node => node.tagName === "ul");
     const click = label => nodes().find(node => node.tagName === "button" && node.textContent === label).handlers.click[0]();
     const run = () => new Promise(resolve => { changed = resolve; click(labels.run); });
     return {code, checks, labels, reads, editor, click, nodes, run, summaryCode, summaryUnset};
 }
+
+test("the condition editor preserves OR groups, excluded filters and arbitrary code on round trips", async () => {
+    const cat = {op: "term", name: "cat", value: ["Sports", "Arcade"], options: {depth: 2}};
+    const wiki = {op: "term", name: "has_wiki", value: "zh", options: {}};
+    const excluded = {op: "not", children: [wiki]};
+    const creator = {op: "term", name: "author", value: "Alice", options: {}};
+    const groups = {op: "or", children: [{op: "and", children: [cat, excluded]}, creator]};
+    const nested = {op: "and", children: [creator, {op: "or", children: [cat, wiki]}]};
+    const expression = '((cat({"Sports", "Arcade"}, depth=2) & ~has_wiki("zh")) | author("Alice"))';
+    for (const locale of ["en", "zh-hans", "zh-hant"]) {
+        const {code, click, editor, labels, nodes, run} = queryFixture(source => ({
+            tree: source === expression ? groups : nested,
+        }), locale);
+        const sections = () => nodes().filter(node => node.className?.split(" ").includes("article-query-group"));
+        code.value = expression;
+        code.handlers.input[0]();
+        await click(labels.precheck);
+        assert.equal(sections().length, 2);
+        const titles = nodes().find(node => node.tagName === "textarea" && node !== code);
+        assert.equal(titles.value, "Sports\nArcade");
+        const exclude = nodes().filter(node => node.type === "checkbox").slice(0, 3);
+        assert.deepEqual(exclude.map(node => node.checked), [false, true, false]);
+        titles.value = " Sports \n\n Arcade ";
+        titles.handlers.input[0]();
+        assert.equal(code.value, expression);
+        await run();
+        assert.equal(editor.options().expression, expression);
+        const original = 'author("Alice") & (cat({"Sports", "Arcade"}, depth=2) | has_wiki("zh"))';
+        code.value = original;
+        code.handlers.input[0]();
+        await click(labels.precheck);
+        assert.equal(sections().length, 0);
+        assert.ok(nodes().some(node => node.textContent === labels.nested));
+        assert.ok(nodes().some(node => node.tagName === "details" && node.open));
+        await run();
+        assert.equal(editor.options().expression, original);
+        editor.reset();
+        assert.equal(sections().length, 1);
+        assert.equal(code.value, "");
+    }
+});
 
 test("applying a checked condition reuses validation and shows the code in the filter form", async () => {
     const {code, checks, labels, reads, editor, click, run, summaryCode, summaryUnset} = queryFixture((expression, preview) => {
@@ -897,7 +974,9 @@ test("the remote article directory starts from its prepared page and tracks the 
     form.dataset = {directoryUrl: "/directory", loadingPage, pageFailed: "Failed"};
     form.qualityMetadata = {total: 1};
     const host = new Element("div"), body = new Element("tbody"), table = new Element("table");
-    const headings = Array.from({length: 8}, () => new Element("th"));
+    const headings = Array.from({length: 9}, () => new Element("th"));
+    for (const column of [2, 3, 6, 7, 8]) headings[column].dataset.sortType = "number";
+    headings[4].dataset.sortType = "date";
     const row = new Element("tr");
     for (const label of ["1", "Prepared article"]) {
         const cell = new Element("td");
@@ -931,12 +1010,13 @@ test("the remote article directory starts from its prepared page and tracks the 
     assert.equal(requests.length, 0);
     click(1);
     assert.equal(requests[0].options.search, undefined);
+    assert.equal(requests[0].options.descending, false);
     assert.equal(status.textContent, "");
     assert.ok(headings[1].childNodes[0].hasAttribute("data-quality-page-loading"));
     assert.equal(nav.childNodes[0].textContent, loadingPage);
     assert.equal(table.getAttribute("aria-busy"), "true");
     assert.ok(headings.every(heading => !heading.hasAttribute("data-quality-sort-loading")));
-    assert.equal(headings[4].getAttribute("aria-sort"), "descending");
+    assert.equal(headings[4].getAttribute("aria-sort"), "none");
     click(6);
     assert.ok(requests[0].signal.aborted);
     requests[0].resolve({rows: [], total: 0, page: 1});
@@ -950,14 +1030,14 @@ test("the remote article directory starts from its prepared page and tracks the 
     await new Promise(setImmediate);
     assert.ok(!table.hasAttribute("aria-busy"));
     assert.equal(status.textContent, "Failed");
-    assert.equal(headings[4].getAttribute("aria-sort"), "descending");
+    assert.equal(headings[4].getAttribute("aria-sort"), "none");
     click(6);
-    assert.equal(requests[2].options.descending, false);
+    assert.equal(requests[2].options.descending, true);
     requests[2].resolve({rows: [row], total: 1, page: 1});
     await new Promise(setImmediate);
     assert.ok(!table.hasAttribute("aria-busy"));
     assert.ok(!headings[6].childNodes[0].hasAttribute("data-quality-page-loading"));
-    assert.equal(headings[6].getAttribute("aria-sort"), "ascending");
+    assert.equal(headings[6].getAttribute("aria-sort"), "descending");
     assert.equal(status.textContent, "");
 
     size.value = "20";
@@ -966,6 +1046,14 @@ test("the remote article directory starts from its prepared page and tracks the 
     await new Promise(setImmediate);
     assert.equal(size.value, "10");
     assert.match(body.textContent, /Prepared article/);
+    for (const [index, descending] of [[6, false], [2, true], [3, true], [4, true], [5, false], [7, true], [8, true]]) {
+        click(index);
+        const request = requests.at(-1);
+        assert.equal(request.options.column, index);
+        assert.equal(request.options.descending, descending);
+        request.resolve({rows: [row], total: 1, page: 1});
+        await new Promise(setImmediate);
+    }
 });
 
 for (const view of ["contributor directory", "standalone contributor article list"]) {

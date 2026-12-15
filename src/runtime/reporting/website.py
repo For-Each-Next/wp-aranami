@@ -5,6 +5,7 @@ from __future__ import annotations
 import datetime as dt
 
 from data import project_base
+from data.caching.dashboard_visibility import ranking_cards
 from data.newsletter.archive import DEFAULT_PATH, NewsletterDraftArchive
 from data.website import (
     read_report_cache,
@@ -56,6 +57,14 @@ def publish(now: dt.datetime) -> None:
         if not validate_dashboard_snapshot(snapshot):
             message = "Dashboard inputs did not produce a valid snapshot."
             raise ValueError(message)
+        ranking = snapshot.get("pageviews")
+        if isinstance(ranking, dict) and ranking.get("items"):
+            ranking["items"] = ranking_cards(
+                DEFAULT_OUTPUT.parents[2],
+                snapshot,
+                cycle=now,
+                observed=observed,
+            )
         save_dashboard_snapshot(DEFAULT_OUTPUT, snapshot)
 
 

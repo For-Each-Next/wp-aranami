@@ -239,14 +239,38 @@ class ExtractCache:
         self._should_yield = should_yield
         self._heads = _visible_articles(membership)
         saved = _load(path, self.now)
-        self._frame = saved.filter(
-            pl.col("used_at") >= self.now - 30 * _DAY
-        ).join(self._heads, on=list(_HEAD), how="semi")
+        self._frame = self._current(saved)
         self._dirty = self._frame.height != saved.height
         self._remaining = _MAX_REQUESTS
         self._seconds = float(_MAX_SECONDS)
         retry = saved["retry_at"].max()
         self._retry_at = retry if isinstance(retry, int) else 0
+
+    def _current(self, frame: pl.DataFrame) -> pl.DataFrame:
+        """Return unexpired rows matching a visible article head."""
+        return frame.filter(pl.col("used_at") >= self.now - 30 * _DAY).join(
+            self._heads, on=list(_HEAD), how="semi"
+        )
+
+    def use_ranking(self, path: Path) -> None:
+        """Read matching observations from the hourly cache."""
+        ranking = _load(path, self.now)
+        retry = ranking["retry_at"].max()
+        if isinstance(retry, int):
+            self._retry_at = max(self._retry_at, retry)
+        self._frame = (
+            pl
+            .concat([self._frame, self._current(ranking)])
+            .sort(
+                pl.col("extract").is_not_null(),
+                "observed_at",
+                "attempted_at",
+                descending=True,
+                nulls_last=True,
+                maintain_order=True,
+            )
+            .unique(subset=_KEYS, keep="first")
+        )
 
     def _ready(self) -> bool:
         """Return whether another read fits this pass."""
@@ -343,7 +367,10 @@ class ExtractCache:
                 maintain_order="left",
             )
             .filter(missing | empty_variant)
-            .sort("attempted_at", maintain_order=True)
+            # One original per title can serve every display script.
+            .sort(
+                pl.col("variant") != "zh", "attempted_at", maintain_order=True
+            )
         )
         if pending.height:
             self._refresh(pending)

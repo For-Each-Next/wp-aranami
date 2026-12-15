@@ -5,7 +5,17 @@ const siblingItems = 200;
 let foregroundReads = 0;
 let activePrefetch;
 let directoryTurn;
+const pendingTables = new Set();
 const pageScrollSpace = new WeakMap();
+
+/** Give every table its first turn before one table fills its entire window. */
+function warmNextTable() {
+    for (const warm of pendingTables) {
+        if (foregroundReads || activePrefetch || directoryTurn) return;
+        pendingTables.delete(warm);
+        warm();
+    }
+}
 
 /** List the server pages covering the visible range and 200 items on either side, nearest first. */
 export function siblingPageNumbers(page, size, total, batchSize = size) {
@@ -20,6 +30,16 @@ export function siblingPageNumbers(page, size, total, batchSize = size) {
         if (current - distance >= first) numbers.push(current - distance);
     }
     return numbers;
+}
+
+/** Avoid making the first click wait for a 100-row response on a long list. */
+export function tablePageWindow(page, size, total, batchSize, initial) {
+    const nearby = siblingPageNumbers(page, size, total).slice(0, 2)
+        .map(number => ({page: number, size}));
+    if (initial && page === 1 && total > 2 * size) return {neighbors: nearby, keep: []};
+    const neighbors = siblingPageNumbers(page, size, total, batchSize)
+        .map(number => ({page: number, size: batchSize}));
+    return {neighbors, keep: nearby};
 }
 
 /** Keep a visible pager in place when a short page would clamp the current scroll offset. */
@@ -73,7 +93,10 @@ export function runQualityDirectoryRequest(read, signal) {
     const settled = request.then(() => {}, () => {});
     directoryTurn = settled;
     void settled.then(() => {
-        if (directoryTurn === settled) directoryTurn = undefined;
+        if (directoryTurn === settled) {
+            directoryTurn = undefined;
+            warmNextTable();
+        }
     });
     return request;
 }
@@ -145,21 +168,22 @@ export function createAdjacentPageCache(load, {
         saved.set(id, {value, expires: Date.now() + lifetime});
     }
 
-    function schedule() {
-        if (adjacent.length) timer = setTimeout(warm, prefetchDelay);
+    function schedule(delay = prefetchDelay) {
+        if (adjacent.length) timer = setTimeout(enqueue, delay);
+    }
+
+    function enqueue() {
+        timer = undefined;
+        pendingTables.add(warm);
+        warmNextTable();
     }
 
     function warm() {
-        timer = undefined;
         if (globalThis.document?.hidden) {
-            document.addEventListener("visibilitychange", warm, {once: true});
+            document.addEventListener("visibilitychange", enqueue, {once: true});
             return;
         }
         if (!available()) return;
-        if (foregroundReads || activePrefetch || directoryTurn) {
-            schedule();
-            return;
-        }
         const target = adjacent.shift();
         const id = key(target);
         if (get(id) !== undefined) {
@@ -183,13 +207,15 @@ export function createAdjacentPageCache(load, {
                 prefetch = activePrefetch = undefined;
                 if (controller.signal.aborted && retained.has(id) && available() && !adjacent.some(item => key(item) === id))
                     adjacent.unshift(target);
-                if (!timer) schedule();
+                if (timer === undefined && !pendingTables.has(warm)) schedule();
+                warmNextTable();
             }
         })();
     }
 
     function pause() {
-        globalThis.document?.removeEventListener?.("visibilitychange", warm);
+        pendingTables.delete(warm);
+        globalThis.document?.removeEventListener?.("visibilitychange", enqueue);
         clearTimeout(timer);
         timer = undefined;
         adjacent = [];
@@ -225,10 +251,12 @@ export function createAdjacentPageCache(load, {
                 return await load(target, signal, false);
             } finally {
                 foregroundReads--;
+                warmNextTable();
             }
         },
         show(target, value, neighbors, keep = []) {
             pause();
+            const initial = !retained.size;
             const id = key(target);
             const revision = identity(value);
             if (generation !== revision) saved.clear();
@@ -237,7 +265,7 @@ export function createAdjacentPageCache(load, {
             for (const known of saved.keys()) if (!retained.has(known)) saved.delete(known);
             if (get(id) !== value) store(id, value);
             adjacent = neighbors.filter(target => get(key(target)) === undefined);
-            schedule();
+            schedule(initial ? 0 : prefetchDelay);
         },
     };
 }
@@ -273,6 +301,10 @@ function directoryControls(url) {
 
 /** Build sibling URLs from the native controls, including encoded directory selections. */
 export function fragmentPageWindow(pager, url, number) {
+    function nearby(size, total) {
+        const pages = siblingPageNumbers(Number(number), size, total);
+        return Number(number) === 1 ? pages.slice(0, 2) : pages;
+    }
     const directory = pager?.closest("[data-standalone-authors]");
     if (directory) {
         const link = pager.querySelector("a[href]");
@@ -282,7 +314,7 @@ export function fragmentPageWindow(pager, url, number) {
         const target = page => qualityPageURL(base, {...controls, page});
         return {
             current: target(Number(number)),
-            neighbors: siblingPageNumbers(Number(number), Number(directory.dataset.size), Number(directory.dataset.total)).map(target),
+            neighbors: nearby(Number(directory.dataset.size), Number(directory.dataset.total)).map(target),
         };
     }
     const link = pager?.querySelector('a[rel="next"], a[rel="prev"]');
@@ -293,7 +325,7 @@ export function fragmentPageWindow(pager, url, number) {
     const size = Number(pager?.querySelector("select")?.value);
     const pages = Number(pager?.querySelector("input[type=number]")?.max || pager?.dataset.pages);
     const neighbors = link && size > 0 && pages > 0
-        ? siblingPageNumbers(Number(number), size, pages * size).map(page => {
+        ? nearby(size, pages * size).map(page => {
             const target = new URL(current);
             target.searchParams.set("page", page);
             return target;

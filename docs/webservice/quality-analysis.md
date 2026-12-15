@@ -35,11 +35,39 @@ totals with the [daily assessments](../data/assessments.md).
    applied filters before pagination. Select a chart mark to inspect its
    articles. **Reset** clears the controls.
 
+In both directories the article table starts with the largest page ID.
+The **#** column numbers rows in the current results. Choose a heading
+to order the full selection before paging. Article and contributor names
+start in alphabetical order, grades and importance start at the highest
+level, dates start with the most recent, and lengths, sizes and daily
+views start with the largest value. Select the same heading again to
+reverse the order. Missing observations stay last.
+
+The English directory uses English grades for the article and Chinese
+project grades for the swatch beside the Chinese link. For example,
+an English **List** can link to a Chinese **BL**. The swatch's label
+identifies the Chinese assessment even when two grades share a color.
+
 ### Add an advanced condition
 
-Open **Set advanced condition**. Build blocks or edit **Query code**. For
-example, in the Chinese directory this finds articles created in 2020 with an
-English project counterpart assessed as FA or GA.
+Open **Set advanced condition** in either directory. Each numbered accordion
+is an alternative. Add filters inside it to require **all** of them (AND).
+Choose **Add condition** to start another alternative (OR). Exclude a filter
+to negate that test. Empty groups have no effect. Collapsing a group keeps
+its filters active.
+
+The field picker groups related filters. As in
+[PetScan](https://meta.wikimedia.org/wiki/PetScan/en), enter multiple
+category, template or page names one per line. Each list accepts a match
+on **any** line. To require two categories, add two category filters in
+the same group. Set the wiki, article or talk page and category depth
+where applicable. Dates use UTC. Author filters can specify a role.
+
+**Query code** remains available for hand-written expressions. After
+validation the editor restores groups when the expression fits the form.
+More deeply nested logic stays editable as code without changing its meaning.
+For example, in the Chinese directory this finds articles created in 2020
+with an English project counterpart assessed as FA or GA.
 
 ```text
 created("2020-01-01..2020-12-31") & class({"FA", "GA"}, site="en")
@@ -86,17 +114,24 @@ work can fill gaps later.
   scale compresses the tail above 25,000 Chinese units or 12,500 English words.
 -  **Creation year** groups articles by first recorded edit and current grade.
   Pages with unknown creation dates still count in the overview.
--  **Article details** show annual edit counts, the earliest measured prose
+  The English chart and its legend end with Stub, List and Unassessed
+  when all three grades are present.
+-  Each page of the article list includes **Article details**. The link
+  beside a title appears when the directory has an edit time, activity,
+  a length or a contributor observation. A measured zero counts. The
+  separate contributor link requires saved attribution.
+  Opening the details loads a chart of annual edit counts, the earliest prose
   length and the last available measurement each year. The right axis shows
   character counts for Chinese articles and word counts for English articles.
-  A tick of `8k` means 8,000. Open **Annual values** below the chart to read
-  exact edit counts and the last measured prose length for each year.
-  A dash marks a missing value. Within the recorded edit history, years
-  with no observed edits show zero.
+  A tick of `8k` means 8,000. Chart tooltips show exact counts.
+  Within the recorded edit history, years with no observed edits show zero.
   Chinese grade bands show known banner periods and confirmed absences.
   English details can show the current grade from its supported entry date.
-  Chinese daily views require
-  [60 complete days](../../src/data/pageviews.py).
+-  The **Daily views** column in the Chinese directory shows the rounded mean
+  for [measured days](../../src/data/pageviews.py) in the latest 60-day window.
+  A recorded zero counts toward the average. Days without data are skipped.
+  The table shows a dash when there are no usable measurements and sorts
+  these entries last in both directions.
 
 ## Check contributor credit
 
@@ -149,8 +184,14 @@ talk records limit historical coverage.
 The [badge table](../../src/webservice/article_badges.py) covers
 [configured video game topics](../../src/shared/wiki_badges.py), their
 subclasses and instances, and items whose main subject or list subject
-qualifies. Select badge types, a language and Chinese project status to find
-coverage gaps. A language filter selects topics. For each topic, the count
+qualifies. Badge types, Chinese article assessments and language editions
+each start fully checked. Each heading sits above its inline choices.
+With scripting, the buttons below each group select all, clear or invert
+only those choices. Apply the filters to update the results. Clearing any
+group yields no matches. Selecting every option leaves the group unrestricted
+and preserves topics with zero foreign badges in the default view.
+
+A language filter selects topics. For each topic, the count
 includes every non-Chinese edition with a matching badge on a nonredirect
 sitelink, once per edition. The Chinese swatch uses the project's assessment.
 **No project banner** identifies a verified page outside the project. **No

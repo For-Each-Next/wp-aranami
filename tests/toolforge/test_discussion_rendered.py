@@ -25,6 +25,7 @@ from tasks.zhwiki.discussions import (
     talk_topics,
 )
 from tasks.zhwiki.review_cache import ReviewCache
+from tasks.zhwiki.reviews import retain_review_results
 from webservice.pages import render_dashboard
 
 _NOW = dt.datetime(2026, 11, 9, 12, tzinfo=dt.UTC)
@@ -51,6 +52,17 @@ _RENDERED = (
     """：如@<a href="./User:Nostalgiacn"></a>所說，"""
     "當前條目9成內容都在描述遊戲業務。</p>"
 )
+_GAR = """\
+==優良條目重審==
+<p class="metadata">移動自'''[[Wikipedia:優良條目評選/提名區]]'''</p>
+<div class="mw-archivedtalk">{{article|星露谷物语}}
+提名人：[[U:Proposer]] 2026年12月7日 (一) 13:56 (UTC)
+: <small>投票期：2026年12月7日 (一) 13:56 (UTC)至\
+2026年12月14日 (一) 13:56 (UTC)</small>
+* {{noGA}} [[User:Voter]] 2026年12月8日 (二) 13:14 (UTC)
+<hr>{{GANresult|GAR|0|7|0|no|sign=[[U:Closer]] \
+2026年12月14日 (一) 13:56 (UTC)}}</div>
+"""
 
 
 def _comments(revision: int, body: str) -> tuple[RenderedComment, ...]:
@@ -82,6 +94,7 @@ class TestRenderedTopicCache(TestCase):
             / "topics.parquet"
         )
         self.revision = 11
+        self.talk = "Talk:Game"
         self.content = _SOURCE
         self.requests = {
             ("Talk:Game", "discussion"): partial(
@@ -107,11 +120,11 @@ class TestRenderedTopicCache(TestCase):
             A detached source response without any external requests.
         """
         if parameters["prop"] == "info":
-            pages = [{"title": "Talk:Game", "lastrevid": self.revision}]
+            pages = [{"title": self.talk, "lastrevid": self.revision}]
         else:
             pages = [
                 {
-                    "title": "Talk:Game",
+                    "title": self.talk,
                     "revisions": [
                         {
                             "revid": self.revision,
@@ -135,6 +148,84 @@ class TestRenderedTopicCache(TestCase):
             enrich=self.enrich,
         )
         return cache, rows
+
+    def test_signed_gar_survives_move_between_board_reads(self) -> None:
+        """Recover the result without listing the archived votes."""
+        self.content = "==優良條目重審==\n" + _GAR
+        title = "星露谷物语"
+        self.talk = "Talk:" + title
+        now = dt.datetime(2026, 12, 15, tzinfo=dt.UTC)
+
+        def collect(at: dt.datetime) -> list[dict]:
+            """Return recent decisions from a pinned talk revision."""
+            outcomes = []
+            assert not collect_discussions(
+                self.site,
+                pl.DataFrame({"full_title": [title]}),
+                now=at,
+                cache_directory=self.path.parent,
+                observed={self.talk: self.revision},
+                closed_reviews=outcomes,
+            )
+            return outcomes
+
+        with (
+            patch(
+                "tasks.zhwiki.discussions.read_comments",
+                side_effect=AssertionError,
+            ),
+            patch(
+                "tasks.zhwiki.discussions.convert_discussion_texts",
+                side_effect=AssertionError,
+            ),
+        ):
+            (decision,) = collect(now)
+            assert decision["review_type"] == "gan"
+            assert decision["activity_kind"] == "gar"
+            assert decision["nominator"] == "Proposer"
+            assert decision["started_at"] == "2026-12-07T13:56:00+00:00"
+            assert decision["closed_at"] == "2026-12-14T13:56:00+00:00"
+            assert decision["result"] == "failed"
+            assert unquote(decision["source_url"]).endswith(
+                "/Special:PermanentLink/11#優良條目重審_2"
+            )
+            assert collect(now.replace(day=20)) == [decision]
+            assert not collect(now.replace(day=21))
+            self.site.simple_request.assert_called_once()
+
+        board = {
+            **decision,
+            "review_url": article_url("Wikipedia:GAN") + "#Game",
+            "source_url": article_url("Special:PermanentLink/10") + "#Game",
+        }
+        data = {"items": [], "closed_items": [decision]}
+        retain_review_results(data, {"items": [board]}, now)
+        assert data["closed_items"] == [decision]
+        assert valid_report_data("reviews", data, 30)
+        reopened = {"items": [{**board, "result": None, "closed_at": None}]}
+        retain_review_results(reopened, data, now)
+        assert "closed_items" not in reopened
+
+    def test_unverified_archives_supply_no_gar(self) -> None:
+        """Ignore unsigned and ambiguous results and other subjects."""
+        for content in (
+            _GAR,
+            _GAR.replace("星露谷物语", "Game").replace("|GAR|", "|GAN|"),
+            _GAR.replace("星露谷物语", "Game").replace("sign=", "comment="),
+            _GAR.replace("星露谷物语", "Game").replace("投票期", "时间"),
+            (_GAR + _GAR).replace("星露谷物语", "Game"),
+        ):
+            self.content = content
+            self.revision += 1
+            outcomes = []
+            assert not collect_discussions(
+                self.site,
+                pl.DataFrame({"full_title": ["Game"]}),
+                now=dt.datetime(2026, 12, 15, tzinfo=dt.UTC),
+                observed={"Talk:Game": self.revision},
+                closed_reviews=outcomes,
+            )
+            assert not outcomes
 
     def test_converted_rename_keeps_ping_and_canonical_links(self) -> None:
         """Join the pinned opening to seven converted heading labels."""

@@ -481,6 +481,73 @@ class EnglishProjectArticlesTests(TestCase):
             assert response.status_code == HTTPStatus.NOT_FOUND
             assert "location" not in response.headers
 
+    def test_chinese_grade_and_english_creation_years(self) -> None:
+        """Keep a Chinese BL distinct from the English List class."""
+        _save(
+            self.runtime,
+            [
+                _member(2, "Short", "Stub"),
+                _member(5, "Collection", "List"),
+                _member(3, "Pending", None),
+            ],
+        )
+        _checkpoint_facts(
+            self.runtime,
+            {
+                "details": [
+                    (2, 1002, None, None, _EDITED, True),
+                    (5, 1005, "合集", "乙级列表", _EDITED, True),
+                    (3, 1003, None, None, _EDITED, True),
+                ]
+            },
+        )
+        for locale in ("en", "zh-hans", "zh-hant"):
+            response = self.client.get(_ROUTE, params={"lang": locale})
+            rows = _rows(response.text)
+            assert list(rows) == ["Collection", "Pending", "Short"]
+            assert _cells(rows["Collection"])[2] == (
+                "List" if locale == "en" else "列表"
+            )
+            swatch = rows["Collection"].split('class="enwiki-counterpart"')[1]
+            label = "BL" if locale == "en" else "乙表"
+            assert f'aria-label="{label}"' in swatch
+            assert 'fill="#B2FF66"' in swatch
+            years = response.text.split('data-quality-chart="years"')[1]
+            expected = ["Stub", "List", "Unassessed"]
+            assert (
+                re.findall(
+                    r'data-chart-value="(\w+)"', years.split("</svg>")[0]
+                )
+                == expected
+            )
+            assert (
+                re.findall(r'analysis-grade-(\w+)"', years.split("</ul>")[0])
+                == expected
+            )
+
+    def test_default_order_pages_by_descending_subject_id(self) -> None:
+        """Match the HTML selection and the filtered next page."""
+        save_enwiki_fixture(self.runtime)
+        response = self.client.get(_ROUTE, params={"q": "Arcade series"})
+        assert list(_rows(response.text)) == [
+            "Arcade_series_compilation",
+            *_SERIES[:1:-1],
+        ]
+        second = self.client.get(
+            _ROUTE + "directory/en",
+            params={
+                "q": encode_directory_query({
+                    "view": "articles",
+                    "cells": ["B:Low", "FL:High"],
+                    "search": "Arcade series",
+                    "column": 0,
+                    "page": 2,
+                })
+            },
+            headers={"Accept": "text/html"},
+        )
+        assert list(_rows(second.text)) == [_SERIES[1], _SERIES[0]]
+
     def test_follow_saved_article_details(self) -> None:
         """Serve English article details on the directory route."""
         save_enwiki_fixture(self.runtime)
@@ -508,6 +575,40 @@ class EnglishProjectArticlesTests(TestCase):
         chart = json.loads(unescape(history[1]))
         assert chart["prose"][-1] == {"at": _EDITED.isoformat(), "count": 521}
         assert "sizes" not in chart
+        popup = re.search(r"data-article-popup='([^']+)'", page.text)
+        assert popup
+        saved = json.loads(popup[1])
+        assert saved["latest"]["value"] == _EDITED.isoformat()
+        assert self.client.get(saved["history_url"]).json() == chart
+        for revision, status in (
+            (1002, HTTPStatus.NOT_FOUND),
+            (0, HTTPStatus.BAD_REQUEST),
+            (True, HTTPStatus.BAD_REQUEST),
+            (1 << 63, HTTPStatus.BAD_REQUEST),
+        ):
+            response = self.client.get(
+                _ROUTE + "directory/en",
+                params={
+                    "q": encode_directory_query({
+                        "view": "article",
+                        "page_id": 1,
+                        "revision_id": revision,
+                        "value": "history",
+                    })
+                },
+            )
+            assert response.status_code == status
+
+    def test_detail_controls_require_observations(self) -> None:
+        """Keep measured zeros and omit links for missing evidence."""
+        save_enwiki_fixture(self.runtime)
+        rows = _rows(self.client.get(_ROUTE, params={"q": "rank"}).text)
+        assert (
+            'data-quality-detail="quality-article-22-details"'
+            in rows["Rank_B"]
+        )
+        assert "analysis-authorship-info" not in rows["Rank_C"]
+        assert "quality-article-22-authorship" not in rows["Rank_B"]
 
     def test_word_threshold_and_contribution_scopes(self) -> None:
         """Use English words and exact public-revision evidence."""
@@ -589,6 +690,8 @@ class EnglishProjectArticlesTests(TestCase):
         """Sort by English grades and keep missing values last."""
         save_enwiki_fixture(self.runtime)
         for sort, order, expected in (
+            ("page_id", "desc", "CBA"),
+            ("page_id", "asc", "ABC"),
             ("title", "desc", "CBA"),
             ("grade", "desc", "BAC"),
             ("grade", "asc", "CAB"),
@@ -749,7 +852,7 @@ class EnglishProjectArticlesTests(TestCase):
                 assert waiting.wait(timeout=4)
             response = request.result(timeout=4)
         assert response.status_code == HTTPStatus.OK
-        assert _SERIES[0] in _rows(response.text)
+        assert next(iter(_rows(response.text))) == "Legacy_assessment"
 
     def test_page_reports_persistent_directory_contention(self) -> None:
         """Tell readers when to retry after the page's wait expires."""

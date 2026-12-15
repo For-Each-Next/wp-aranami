@@ -115,6 +115,7 @@ class DeletionDiscussion:
     keep_count: int | None = None
     result: str | None = None
     closed_at: str | None = None
+    relisted: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -128,7 +129,6 @@ class TagRevision:
     size: int | None
     text_visible: bool
     author: str | None
-    restored: bool
 
 
 _LOG = logging.getLogger(__name__)
@@ -164,6 +164,7 @@ _DISCUSSION = pl.Struct({
     "keep_count": pl.Int64,
     "result": pl.String,
     "closed_at": pl.String,
+    "relisted": pl.Boolean,
 })
 _HISTORY = pl.Struct({
     "page_id": pl.Int64,
@@ -173,7 +174,6 @@ _HISTORY = pl.Struct({
     "size": pl.Int64,
     "text_visible": pl.Boolean,
     "author": pl.String,
-    "restored": pl.Boolean,
 })
 _SCHEMA = {
     "wiki": pl.String,
@@ -190,7 +190,7 @@ _SCHEMA = {
 }
 _TABLE = ParquetCache(
     schema=_SCHEMA,
-    contract="project-alert-metadata:2",
+    contract="project-alert-metadata:3",
     observe=False,
     max_rows=10_000,
     max_bytes=16 * 1024 * 1024,
@@ -436,7 +436,7 @@ class AlertMetadata:
                 {"subject": name, **asdict(item)} for name, item in build()
             ]
 
-        for record in self._read(revision, "deletion:1", "discussions", parse):
+        for record in self._read(revision, "deletion:2", "discussions", parse):
             fields = record.copy()
             subject = fields.pop("subject")
             yield subject, DeletionDiscussion(**fields)

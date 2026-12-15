@@ -22,6 +22,13 @@ late. Traffic has its own daily data date.
   [Alerts](../../src/tasks/zhwiki/project_alerts.py) combine tags, logs
   and discussions for cases such as deletions, moves, merges and splits.
   Separate requests can share a page or section.
+  An explicit relist notice on a deletion discussion applies to that
+  round, including after closure. Its signature does not count as a vote,
+  reply or new opening. Date a tag placement from the revision adding
+  the current mark, including a restoration when the public parent has
+  no such mark. The history query omits edit summaries. An older date
+  in a notability template cannot establish placement. Missing or
+  restricted versions leave unverified placements unknown.
 - [Review classification](../../src/tasks/zhwiki/reviews.py) also determines
   which entries need a [nomination banner](../webservice/maintenance.md).
   The FAC, FLC and GAN boards also carry FAR, FLRC and GAR discussions.
@@ -35,6 +42,13 @@ late. Traffic has its own daily data date.
   signature is missing, the first observed closure can start that window.
   A missing participant total is unknown. A review reply requires a
   signed comment by someone other than the nominator.
+- A GAR can move to article talk between two observations of the GAN
+  board. During the existing talk-page pass, also collect signed GAR
+  decisions from reviews explicitly moved from that board. Check the
+  named article against the talk page and use the archived section's
+  permanent link. Apply the same seven UTC dates to the signed decision.
+  A matching live proposal takes precedence. Leave ambiguous and unsigned
+  archives out of the results and all review archives out of recent topics.
 - [Discussion collection](../../src/tasks/zhwiki/discussions.py) looks
   back 30 days for signed activity on associated talk pages, including
   `WikiProject talk:电子游戏`. The dashboard prioritizes the last week
@@ -51,13 +65,14 @@ late. Traffic has its own daily data date.
   shows up to 12 project articles from the site's daily top 1,000.
   `website-pageviews` checks hourly. Missing lists permit a search back
   through seven completed UTC days. A valid list with no matches is an
-  observed empty result. When the ranking is current, the hourly check
-  still verifies introductions against the latest project observation.
-  An edit can change a summary without changing the traffic date, ranks
-  or counts.
+  observed empty result. Every dashboard refresh also checks the ranked
+  articles against the latest project observation. An edit can change a
+  summary without changing the traffic date, ranks or counts.
 - Article cards use the [saved introductions](../data/caching.md#dashboard-and-parser-checkpoints)
-  for the selected Chinese variant. When a script is missing, the page
-  can convert the original introduction for that revision locally. If
+  for the selected Chinese variant. The dashboard switches the update time
+  and the verified introductions together. When a script is missing, the page
+  can convert the original introduction or another verified variant of
+  that revision locally. If
   the text is unavailable, the card still shows its title and metadata.
   A later collection can fill the gap. The website never requests text
   during a page view.

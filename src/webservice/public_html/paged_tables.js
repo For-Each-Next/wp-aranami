@@ -1,7 +1,7 @@
 /** Update native results tables using their canonical GET routes. */
 import {
     applyPageAtCurrentScroll, canLoadPageFragments, createAdjacentPageCache, fragmentURL,
-    loadFragmentPage, pageReadSignal, showPageFailure, siblingPageNumbers,
+    loadFragmentPage, pageReadSignal, showPageFailure, tablePageWindow,
 } from "./page_fragments.js";
 import {groupedNumber} from "./number_format.js";
 import {formatPageRange, pageWindow} from "./table_pager.js";
@@ -195,13 +195,12 @@ function pagedTable(root) {
         lifetime: 60000,
         available: () => root.isConnected,
     });
-    function remember(result) {
-        const neighbors = siblingPageNumbers(page, size, total, batchSize)
-            .map(number => ({page: number, size: batchSize}));
-        cache.show({page, size}, result, neighbors);
+    function remember(result, initial = false) {
+        const {neighbors, keep} = tablePageWindow(page, size, total, batchSize, initial);
+        cache.show({page, size}, result, neighbors, keep);
     }
     let visible = captureRows(body.rows, document);
-    remember({rows: visible, total, generation: root.dataset.generation});
+    remember({rows: visible, total, generation: root.dataset.generation}, true);
 
     return {
         root, field, sizeField, nav, clear: cache.clear,
@@ -283,8 +282,35 @@ function pagedTable(root) {
     };
 }
 
+/** Change one checkbox group without submitting the user's draft. */
+function initializeChoiceActions() {
+    for (const actions of document.querySelectorAll("[data-choice-actions]")) {
+        const group = actions.closest("fieldset");
+        const boxes = [...group.querySelectorAll("input[type=checkbox]")];
+        if (!boxes.length) continue;
+        const name = boxes[0].name;
+        actions.addEventListener("click", event => {
+            const button = event.target.closest("button");
+            if (!button) return;
+            for (const box of boxes) {
+                box.checked = button.value === "invert" ? !box.checked : button.value === "all";
+            }
+        });
+        // Omit fully checked groups and send the native empty marker only when needed.
+        group.form.addEventListener("formdata", ({formData}) => {
+            const selected = boxes.filter(box => box.checked);
+            formData.delete(name);
+            if (!selected.length) formData.set(name, "none");
+            else if (selected.length < boxes.length) {
+                for (const box of selected) formData.append(name, box.value);
+            }
+        });
+    }
+}
+
 /** Apply the requested result and carry its selection to the other controls on the route. */
 export function initializePagedTables() {
+    initializeChoiceActions();
     if (!canLoadPageFragments()) return;
     const roots = [...document.querySelectorAll("[data-paged-table]")].filter(root => root.querySelector(".ui-table-pager"));
     if (!roots.length) return;
@@ -371,7 +397,8 @@ export function initializePagedTables() {
                     for (const dialog of needed.values()) dialogs.append(document.importNode(dialog, true));
                 }
                 changedSearches.forEach((entry, i) => {
-                    updateSearchControls(entry.form, nextForms[i], entry.reset, entry.fields, !push || control === entry.reset);
+                    const restore = !push || (entry.reset && control === entry.reset);
+                    updateSearchControls(entry.form, nextForms[i], entry.reset, entry.fields, restore);
                     updateTitleError(entry.form, nextForms[i].querySelector("[data-paged-title-error]")?.textContent.trim() || "");
                 });
             });

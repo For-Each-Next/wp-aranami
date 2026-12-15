@@ -27,6 +27,47 @@ def _activity(rendered: str) -> str:
 class ProjectActivityPresentationTests(TestCase):
     """Keep date precision, links and saved evidence in both views."""
 
+    @staticmethod
+    def test_quick_links_match_visible_groups_across_languages() -> None:
+        """Link to visible groups in workflow order."""
+        snapshot = {
+            "project_alerts": {
+                "items": [
+                    {**_ARTICLE, "kind": kind, "page_id": 1}
+                    for kind in ("speedy", "llmprod", "tfd", "afd", "cfd")
+                ]
+            }
+        }
+        expected = {
+            "afd": "AfD",
+            "mfd": "XfD",
+            "llmprod": "LLM",
+            "speedy": "CSD",
+        }
+        for locale in ("en", "zh-hans", "zh-hant"):
+            t = Interface(locale).text
+            result = _activity(
+                render_dashboard(snapshot, None, None, locale, _NOW)
+            )
+            links, _, content = result.partition("</nav>")
+            assert t("activity.quick_links") in links
+            assert links.count("<a ") == len(expected)
+            for kind, abbreviation in expected.items():
+                title = t(f"activity.{kind}")
+                anchor = f"project-activity-{kind}"
+                assert f'href="#{anchor}"' in links
+                assert f">{abbreviation}</a>" in links
+                assert f'<h3 id="{anchor}">{title}</h3>' in content
+            with browser_document("/?render=html", data_only=True):
+                model = render_dashboard(snapshot, None, None, locale, _NOW)
+            groups = json.loads(model)["context"]["project_activity"]["groups"]
+            assert [
+                (group["key"], group["abbreviation"]) for group in groups
+            ] == list(expected.items())
+        assert "<nav" not in _activity(
+            render_dashboard({}, None, None, "en", _NOW)
+        )
+
     def test_speedy_deletion_credits_the_tag_editor(self) -> None:
         """Show a proposal byline when the tag editor is known."""
         shared = {
@@ -95,6 +136,7 @@ class ProjectActivityPresentationTests(TestCase):
                 "participant_count": 0,
                 "delete_count": 0,
                 "keep_count": 0,
+                "relisted": True,
                 "source_url": _SOURCE,
                 "source_revision_id": 123,
             },
@@ -131,6 +173,11 @@ class ProjectActivityPresentationTests(TestCase):
                 assert f">{t('activity.positions')}</button>" in result
                 assert f'role="tooltip">{zero_positions}</span>' in result
                 assert f'role="tooltip">{one_position}</span>' in result
+                assert (
+                    f"{zero_positions}</span></span>"
+                    f"{t('activity.position_separator')}{t('activity.relisted')}"
+                ) in result
+                assert result.count(t("activity.relisted")) == 1
                 assert result.count('-reason" aria-describedby=') == 1
                 assert (
                     'role="tooltip">See &lt;draft&gt; &amp; source evidence.'
@@ -272,7 +319,7 @@ class ProjectActivityPresentationTests(TestCase):
             "review_url": "https://zh.wikipedia.org/wiki/GAR#Games",
             "participant_count": 1,
         }
-        snapshot = {"reviews": {"items": [review]}}
+        snapshot = {"reviews": {"items": [], "closed_items": [review]}}
         result = _activity(
             render_dashboard(
                 snapshot, None, None, "en", _NOW, forecasts=forecasts
@@ -281,6 +328,8 @@ class ProjectActivityPresentationTests(TestCase):
         assert "Expired game" not in result
         assert "Legacy game" not in result
         assert f'href="{_SOURCE}">blurb</a>' in result
+        assert 'href="#project-activity-gar"' in result
+        assert ">GAR</a>" in result
         assert (
             result.index("Good article reassessments")
             < result.index('datetime="2026-10-18"')
@@ -360,6 +409,7 @@ class ProjectActivityPresentationTests(TestCase):
             "discussion_kind": "discussion",
             "closed_observed_at": "2026-12-06T00:00:00Z",
             "result": "ended",
+            "relisted": True,
             "source_url": decision_url,
             "source_revision_id": 96052928,
         }
@@ -372,6 +422,7 @@ class ProjectActivityPresentationTests(TestCase):
         assert "/wiki/User%3ATigerZhang" in result
         assert f'已结案\uff1b见<a href="{decision_url}"' in result
         assert "2026年12月6日" not in result
+        assert "已重新列出" in result
 
     @staticmethod
     def test_verified_placements_supply_proposal_dates_and_bylines() -> None:

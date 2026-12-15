@@ -319,12 +319,8 @@ thead th a:any-link {
     max-inline-size: none;
 }
 
-@media (min-width: 640px) {
-    .badge-filters legend {
-        float: inline-start;
-        margin-inline-end: var(--spacing-100);
-        line-height: var(--size-200, 2rem);
-    }
+.badge-actions {
+    margin-block-start: var(--spacing-75);
 }
 
 .badge-filters .cdx-checkbox--inline {
@@ -1058,7 +1054,7 @@ main {
         align-items: stretch;
     }
 
-    .dashboard-grid:has(.dashboard-highlights) .article-extract, .discussion-archive .article-extract {
+    .dashboard-grid:has(.dashboard-highlights) .article-extract {
         max-inline-size: 72ch;
     }
 }
@@ -1090,6 +1086,14 @@ main {
     margin-block-start: var(--spacing-100);
 }
 
+.project-activity-links {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: var(--spacing-25) var(--spacing-75);
+    margin-block-end: var(--spacing-75);
+}
+
 .project-activity > h3 {
     margin-block: 0 var(--spacing-25);
     font-size: inherit;
@@ -1106,7 +1110,10 @@ main {
     margin-block-start: var(--spacing-25);
 }
 
-.project-activity-closed > time,
+.project-activity-closed > time {
+    color: var(--color-option-red);
+}
+
 .project-activity-date {
     color: var(--color-subtle);
 }
@@ -2001,7 +2008,7 @@ footer nav {
 }
 
 @media (max-width: 639px) {
-    .shell {
+    .shell:not(.page-layout) {
         padding-inline: 1rem;
     }
 
@@ -2052,8 +2059,6 @@ footer nav {
 
     .page-layout {
         padding-block: 1.5rem 2rem;
-        /* Make room for heading links without narrowing mobile forms. */
-        padding-inline: 1.5rem .5rem;
     }
 
     .page-heading {

@@ -1,8 +1,8 @@
 /** Sort and paginate saved editor tables without replacing their native cells. */
-import { applyPageAtCurrentScroll, runQualityDirectoryRequest } from "./page_fragments.js";
+import { applyPageAtCurrentScroll, fetchQualityDirectory, pageReadSignal } from "./page_fragments.js";
 import { initializeQualityActivities, prepareQualityActivities } from "./quality_activity.js";
 import { createLocalPager, initializeLocalPager, pageWindow } from "./table_pager.js";
-import { createQualityPager, matchesQualitySelection, watchQualityCohort } from "./quality_matrix.js";
+import { createQualityPager, matchesQualitySelection, preparedArticleDialog, watchQualityCohort } from "./quality_matrix.js";
 
 let detailHandlersInstalled = false;
 const detailRequests = new Map();
@@ -102,28 +102,26 @@ export function loadQualityDetail(value, id) {
     }
     const controller = new AbortController();
     async function load() {
-        const timeout = setTimeout(() => controller.abort(), 15000);
-        try {
-            const response = await fetch(url, {
-                credentials: "same-origin", redirect: "error", signal: controller.signal,
+        const response = url.searchParams.has("q")
+            ? await fetchQualityDirectory(url, controller.signal, false, "text/html")
+            : await fetch(url, {
+                credentials: "same-origin", redirect: "error", signal: pageReadSignal(controller.signal),
                 headers: {Accept: "text/html"},
             });
-            if (response.status === 404) return null;
-            if (!response.ok || (response.url && new URL(response.url).origin !== location.origin) ||
-                    !response.headers.get("content-type")?.startsWith("text/html"))
-                throw new Error("Quality detail unavailable");
-            const dialog = readQualityDetail(await response.text(), id, url);
-            if (isArticleDetail(dialog)) {
-                await prepareQualityActivities(dialog);
-                articleDetails.set(key, dialog);
-                if (articleDetails.size > articleDetailLimit)
-                    articleDetails.delete(articleDetails.keys().next().value);
-            }
-            return dialog;
-        } finally {clearTimeout(timeout);}
+        if (response.status === 404) return null;
+        if (!response.ok || (response.url && new URL(response.url).origin !== location.origin) ||
+                !response.headers.get("content-type")?.startsWith("text/html"))
+            throw new Error("Quality detail unavailable");
+        const dialog = readQualityDetail(await response.text(), id, url);
+        if (isArticleDetail(dialog)) {
+            await prepareQualityActivities(dialog);
+            articleDetails.set(key, dialog);
+            if (articleDetails.size > articleDetailLimit)
+                articleDetails.delete(articleDetails.keys().next().value);
+        }
+        return dialog;
     }
-    const request = url.searchParams.has("q")
-        ? runQualityDirectoryRequest(load, controller.signal) : load();
+    const request = load();
     detailRequests.set(key, {request, controller});
     function release() {
         if (detailRequests.get(key)?.request === request) detailRequests.delete(key);
@@ -237,7 +235,8 @@ export function initializeQualityDetails() {
         pendingIndicator = {link, status, request};
         let opened = false;
         try {
-            const incoming = await loadQualityDetail(url.href, id) ?? await refreshQualityDetail(link, url.href);
+            const incoming = preparedArticleDialog(link) ??
+                await loadQualityDetail(url.href, id) ?? await refreshQualityDetail(link, url.href);
             if (!incoming) throw new Error("Quality detail unavailable");
             if (request !== intent || !link.isConnected) return;
             let dialog = document.getElementById(incoming.id);

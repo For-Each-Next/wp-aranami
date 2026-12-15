@@ -1,5 +1,25 @@
 # Aranami changelog
 
+## 2026.1215.0 · 15 December 2026
+
+- Publish dashboard introductions with their update times. Add activity
+  shortcuts, highlight closed cases, mark relisted discussions and keep
+  recent good article reassessments for seven days. Date active tags
+  from revision text independently of edit summaries.
+- Preload nearby pages and available article details. Open the newest
+  page IDs first, sort each column in its natural direction and average
+  daily views over measured dates. Preserve Chinese counterpart grades
+  and the English grade order in creation charts.
+- Build alternative conditions in both article directories. Combine
+  filters within each condition, exclude matches and paste lists of
+  category, template or page names. Keep the query code editable.
+- Start badge filters fully checked with controls for each group.
+  Organize newsletter queries in an accordion, use the available width
+  for discussions and leave equal margins around narrow pages.
+- Credit WikiWho for the authorship method and PetScan for the query
+  interface. Check dates, heading links and pager stability across
+  browser input modes and screen sizes.
+
 ## 2026.1214.2 · 14 December 2026
 
 - Check every 15 seconds for pages blocked by a revision visibility

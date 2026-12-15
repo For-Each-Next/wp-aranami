@@ -90,7 +90,7 @@ class PageRevision:
     size: int | None
     text_visible: bool
     author: str | None
-    comment: str | None
+    comment: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -127,7 +127,6 @@ def _window_selection(window: RevisionWindow, limit: int) -> Select:
         revision.rev_deleted.label("hidden"),
         revision.rev_len.label("size"),
         revision.rev_actor.label("actor_id"),
-        revision.rev_comment_id.label("comment_id"),
     ).where(
         revision.rev_page == window.page_id,
         revision.rev_timestamp
@@ -148,7 +147,7 @@ def _window_edits(
     batch: tuple[RevisionWindow, ...],
     limit: int,
 ) -> Select:
-    """Join public authors and summaries after limiting each time range.
+    """Join public authors after limiting each time range.
 
     Returns:
         A selection with source visibility applied before decoding.
@@ -159,7 +158,7 @@ def _window_edits(
         selections.append(select(*tail.c, literal(index).label("window")))
     selected = union_all(*selections).subquery()
     source = selected.c
-    actor, comment = tables.Actor, tables.Comment
+    actor = tables.Actor
     return (
         select(
             source.window,
@@ -172,18 +171,12 @@ def _window_edits(
                 "text_visible"
             ),
             actor.actor_name.label("author"),
-            comment.comment_text.label("comment"),
         )
         .select_from(selected)
         .outerjoin(
             actor,
             (source.actor_id == actor.actor_id)
             & (source.hidden.bitwise_and(_HIDDEN_USER) == 0),
-        )
-        .outerjoin(
-            comment,
-            (source.comment_id == comment.comment_id)
-            & (source.hidden.bitwise_and(_HIDDEN_COMMENT) == 0),
         )
         .order_by(
             source.window, source.timestamp.desc(), source.revision_id.desc()
@@ -226,7 +219,6 @@ def bounded_page_revisions(
                     "size": pl.Int64,
                     "text_visible": pl.Boolean,
                     "author": pl.String,
-                    "comment": pl.String,
                 },
             )
             .collect()

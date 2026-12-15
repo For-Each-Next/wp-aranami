@@ -142,6 +142,31 @@ def _template_name(node: Template) -> str:
     return title.strip() if prefix in {"template", "模板"} else name
 
 
+def _relist_notice(node: Tag) -> bool:
+    """Return whether a visible tag contains a substituted relist."""
+    return node.has("class") and (
+        "xfd_relist" in str(node.get("class").value).split()
+    )
+
+
+def _relisted(code: Wikicode) -> bool:
+    """Check the current round for explicit, unquoted relist notices.
+
+    Returns:
+        Whether a relist template or its substituted markup is visible.
+    """
+    for node in code.nodes:
+        if isinstance(node, Template) and _template_name(node) == "relist":
+            return True
+        if (
+            isinstance(node, Tag)
+            and str(node.tag).strip().casefold() not in _EXCLUDED_TAGS
+            and (_relist_notice(node) or _relisted(node.contents))
+        ):
+            return True
+    return False
+
+
 def _comment_tag(node: Tag) -> str:
     """Read a visible HTML tag in one written comment.
 
@@ -149,8 +174,7 @@ def _comment_tag(node: Tag) -> str:
         Its comment text with structural breaks and indentation.
     """
     tag = str(node.tag).strip().casefold()
-    classes = str(node.get("class").value).split() if node.has("class") else ()
-    if tag in _EXCLUDED_TAGS or "xfd_relist" in classes:
+    if tag in _EXCLUDED_TAGS or _relist_notice(node):
         return ""
     if tag in {"br", "hr"}:
         return "\n"
@@ -444,8 +468,11 @@ def _case_evidence(
         or end > revision.timestamp.isoformat(timespec="seconds")
     ):
         end = None
-    return (
-        replace(evidence, result=result, closed_at=end) if result else evidence
+    return replace(
+        evidence,
+        result=result,
+        closed_at=end,
+        relisted=_relisted(local) or _relisted(shared),
     )
 
 

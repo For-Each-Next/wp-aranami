@@ -148,7 +148,7 @@ class StatusPresentationTests(unittest.TestCase):  # ruff: ignore[too-many-publi
                 re.DOTALL,
             )[1]
             items = re.findall(r"<li>(.*?)</li>", credit_list, re.DOTALL)
-            assert len(items) == 10
+            assert len(items) == 12
             assert "ui-card" not in credit_list
             project, logo_artwork, *other_items = items
             assert project.startswith(
@@ -175,6 +175,8 @@ class StatusPresentationTests(unittest.TestCase):  # ruff: ignore[too-many-publi
                 "/assets/icons/credits.html",
                 "/assets/icons/maintenance/credits.html",
                 "https://github.com/shizhao/alertlive",
+                "https://doi.org/10.1145/2566486.2568026",
+                "https://petscan.toolforge.org/",
             )
             for item, target in zip(
                 (project, *other_items),

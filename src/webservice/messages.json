@@ -84,6 +84,11 @@
     "zh-hans": "专题动态",
     "zh-hant": "專題動態"
   },
+  "activity.quick_links": {
+    "en": "Quick links",
+    "zh-hans": "快速链接",
+    "zh-hant": "快速連結"
+  },
   "activity.tfa": {
     "en": "Scheduled main-page appearances",
     "zh-hans": "首页内容展示",
@@ -298,6 +303,11 @@
     "en": "Recorded positions",
     "zh-hans": "已记录的意见",
     "zh-hant": "已記錄的意見"
+  },
+  "activity.relisted": {
+    "en": "relisted",
+    "zh-hans": "已重新列出",
+    "zh-hant": "已重新列出"
   },
   "activity.closed_result": {
     "en": "{entry} — {status}",
@@ -2370,6 +2380,16 @@
     "en": "Maintenance alert category references",
     "zh-hans": "维护动态分类参考",
     "zh-hant": "維護動態分類參考"
+  },
+  "about.authorship_method": {
+    "en": "Reference for authorship analysis",
+    "zh-hans": "作者分析方法参考",
+    "zh-hant": "作者分析方法參考"
+  },
+  "about.advanced_condition_design": {
+    "en": "Design reference for the advanced condition dialog",
+    "zh-hans": "高级条件界面参考",
+    "zh-hant": "進階條件介面參考"
   },
   "reports.intro": {
     "en": "See when each Wikipedia report last ran and when it is due next. Select a result to see the execution details.",
@@ -4630,9 +4650,11 @@
     "zh-hans": "外语版本按 2015 年各市场的游戏收入排名排列，其余版本按语言代码的字母顺序排列。",
     "zh-hant": "外語版本按 2015 年各市場的遊戲收入排名排列，其餘版本按語言代碼的字母順序排列。"
   },
-  "article_badges.project_assessment": {"en": "Project assessment", "zh-hans": "专题评级", "zh-hant": "專題評級"},
-  "article_badges.limit_language": {"en": "Limit by language", "zh-hans": "限定语言", "zh-hant": "限定語言"},
-  "article_badges.status_Other": {"en": "Other assessment", "zh-hans": "其他评级", "zh-hant": "其他評級"},
+  "article_badges.project_assessment": {"en": "Chinese article assessment", "zh-hans": "中文条目专题评级", "zh-hant": "中文條目專題評級"},
+  "article_badges.limit_language": {"en": "Language editions", "zh-hans": "语言版本", "zh-hant": "語言版本"},
+  "article_badges.status_Other": {"en": "Other", "zh-hans": "其他", "zh-hant": "其他"},
+  "article_badges.clear_all": {"en": "Clear all", "zh-hans": "清空", "zh-hant": "清空"},
+  "article_badges.invert_selection": {"en": "Invert selection", "zh-hans": "反选", "zh-hant": "反選"},
   "article_badges.status_NoBanner": {"en": "No project banner", "zh-hans": "无专题横幅", "zh-hant": "無專題橫幅"},
   "article_badges.status_Missing": {"en": "No article", "zh-hans": "无条目", "zh-hant": "無條目"},
   "reports.page_failed": {"en": "Could not load this page of results. Try again.", "zh-hans": "无法加载这一页的结果。请重试。", "zh-hant": "無法載入這一頁的結果。請重試。"},
@@ -5139,9 +5161,9 @@
     "zh-hant": "未設定"
   },
   "article_query.blocks": {
-    "en": "Blocks",
-    "zh-hans": "积木",
-    "zh-hant": "積木"
+    "en": "Match any condition (OR). Within a condition, match all filters (AND).",
+    "zh-hans": "满足任一条件即可（或）。同一条件内须满足全部筛选项（且）。",
+    "zh-hant": "符合任一條件即可（或）。同一條件內須符合全部篩選項（且）。"
   },
   "article_query.code": {
     "en": "Query code",
@@ -5150,13 +5172,58 @@
   },
   "article_query.add": {
     "en": "Add condition",
-    "zh-hans": "添加条件",
+    "zh-hans": "新增条件",
     "zh-hant": "新增條件"
   },
-  "article_query.functions": {
-    "en": "Query functions",
-    "zh-hans": "查询函数",
-    "zh-hant": "查詢函式"
+  "article_query.group": {
+    "en": "Condition {number}",
+    "zh-hans": "条件 {number}",
+    "zh-hant": "條件 {number}"
+  },
+  "article_query.remove_group": {
+    "en": "Remove condition",
+    "zh-hans": "移除条件",
+    "zh-hant": "移除條件"
+  },
+  "article_query.add_filter": {
+    "en": "Add filter",
+    "zh-hans": "添加筛选项",
+    "zh-hant": "新增篩選項"
+  },
+  "article_query.remove_filter": {
+    "en": "Remove filter",
+    "zh-hans": "移除筛选项",
+    "zh-hant": "移除篩選項"
+  },
+  "article_query.exclude": {
+    "en": "Exclude matches",
+    "zh-hans": "排除匹配项",
+    "zh-hant": "排除符合項目"
+  },
+  "article_query.pages": {
+    "en": "Categories, templates and links",
+    "zh-hans": "分类、模板和链接",
+    "zh-hant": "分類、模板和連結"
+  },
+  "article_query.projects": {
+    "en": "Projects and languages",
+    "zh-hans": "专题和语言版本",
+    "zh-hant": "專題和語言版本"
+  },
+  "article_query.history": {
+    "en": "Dates and authors",
+    "zh-hans": "日期和作者",
+    "zh-hant": "日期和作者"
+  },
+  "article_query.nested": {
+    "en": "Edit this nested expression in the query code.",
+    "zh-hans": "这组条件包含多层逻辑，请在查询代码中编辑。",
+    "zh-hant": "這組條件包含多層邏輯，請在查詢程式碼中編輯。"
+  },
+  "article_query.incomplete": {
+    "en": "Enter a value or remove this filter.",
+    "zh-hans": "请填写内容或移除此筛选项。",
+    "zh-hant": "請填寫內容或移除此篩選項。"
   },
   "article_query.add_value": {
     "en": "Add value",
@@ -5168,40 +5235,70 @@
     "zh-hans": "移除",
     "zh-hant": "移除"
   },
-  "article_query.edit_group": {
-    "en": "Boolean operator",
-    "zh-hans": "布尔运算符",
-    "zh-hant": "布林運算子"
-  },
-  "article_query.wrap": {
-    "en": "Group with",
-    "zh-hans": "组合条件",
-    "zh-hant": "組合條件"
-  },
-  "article_query.and": {
-    "en": "AND",
-    "zh-hans": "且",
-    "zh-hant": "且"
-  },
   "article_query.or": {
     "en": "OR",
     "zh-hans": "或",
     "zh-hant": "或"
   },
-  "article_query.not": {
-    "en": "NOT",
-    "zh-hans": "非",
-    "zh-hant": "非"
-  },
   "article_query.predicate": {
-    "en": "Condition",
-    "zh-hans": "条件",
-    "zh-hant": "條件"
+    "en": "Filter",
+    "zh-hans": "筛选项",
+    "zh-hant": "篩選項"
   },
-  "article_query.value": {
-    "en": "Value",
-    "zh-hans": "值",
-    "zh-hant": "值"
+  "article_query.match_lines": {
+    "en": "One per line. Match any line, or use separate filters in this condition to match all.",
+    "zh-hans": "每行一个，符合任一行即可。要全部满足，请在同一条件下分别添加筛选项。",
+    "zh-hant": "每行一個，符合任一行即可。要全部符合，請在同一條件下分別新增篩選項。"
+  },
+  "article_query.cat_names": {
+    "en": "Category names",
+    "zh-hans": "分类名称",
+    "zh-hant": "分類名稱"
+  },
+  "article_query.tl_names": {
+    "en": "Template names",
+    "zh-hans": "模板名称",
+    "zh-hant": "模板名稱"
+  },
+  "article_query.link_names": {
+    "en": "Target page titles",
+    "zh-hans": "目标页面标题",
+    "zh-hant": "目標頁面標題"
+  },
+  "article_query.backlink_names": {
+    "en": "Source page titles",
+    "zh-hans": "来源页面标题",
+    "zh-hant": "來源頁面標題"
+  },
+  "article_query.wp_value": {
+    "en": "WikiProject name",
+    "zh-hans": "专题名称",
+    "zh-hant": "專題名稱"
+  },
+  "article_query.class_value": {
+    "en": "Quality class",
+    "zh-hans": "品质等级",
+    "zh-hant": "品質等級"
+  },
+  "article_query.imp_value": {
+    "en": "Importance level",
+    "zh-hans": "重要度等级",
+    "zh-hant": "重要度等級"
+  },
+  "article_query.optional_wp": {
+    "en": "WikiProject name (optional)",
+    "zh-hans": "专题名称（可选）",
+    "zh-hant": "專題名稱（選填）"
+  },
+  "article_query.optional_class": {
+    "en": "Quality class (optional)",
+    "zh-hans": "品质等级（可选）",
+    "zh-hant": "品質等級（選填）"
+  },
+  "article_query.optional_imp": {
+    "en": "Importance level (optional)",
+    "zh-hans": "重要度等级（可选）",
+    "zh-hant": "重要度等級（選填）"
   },
   "article_query.cat": {
     "en": "Category",
@@ -5215,13 +5312,13 @@
   },
   "article_query.link": {
     "en": "Links to",
-    "zh-hans": "链接到",
-    "zh-hant": "連結到"
+    "zh-hans": "链出页面",
+    "zh-hant": "連出頁面"
   },
   "article_query.backlink": {
     "en": "Linked from",
-    "zh-hans": "被链接自",
-    "zh-hant": "被連結自"
+    "zh-hans": "链入页面",
+    "zh-hant": "連入頁面"
   },
   "article_query.wp": {
     "en": "WikiProject",
@@ -5229,9 +5326,9 @@
     "zh-hant": "維基專題"
   },
   "article_query.class": {
-    "en": "Assessment class",
-    "zh-hans": "评级",
-    "zh-hant": "評級"
+    "en": "Article quality",
+    "zh-hans": "品质",
+    "zh-hant": "品質"
   },
   "article_query.imp": {
     "en": "Importance",
@@ -5364,9 +5461,9 @@
     "zh-hant": "討論頁"
   },
   "article_query.depth": {
-    "en": "Subcategory depth",
-    "zh-hans": "子分类深度",
-    "zh-hant": "子分類深度"
+    "en": "Subcategory depth (0–5)",
+    "zh-hans": "子分类深度（0–5）",
+    "zh-hant": "子分類深度（0–5）"
   },
   "article_query.precheck": {
     "en": "Check query",
@@ -5895,16 +5992,6 @@
     "en": "Edit count",
     "zh-hans": "编辑次数",
     "zh-hant": "編輯次數"
-  },
-  "quality_analysis.annual_values": {
-    "en": "Annual values",
-    "zh-hans": "各年数据",
-    "zh-hant": "各年資料"
-  },
-  "quality_analysis.year": {
-    "en": "Year",
-    "zh-hans": "年份",
-    "zh-hant": "年份"
   },
   "quality_analysis.edit_tooltip": {
     "en": "Edits in {year} · {value}",

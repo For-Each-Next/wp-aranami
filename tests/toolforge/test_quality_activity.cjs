@@ -273,40 +273,25 @@ test("prose ticks abbreviate thousands without rounding away the midpoint", t =>
     }
 });
 
-test("annual values distinguish missing observations, exact zeros and the final sample each year", t => {
+test("the activity chart omits the annual table even with legacy labels and measured zeros", t => {
     global.document = {
         documentElement: {lang: "zh-Hant"},
-        createElement: name => new Node(name),
         createElementNS: (_namespace, name) => new Node(name),
     };
     t.after(() => {delete global.document;});
-    function readings(history) {
-        const {dialog, host} = dialogWithActivity(null);
-        host.dataset.annualValues = "各年資料";
-        host.dataset.yearLabel = "年份";
-        host.dataset.qualityHistory = JSON.stringify({spans: [], ...history});
-        prepareQualityActivities(dialog);
-        const [, details] = host.children;
-        if (!details) return null;
-        assert.equal(details.nodeName, "DETAILS");
-        const [summary, content] = details.children;
-        assert.equal(summary.firstChild.firstChild.textContent, "各年資料");
-        const table = content.firstChild;
-        assert.equal(table.getAttribute("aria-label"), "各年資料");
-        return table.children.flatMap(section => section.children.map(row => row.children.map(cell => cell.textContent)));
-    }
-    const years = [{year: 2024, edits: 7}, {year: 2025, edits: 0}];
-    const prose = [
-        {at: "2024-01-02T00:00:00Z", count: 890},
-        {at: "2024-11-30T00:00:00Z", count: 10845},
-        {at: "2026-05-06T00:00:00Z", count: 0},
-    ];
-    assert.deepEqual(readings({years, prose}), [
-        ["年份", "編輯次數", "篇幅字數"], [2024, "7", "10\u2009845"], [2025, "0", "—"], [2026, "—", "0"],
-    ]);
-    assert.deepEqual(readings({years})[0], ["年份", "編輯次數"]);
-    assert.deepEqual(readings({prose})[0], ["年份", "篇幅字數"]);
-    assert.equal(readings({spans: [{start: prose[0].at, end: prose[1].at, grade: "GA"}]}), null);
+    const {dialog, host} = dialogWithActivity(null);
+    host.dataset.annualValues = "各年資料";
+    host.dataset.yearLabel = "年份";
+    host.dataset.qualityHistory = JSON.stringify({
+        spans: [], years: [{year: 2026, edits: 0}],
+        prose: [{at: "2026-09-08T00:00:00Z", count: 0}],
+    });
+    prepareQualityActivities(dialog);
+    assert.deepEqual(host.children.map(item => item.nodeName), ["SVG"]);
+    assert.equal(host.firstChild.children.find(item => item.nodeName === "DESC").textContent,
+        "2026年 0次編輯 · 2026年 0 字");
+    assert.ok(host.firstChild.children.some(item => item.getAttribute("data-edit-count") === "0"));
+    assert.ok(host.firstChild.children.some(item => item.getAttribute("data-revision-prose") === "0"));
 });
 
 test("annual English prose markers use words and include the covered partial year", t => {

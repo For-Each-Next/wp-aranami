@@ -381,9 +381,13 @@ class NewsletterPresentationTests(unittest.TestCase):
                 ):
                     assert removed not in output
                 assert (
-                    '<input type="radio" name="issue" value="2027-01" '
+                    'class="cdx-radio__input" type="radio" '
+                    'name="issue" value="2027-01" '
                     "checked required>" in output
                 )
+                assert 'class="cdx-radio cdx-radio--inline"' in output
+                assert 'for="newsletter-choice-2027-01"' in output
+                assert 'name="date"' not in output
                 issue_form = re.search(
                     r"<form[^>]*data-newsletter-issue-form>(.*?)</form>",
                     output,
@@ -430,20 +434,22 @@ class NewsletterPresentationTests(unittest.TestCase):
                     "generated_at": "2026-10-31T00:04:05+00:00",
                 }
                 output = render_newsletter(value, locale)
-                fieldset = re.search(
-                    r'<fieldset id="newsletter-issue"[^>]*>(.*?)</fieldset>',
+                panel = re.search(
+                    r'<details class="newsletter-query cdx-accordion '
+                    r'cdx-accordion--separation-outline" open>'
+                    r"(.*?)</details>",
                     output,
                     re.DOTALL,
                 )
-                assert fieldset is not None
+                assert panel is not None
                 assert (
-                    f'<legend class="form-label">{query}</legend>'
-                    in (fieldset[1])
+                    '<span class="cdx-accordion__header__title">'
+                    f"{query}</span>" in panel[1]
                 )
                 form = re.search(
                     r'<form class="newsletter-date-controls"([^>]*)>'
                     r"(.*?)</form>",
-                    fieldset[1],
+                    panel[1],
                     re.DOTALL,
                 )
                 assert form is not None
@@ -471,10 +477,12 @@ class NewsletterPresentationTests(unittest.TestCase):
                 assert " UTC" not in output
                 issue_form = re.search(
                     r"<form[^>]*data-newsletter-issue-form>(.*?)</form>",
-                    fieldset[1],
+                    panel[1],
                     re.DOTALL,
                 )
                 assert issue_form is not None
+                assert issue_form.end() < form.start()
+                assert '<fieldset id="newsletter-issue"' in issue_form[1]
                 assert 'name="date"' not in issue_form[1]
                 assert re.search(
                     r'<noscript><button\b[^>]*type="submit"[^>]*>'

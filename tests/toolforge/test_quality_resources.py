@@ -53,7 +53,7 @@ _NOW = dt.datetime(2026, 11, 14, 12, tzinfo=dt.UTC)
 _PREFIX = "/article-list/resources/en/all/current/"
 
 
-def _catalog_fixture() -> dict:
+def _catalog_fixture(count: int = 100) -> dict:
     """Provide a larger cohort with saved attribution.
 
     Returns:
@@ -66,13 +66,13 @@ def _catalog_fixture() -> dict:
             "page_id": index,
             "title": f"Catalog-only article {index} " + "Long title " * 20,
         }
-        for index in range(1, 101)
+        for index in range(1, count + 1)
     ]
     defaults = {
         **analysis,
         "articles": articles,
         "coverage": [{**analysis["coverage"], "total": len(articles)}],
-        "years": [{"year": 2026, "pages": len(articles), "FA": 100}],
+        "years": [{"year": 2026, "pages": count, "FA": count}],
     }
     authorship = _directory()
     for article in articles[:2]:
@@ -164,13 +164,9 @@ def _contributor_fixture() -> dict:
     Returns:
         Saved authors, article measurements and the initial cohort.
     """
-    data = _catalog_fixture()
+    data = _catalog_fixture(count=13)
     selection = data["analysis"]["selection"]
-    articles = selection["articles"][:13]
-    selection["articles"] = articles
-    for default in selection["defaults"]:
-        default["articles"] = articles
-        default["coverage"][0]["total"] = len(articles)
+    articles = selection["articles"]
     authors = []
     for number, article in enumerate(articles, 1):
         article["authorship_available"] = True
@@ -410,13 +406,26 @@ def _check_contributor_search(
 ) -> None:
     """Search alternatives by attribution or public edit history."""
     for filters, expected in (
-        ({"author": f"Unknown | {author.replace(' ', '_')}"}, [1, 2]),
+        ({"author": f"Unknown | {author.replace(' ', '_')}"}, [2, 1]),
         ({"author": "Past_Editor", "role": "significant"}, []),
         ({"author": "Unknown | past_editor", "role": "all"}, [100]),
     ):
         assert [
             row[0] for row in client.get(query(**filters)).json()["rows"]
         ] == expected
+
+
+def _check_popup_generation(article: dict, html: str) -> None:
+    """Match both initial representations to their own revisions."""
+    popup = article["popup"]
+    assert popup["created"]["value"] == "2009-09-10T01:02:03Z"
+    assert popup["authorship"]["range_end"]["url"].endswith("oldid=601")
+    saved = [
+        json.loads(value)
+        for value in findall(r"data-article-popup='([^']+)'", html)
+    ]
+    assert saved[-1]["created"] == popup["created"]
+    assert saved[-1]["authorship"]["range_end"]["url"].endswith("oldid=602")
 
 
 def _check_directory_html(
@@ -435,21 +444,22 @@ def _check_directory_html(
     assert findall(
         r'<tr data-analysis-row data-page-id="(\d+)"',
         article.text,
-    ) == [str(number) for number in range(11, 21)]
+    ) == [str(number) for number in range(90, 80, -1)]
     assert "<dialog " not in article.text
+    assert len(findall(r"data-article-popup='[^']+'", article.text)) == 10
     links = findall(
         r'href="([^"]+)" [^>]*'
         r'data-quality-detail="(quality-article-\d+-details)"',
         article.text,
     )
     assert [popup for _, popup in links] == [
-        f"quality-article-{number}-details" for number in range(11, 21)
+        f"quality-article-{number}-details" for number in range(90, 80, -1)
     ]
-    assert "Catalog-only article 21 " not in article.text
+    assert "Catalog-only article 80 " not in article.text
     native = client.get(unescape(links[-1][0]))
     assert native.status_code == HTTPStatus.OK
-    assert '<dialog id="quality-article-20-details"' in native.text
-    assert "Catalog-only article 20 " in native.text
+    assert '<dialog id="quality-article-81-details"' in native.text
+    assert "Catalog-only article 81 " in native.text
     chart = client.get(
         query(view="chart", group="grade", value="FA", page=2),
         headers=accept,
@@ -479,7 +489,7 @@ class QualityResourcePresentationTests(unittest.TestCase):
     @staticmethod
     def test_same_banner_and_milestone_date_needs_no_tooltip() -> None:
         """Show matching dates once in the table cell."""
-        data = _catalog_fixture()
+        data = _catalog_fixture(count=3)
         analysis = data["analysis"]
         date = "2024-07-11"
         analysis["selection"]["articles"][0]["listed_date"] = date
@@ -496,7 +506,7 @@ class QualityResourcePresentationTests(unittest.TestCase):
         None
     ):
         """Keep both launchers and display the normalized totals."""
-        data = _catalog_fixture()
+        data = _catalog_fixture(count=3)
         analysis = data["analysis"]
         row = analysis["selection"]["articles"][0]
         row["listed_date"] = "2024-04-06"
@@ -831,7 +841,8 @@ class QualityResourcePresentationTests(unittest.TestCase):
             assert "data-metadata='" not in output
             assert f'data-metadata-url="{prefix}catalog-' in output
             assert output.count("<tr data-analysis-row ") == 10
-            assert "Catalog-only article 100 " not in output
+            assert "Catalog-only article 100 " in output
+            assert "Catalog-only article 90 " not in output
             assert '<dialog id="quality-author-user-1"' not in output
             assert 'data-quality-detail="quality-author-user-1"' in output
             assert "data-page-ids='[1, 2]'" in output
@@ -842,7 +853,7 @@ class QualityResourcePresentationTests(unittest.TestCase):
                 if name.endswith(".json")
             )
             assert len(catalog["extra"]) == 90
-            assert catalog["extra"][-1][0] == 100
+            assert catalog["extra"][-1][0] == 90
             detail = resources["author-1.html"]
             assert f"{prefix}author-1.html#quality-author-user-1" in output
             assert '<dialog id="quality-author-user-1"' in detail
@@ -991,9 +1002,9 @@ class QualityResourcePresentationTests(unittest.TestCase):
                 )
             ],
         }
-        articles[0].update(proof)
+        articles[-1].update(proof)
         articles[20].update(proof)
-        articles[1].update({**proof, "authorship_available": False})
+        articles[-2].update({**proof, "authorship_available": False})
         for locale in ("en", "zh-hans", "zh-hant"):
             interface = Interface(locale)
             context = quality_analysis_context(
@@ -1071,6 +1082,7 @@ class QualityResourcePresentationTests(unittest.TestCase):
         """Apply the prose threshold and distinguish missing counts."""
         data = analysis_fixture()
         row = data["articles"][0]
+        data["articles"] = [row]
         row.update(
             authors=["Primary at 25", "Boundary at 33", "Above 33"],
             authorship_available=True,
@@ -1532,6 +1544,45 @@ class QualityResourcePresentationTests(unittest.TestCase):
 class QualityResourceHTTPTests(unittest.TestCase):
     """Serve saved generations without source reads or writes."""
 
+    def test_first_sort_uses_grade_and_importance_ranks(self) -> None:
+        """Check preset IDs and the first sort of each field."""
+        data = _catalog_fixture(count=5)
+        analysis = data["analysis"]
+        analysis["all_grades"] = True
+        articles = analysis["selection"]["articles"]
+        cells = ["FL:Low", "A:Top", "FA:Mid", "Unassessed:Unknown", "GA:High"]
+        for article, cell in zip(articles, cells, strict=True):
+            article["grade"], article["importance"] = cell.split(":")
+        browser, resources = prepare_quality_view(
+            data, None, None, "en", navigation={}, resource_prefix=_PREFIX
+        )
+        model = json.loads(browser)["context"]["quality_analysis"]
+        assert [row["page_id"] for row in model["articles"]] == [5, 4, 3, 2, 1]
+        runtime = Path(self.enterContext(TemporaryDirectory()))
+        quality_pages.save(
+            quality_pages.path_for(runtime, "en"),
+            browser,
+            (),
+            resources=resources,
+        )
+        client = self.enterContext(TestClient(create_app(runtime)))
+        for controls, ids in (
+            ({}, [5, 4, 3, 2, 1]),
+            ({"column": 1}, [1, 2, 3, 4, 5]),
+            ({"column": 2}, [3, 1, 2, 5, 4]),
+            ({"column": 2, "descending": False}, [5, 2, 1, 3, 4]),
+            ({"column": 3}, [2, 5, 3, 1, 4]),
+            ({"column": 3, "descending": False}, [1, 3, 5, 2, 4]),
+        ):
+            with self.subTest(controls=controls):
+                url = directory_url(
+                    model["directory_url"],
+                    {"view": "articles", "cells": cells, **controls},
+                )
+                response = client.get(url)
+                assert response.status_code == HTTPStatus.OK
+                assert [row[0] for row in response.json()["rows"]] == ids
+
     def test_advanced_filters_use_directory_edit_times_and_attribution(
         self,
     ) -> None:
@@ -1622,7 +1673,7 @@ class QualityResourceHTTPTests(unittest.TestCase):
                 }
         page = query('author("Paged Editor 01", role="significant")', page=2)
         assert page["total"] == 12
-        assert [row[0] for row in page["rows"]] == [12, 13]
+        assert [row[0] for row in page["rows"]] == [2, 1]
         summary = query(combined, view="summary")
         assert summary["advanced"] == query(combined)["advanced"]
         assert summary["coverage"]["total"] == 1
@@ -1873,7 +1924,7 @@ class QualityResourceHTTPTests(unittest.TestCase):
                 ).hexdigest()
             assert response.status_code == HTTPStatus.OK
             page = response.text
-            assert "Catalog-only article 1 " in page
+            assert "Catalog-only article 100 " in page
             assert f'href="/quality_analysis.css?v={css_digest}"' in page
             assert "<summary>條目列表</summary>" in page
             assert '<a href="/article-list/" aria-current="page">' in page
@@ -1885,7 +1936,7 @@ class QualityResourceHTTPTests(unittest.TestCase):
     def test_article_popup_links_keep_their_generation_and_kind() -> None:
         """Read one popup from its original localized preset."""
         locale = "zh-hant"
-        data = _catalog_fixture()
+        data = _catalog_fixture(count=3)
         analysis = data["analysis"]
         row = analysis["selection"]["articles"][0]
         row["article_revision_id"] = 601
@@ -1913,7 +1964,8 @@ class QualityResourceHTTPTests(unittest.TestCase):
             )
             browser, resources = prepare()
             model = json.loads(browser)["context"]["quality_analysis"]
-            article = model["articles"][0]
+            article = model["articles"][-1]
+            assert article["page_id"] == 1
             assert article["authorship"] == {
                 "available": True,
                 "main_available": True,
@@ -1945,7 +1997,7 @@ class QualityResourceHTTPTests(unittest.TestCase):
                         f'data-quality-detail="quality-article-1-{kind}"'
                         in initial.text
                     )
-                assert "2009-09-10T01:02:03Z" not in initial.text
+                _check_popup_generation(article, initial.text)
 
                 chart = {
                     "spans": [],
@@ -2287,7 +2339,7 @@ class QualityResourceHTTPTests(unittest.TestCase):
         """Page a private catalog and search all its articles."""
         data = _coverage_fixture()
         selection = data["analysis"]["selection"]
-        selection["articles"][-1]["title"] = "超級馬力歐銀河2"
+        selection["articles"][49]["title"] = "超級馬力歐銀河2"
         data["analysis"].setdefault("article_metadata", {}).setdefault(
             "100", {}
         )["public_editors"] = ["Past Editor"]
@@ -2355,7 +2407,9 @@ class QualityResourceHTTPTests(unittest.TestCase):
                     == HTTPStatus.BAD_REQUEST
                 )
                 page = client.get(query(page=2)).json()
-                assert [row[0] for row in page["rows"]] == list(range(11, 21))
+                assert [row[0] for row in page["rows"]] == list(
+                    range(90, 80, -1)
+                )
                 assert (page["total"], page["page"]) == (100, 2)
                 _check_directory_html(client, query)
                 for search in (
@@ -2364,7 +2418,7 @@ class QualityResourceHTTPTests(unittest.TestCase):
                 ):
                     assert [
                         row[0] for row in client.get(search).json()["rows"]
-                    ] == [100]
+                    ] == [50]
                 assert all(
                     client.get(query(regex=regular, **options)).json()["total"]
                     == 0
@@ -2455,9 +2509,11 @@ class QualityResourceHTTPTests(unittest.TestCase):
                 assert [author["name"] for author in authors] == [
                     f"Paged Editor {number:02}" for number in range(1, 11)
                 ]
-                assert "Paged Editor 11" not in response.text
-                assert "Paged Editor 12" not in response.text
-                assert "Catalog-only article 11 " not in response.text
+                # Article credits can name editors outside the first
+                # contributor page. Their profiles remain paged.
+                assert "Paged Editor 11" not in json.dumps(authorship)
+                assert "Paged Editor 12" not in json.dumps(authorship)
+                assert "Catalog-only article 3 " not in response.text
                 assert all(
                     not {
                         "articles",

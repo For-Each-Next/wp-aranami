@@ -4,6 +4,17 @@ from webservice.presentation import Interface, display_title, title_url
 
 CHINESE_PROSE_LINEAR = 25_000
 ENGLISH_PROSE_LINEAR = CHINESE_PROSE_LINEAR // 2
+ENGLISH_GRADES = (
+    "FA",
+    "FL",
+    "GA",
+    "B",
+    "C",
+    "Start",
+    "Stub",
+    "List",
+    "Unassessed",
+)
 DIRECTORY_IMPORTANCE = ("Top", "High", "Mid", "Low", "Unknown")
 ENGLISH_MESSAGES = (
     "intro",
@@ -23,6 +34,8 @@ _MESSAGE_KEYS = {
     f"quality_analysis.{key}": f"enwiki_articles.{key}"
     for key in ENGLISH_MESSAGES
 }
+# English lists have one general List class, independent of Start.
+_MESSAGE_KEYS["assessment.short_class.List"] = "assessment.class.List"
 
 
 class EnglishArticleInterface(Interface):

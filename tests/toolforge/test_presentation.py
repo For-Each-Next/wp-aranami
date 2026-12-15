@@ -462,16 +462,16 @@ def _enwiki_fragments(
         "next": {
             **default,
             "view": "articles",
-            "column": 4,
-            "descending": True,
+            "column": 1,
+            "descending": False,
             "size": 10,
             "page": 2,
         },
         "preload": {
             **default,
             "view": "articles",
-            "column": 4,
-            "descending": True,
+            "column": 1,
+            "descending": False,
             "size": 100,
             "page": 1,
         },
@@ -512,18 +512,24 @@ def _enwiki_fragments(
             "measured": False,
         },
         "lead-details": {"view": "article", "page_id": 1, "value": "details"},
+        "lead-history": {
+            "view": "article",
+            "page_id": 1,
+            "revision_id": 1001,
+            "value": "history",
+        },
     }
     directory = destination / locale / "enwiki-fragments"
     directory.mkdir(parents=True, exist_ok=True)
     manifest = {}
     route = f"{ENWIKI_ROUTE}directory/{locale}"
     for name, controls in queries.items():
-        summary = controls["view"] == "summary"
-        filename = f"{name}.{'json' if summary else 'html'}"
+        as_json = controls["view"] == "summary" or name == "lead-history"
+        filename = f"{name}.{'json' if as_json else 'html'}"
         response = client.get(
             route,
             params={"q": encode_directory_query(controls)},
-            headers={"Accept": "application/json" if summary else "text/html"},
+            headers={"Accept": "application/json" if as_json else "text/html"},
         )
         assert response.status_code == HTTPStatus.OK, (name, response.text)
         (directory / filename).write_text(response.text)
@@ -550,8 +556,13 @@ def _enwiki_documents(destination: Path) -> dict[str, dict[str, str]]:
     ):
         clock.datetime.now.return_value = now
         for locale in ("en", "zh-hans", "zh-hant"):
+            # Keep the article with a Chinese link on page one.
             view = article_context(
-                bundle, {}, Interface(locale), facts, now=now
+                bundle,
+                {"column": 1, "descending": False},
+                Interface(locale),
+                facts,
+                now=now,
             )
             navigation = {"path": ENWIKI_ROUTE}
             document = render_enwiki_articles(
@@ -589,7 +600,10 @@ def _badge_documents(locale: str) -> dict[str, str]:
             ("article-badges2", BadgeSelection(page=2)),
             ("article-badges20", BadgeSelection(size=20)),
             ("article-badges100", BadgeSelection(size=100)),
-            ("article-badges-empty", BadgeSelection(badges=())),
+            (
+                "article-badges-empty",
+                BadgeSelection(badges=(), editions=(), zh_status=()),
+            ),
         ]
     }
 
@@ -760,6 +774,7 @@ def _browser_project_alerts() -> dict[str, object]:
                 "started_at": "2026-10-08T06:00:00Z",
                 "closed_at": "2026-10-16T18:00:00Z",
                 "result": "kept",
+                "relisted": True,
                 "discussion_kind": "discussion",
                 "discussion_url": f"{earlier_log}#Platform_game",
                 "source_url": "https://zh.wikipedia.org/w/index.php?oldid=45#Platform_game",
@@ -802,6 +817,7 @@ def _browser_project_alerts() -> dict[str, object]:
                 "discussion_kind": "discussion",
                 "discussion_url": f"{earlier_log}#Arcade_combat_game",
                 "participant_count": 3,
+                "relisted": True,
                 "delete_count": 1,
                 "keep_count": 2,
             },
