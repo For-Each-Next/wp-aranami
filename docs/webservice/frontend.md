@@ -460,15 +460,34 @@ when either bound is missing. These links use only saved ranking data,
 with the existing dashboard locale and generation cache key.
 
 On the dashboard, **Quick links** at the top of **Project activity** list
-all workflows in display order. Keep the abbreviations and fragment IDs
-the same in all languages, including AfD for articles and XfD for the
-combined page deletion group. Give each abbreviation its localized
+tracked workflows in display order. Topic nominations and removal
+discussions have no shortcut or activity group. Use the same abbreviations
+and fragment IDs in all languages, including AfD for articles and XfD for the
+combined page deletion group. Use CV for copyright violations, SUB
+for substubs and MP for Main Page assignments. Keep the existing
+`#project-activity-tfa` destination for MP. In date order, name each
+scheduled featured article, featured list or good article and link its
+dated blurb. Older two-day forecasts without revision links open the
+corresponding daily page. Give each abbreviation its localized
 title. Link only to headings with entries. Show the remaining abbreviations
 as plain gray text outside the keyboard tab order. The row wraps at narrow
 widths and remains visible when both reports confirm an empty period.
 If a report is unavailable, keep the notice and show the row only when
 there are entries to display. Native pages, reader updates and Vue use
 the same saved groups and existing dashboard cache keys.
+
+**In the news candidates** (ITNC) follows DYKN and links to
+`#project-activity-itnc` when nominations are available. Use the saved
+project alerts for candidates still on the board. Show the nomination
+date, the article and whether the nomination concerns **Recent deaths**.
+List open discussions first, then decisions, newest nomination first
+within each group. Label the status in the selected language. Link an
+open case to its discussion and an accepted or declined case to the
+exact board revision and section. A nomination or a board decision
+alone cannot establish a Main Page appearance. Keep the empty shortcut
+gray, including for older snapshots without candidate records. If the
+board is unavailable, display a localized availability notice alongside
+any other alerts. Never report an empty period based on a failed read.
 
 Closed cases keep their original opening date in red alongside a written
 outcome. Keep the unknown-date message when there is no opening date.
@@ -486,6 +505,12 @@ by the time of the last comment, newest first. The eight subsection links
 keep their existing fragment IDs. Topic titles are fourth-level headings.
 Spacing separates the groups without panel borders or tinted backgrounds.
 An empty group keeps its heading and a missing archive shows a single notice.
+
+On both pages, opening excerpts use the same plain text in native HTML,
+reader updates and Vue. A named external link keeps its label. When the
+browser would supply a number, the excerpt shows it in brackets, counted
+from the start of that comment. For example, `（例子）`, `（[1]）` and
+`（[2]）` remain readable without including the destination URLs.
 
 On the dashboard and discussion archive, show the review link when
 applicable, then the opening time, last comment time, participant count,

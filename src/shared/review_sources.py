@@ -47,6 +47,7 @@ QUALITY_LISTS = {
 CHALLENGE_TITLE = "WikiProject:电子游戏/里程碑/基础条目扩充挑战"
 GOOD_REPORT = "Wikipedia:首頁/優良條目展示報告"
 MERGE_REQUESTS = "Wikipedia:合并请求"
+ITN_CANDIDATES = "Wikipedia:新闻动态候选"
 COPYVIO_BOARD = "Wikipedia:頁面存廢討論/疑似侵權"
 AI_BOARD = "Wikipedia:頁面存廢討論/人工智能推定移除"
 PAGE_BACKLOG = "Wikipedia:頁面存廢討論/積壓討論"
@@ -77,6 +78,7 @@ def source_titles(
     boards = [
         *COMMUNITY_SOURCES.values(),
         MERGE_REQUESTS,
+        ITN_CANDIDATES,
         COPYVIO_BOARD,
         AI_BOARD,
         PAGE_BACKLOG,
@@ -92,12 +94,12 @@ def source_titles(
         for offset in range(FEATURED_SCHEDULE_DAYS + 1):
             date = day + dt.timedelta(days=offset)
             label = f"{date.month}月{date.day}日"
-            boards.append(f"Wikipedia:典范条目/{date.year}年{label}")
+            boards.extend((
+                f"Wikipedia:典范条目/{date.year}年{label}",
+                f"Wikipedia:优良条目/{date.year}年{label}",
+            ))
             if offset <= HOMEPAGE_FORECAST_DAYS:
-                boards.extend((
-                    f"Wikipedia:优良条目/{date.year}年{label}",
-                    f"Wikipedia:历史上的今天/{label}",
-                ))
+                boards.append(f"Wikipedia:历史上的今天/{label}")
     return (
         (103, central),
         *(

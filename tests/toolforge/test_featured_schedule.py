@@ -1,4 +1,4 @@
-"""Verify the saved featured article schedule for Project activity."""
+"""Verify the saved Main Page schedule for Project activity."""
 
 from __future__ import annotations
 
@@ -12,6 +12,7 @@ from test_section_cache import DashboardFixture
 from wiki_fixtures import article_url
 
 from data.website import dashboard_forecasts, valid_homepage_forecast
+from shared.review_sources import source_titles
 
 _START = dt.date(2026, 10, 13)
 _TODAY = "Wikipedia:典范条目/2026年10月13日"
@@ -20,9 +21,9 @@ _SUBJECT = "任天堂DSi"
 _ONLY_RECOGNIZED = frozenset({"recognized"})
 
 
-def _daily_title(day: dt.date) -> str:
+def _daily_title(day: dt.date, category: str = "典范条目") -> str:
     """Return the dated Wiki project page title."""
-    return f"Wikipedia:典范条目/{day.year}年{day.month}月{day.day}日"
+    return f"Wikipedia:{category}/{day.year}年{day.month}月{day.day}日"
 
 
 class FeaturedScheduleRefreshTests(DashboardFixture):
@@ -64,7 +65,7 @@ class FeaturedScheduleRefreshTests(DashboardFixture):
         return self.sources[title][0]
 
     def test_saved_schedule_covers_today_and_sparse_future_dates(self) -> None:
-        """Save only explicit project FAs across the full window."""
+        """Keep both daily slots for eligible project pages."""
         tomorrow = _START + dt.timedelta(days=1)
         last = _START + dt.timedelta(days=28)
         self.sources.update({
@@ -78,6 +79,14 @@ class FeaturedScheduleRefreshTests(DashboardFixture):
                 12,
             ),
             _daily_title(last): ("{{Wikipedia:典范条目/Nintendo DSi}}", 13),
+            _daily_title(last, "优良条目"): (
+                "{{Wikipedia:优良条目/Game list}}",
+                14,
+            ),
+            _daily_title(_START, "优良条目"): (
+                "{{Wikipedia:优良条目/Other game}}",
+                15,
+            ),
         })
         self.collectors["upcoming"].return_value = [
             {
@@ -93,22 +102,30 @@ class FeaturedScheduleRefreshTests(DashboardFixture):
         self.preload.assert_called_once()
         requested = tuple(self.preload.call_args.args[0])
         assert requested == tuple(
-            _daily_title(_START + dt.timedelta(days=offset))
+            _daily_title(_START + dt.timedelta(days=offset), category)
+            for category in ("典范条目", "优良条目")
             for offset in range(29)
+        )
+        monitored = set(source_titles("zhwiki", _START))
+        assert all(
+            (4, title.partition(":")[2]) in monitored for title in requested
         )
         forecasts = dashboard_forecasts(snapshot)["homepage"]
         assert forecasts["featured_schedule"] == [
             {
-                "title": _SUBJECT,
-                "url": article_url(_SUBJECT),
+                "title": title,
+                "url": article_url(title),
                 "date": day.isoformat(),
-                "kind": "fa",
+                "kind": kind,
                 "date_kind": "scheduled",
-                "source_url": (
-                    f"{article_url(_daily_title(day))}?oldid={revision}"
-                ),
+                "source_url": f"{article_url(source)}?oldid={revision}",
             }
-            for day, revision in ((last, 13), (_START, _TODAY_SOURCE[1]))
+            for day, title, kind, source, revision in (
+                (last, "Game list", "ga", _daily_title(last, "优良条目"), 14),
+                (last, _SUBJECT, "fa", _daily_title(last), 13),
+                (tomorrow, "Game list", "fl", _daily_title(tomorrow), 10),
+                (_START, _SUBJECT, "fa", _TODAY, _TODAY_SOURCE[1]),
+            )
         ]
         [upcoming] = forecasts["upcoming"]
         assert (upcoming["kind"], upcoming["date"]) == (
@@ -175,13 +192,30 @@ class FeaturedScheduleContractTests(TestCase):
             "date_kind": "scheduled",
             "source_url": f"{article_url(_TODAY)}?oldid={_TODAY_SOURCE[1]}",
         }
-        assert valid_homepage_forecast("featured_schedule", [today], end)
+        section = "featured_schedule"
+        good = {
+            **today,
+            "kind": "ga",
+            "source_url": (
+                f"{article_url(_daily_title(_START, '优良条目'))}?oldid=11"
+            ),
+        }
+        featured_list = {**today, "kind": "fl"}
+        assert valid_homepage_forecast(section, [today], end)
+        assert valid_homepage_forecast(section, [today, good], end)
+        assert valid_homepage_forecast(section, [featured_list, good], end)
+        assert not valid_homepage_forecast(
+            section, [today, featured_list], end
+        )
+        assert not valid_homepage_forecast(section, [good, good], end)
         assert not valid_homepage_forecast("upcoming", [today], end)
         for row in (
             {**today, "date": (_START - dt.timedelta(days=1)).isoformat()},
             {**today, "date": (_START + dt.timedelta(days=29)).isoformat()},
             {**today, "source_url": "https://example.org/blurb"},
-            {**today, "kind": "fl"},
+            {**today, "kind": "dyk"},
+            {**today, "source_url": article_url(_TODAY)},
+            {**today, "source_url": f"{article_url(_TODAY)}?oldid=0"},
             {**today, "date_kind": "estimated"},
         ):
             assert not valid_homepage_forecast("featured_schedule", [row], end)

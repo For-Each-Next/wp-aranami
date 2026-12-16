@@ -82,6 +82,15 @@ exact, visible page and revision. Omit the month if the history is
 missing, unverified or later than the ranked year. Recheck the evidence
 when reusing a ranking.
 
+## Scheduled Main Page appearances
+
+The dashboard retains `homepage_forecasts.featured_schedule` for the UTC
+observation date and the next 28 dates. Each day allows one featured
+assignment (`fa` or `fl`) and one good article (`ga`), up to 58 rows.
+Keep the resolved project title, article URL, display date, class,
+`scheduled` date kind and the dated source URL with its exact revision.
+The existing FA-only records remain valid.
+
 ## News appearance evidence
 
 The [homepage ledger](../../src/data/articles/homepage_data.py) uses
@@ -215,6 +224,20 @@ accepting existing dashboard snapshots. Publish recent GAR decisions in
 signed `closed_at` and a section permalink. Deletion alerts in
 `project_alerts.items` and `project_alerts.closed_items` can carry
 `relisted: true` when a verified log section has a relist notice.
+
+An `itnc` row in `project_alerts.items` carries the current article and
+page ID, the nomination day in `started_on`, a boolean `recent_death`,
+and `candidate_status` set to `open`, `posted` or `declined`. Record
+the board's `source_revision_id` and link to the same section on the
+current board and its permanent revision. These rows have no inferred
+signature or closure time and do not enter `closed_items`. Set
+`project_alerts.itnc_unavailable` to true and omit the candidates when
+the source cannot be verified. Older snapshots remain readable.
+
+When reading older dashboard and project alert snapshots, omit retired
+topic nominations and removals from both open and closed rows in memory.
+Keep the original size limits, validate the remaining rows and reject
+unknown kinds. New reports accept only tracked alert kinds.
 
 Mutable public tables can have a baseline under
 `cache/dataset-updates/<run>/<restriction-digest>/<filename-digest>.parquet`.

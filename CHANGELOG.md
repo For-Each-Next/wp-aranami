@@ -1,5 +1,17 @@
 # Aranami changelog
 
+## 2026.1216.4 · 16 December 2026
+
+- Shorten the Project activity shortcuts for copyright violations to
+  CV and substubs to SUB. Replace TFA with MP for scheduled Main Page
+  appearances by featured articles, featured lists and good articles.
+- List In the news candidates separately under ITNC with each
+  nomination's date and status.
+- Retire the FTC, FTRC and GTC alerts and shortcuts. Topic nominations
+  and removal discussions lack consistent markers and remain visible in
+  the regular discussion feed.
+- Keep external link labels inside parentheses in discussion summaries.
+
 ## 2026.1216.3 · 16 December 2026
 
 - Label the start, last comment, participants, comments and size of each

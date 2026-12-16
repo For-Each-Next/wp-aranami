@@ -143,11 +143,11 @@ _PROJECT_ACTIVITY_GROUPS = {
     # Deletion and key issues.
     "afd": "AfD",
     "mfd": "XfD",
-    "copyvio": "COPYVIO",
+    "copyvio": "CV",
     "llmprod": "LLM",
     "speedy": "CSD",
     "notability": "N",
-    "substub": "SUBSTUB",
+    "substub": "SUB",
     "rfc": "RfC",
     "edit_request": "ER",
     # Changes to scope and drafts.
@@ -155,7 +155,7 @@ _PROJECT_ACTIVITY_GROUPS = {
     "merge": "MRG",
     "move": "RM",
     "afc": "AFC",
-    # Article reviews, related topic reviews, and main-page appearances.
+    # Article reviews and main-page appearances.
     "fac": "FAC",
     "far": "FAR",
     "flc": "FLC",
@@ -167,11 +167,9 @@ _PROJECT_ACTIVITY_GROUPS = {
     "pr": "PR",
     "ppr": "PPR",
     "dykc": "DYKN",
+    "itnc": "ITNC",
     "reassess": "ASSESS",
-    "ftc": "FTC",
-    "ftrc": "FTRC",
-    "gtc": "GTC",
-    "tfa": "TFA",
+    "tfa": "MP",
 }
 _LOCALLY_OPENED_REVIEWS = frozenset({"acc", "bpan", "ppr", "reassess"})
 _REMOVAL_REVIEWS = frozenset({"far", "flrc", "gar"})
@@ -1468,7 +1466,11 @@ class _Page:
         Returns:
             The escaped subject, action and any byline.
         """
-        action_key = f"activity.action.{kind}"
+        action_key = (
+            "activity.action.itnc_recent_death"
+            if kind == "itnc" and item["recent_death"]
+            else f"activity.action.{kind}"
+        )
         target_kind = kind
         review = bool(item.get("review_url"))
         placement = item.get("tag_placement")
@@ -1537,6 +1539,10 @@ class _Page:
             sentence = escape(self.text("activity.closed_result")).format(
                 entry=sentence, status=self.text(status)
             )
+        elif kind == "itnc":
+            sentence = escape(self.text("activity.result")).format(
+                entry=sentence, status=self.text("activity.under_discussion")
+            )
         elif tooltip_id is None and (reason := item.get("reason")):
             sentence = escape(self.text("activity.result")).format(
                 entry=sentence, status=reason
@@ -1574,7 +1580,9 @@ class _Page:
                     details
                 ),
             )
-        if kind == "tfa" and (source_url := item.get("source_url")):
+        if kind in {"tfa", "tfl", "tga"} and (
+            source_url := item.get("source_url")
+        ):
             sentence = escape(self.text("activity.see")).format(
                 entry=sentence,
                 source=wiki_link(source_url, self.text("activity.blurb")),
@@ -1692,7 +1700,8 @@ class _Page:
             closed = item.get("closed_at") or item.get("closed_observed_at")
             if closed is None or recent_project_closure(closed, now):
                 openings.append((
-                    closed is None,
+                    closed is None
+                    and item.get("candidate_status", "open") == "open",
                     closed or period,
                     period,
                     item,
@@ -1710,8 +1719,11 @@ class _Page:
             key = f"{kind}:{item['page_id']}:{discussion or ''}"
             if case_id := item.get("case_id"):
                 key = json.dumps((kind, item["page_id"], discussion, case_id))
+            status = None
             if not opened:
                 key = json.dumps((key, item.get("started_at"), value))
+                result = item.get("candidate_status") or item["result"]
+                status = f"activity.outcome.{result}"
             tooltip_id = None
             if kind in _DELETION_ACTIVITY or (
                 kind == "merge"
@@ -1736,9 +1748,7 @@ class _Page:
                     "sentence": self._activity_sentence(
                         kind,
                         item,
-                        f"activity.outcome.{item['result']}"
-                        if not opened
-                        else None,
+                        status,
                         tooltip_id=tooltip_id,
                         recent=opened and _recent_activity(day, now),
                     ),
@@ -1748,7 +1758,7 @@ class _Page:
     def _activity_featured_slots(
         self, forecasts: Record, now: dt.datetime
     ) -> Iterator[tuple[str, Record]]:
-        """Yield scheduled featured articles and their daily blurbs."""
+        """Yield Main Page assignments and their dated blurbs."""
         today = now.date().isoformat()
         last = (
             now.date() + dt.timedelta(days=HOMEPAGE_FORECAST_DAYS)
@@ -1759,8 +1769,9 @@ class _Page:
             slots = forecasts.get("upcoming") or ()
         for item in sorted(slots, key=itemgetter("date", "title")):
             day = item["date"]
+            kind = item.get("kind")
             if (
-                item.get("kind") != "fa"
+                kind not in {"fa", "fl", "ga"}
                 or item.get("date_kind") != "scheduled"
                 or day < today
                 or (legacy and not today < day <= last)
@@ -1769,14 +1780,15 @@ class _Page:
             source = item.get("source_url")
             if source is None:
                 display_day = Interface("zh-hans").date(day)
-                source = title_url(f"Wikipedia:典范条目/{display_day}")
+                section = "优良条目" if kind == "ga" else "典范条目"
+                source = title_url(f"Wikipedia:{section}/{display_day}")
             yield (
                 "tfa",
                 {
-                    "key": f"{day}:{item['title']}",
+                    "key": f"{day}:{kind}:{item['title']}",
                     **self._activity_date(day),
                     "sentence": self._activity_sentence(
-                        "tfa",
+                        _SHOWCASE_TYPES[kind].lower(),
                         {**item, "source_url": source},
                         recent=_recent_activity(day, now),
                     ),
@@ -1835,6 +1847,12 @@ class _Page:
             if alerts is None
             else None
         )
+        notice = self.text(missing) if missing else None
+        empty = self.text("empty.section" if missing else "empty.period")
+        if alert_report.get("itnc_unavailable"):
+            unavailable = self.text("activity.itnc_unavailable")
+            notice = f"{notice} {unavailable}" if notice else unavailable
+            empty = notice
         shortcuts = [
             {
                 "key": kind,
@@ -1857,10 +1875,8 @@ class _Page:
                 for item in shortcuts
                 if item["anchor"]
             ],
-            "empty": None
-            if groups
-            else self.text("empty.section" if missing else "empty.period"),
-            "notice": self.text(missing) if missing and groups else None,
+            "empty": None if groups else empty,
+            "notice": notice if groups else None,
             "updated": self.report_updated(
                 snapshot, "reviews", "project_alerts", "recognized"
             ),

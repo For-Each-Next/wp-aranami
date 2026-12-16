@@ -326,6 +326,51 @@ class TestDashboardReportCache(DashboardFixture):
         assert not recovered["reports"][name]["failed"]
         self.reviews.assert_not_called()
 
+    def test_readers_retire_topic_reviews_without_losing_alerts(self) -> None:
+        """Read old open and closed alerts without rewriting files."""
+        name = "project_alerts"
+        snapshot = self._collect(only_reports=frozenset({name}))
+        private = self.cache / f"{name}.json"
+        public = self.cache / "dashboard.json"
+        record = read_snapshot(private)
+        current = {
+            "kind": "rfc",
+            "page_id": 11,
+            "title": "Game",
+            "url": "https://zh.wikipedia.org/wiki/Game",
+            "discussion_url": None,
+        }
+        closed = {
+            **current,
+            "kind": "merge",
+            "result": "completed",
+            "closed_at": self.clock.isoformat(),
+            "source_url": "https://zh.wikipedia.org/w/index.php?oldid=11",
+            "source_revision_id": 11,
+        }
+        old = {
+            "items": [dict(current, kind=k) for k in ("ftc", "gtc")],
+            "closed_items": [dict(closed, kind="ftrc")],
+        }
+        old["items"].append(current)
+        old["closed_items"].append(closed)
+        assert not valid_report_data(name, old, 1)
+        save_snapshot(private, {**record, "data": old})
+        save_snapshot(public, {**snapshot, name: old})
+        original = private.read_bytes(), public.read_bytes()
+        kept = {"items": [current], "closed_items": [closed]}
+        assert read_report_cache(private, name, 1, self.clock)["data"] == kept
+        assert read_dashboard(public)[name] == kept
+        assert (private.read_bytes(), public.read_bytes()) == original
+        for bad in (
+            [{**current, "kind": "unknown"}],
+            [{**current, "kind": []}],
+            [old["items"][0]] * 10_001,
+        ):
+            with self.subTest(count=len(bad)):
+                save_snapshot(private, {**record, "data": {"items": bad}})
+                assert read_report_cache(private, name, 1, self.clock) is None
+
     def test_project_alert_evidence_uses_both_saved_readers(self) -> None:
         """Retain differing discussions, precision and known zeroes."""
         name = "project_alerts"
@@ -1700,7 +1745,7 @@ class TestDashboardRefreshIntervals(DashboardFixture):
         assert not validate_dashboard_snapshot(first)
 
     def test_discussion_variant_contract_refreshes_only_reviews(self) -> None:
-        """Refresh saved discussions when adding language variants."""
+        """Rebuild reviews that did not number external links."""
         first = self._collect()
         path = self.cache / "reviews.json"
         record = read_snapshot(path)
@@ -1708,7 +1753,7 @@ class TestDashboardRefreshIntervals(DashboardFixture):
         previous_id = hashlib.sha256(
             (
                 "dashboard:reviews:nomination-sources:discussions:"
-                f"recent-outcomes:15:{interval}"
+                f"recent-outcomes:17:archived-gar:{interval}"
             ).encode(),
         ).hexdigest()
         record.update(config_id=previous_id, attempt_config_id=previous_id)

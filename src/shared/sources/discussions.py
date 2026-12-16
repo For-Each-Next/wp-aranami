@@ -394,7 +394,8 @@ class _VisibleText(HTMLParser):
         """Prepare a detached HTML fragment parser."""
         super().__init__(convert_charrefs=True)
         self._variants = variants
-        self._stack: list[tuple[str, bool, int, str]] = []
+        self._stack: list[tuple[str, bool, int, str | int]] = []
+        self._external_number = 0
         self._parts: list[str] = []
 
     def handle_starttag(
@@ -434,7 +435,15 @@ class _VisibleText(HTMLParser):
             ):
                 self._parts.append(label)
                 blocked = True
-            fallback = "" if blocked else _missing_label(tag, values)
+            fallback: str | int
+            if blocked:
+                fallback = ""
+            elif tag == "a" and {"external", "autonumber"} <= classes:
+                # Parsoid leaves numbering to the browser's CSS.
+                self._external_number += 1
+                fallback = self._external_number
+            else:
+                fallback = _missing_label(tag, values)
             self._stack.append((tag, blocked, len(self._parts), fallback))
 
     def handle_startendtag(
@@ -459,10 +468,13 @@ class _VisibleText(HTMLParser):
                     self._parts.append(" ")
                 break
 
-    def _restore_label(self, start: int, fallback: str) -> None:
-        """Recover an empty label while preserving Ping punctuation."""
+    def _restore_label(self, start: int, fallback: str | int) -> None:
+        """Recover CSS link numbers and missing mentions."""
         visible = _normalize("".join(self._parts[start:]))
-        if not visible or visible in {"@", "@\uff1a", "@:"}:
+        if isinstance(fallback, int):
+            if not visible:
+                self._parts[start:] = [f"[{fallback}]"]
+        elif not visible or visible in {"@", "@\uff1a", "@:"}:
             if start and self._parts[start - 1].endswith("@"):
                 fallback = fallback.removeprefix("@")
             elif visible.startswith("@") and not fallback.startswith("@"):

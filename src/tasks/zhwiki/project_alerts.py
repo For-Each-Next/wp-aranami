@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import logging
 import re
 from collections import defaultdict
 from dataclasses import dataclass, replace
@@ -15,12 +16,14 @@ import polars as pl
 from pywikibot import Page
 from pywikibot.page import BaseLink
 from pywikibot.site import Namespace
+from pywikibot.tools import first_upper
 
 from data.alert_metadata import AlertEvidence, AlertMetadata, tag_parser
 from data.website import (
     PROJECT_ALERT_TAG_PLACEMENT_KINDS,
     read_timestamp,
     recent_project_closure,
+    valid_report_data,
 )
 from shared.alert_sources import (
     ARTICLE_FLAGS,
@@ -31,6 +34,7 @@ from shared.alert_sources import (
 )
 from shared.review_sources import (
     FILE_LOG_PREFIX,
+    ITN_CANDIDATES,
     MERGE_REQUESTS,
     deletion_log_title,
 )
@@ -52,17 +56,13 @@ from tasks.zhwiki.deletion_discussions import (
     observe_deletion_log,
 )
 from tasks.zhwiki.deletion_log_sources import deletion_log_titles
+from tasks.zhwiki.itn_candidates import parse_itn_candidates
 from tasks.zhwiki.merge_requests import parse_merge_board
 from tasks.zhwiki.project_alert_submissions import (
     SUBMISSION_BOARDS,
     match_llmprod_submission,
     parse_llmprod,
     parse_submissions,
-)
-from tasks.zhwiki.topic_alerts import (
-    TOPIC_BOARD,
-    parse_topic_alerts,
-    topic_candidates,
 )
 
 if TYPE_CHECKING:
@@ -72,10 +72,11 @@ if TYPE_CHECKING:
     from pywikibot.site import BaseSite
 
     from data.alert_metadata import DeletionDiscussion, TagRevision
-    from data.website import ProjectAlert
+    from data.website import ProjectAlert, ProjectAlertReport
     from shared.sources.revisions import RevisionContent
     from shared.sources.wiki import SourcePage
 
+_LOGGER = logging.getLogger(__name__)
 _SPLIT_MONTH = r"^自[0-9]{4}年[0-9]{1,2}月需要拆分的条目$"
 _TALK_KINDS = frozenset(TALK_CATEGORIES.values())
 _DELETION_KINDS = frozenset({"afd", "rfd", "ffd", "cfd", "tfd", "mfd"})
@@ -809,46 +810,6 @@ def _moved_titles(
     return aliases
 
 
-def _topics(
-    site: BaseSite,
-    source: SourcePage,
-    sources: dict[str, SourcePage],
-    subjects: Mapping[str, _Subject],
-    facts: AlertMetadata,
-) -> Iterable[ProjectAlert]:
-    """Collect topic requests with their member lists.
-
-    Returns:
-        Topic activity whose candidate belongs to this project.
-    """
-    if source.revision is None:
-        return ()
-    candidates = topic_candidates(
-        site, source, include_closed=True, facts=facts
-    )
-    _load_titles(site, sources, candidates)
-    topic_pages = {title: sources[title] for title in candidates}
-    matches = parse_topic_alerts(
-        site,
-        candidates,
-        topic_sources=topic_pages,
-        project_titles=subjects.keys(),
-        facts=facts,
-    )
-    topic_subjects = {
-        title: _Subject(
-            item.revision.page_id,
-            item.namespace,
-            Page(site, item.title).title(with_ns=False),
-            None,
-            item.redirect,
-        )
-        for title, item in topic_pages.items()
-        if item.revision is not None
-    }
-    return _board_rows(site, topic_subjects, matches, source)
-
-
 def _merge_rows(
     site: BaseSite,
     sources: dict[str, SourcePage],
@@ -1003,12 +964,7 @@ def _central_rows(  # ruff: ignore[too-many-arguments]
         set(deletion_log_titles(site, now, _tagged_dates(marked), facts=facts))
         | previous_deletions.keys()
     )
-    boards = (
-        *daily_logs,
-        MERGE_REQUESTS,
-        TOPIC_BOARD,
-        *SUBMISSION_BOARDS.values(),
-    )
+    boards = (*daily_logs, MERGE_REQUESTS, *SUBMISSION_BOARDS.values())
     _load_titles(site, sources, boards)
     tagged = defaultdict(set)
     for item in marked:
@@ -1026,11 +982,7 @@ def _central_rows(  # ruff: ignore[too-many-arguments]
         previous=previous_deletions,
         now=now,
     )
-    board_cases = [
-        *_merge_rows(site, sources, subjects, facts),
-        *_topics(site, sources[TOPIC_BOARD], sources, subjects, facts),
-    ]
-    for row in board_cases:
+    for row in _merge_rows(site, sources, subjects, facts):
         (results if row.get("closed_at") else rows).append(row)
     ai_tags = {
         item.subject.page(site).title(): item.tag.evidence
@@ -1660,6 +1612,66 @@ def _recent_alert_results(
     ]
 
 
+def _news_candidates(
+    site: BaseSite,
+    subjects: Mapping[str, _Subject],
+    now: dt.datetime,
+) -> list[ProjectAlert] | None:
+    """Read current nominations separately from the other alert boards.
+
+    Returns:
+        Dated nominations of current articles, or none when the public
+        board revision or its structure cannot be verified.
+    """
+    if not subjects:
+        return []
+    try:
+        (board,) = read_current_pages(site, [ITN_CANDIDATES])
+        revision = board.revision
+        if (
+            board.redirect
+            or board.title != ITN_CANDIDATES
+            or board.namespace != Namespace.PROJECT
+            or revision is None
+            or revision.title != ITN_CANDIDATES
+        ):
+            return None
+        nominations = parse_itn_candidates(revision.text, today=now.date())
+    except Exception as error:  # ruff: ignore[blind-except] - One independent board may be unavailable.
+        _LOGGER.warning(
+            "ITN candidates unavailable (%s).", type(error).__name__
+        )
+        return None
+    rows = []
+    for entry in nominations:
+        subject = subjects.get(first_upper(entry.title))
+        if (
+            subject is None
+            or subject.namespace != Namespace.MAIN
+            or subject.redirect
+        ):
+            continue
+        row = _base_row(site, subject, "itnc")
+        row["started_on"] = entry.date.isoformat()
+        row["candidate_status"] = entry.status
+        row["recent_death"] = entry.recent_death
+        row["discussion_kind"] = "discussion"
+        row["discussion_url"] = _section_url(
+            site, f"{board.title}#{entry.heading}"
+        )
+        row["source_revision_id"] = revision.revision_id
+        row["source_url"] = _section_url(
+            site,
+            f"Special:PermanentLink/{revision.revision_id}#{entry.heading}",
+        )
+        rows.append(row)
+    return (
+        rows
+        if valid_report_data("project_alerts", {"items": rows}, 1)
+        else None
+    )
+
+
 def collect_alerts(
     site: BaseSite,
     membership: pl.DataFrame,
@@ -1667,7 +1679,7 @@ def collect_alerts(
     now: dt.datetime | None = None,
     previous: dict | None = None,
     metadata_path: Path | None = None,
-) -> dict[str, list[ProjectAlert]]:
+) -> ProjectAlertReport:
     """Read active project cases and recent decisions.
 
     Args:
@@ -1722,8 +1734,11 @@ def collect_alerts(
         )
     ]
     local = _tag_rows(site, marked, sources, central, facts)
-    items = _coalesce(central, local)
-    report = {"items": items}
+    nominations = _news_candidates(site, subjects, clock)
+    items = _coalesce([*central, *(nominations or [])], local)
+    report: ProjectAlertReport = {"items": items}
+    if nominations is None:
+        report["itnc_unavailable"] = True
     retained = _recent_alert_results(items, results, previous, clock)
     if retained:
         report["closed_items"] = retained

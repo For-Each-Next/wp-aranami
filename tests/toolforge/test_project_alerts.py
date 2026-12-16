@@ -15,7 +15,13 @@ from wiki_fixtures import offline_site
 
 from data.alert_metadata import AlertEvidence, AlertMetadata
 from data.website import valid_report_data
-from shared.review_sources import MERGE_REQUESTS, deletion_log_title
+from shared.config import PROJECT_TALK_PAGES
+from shared.review_sources import (
+    ITN_CANDIDATES,
+    MERGE_REQUESTS,
+    deletion_log_title,
+    source_titles,
+)
 from shared.sources.quarry.revisions import PageRevision, RevisionWindow
 from shared.sources.revisions import RevisionContent
 from shared.sources.wiki import SourcePage
@@ -100,6 +106,9 @@ class TestAlertSources(TestCase):
     ) -> None:
         """Replace source clients and keep the actual case parsers."""
         loaded = {item.title: item for item in sources}
+        loaded.setdefault(
+            ITN_CANDIDATES, _source(ITN_CANDIDATES, 400, 401, "= 建議區 =\n")
+        )
         identities = {
             item.revision.page_id: item for item in sources if item.revision
         }
@@ -141,6 +150,100 @@ class TestAlertSources(TestCase):
                 ],
             )
         )
+
+    def test_alerts_skip_the_project_talk_page(self) -> None:
+        """Read the central boards without mining general discussion."""
+        self._sources([], _marks())
+        project_alerts.collect_alerts(
+            offline_site(), _cohort("Game"), now=_NOW
+        )
+        requested = {
+            title
+            for fetch in project_alerts.read_current_pages.call_args_list
+            for title in fetch.args[1]
+        }
+        assert MERGE_REQUESTS in requested
+        assert PROJECT_TALK_PAGES["zhwiki"] not in requested
+
+    def test_news_nominees_follow_the_board_and_current_members(self) -> None:
+        """Keep the proposal date and status apart from appearances."""
+        now = dt.datetime(2026, 12, 16, 8, tzinfo=dt.UTC)
+        board = _source(
+            ITN_CANDIDATES,
+            400,
+            96121229,
+            "= 建議區 =\n== 12月8日 ==\n=== RD\uff1a麻枝准 ===\n"
+            "{{ITNc|article=麻枝准|status={{Status|+}}|RD=yes}}\n"
+            "=== Nominated ===\n{{ITNc|article=game_list|status={{Status}}}}\n"
+            "=== Earlier ===\n{{ITNc|article=Game list|status={{Status|-}}}}\n"
+            "=== Redirect ===\n{{ITNc|article=Old|status={{Status}}}}\n"
+            "=== Unrelated ===\n{{ITNc|article=Other|status={{Status}}}}\n",
+            stamp=now,
+        )
+        assert (4, "新闻动态候选") in source_titles("zhwiki", now.date())
+        self._sources([board], _marks())
+        members = _cohort("麻枝准", "Game_list", "Old").with_columns(
+            page_is_redirect=pl.col("page_title") == "Old"
+        )
+        site = offline_site()
+        result = project_alerts.collect_alerts(site, members, now=now)
+        assert valid_report_data("project_alerts", result, 1)
+        assert "closed_items" not in result
+        assert {
+            (row["page_id"], row["candidate_status"], row["recent_death"])
+            for row in result["items"]
+        } == {(1, "posted", True), (2, "open", False), (2, "declined", False)}
+        row = next(item for item in result["items"] if item["recent_death"])
+        assert row["kind"] == "itnc"
+        assert row["started_on"] == "2026-12-08"
+        assert unquote(row["discussion_url"]).endswith(
+            "/Wikipedia:新闻动态候选#RD\uff1a麻枝准"
+        )
+        assert unquote(row["source_url"]).endswith(
+            "/Special:PermanentLink/96121229#RD\uff1a麻枝准"
+        )
+        self._sources([], _marks())
+        assert project_alerts.collect_alerts(
+            site, members, now=now, previous=result
+        ) == {"items": []}
+
+    def test_news_unavailability_preserves_independent_alerts(self) -> None:
+        """Keep other cases when the candidate board cannot be read."""
+        site = offline_site()
+        board = _source(ITN_CANDIDATES, 400, 401, "Unsupported")
+        marks = _marks((1, "小小作品", _NOW))
+        self._sources([board], marks)
+        read = project_alerts.read_current_pages.side_effect
+
+        def unavailable(source: object, titles: list[str]) -> list[SourcePage]:
+            """Simulate an isolated failure during the board read.
+
+            Returns:
+                Any other requested source pages.
+
+            Raises:
+                OSError: The source board cannot be read.
+            """
+            if ITN_CANDIDATES in titles:
+                raise OSError
+            return read(source, titles)
+
+        for source in (
+            board,
+            replace(board, redirect=True),
+            replace(board, revision=None),
+            None,
+        ):
+            if source:
+                self._sources([source], marks)
+            else:
+                project_alerts.read_current_pages.side_effect = unavailable
+            result = project_alerts.collect_alerts(
+                site, _cohort("Game"), now=_NOW
+            )
+            assert valid_report_data("project_alerts", result, 1)
+            assert result["itnc_unavailable"]
+            assert [r["kind"] for r in result["items"]] == ["substub"]
 
     def test_previous_public_facts_skip_body_reads_after_restart(self) -> None:
         """Recheck history and reuse facts by revision."""
@@ -1118,6 +1221,41 @@ class TestAlertSources(TestCase):
 
 class TestProjectAlerts(TestCase):
     """Read existing alert marks by current project identities."""
+
+    @staticmethod
+    def test_candidate_cache_verifies_the_complete_source() -> None:
+        """Require a matching board, day, anchor and revision."""
+        root = "https://zh.wikipedia.org/wiki/"
+        row = {
+            "page_id": 1,
+            "title": "Game",
+            "url": root + "Game",
+            "kind": "itnc",
+            "started_on": "2026-11-26",
+            "candidate_status": "posted",
+            "recent_death": True,
+            "discussion_kind": "discussion",
+            "discussion_url": root + ITN_CANDIDATES + "#Game",
+            "source_revision_id": 11,
+            "source_url": root + "Special:PermanentLink/11#Game",
+        }
+        assert valid_report_data("project_alerts", {"items": [row]}, 1)
+        for invalid in (
+            {"started_on": "2026-11"},
+            {"started_on": None},
+            {"candidate_status": "guessed"},
+            {"recent_death": 1},
+            {"discussion_url": root + "Other#Game"},
+            {"source_url": root + "Special:PermanentLink/11#Other"},
+            {"source_revision_id": 12},
+            {"kind": "afd"},
+        ):
+            assert not valid_report_data(
+                "project_alerts", {"items": [row | invalid]}, 1
+            )
+        assert not valid_report_data(
+            "project_alerts", {"items": [row], "itnc_unavailable": True}, 1
+        )
 
     @staticmethod
     def test_subject_and_talk_categories_match_saved_page_ids() -> None:

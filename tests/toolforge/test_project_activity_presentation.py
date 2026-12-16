@@ -3,7 +3,9 @@
 import datetime as dt
 import json
 import re
+from html import unescape
 from unittest import TestCase
+from urllib.parse import unquote
 
 from webservice.browser import browser_document
 from webservice.pages import render_dashboard, render_reader_observations
@@ -13,8 +15,8 @@ _NOW = dt.datetime(2026, 10, 18, 12, tzinfo=dt.UTC)
 _ARTICLE = {"title": "Games", "url": "https://zh.wikipedia.org/wiki/Games"}
 _SOURCE = "https://zh.wikipedia.org/w/index.php?oldid=123#Games"
 _WORKFLOWS = (
-    "AfD XfD COPYVIO LLM CSD N SUBSTUB RfC ER SPL MRG RM AFC FAC FAR "
-    "FLC FLRC ACR GAN GAR BPAN PR PPR DYKN ASSESS FTC FTRC GTC TFA"
+    "AfD XfD CV LLM CSD N SUB RfC ER SPL MRG RM AFC FAC FAR "
+    "FLC FLRC ACR GAN GAR BPAN PR PPR DYKN ITNC ASSESS MP"
 )
 
 
@@ -62,6 +64,7 @@ class ProjectActivityPresentationTests(TestCase):
             labels = re.findall(r">([A-Za-z]+)</(?:a|abbr)>", links)
             assert " ".join(labels) == _WORKFLOWS
             assert f'<abbr title="{t("reviews.gan")}">GAN</abbr>' in links
+            assert f'<abbr title="{t("activity.itnc")}">ITNC</abbr>' in links
             assert "project-activity-gan" not in result
             assert t("activity.reviews_unavailable") in content
             assert links.count("<a ") == len(expected)
@@ -102,6 +105,90 @@ class ProjectActivityPresentationTests(TestCase):
         missing = _activity(render_dashboard({}, None, None, "en", _NOW))
         assert "Data is temporarily unavailable." in missing
         assert "project-activity-links" not in missing
+
+    @staticmethod
+    def test_news_candidates_use_nomination_dates_and_board_results() -> None:
+        """Keep board outcomes separate from Main Page dates."""
+        board = "https://zh.wikipedia.org/wiki/Wikipedia:新闻动态候选"
+        revision = "https://zh.wikipedia.org/wiki/Special:PermanentLink/123"
+        alerts = [
+            {
+                **_ARTICLE,
+                "page_id": 1,
+                "kind": "itnc",
+                "started_on": day,
+                "candidate_status": status,
+                "recent_death": status == "posted",
+                "discussion_kind": "discussion",
+                "discussion_url": f"{board}#{topic}",
+                "source_url": f"{revision}#{topic}",
+                "source_revision_id": 123,
+            }
+            for status, day, topic in (
+                ("declined", "2026-10-06", "Games_1"),
+                ("posted", "2026-10-17", "RD:_Games"),
+                ("open", "2026-10-08", "Games_2"),
+            )
+        ]
+        snapshot = {"project_alerts": {"items": alerts}}
+        for locale in ("en", "zh-hans", "zh-hant"):
+            t = Interface(locale).text
+            result = _activity(
+                render_dashboard(snapshot, None, None, locale, _NOW)
+            )
+            assert result == _activity(
+                render_reader_observations("/", snapshot, locale, _NOW)
+            )
+            assert 'href="#project-activity-itnc"' in result
+            assert 'href="#project-activity-tfa"' not in result
+            assert re.findall(r'<time datetime="([^"]+)"', result) == [
+                "2026-10-08",
+                "2026-10-17",
+                "2026-10-06",
+            ]
+            active, posted, declined = result.split("</li>")[:3]
+            assert t("activity.action.itnc") in active
+            assert t("activity.under_discussion") in active
+            assert f'href="{board}#Games_2"' in active
+            assert "project-activity-closed" not in active
+            assert t("activity.action.itnc_recent_death") in posted
+            assert t("activity.outcome.posted") in posted
+            assert f'href="{revision}#RD:_Games"' in posted
+            assert "project-activity-closed" in posted
+            assert t("activity.outcome.declined") in declined
+            assert f'href="{revision}#Games_1"' in declined
+            with browser_document("/?render=html", data_only=True):
+                model = render_dashboard(snapshot, None, None, locale, _NOW)
+            (group,) = json.loads(model)["context"]["project_activity"][
+                "groups"
+            ]
+            assert group["key"] == "itnc"
+            assert [row["closed"] for row in group["entries"]] == [
+                False,
+                True,
+                True,
+            ]
+
+    @staticmethod
+    def test_unavailable_news_board_does_not_hide_other_alerts() -> None:
+        """Keep an unavailable board distinct from an empty one."""
+        alert = {**_ARTICLE, "page_id": 1, "kind": "substub"}
+        for items in ([], [alert]):
+            snapshot = {
+                "project_alerts": {"items": items, "itnc_unavailable": True},
+                "reviews": {"items": []},
+            }
+            result = _activity(
+                render_dashboard(snapshot, None, None, "en", _NOW)
+            )
+            assert (
+                "In the news candidates are temporarily unavailable." in result
+            )
+            assert "No records." not in result
+            assert '<abbr title="In the news candidates">ITNC</abbr>' in result
+            assert ('href="#project-activity-substub"' in result) == bool(
+                items
+            )
 
     def test_speedy_deletion_credits_the_tag_editor(self) -> None:
         """Show a proposal byline when the tag editor is known."""
@@ -324,6 +411,86 @@ class ProjectActivityPresentationTests(TestCase):
         assert len(entries) == len(alerts)
         assert len({entry["key"] for entry in entries}) == len(alerts)
         assert all(discussion in entry["sentence"] for entry in entries)
+
+    @staticmethod
+    def test_main_page_group_keeps_distinct_slots_and_links() -> None:
+        """Name each slot in all languages at the historic anchor."""
+        schedule = [
+            {
+                **_ARTICLE,
+                "kind": kind,
+                "date_kind": "scheduled",
+                "date": day,
+                "source_url": f"https://zh.wikipedia.org/w/index.php?oldid={rid}",
+            }
+            for kind, day, rid in (
+                ("fa", "2026-10-19", 121),
+                ("fl", "2026-10-18", 122),
+                ("ga", "2026-10-18", 123),
+            )
+        ]
+        forecasts = {"featured_schedule": schedule}
+        for locale in ("en", "zh-hans", "zh-hant"):
+            t = Interface(locale).text
+            result = _activity(
+                render_dashboard(
+                    {}, None, None, locale, _NOW, forecasts=forecasts
+                )
+            )
+            assert 'href="#project-activity-tfa"' in result
+            assert ">MP</a>" in result
+            assert (
+                f'<h3 id="project-activity-tfa">{t("activity.tfa")}</h3>'
+                in result
+            )
+            for row in schedule:
+                assert t(f"activity.action.t{row['kind']}") in unescape(result)
+                assert f'href="{row["source_url"]}"' in result
+            with browser_document("/?render=html", data_only=True):
+                model = render_dashboard(
+                    {}, None, None, locale, _NOW, forecasts=forecasts
+                )
+            activity = json.loads(model)["context"]["project_activity"]
+            [group] = activity["groups"]
+            assert group["abbreviation"] == "MP"
+            entries = group["entries"]
+            assert len({row["key"] for row in entries}) == len(schedule)
+            assert [row["date"] for row in entries] == [
+                "2026-10-18",
+                "2026-10-18",
+                "2026-10-19",
+            ]
+
+    @staticmethod
+    def test_main_page_fallback_uses_the_correct_daily_sources() -> None:
+        """Keep older schedules separate from unconfirmed forecasts."""
+        upcoming = [
+            {
+                **_ARTICLE,
+                "date": "2026-10-19",
+                "kind": kind,
+                "date_kind": "scheduled",
+            }
+            for kind in ("fl", "ga")
+        ]
+        upcoming.append({
+            **upcoming[0],
+            "title": "Unconfirmed",
+            "date_kind": "estimated",
+        })
+        result = _activity(
+            render_dashboard(
+                {},
+                None,
+                None,
+                "zh-hant",
+                _NOW,
+                forecasts={"upcoming": upcoming},
+            )
+        )
+        assert "Unconfirmed" not in result
+        assert "Wikipedia:典范条目/2026年10月19日" in unquote(result)
+        assert "Wikipedia:优良条目/2026年10月19日" in unquote(result)
 
     @staticmethod
     def test_scheduled_featured_slots_have_pinned_blurbs() -> None:

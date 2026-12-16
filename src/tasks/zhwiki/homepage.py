@@ -71,6 +71,10 @@ _FEATURED_TYPES = {
     "Wikipedia:典范条目/": "fa",
     "Wikipedia:特色列表/": "fl",
 }
+_SCHEDULE_ROOTS = {
+    _FEATURED_ROOT: _FEATURED_TYPES,
+    _GOOD_ROOT: {_GOOD_ROOT: "ga"},
+}
 _BOLD = {"b", "strong"}
 _INLINE = {"i", "em", "span", "small", "big", "bdi", "bdo", "abbr"}
 _DISPLAY_TAGS = (
@@ -403,8 +407,7 @@ def _display(
     except NoPageError:
         source = root + _date_label(day - dt.timedelta(days=1))
         text = _day_text(source, day, read, read_at)
-    kinds = _FEATURED_TYPES if root == _FEATURED_ROOT else {_GOOD_ROOT: "ga"}
-    result = _scheduled_slot(read, source, text, kinds)
+    result = _scheduled_slot(read, source, text, _SCHEDULE_ROOTS[root])
     if result is None:
         message = "The daily homepage display has an unknown source format."
         raise ValueError(message)
@@ -592,10 +595,7 @@ def collect_upcoming(  # ruff: ignore[too-many-arguments]
         ValueError: The interval or an existing source is unsupported.
     """
     displays = []
-    for root, kinds in (
-        (_FEATURED_ROOT, _FEATURED_TYPES),
-        (_GOOD_ROOT, {_GOOD_ROOT: "ga"}),
-    ):
+    for root, kinds in _SCHEDULE_ROOTS.items():
         _prime_days(read, root, start, end)
         for day in _days(start, end):
             source = root + _date_label(day)
@@ -623,7 +623,7 @@ def collect_featured_schedule(
     *,
     url: Callable[[str], str],
 ) -> list[dict[str, str]]:
-    """Read explicitly assigned featured articles for Project activity.
+    """Read assigned Main Page slots for Project activity.
 
     Args:
         start: Inclusive UTC display date.
@@ -633,17 +633,19 @@ def collect_featured_schedule(
         url: URL builder bound to the collector's wiki client.
 
     Returns:
-        Matching FA assignments with dated blurb revision links.
+        Matching FA, FL and GA slots with dated blurb revision links.
 
     Raises:
         ValueError: The interval or source markup is unsupported.
     """
     slots = {
-        _FEATURED_ROOT + _date_label(day): day for day in _days(start, end)
+        root + _date_label(day): (day, kinds)
+        for root, kinds in _SCHEDULE_ROOTS.items()
+        for day in _days(start, end)
     }
     displays = []
     read.prime(slots)
-    for source, day in slots.items():
+    for source, (day, kinds) in slots.items():
         try:
             text = read(source)
         except NoPageError:
@@ -652,9 +654,9 @@ def collect_featured_schedule(
         if type(revision) is not int or revision <= 0:
             message = f"Missing source revision for {source}."
             raise ValueError(message)
-        slot = _scheduled_slot(read, source, text, _FEATURED_TYPES)
-        if slot is not None and slot[1] == "fa":
-            displays.append((slot[0], day, source, revision))
+        if slot := _scheduled_slot(read, source, text, kinds):
+            title, kind = slot
+            displays.append((title, kind, day, source, revision))
     _prime_subjects((title for title, *_ in displays), read.resolve_many)
     records = [
         {
@@ -662,10 +664,10 @@ def collect_featured_schedule(
             "date_kind": "scheduled",
             "source_url": f"{url(source)}?oldid={revision}",
         }
-        for title, day, source, revision in displays
-        for item in _items([title], day, read.resolve, url=url, kind="fa")
+        for title, kind, day, source, revision in displays
+        for item in _items([title], day, read.resolve, url=url, kind=kind)
     ]
-    return _finish(records, members)
+    return _finish(records, members, separate_kinds=True)
 
 
 def _template(code: Wikicode, name: str) -> Template:

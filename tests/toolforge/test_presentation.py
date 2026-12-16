@@ -999,6 +999,24 @@ def _browser_project_alerts() -> dict[str, object]:
                     },
                 ],
             },
+            {
+                "page_id": 116,
+                "title": "Game composer",
+                "url": title_url("Game composer"),
+                "kind": "itnc",
+                "started_on": "2026-10-08",
+                "candidate_status": "posted",
+                "recent_death": True,
+                "discussion_kind": "discussion",
+                "discussion_url": (
+                    title_url("Wikipedia:新闻动态候选") + "#RD:_Game_composer"
+                ),
+                "source_url": (
+                    title_url("Special:PermanentLink/46")
+                    + "#RD:_Game_composer"
+                ),
+                "source_revision_id": 46,
+            },
         ],
     }
 

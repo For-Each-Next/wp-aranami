@@ -16,12 +16,16 @@ Chinese project observation before it replaces
 late. Traffic has its own daily data date.
 
 - **Project activity** groups reviews, maintenance cases and scheduled
-  featured articles. Follow the discussion, decision or blurb link for
+  Main Page appearances. Follow the discussion, decision or blurb link for
   context. [Review sources](../../src/shared/review_sources.py) include
   nomination boards and project categories.
   [Alerts](../../src/tasks/zhwiki/project_alerts.py) combine tags, logs
   and discussions for cases such as deletions, moves, merges and splits.
   Separate requests can share a page or section.
+  Project talk has no consistent marker for topic nominations or
+  removals. Preserve those discussions in the normal talk feed and
+  omit them from the alert collector. The newsletter continues to count
+  recognized topics from its own sources.
   An explicit relist notice on a deletion discussion applies to that
   round, including after closure. Its signature does not count as a vote,
   reply or new opening. Date a tag placement from the revision adding
@@ -38,6 +42,28 @@ late. Traffic has its own daily data date.
   revision. Sampling cannot establish uninterrupted presence. Missing
   or restricted evidence leaves the date unknown. Subsequent cycles
   reuse verified results and retry outstanding reads.
+- **In the news candidates** (ITNC) covers nominations that are still
+  on the [Chinese board](https://zh.wikipedia.org/wiki/Wikipedia:新闻动态候选).
+  The [parser](../../src/tasks/zhwiki/itn_candidates.py) reads a single
+  opening `{{ITNc}}`. Match its `article` field to a current nonredirect
+  article in the project. `RD=yes` identifies a recent death. An empty
+  `{{Status}}` is pending, `{{Status|+}}` indicates acceptance and
+  `{{Status|-}}` indicates rejection. A decision remains visible while
+  the proposal stays on the board. Ignore examples, replies, removal
+  requests, ambiguous sections and unsupported statuses. A missing or
+  unrecognized board cannot establish an empty suggestions area.
+  Read the month and day from the dated section using the UTC year,
+  with December of the previous year during January. The board date
+  does not establish when the article was displayed or the discussion
+  closed. This evidence never changes newsletter appearances or
+  talk-page repair suggestions.
+- **Main Page** (MP) lists the project's confirmed display assignments
+  for today and the next 28 UTC dates. The featured slot can hold a
+  featured article or a featured list. The good article slot is separate.
+  Follow **blurb** to the exact revision of the dated assignment. A
+  schedule can change before the day of display. Exclude unassigned
+  dates, estimates and subjects outside the project. News nominations
+  are separate from these assignments.
 - [Review classification](../../src/tasks/zhwiki/reviews.py) also determines
   which entries need a [nomination banner](../webservice/maintenance.md).
   The FAC, FLC and GAN boards also carry FAR, FLRC and GAR discussions.
@@ -67,9 +93,15 @@ late. Traffic has its own daily data date.
   in the same revision's rendered comments. A missing or ambiguous match
   leaves the opening blank. The collector converts headings and opening
   prose in batches for `zh`, `zh-cn`, `zh-tw`, `zh-hk`, `zh-mo`, `zh-sg`
-  and `zh-my`, preserving mentions and local conversion rules. Each
-  opening shows up to two sentences or 240 characters. The original
-  section and comment links stay the same across languages.
+  and `zh-my`, preserving mentions and local conversion rules. Keep
+  visible external-link labels. For empty `external autonumber` anchors,
+  supply the bracketed number normally drawn by the browser. Count
+  visible auto-numbered links within each comment, starting at one.
+  DiscussionTools supplies individual comments without the page counter.
+  Keep any number already present in the rendered text. Hidden elements
+  and reference lists supply neither labels nor numbers. Each opening
+  shows up to two sentences or 240 characters. The original section and
+  comment links stay the same across languages.
 - The [popular articles panel](../../src/tasks/website/pageviews.py)
   shows up to 12 project articles from the site's daily top 1,000.
   `website-pageviews` checks hourly. Missing lists permit a search back

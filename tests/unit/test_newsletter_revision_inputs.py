@@ -63,7 +63,9 @@ class HomepageSubjectTests(TestCase):
         start = _FIRST.date()
         end = start + dt.timedelta(days=1)
         source = "{{Wikipedia:典范条目/Game}}"
-        reader = Mock(spec=WikiReader, return_value=source)
+        reader = Mock(
+            spec=WikiReader, side_effect=[source, NoPageError(Mock())]
+        )
         reader.revision_id.return_value = 11
         reader.resolve.return_value = "Former"
         with patch.object(

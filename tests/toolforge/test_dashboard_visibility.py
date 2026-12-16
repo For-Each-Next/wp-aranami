@@ -452,6 +452,36 @@ class TestDashboardVisibility(TestCase):
         assert limited["reviews"]["items"] == []
         assert self.prepare() == self.read() == projected
 
+    def test_restricted_blurb_withdraws_only_its_slot(self) -> None:
+        """Remove an unavailable assignment and retain its neighbor."""
+        self.snapshot["reports"]["recognized"]["period"] = self.snapshot[
+            "period"
+        ]
+        rows = [
+            {
+                "title": "Game",
+                "url": _WIKI + "Game",
+                "date": "2026-11-02",
+                "kind": kind,
+                "date_kind": "scheduled",
+                "source_url": (
+                    f"{_WIKI}Wikipedia:{name}/2026年11月2日?oldid={revision}"
+                ),
+            }
+            for kind, name, revision in (
+                ("fl", "典范条目", 77),
+                ("ga", "优良条目", 88),
+            )
+        ]
+        self.snapshot["homepage_forecasts"] = {"featured_schedule": rows}
+        self.save()
+        self.store.unavailable(88, queue=False)
+        revision_invalidations.notify(self.runtime)
+        assert self.read()["homepage_forecasts"]["featured_schedule"] == []
+        projected = self.prepare()
+        assert projected == self.read()
+        assert projected["homepage_forecasts"]["featured_schedule"] == rows[:1]
+
     def test_restricted_news_source_withdraws_the_appearance(self) -> None:
         """Withdraw the card when the bulletin proof is unavailable."""
         self.snapshot["reports"]["news_history"]["period"] = self.snapshot[
@@ -474,6 +504,40 @@ class TestDashboardVisibility(TestCase):
         revision_invalidations.notify(self.runtime)
         assert self.prepare()["homepage"]["news"] == []
         assert self.read()["homepage"]["news"] == []
+
+    def test_itn_board_visibility_preserves_other_alerts(self) -> None:
+        """Mask a withdrawn nomination board and signal missing data."""
+        alert = {
+            "page_id": 1,
+            "title": "Game",
+            "url": _WIKI + "Game",
+            "kind": "substub",
+            "discussion_url": None,
+        }
+        nomination = {
+            **alert,
+            "kind": "itnc",
+            "started_on": "2026-11-01",
+            "discussion_kind": "discussion",
+            "discussion_url": _WIKI + "Wikipedia:新闻动态候选#Title",
+            "source_revision_id": 99,
+            "source_url": _WIKI + "Special:PermanentLink/99#Title",
+            "candidate_status": "open",
+            "recent_death": False,
+        }
+        self.snapshot["project_alerts"] = {"items": [alert, nomination]}
+        self.save()
+        revision_invalidations.notify(self.runtime)
+        assert self.prepare() == self.snapshot
+        self.store.unavailable(99, queue=False)
+        revision_invalidations.notify(self.runtime)
+        assert self.read()["project_alerts"]["itnc_unavailable"]
+        assert self.prepare()["project_alerts"] == {
+            "items": [alert],
+            "itnc_unavailable": True,
+        }
+        assert self.read()["project_alerts"]["items"] == [alert]
+        assert "itnc_unavailable" not in self.snapshot["project_alerts"]
 
     def test_alert_sources_and_tag_attribution(self) -> None:
         """Check alert evidence separately from the subject owner."""

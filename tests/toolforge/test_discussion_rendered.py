@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import datetime as dt
 import tempfile
+from dataclasses import replace
 from functools import partial
 from pathlib import Path
 from unittest import TestCase
@@ -19,6 +20,7 @@ from wiki_fixtures import article_url, offline_site
 from data.website import valid_report_data
 from shared.review_sources import DISCUSSION_VARIANTS
 from shared.sources.discussions import RenderedComment
+from tasks.zhwiki import review_cache
 from tasks.zhwiki.discussions import (
     _rendered_topics,  # ruff: ignore[import-private-name] - Verify revision matching.
     collect_discussions,
@@ -26,7 +28,12 @@ from tasks.zhwiki.discussions import (
 )
 from tasks.zhwiki.review_cache import ReviewCache
 from tasks.zhwiki.reviews import retain_review_results
-from webservice.pages import render_dashboard
+from webservice.browser import browser_document
+from webservice.pages import (
+    render_dashboard,
+    render_discussions,
+    render_reader_observations,
+)
 
 _NOW = dt.datetime(2026, 11, 9, 12, tzinfo=dt.UTC)
 _OPEN = "2026-10-28T17:47:00+00:00"
@@ -316,6 +323,76 @@ class TestRenderedTopicCache(TestCase):
             cache_directory=self.path.parent,
             **options,
         )
+
+    def test_reparse_missing_external_numbers_on_unchanged_talk(self) -> None:
+        """Retire an old parse and convert the bracketed text once."""
+        legacy = replace(
+            review_cache._DISCUSSION_CACHE,  # ruff: ignore[private-member-access]
+            contract="review-sources:discussion-variants:2:archived-gar",
+        )
+        with (
+            patch.object(review_cache, "_DISCUSSION_CACHE", legacy),
+            patch(
+                "tasks.zhwiki.discussions.read_comments",
+                return_value=_comments(self.revision, "舉例（）。"),
+            ),
+            patch(
+                "tasks.zhwiki.discussions.convert_discussion_texts",
+                return_value=("Topic", "舉例（）。"),
+            ),
+        ):
+            assert self.collect()[0]["extract"] == "舉例（）。"
+
+        def request(**parameters: object) -> Mock:
+            """Return a pinned comment or the converted markup."""
+            if parameters["action"] == "query":
+                return self.request(**parameters)
+            if parameters["action"] == "discussiontoolspageinfo":
+                assert parameters["oldid"] == self.revision
+                response = {
+                    "discussiontoolspageinfo": {
+                        "threaditemshtml": [
+                            {
+                                "id": "c-opening",
+                                "author": "MintCandy",
+                                "timestamp": _OPEN,
+                                "html": (
+                                    '舉例（<a class="external autonumber" '
+                                    'href="//example.test/"></a>）。'
+                                ),
+                            }
+                        ]
+                    }
+                }
+            else:
+                assert parameters["action"] == "parse"
+                assert "&#91;1&#93;" in parameters["text"]
+                assert "example.test" not in parameters["text"]
+                response = {"parse": {"text": parameters["text"]}}
+            return Mock(submit=Mock(return_value=response))
+
+        self.site.simple_request.side_effect = request
+        (row,) = self.collect()
+        label = "舉例（[1]）。"
+        assert row["extract"] == label
+        assert row["extract_variants"] == dict.fromkeys(
+            DISCUSSION_VARIANTS, label
+        )
+        self.site.simple_request.reset_mock()
+        assert self.collect() == [row]
+        self.site.simple_request.assert_not_called()
+        snapshot = {"reviews": {"items": [], "discussions": [row]}}
+        for path, render in (
+            ("/", render_dashboard),
+            ("/discussions/", render_discussions),
+        ):
+            args = (snapshot, {}, {}, "zh-hant", _NOW)
+            assert label in render(*args)
+            with browser_document(path + "?render=html", data_only=True):
+                assert label in render(*args)
+            assert label in render_reader_observations(
+                path, snapshot, "zh-hant", _NOW
+            )
 
     def test_partial_conversion_retries_only_missing_languages(self) -> None:
         """Preserve complete languages through errors and a deadline."""

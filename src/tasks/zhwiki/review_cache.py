@@ -94,7 +94,7 @@ DISCUSSION_SCHEMA = ITEM_SCHEMA | {
 _DISCUSSION_CACHE = replace(
     _CACHE,
     schema=_SCHEMA | {"items": pl.List(pl.Struct(DISCUSSION_SCHEMA))},
-    contract="review-sources:discussion-variants:2:archived-gar",
+    contract="review-sources:discussion-variants:3:autonumber",
 )
 
 _LINK_SCHEMA = {

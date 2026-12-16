@@ -89,10 +89,15 @@
     "zh-hans": "快速链接",
     "zh-hant": "快速連結"
   },
+  "activity.itnc": {
+    "en": "In the news candidates",
+    "zh-hans": "新闻动态候选",
+    "zh-hant": "新聞動態候選"
+  },
   "activity.tfa": {
-    "en": "Scheduled main-page appearances",
-    "zh-hans": "首页内容展示",
-    "zh-hant": "首頁內容展示"
+    "en": "Main Page appearances",
+    "zh-hans": "首页展示",
+    "zh-hant": "首頁展示"
   },
   "activity.afd": {
     "en": "Articles for deletion",
@@ -129,16 +134,6 @@
     "zh-hans": "小小作品",
     "zh-hant": "小小作品"
   },
-  "activity.ftc": {
-    "en": "Featured topic nominations",
-    "zh-hans": "典范话题评选",
-    "zh-hant": "典範話題評選"
-  },
-  "activity.gtc": {
-    "en": "Good topic nominations",
-    "zh-hans": "优良话题评选",
-    "zh-hant": "優良話題評選"
-  },
   "activity.far": {
     "en": "Featured article reviews",
     "zh-hans": "典范条目重审",
@@ -148,11 +143,6 @@
     "en": "Featured list removal candidates",
     "zh-hans": "特色列表重审",
     "zh-hant": "特色列表重審"
-  },
-  "activity.ftrc": {
-    "en": "Featured and good topic removal candidates",
-    "zh-hans": "话题除名",
-    "zh-hant": "話題除名"
   },
   "activity.gar": {
     "en": "Good article reassessments",
@@ -389,6 +379,21 @@
     "zh-hans": "已完成",
     "zh-hant": "已完成"
   },
+  "activity.under_discussion": {
+    "en": "under discussion",
+    "zh-hans": "讨论中",
+    "zh-hant": "討論中"
+  },
+  "activity.outcome.posted": {
+    "en": "Accepted",
+    "zh-hans": "已采用",
+    "zh-hant": "已採用"
+  },
+  "activity.outcome.declined": {
+    "en": "Declined",
+    "zh-hans": "未采用",
+    "zh-hant": "未採用"
+  },
   "activity.position.delete": {
     "en": "{count} for deletion",
     "zh-hans": "{count}人主张删除",
@@ -549,10 +554,30 @@
     "zh-hans": "预定登上首页的典范条目栏目",
     "zh-hant": "預定登上首頁的典範條目欄目"
   },
+  "activity.action.tfl": {
+    "en": "is scheduled as Today's Featured List",
+    "zh-hans": "预定登上首页的特色列表栏目",
+    "zh-hant": "預定登上首頁的特色列表欄目"
+  },
+  "activity.action.tga": {
+    "en": "is scheduled as Today's Good Article",
+    "zh-hans": "预定登上首页的优良条目栏目",
+    "zh-hant": "預定登上首頁的優良條目欄目"
+  },
   "activity.action.dykc": {
     "en": "was nominated for DYK",
     "zh-hans": "提名DYK",
     "zh-hant": "提名DYK"
+  },
+  "activity.action.itnc": {
+    "en": "was nominated for In the news",
+    "zh-hans": "获提名登上「新闻动态」",
+    "zh-hant": "獲提名登上「新聞動態」"
+  },
+  "activity.action.itnc_recent_death": {
+    "en": "was nominated for Recent deaths",
+    "zh-hans": "获提名列入「最近逝世」",
+    "zh-hant": "獲提名列入「最近逝世」"
   },
   "activity.action.afd": {
     "en": "is listed for deletion discussion",
@@ -659,11 +684,6 @@
     "zh-hans": "提名参选特色列表",
     "zh-hant": "提名參選特色列表"
   },
-  "activity.action.ftc": {
-    "en": "is nominated as a featured topic",
-    "zh-hans": "已被提名参选典范话题",
-    "zh-hant": "已被提名參選典範話題"
-  },
   "activity.action.acc": {
     "en": "was submitted for A-class review",
     "zh-hans": "提交甲级评审",
@@ -689,11 +709,6 @@
     "zh-hans": "开启乙上级条目评审",
     "zh-hant": "開啟乙上級條目評審"
   },
-  "activity.action.gtc": {
-    "en": "is nominated as a good topic",
-    "zh-hans": "已被提名参选优良话题",
-    "zh-hant": "已被提名參選優良話題"
-  },
   "activity.action.far": {
     "en": "was submitted for featured article review",
     "zh-hans": "提请典范条目重审",
@@ -703,11 +718,6 @@
     "en": "was nominated for featured list removal",
     "zh-hans": "提请特色列表重审",
     "zh-hant": "提請特色列表重審"
-  },
-  "activity.action.ftrc": {
-    "en": "is nominated for topic removal",
-    "zh-hans": "已被提请话题除名",
-    "zh-hant": "已被提請話題除名"
   },
   "activity.action.gar": {
     "en": "was submitted for good article reassessment",
@@ -793,6 +803,11 @@
     "en": "Maintenance alerts are temporarily unavailable.",
     "zh-hans": "暂时无法获取维护动态。",
     "zh-hant": "暫時無法取得維護動態。"
+  },
+  "activity.itnc_unavailable": {
+    "en": "In the news candidates are temporarily unavailable.",
+    "zh-hans": "暂时无法获取新闻动态候选。",
+    "zh-hant": "暫時無法取得新聞動態候選。"
   },
   "activity.reviews_unavailable": {
     "en": "Article reviews are temporarily unavailable.",

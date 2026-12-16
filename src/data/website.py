@@ -11,7 +11,7 @@ import json
 import math
 import re
 from typing import TYPE_CHECKING, Literal, NotRequired, TypedDict
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
 from data import consistency as consistency_records
 from data.articles.homepage_data import NEWS_SOURCES
@@ -28,6 +28,7 @@ from shared.review_sources import (
     DISCUSSION_TEXT_LIMIT,
     DISCUSSION_VARIANTS,
     FEATURED_SCHEDULE_DAYS,
+    ITN_CANDIDATES,
 )
 from shared.support.files import atomic_writer, read_json_object
 from shared.support.timestamps import parse_utc_timestamp
@@ -40,7 +41,9 @@ MAX_SNAPSHOT_BYTES = 8 * 1024 * 1024
 
 def read_snapshot(path: Path) -> dict[str, object]:
     """Return a bounded JSON snapshot without starting collection."""
-    return read_json_object(path, MAX_SNAPSHOT_BYTES)
+    snapshot = read_json_object(path, MAX_SNAPSHOT_BYTES)
+    _drop_retired_alerts(snapshot.get("project_alerts"))
+    return snapshot
 
 
 SNAPSHOT_SCHEMA = 2
@@ -125,9 +128,7 @@ PROJECT_ALERT_TYPES = frozenset({
     "split",
     "llmprod",
     "afc",
-    "ftc",
-    "gtc",
-    "ftrc",
+    "itnc",
 })
 PROJECT_ALERT_TAG_PLACEMENT_KINDS = frozenset({"split", "merge", "move"})
 
@@ -177,6 +178,16 @@ class ProjectAlert(TypedDict):
     closed_at: NotRequired[str]
     closed_observed_at: NotRequired[str]
     result: NotRequired[str]
+    recent_death: NotRequired[bool]
+    candidate_status: NotRequired[Literal["open", "posted", "declined"]]
+
+
+class ProjectAlertReport(TypedDict):
+    """Keep board coverage distinct from a verified empty result."""
+
+    items: list[ProjectAlert]
+    closed_items: NotRequired[list[ProjectAlert]]
+    itnc_unavailable: NotRequired[Literal[True]]
 
 
 def read_timestamp(value: object) -> dt.datetime | None:
@@ -535,8 +546,17 @@ def _valid_appearance_row(row: object, section: str, end: dt.date) -> bool:
     return True
 
 
+def scheduled_revision(row: dict) -> int | None:
+    """Return the revision pinned by an assignment's dated blurb."""
+    url = row.get("source_url")
+    if not _cache_wiki_url(url):
+        return None
+    match = re.fullmatch(r"oldid=([1-9][0-9]{0,18})", urlsplit(url).query)
+    return int(match[1]) if match and int(match[1]) < 2**63 else None
+
+
 def _valid_featured_schedule(rows: object, end: dt.date) -> bool:
-    """Check one explicit featured article per assigned UTC day.
+    """Check one FA or FL slot and one GA slot per UTC day.
 
     Returns:
         Whether every in-range assignment has a blurb.
@@ -545,17 +565,18 @@ def _valid_featured_schedule(rows: object, end: dt.date) -> bool:
     stop = (end + dt.timedelta(days=FEATURED_SCHEDULE_DAYS)).isoformat()
     return (
         isinstance(rows, list)
-        and len(rows) <= FEATURED_SCHEDULE_DAYS + 1
+        and len(rows) <= 2 * (FEATURED_SCHEDULE_DAYS + 1)
         and all(
             _valid_appearance_row(row, "featured_schedule", end)
-            and row.get("kind") == "fa"
+            and row.get("kind") in {"fa", "fl", "ga"}
             and row.get("date_kind") == "scheduled"
             and isinstance(row["date"], str)
             and first <= row["date"] < stop
-            and _cache_wiki_url(row.get("source_url"))
+            and scheduled_revision(row) is not None
             for row in rows
         )
-        and len({row["date"] for row in rows}) == len(rows)
+        and len({(row["date"], row["kind"] == "ga") for row in rows})
+        == len(rows)
     )
 
 
@@ -1062,6 +1083,34 @@ def _valid_alert_case(row: dict[str, object], case_id: object) -> bool:
     )
 
 
+def _valid_candidate(row: dict) -> bool:
+    """Require one public board revision and a dated nomination.
+
+    Returns:
+        Whether a candidate points to the same live and saved section.
+    """
+    if row["kind"] != "itnc":
+        return "candidate_status" not in row and "recent_death" not in row
+    if (
+        row.get("candidate_status") not in {"open", "posted", "declined"}
+        or type(row.get("recent_death")) is not bool
+        or len(row.get("started_on") or "") != len("YYYY-MM-DD")
+        or row.get("discussion_kind") != "discussion"
+        or row.get("source_revision_id") is None
+    ):
+        return False
+    live = urlsplit(row["discussion_url"])
+    source = urlsplit(row["source_url"])
+    return (
+        unquote(live.path) == f"/wiki/{ITN_CANDIDATES}"
+        and unquote(source.path)
+        == f"/wiki/Special:PermanentLink/{row['source_revision_id']}"
+        and bool(live.fragment)
+        and live.fragment == source.fragment
+        and not (live.query or source.query or row.get("result"))
+    )
+
+
 def _valid_alert_row(row: object) -> bool:
     """Check an alert's source details and identity.
 
@@ -1074,11 +1123,39 @@ def _valid_alert_row(row: object) -> bool:
         and row["page_id"] > 0
         and row.get("kind") in PROJECT_ALERT_TYPES
         and _valid_alert_details(row)
+        and _valid_candidate(row)
         and (
             row.get("case_id") is None
             or _valid_alert_case(row, row["case_id"])
         )
     )
+
+
+def _alert_lists(value: dict[str, object]) -> tuple[list, list] | None:
+    """Return both alert lists within the pre-migration size limit."""
+    items = value.get("items")
+    closed = value.get("closed_items", [])
+    if (
+        not isinstance(items, list)
+        or not isinstance(closed, list)
+        or len(items) + len(closed) > _SECTION_RECORD_LIMIT
+    ):
+        return None
+    return items, closed
+
+
+def _drop_retired_alerts(value: object) -> None:
+    """Omit obsolete topic rows from freshly decoded schema-two data."""
+    if not isinstance(value, dict) or not (groups := _alert_lists(value)):
+        return
+    for rows in groups:
+        rows[:] = [
+            row
+            for row in rows
+            if not isinstance(row, dict)
+            or not isinstance(row.get("kind"), str)
+            or row["kind"] not in {"ftc", "ftrc", "gtc"}
+        ]
 
 
 def _valid_project_alerts(value: dict[str, object]) -> bool:
@@ -1087,18 +1164,23 @@ def _valid_project_alerts(value: dict[str, object]) -> bool:
     Returns:
         Whether saved alerts are valid and unique per discussion.
     """
-    items = value.get("items")
-    closed = value.get("closed_items", [])
-    if (
-        not isinstance(items, list)
-        or not isinstance(closed, list)
-        or len(items) + len(closed) > _SECTION_RECORD_LIMIT
+    if not (groups := _alert_lists(value)) or (
+        "itnc_unavailable" in value and value["itnc_unavailable"] is not True
     ):
         return False
+    items, closed = groups
+    board = None
     identities: dict[tuple[int, str], dict[str | None, set[str | None]]] = {}
     for row in items:
         if not _valid_alert_row(row) or _closure_fields(row) != (None, None):
             return False
+        if row["kind"] == "itnc":
+            if value.get("itnc_unavailable") or board not in {
+                None,
+                row["source_revision_id"],
+            }:
+                return False
+            board = row["source_revision_id"]
         case_id = row.get("case_id")
         discussion = (
             row["discussion_url"]
@@ -1431,6 +1513,8 @@ def read_report_cache(
         attempted = read_timestamp(record.get("attempted_at"))
         observed = read_timestamp(record.get("observed_at"))
         data = record["data"]
+        if name == "project_alerts":
+            _drop_retired_alerts(data)
         window = (
             days
             if days is not None

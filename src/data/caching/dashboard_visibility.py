@@ -20,7 +20,11 @@ from data.paths import storage_path
 from data.project_revision_database import CONFIG_PATH
 from data.revision_invalidations import restriction_identity
 from data.revisions import RevisionStore
-from data.website import APPEARANCE_SECTIONS, read_timestamp
+from data.website import (
+    APPEARANCE_SECTIONS,
+    read_timestamp,
+    scheduled_revision,
+)
 from shared.review_sources import PROJECT_CATEGORIES
 from shared.support.files import (
     atomic_json,
@@ -222,6 +226,19 @@ def _current(snapshot: dict, section: str, key: str) -> bool:
     )
 
 
+def _activity_source(
+    section: str, key: str, row: dict, talk: int | None
+) -> int | None:
+    """Return the saved revision underlying an activity row."""
+    if section == "reviews":
+        return _review_source(row, talk)
+    if key == "news":
+        return row.get("source_revision")
+    if key == "featured_schedule":
+        return scheduled_revision(row) or 0
+    return None
+
+
 def _evidence(
     runtime: Path,
     snapshot: dict,
@@ -284,11 +301,9 @@ def _evidence(
                 if row.get("creation_month")
                 or any(row.get(field) for field in _LEADS)
                 else None,
-                _review_source(row, talk_heads.get(row["title"]))
-                if section == "reviews"
-                else row.get("source_revision")
-                if key == "news"
-                else None,
+                _activity_source(
+                    section, key, row, talk_heads.get(row["title"])
+                ),
             )
 
 
@@ -404,6 +419,8 @@ def _mask(snapshot: dict, decisions: str | None) -> dict:
                 visible.append(cleared)
             elif action != _DROP:
                 visible.append(row)
+            elif section == "project_alerts" and row.get("kind") == "itnc":
+                result[section] = {**result[section], "itnc_unavailable": True}
         result[section] = {**result[section], key: visible}
     return result
 
@@ -413,6 +430,7 @@ def _fallback(snapshot: dict) -> str:
     return "".join(
         _DROP
         if section in {"reviews", "project_alerts"}
+        or key == "featured_schedule"
         or (key == "news" and row.get("source_revision") is not None)
         else _CLEAR
         for section, key, rows in _groups(snapshot)
@@ -437,7 +455,7 @@ def _source(runtime: Path, identity: tuple | None, epoch: tuple) -> str:
         message = "Dashboard visibility changed during preparation."
         raise ValueError(message)
     config = file_identity(runtime / CONFIG_PATH)
-    return str((1, identity[1:], epoch, config[1:] if config else None))
+    return str((2, identity[1:], epoch, config[1:] if config else None))
 
 
 def _saved(runtime: Path, source: str, size: int) -> str | None:

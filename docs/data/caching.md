@@ -94,6 +94,28 @@ six live sections to succeed against the same Chinese observation before
 replacing `dashboard.json`. Pageviews and newsletter have separate daily
 checks.
 
+Refresh project alerts on the next collection after retiring topic
+reviews. Discard their rows from fallback data before reusing earlier
+cases. The discussion collector still reads the project talk page.
+
+The updated project alert key also enables the current In the news
+candidate board. Include that title in the Chinese project capture and
+read its public revision separately from other boards. If the revision
+is missing, restricted, redirected or unsupported, keep the other
+alerts and retry the candidate board on the next observation. A
+verified empty board has no candidates and no availability warning.
+After a visibility change, withhold nominations from that revision
+until the dashboard visibility check confirms their source.
+
+Recheck the recognized section when adding featured lists and good
+articles to the [Main Page schedule](storage.md#scheduled-main-page-appearances).
+Reuse the subject parser for each exact daily revision. An unavailable
+schedule retains previously confirmed slots still in range. An observed
+empty schedule clears them. The short forecast remains an independent
+fallback when the schedule is absent. With a revision restriction,
+recheck the dated blurb revisions when preparing the dashboard. Omit
+unverified or withdrawn assignments from the visible schedule.
+
 The daily newsletter's shared homepage input includes the news source
 title and permanent revision link. Rebuild the previous input contract
 on the next scheduled collection. Current and archived drafts already
@@ -210,7 +232,10 @@ No read updates saved observations.
 The [discussion collector](../../src/tasks/zhwiki/discussions.py) retains
 the opening's rendered text up to 2,048 characters and converted labels
 privately with the source, kind and checked revision. A changed revision
-or conversion contract requires a fresh parse. It batches up to 50
+or conversion contract requires a fresh parse. The rendered-comment
+contract includes external-link numbering. Rebuild older parses and
+their language variants on the next reviews collection even if the talk
+revision is unchanged. The collector batches up to 50
 distinct headings and opening texts per language request, with up to
 28 requests per pass. A malformed response splits that batch in half
 within the same budget. A failing topic then gets separate requests so

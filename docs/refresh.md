@@ -60,6 +60,11 @@ enough time to finish any transition.
 | Daily newsletter | Successful newsletter history, then the daily source fetch |
 | Other scheduled wiki reports | Each report's own input bundle. Pageviews waits for the current project capture and daily snapshot outside worker slots. |
 
+The Chinese project capture requests both daily Main Page assignments
+for today and the next 28 UTC dates. The recognized content check reads
+the public heads for these [dated sources](tasks/project-activity.md)
+in one batch. The two-day newsletter forecast retains its own bounds.
+
 A slow daily traffic or badge source can finish after the dashboard.
 The website fetch checks introductions for the saved ranking within
 the same bounded pass as the live sections. Before changing the update

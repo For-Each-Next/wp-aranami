@@ -74,6 +74,50 @@ class TestRenderedComments(TestCase):
         assert rows[0].comment_id == "c-opening"
         assert rows[0].timestamp == "2026-10-28T17:47:00+00:00"
 
+    def test_autonumbered_external_links_have_comment_local_labels(
+        self,
+    ) -> None:
+        """Keep rendered names and supply CSS numbers in parentheses."""
+        named = (
+            '<a rel="mw:ExtLink" class="external text" '
+            'href="//example.test/first"><b>例子</b></a>'
+        )
+        number = (
+            '<a rel="mw:ExtLink nofollow" href="https://example.test/link" '
+            'class="external autonumber"></a>'
+        )
+        # Talk:中華人民共和國電子遊戲審查制度, revision 96016701.
+        rows = self.comments(
+            _comment(
+                f"<p>遊戲發行方（{named}）。</p>"
+                f"<p>以《黑神話·悟空》舉例（{number}），"
+                f"不參與遊戲收益分成（{number}）。</p>"
+            ),
+            _comment(f"另見（{number}）。", identifier="c-reply"),
+        )
+        assert {row.comment_id: row.text for row in rows} == {
+            "c-opening": (
+                "遊戲發行方（例子）。 以《黑神話·悟空》舉例（[1]），"
+                "不參與遊戲收益分成（[2]）。"
+            ),
+            "c-reply": "另見（[1]）。",
+        }
+
+    def test_only_visible_autonumber_anchors_use_a_number(self) -> None:
+        """Ignore hidden links, preserving existing text and numbers."""
+        link = '<a class="autonumber external" href="//example.test">'
+        (row,) = self.comments(
+            _comment(
+                f"<span hidden>{link}</a></span>"
+                f'<sup class="reference">{link}</a></sup>'
+                '<a class="external autonumber" hidden></a>'
+                '<a class="external text" title="hidden label"></a>'
+                '<a class="external free">example.test</a>'
+                f"（{link} </a>）{link}[23]</a>{link}標題</a>"
+            )
+        )
+        assert row.text == "example.test（[1]）[23]標題"
+
     def test_media_hidden_elements_and_references_are_not_body_prose(
         self,
     ) -> None:

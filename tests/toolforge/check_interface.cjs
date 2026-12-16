@@ -3533,12 +3533,12 @@ async function checkInterface(assetRoot) {
                     assert.equal(welcome.reviewDate, '2026-10-07', 'project activity includes the review opening date');
                     const groupKeys = ['activity.afd', 'activity.mfd', 'activity.notability', 'activity.substub', 'activity.rfc',
                         'activity.split', 'activity.merge', 'reviews.fac', 'reviews.flc', 'reviews.acc', 'reviews.gan',
-                        'reviews.bpan', 'reviews.pr', 'reviews.ppr', 'reviews.dykc', 'reviews.reassess'];
+                        'reviews.bpan', 'reviews.pr', 'reviews.ppr', 'reviews.dykc', 'activity.itnc', 'reviews.reassess'];
                     assert.deepEqual(welcome.groups, groupKeys.map(key => interfaceMessages[key][locale]), 'groups follow the Chinese project workflow');
-                    assert.deepEqual(welcome.quickLinks, ['AfD', 'XfD', 'N', 'SUBSTUB', 'RfC', 'SPL', 'MRG',
-                        'FAC', 'FLC', 'ACR', 'GAN', 'BPAN', 'PR', 'PPR', 'DYKN', 'ASSESS']);
-                    assert.deepEqual(welcome.emptyLabels, ['COPYVIO', 'LLM', 'CSD', 'ER', 'RM', 'AFC',
-                        'FAR', 'FLRC', 'GAR', 'FTC', 'FTRC', 'GTC', 'TFA']);
+                    assert.deepEqual(welcome.quickLinks, ['AfD', 'XfD', 'N', 'SUB', 'RfC', 'SPL', 'MRG',
+                        'FAC', 'FLC', 'ACR', 'GAN', 'BPAN', 'PR', 'PPR', 'DYKN', 'ITNC', 'ASSESS']);
+                    assert.deepEqual(welcome.emptyLabels, ['CV', 'LLM', 'CSD', 'ER', 'RM', 'AFC',
+                        'FAR', 'FLRC', 'GAR', 'MP']);
                     assert.ok(welcome.plainLabels, 'empty workflows use gray text outside the tab order');
                     assert.ok(welcome.destinations && welcome.linksFit, 'quick links wrap and name their matching workflow headings');
                     assert.ok(welcome.fullWidthGroups, 'workflow headings and lists stack at full content width');
@@ -3561,6 +3561,11 @@ async function checkInterface(assetRoot) {
                         '/wiki/Talk:Game#Review_dykc',
                     ]);
                     const alertsFor = key => welcome.alerts[interfaceMessages[key][locale]];
+                    const [candidate] = alertsFor('activity.itnc');
+                    assert.equal(candidate.date, '2026-10-08', 'the nomination date stays with the candidate');
+                    assert.ok(candidate.closed && candidate.text.includes(interfaceMessages['activity.action.itnc_recent_death'][locale]));
+                    assert.ok(candidate.text.includes(interfaceMessages['activity.outcome.posted'][locale]));
+                    assert.deepEqual(candidate.discussionLinks, ['/wiki/Special:PermanentLink/46#RD:_Game_composer']);
                     assert.deepEqual(alertsFor('activity.mfd').map(item => item.discussionLinks[0]), [
                         '/wiki/Wikipedia:頁面存廢討論/記錄/2026/10/16#Category:Games',
                         '/wiki/Wikipedia:頁面存廢討論/記錄/2026/10/08#Template:Game_list',

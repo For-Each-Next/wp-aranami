@@ -360,6 +360,7 @@ class TestSourcePayload(TestCase):
         }
         assert set(self.payload) == expected
         assert "src/tasks/project_data.py" in self.payload
+        assert "src/tasks/zhwiki/itn_candidates.py" in self.payload
         assert "src/data/project_data.py" in self.payload
         assert "src/data/caching/pageviews.py" in self.payload
         assert "src/webservice/pages.py" in self.payload

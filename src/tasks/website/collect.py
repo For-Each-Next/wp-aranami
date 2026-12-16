@@ -298,9 +298,9 @@ def _report_plan(  # ruff: ignore[too-many-arguments]
     due = []
     for name in REPORT_KEYS:
         source_id = (
-            "nomination-sources:discussions:recent-outcomes:17:archived-gar"
+            "nomination-sources:discussions:recent-outcomes:18:autonumber"
             if name == "reviews"
-            else "zhwiki-project-alert-discussions-and-recent-closures:7"
+            else "zhwiki-project-alert-discussions-and-recent-closures:8"
             if name == "project_alerts"
             else (
                 "zhwiki-video-games-consistency:article-history-projection:"
@@ -330,7 +330,7 @@ def _report_plan(  # ruff: ignore[too-many-arguments]
         if name in _SUBJECT_CONTRACTS:
             source_id += f":{_SUBJECT_CONTRACTS[name]}"
         if name == "recognized":
-            source_id += f":featured-schedule:{FEATURED_SCHEDULE_DAYS}"
+            source_id += f":main-page-schedule:{FEATURED_SCHEDULE_DAYS}"
         if name in {"newsletter", "recognized", "news_history"}:
             source_id += f":draft:{Issue.upcoming(clock.date()).value}"
         if name == "newsletter":
@@ -714,7 +714,7 @@ def _collect_featured_schedule(
     end: dt.date,
     previous_data: dict | None,
 ) -> dict:
-    """Refresh Project activity's explicit featured article assignments.
+    """Refresh Project activity's explicit Main Page assignments.
 
     Returns:
         A confirmed schedule or previously observed in-range entries.
@@ -731,13 +731,13 @@ def _collect_featured_schedule(
         )
     except Exception:
         _LOGGER.warning(
-            "Could not refresh the featured article schedule.",
+            "Could not refresh the Main Page schedule.",
             exc_info=True,
         )
     else:
         if valid_homepage_forecast(section, rows, end):
             return {section: rows}
-        _LOGGER.warning("Invalid featured article schedule.")
+        _LOGGER.warning("Invalid Main Page schedule.")
     previous = (previous_data or {}).get("homepage_forecasts", {})
     if section not in previous:
         return {}
