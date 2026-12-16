@@ -1,5 +1,11 @@
 # Aranami changelog
 
+## 2026.1216.0 · 16 December 2026
+
+- Restore figure downloads for 41 saved dates in the January 2027
+  newsletter. Each available figure includes the PNG, plotting source
+  and file description in three Chinese variants.
+
 ## 2026.1215.6 · 15 December 2026
 
 - Filter contributors to the selected articles in the Chinese and English

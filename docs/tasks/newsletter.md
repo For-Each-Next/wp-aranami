@@ -171,6 +171,15 @@ classification.
    and the [layout](../../src/tasks/zhwiki/newsletter/layout.py). When
    the main, quality or announcement page lacks a parsed layout, the
    collector searches the four preceding issues for a supported one.
+5. If a saved annual draft opens without its figure downloads, check
+   the [chart cache](../../src/webservice/newsletter_charts.py) for that
+   date. A renderer or font change can give the same facts a new cache
+   key. The latest draft can have downloads while older dates lack them.
+   With [backfill authorization](../administration.md), prepare only the
+   approved dates from their saved annual records. Keep the original
+   records and verify their hashes afterward. For each figure supported
+   by the day's facts, check the PNG, plotting source and file description
+   in all three language variants on the dated draft.
 
 The [publication tests](../../tests/toolforge/newsletter/test_publication.py)
 and [archive tests][archive-tests] cover rollover, freezing and interrupted
