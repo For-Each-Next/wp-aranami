@@ -1359,9 +1359,12 @@ def author_contribution_measurements(
         "contributed_bytes_label": kilobyte_label(totals["bytes"]),
     }
     if weights is not None:
+        score = totals["weighted"]
         measurements.update(
-            weighted_contribution=totals["weighted"],
-            weighted_contribution_label=_number(totals["weighted"]),
+            weighted_contribution=score,
+            weighted_contribution_label=_number(
+                None if score is None else score // 1000
+            ),
         )
     return measurements
 

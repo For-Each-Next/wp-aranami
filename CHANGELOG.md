@@ -2,6 +2,10 @@
 
 ## 2026.1216.7 · 16 December 2026
 
+- In all table settings, use the right chevron after the four reorder
+  buttons to hide a field and the left chevron to show it again.
+- Display weighted contributions in whole thousands. Sort by the full
+  score, highest first, when a reader selects this column.
 - Credit the editor directly in Chinese project activity entries for
   substub tags and proposed removal of suspected AI-generated content.
   Keep the original wording when no editor is known.

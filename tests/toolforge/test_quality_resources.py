@@ -2594,6 +2594,11 @@ class QualityDirectoryStorageTests(unittest.TestCase):
         )
         assert missing["weighted_contribution"] is None
         assert missing["weighted_contribution_label"] == "—"
+        totals = author_contribution_measurements(
+            [(1, 3_801_999, None), (2, 468, None)], None, weights
+        )
+        assert totals["weighted_contribution"] == 3_802_467
+        assert totals["weighted_contribution_label"] == "3\N{THIN SPACE}802"
 
     def _contributor_directory(
         self, data: dict
@@ -2805,7 +2810,7 @@ class QualityDirectoryStorageTests(unittest.TestCase):
         assert "Weighted contribution" in result.text
         assert (
             'data-weighted-contribution data-sort="9500" '
-            'class="analysis-number">9\N{THIN SPACE}500</td>' in result.text
+            'class="analysis-number">9</td>' in result.text
         )
         scores = ["25480", "16800", "5640"]
         for descending in (True, False):
@@ -3017,9 +3022,7 @@ class QualityDirectoryStorageTests(unittest.TestCase):
                 assert leader["credit"] == 12
                 assert leader["contributed_prose"] == 7300
                 assert leader["weighted_contribution"] == 204_400
-                assert leader["weighted_contribution_label"] == (
-                    "204\N{THIN SPACE}400"
-                )
+                assert leader["weighted_contribution_label"] == "204"
                 assert leader["contributed_bytes"] == 13_013
                 assert leader["contributed_bytes_label"] == "14"
                 native = client.get(

@@ -261,7 +261,7 @@
 <div class="ui-table"><div class="ui-table__table-wrapper table-scroll" tabindex="0" role="region" aria-label="{{ t.quality_authorship.authors }}">
 <table class="ui-table__table quality-data-table quality-author-directory"><caption class="visually-hidden">{{ t.quality_authorship.authors }}</caption><colgroup><col class="quality-column-ordinal"><col class="quality-column-title"><col class="quality-column-count"><col class="quality-column-prose"><col class="quality-column-size"><col class="quality-column-active">{% if not article_directory.counterpart %}<col class="quality-column-weighted">{% endif %}</colgroup>
 <thead><tr><th scope="col" class="ui-table__table__cell--align-number">#</th><th scope="col">{{ t.quality_analysis.author_filter }}</th><th scope="col" data-sort-type="number">{{ t.quality_authorship.main_article_count }}</th><th scope="col" data-sort-type="number" aria-sort="descending">{{ t.quality_analysis.prose }}</th><th scope="col" data-sort-type="number">{{ t.quality_analysis.source_size }}</th><th scope="col" data-sort-type="date">{{ t.quality_authorship.latest_active }}</th>
-{% if not article_directory.counterpart %}<th scope="col" data-sort-type="number" title="{{ t.quality_authorship.weighted_hint }}">{{ t.quality_authorship.weighted_contribution }}</th>{% endif %}</tr></thead>
+{% if not article_directory.counterpart %}<th scope="col" data-sort-type="number" data-first-sort="descending" title="{{ t.quality_authorship.weighted_hint }}">{{ t.quality_authorship.weighted_contribution }}</th>{% endif %}</tr></thead>
 <tbody>{% for author in quality_authorship.authors %}
 {{ quality_author_row(author) }}{% endfor %}</tbody>
 </table></div></div></div>

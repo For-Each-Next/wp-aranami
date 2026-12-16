@@ -23,10 +23,11 @@ totals with the [daily assessments](../data/assessments.md).
 
 ## Choose columns
 
-Open **Table settings** above a table. Use **+** to add a hidden field
-at the end of **Visible columns**. Use **−** to move it back to **Hidden
-columns**. The arrows move a field one place or directly to the first
-or last position. At least one field stays visible. **Restore defaults**
+Open **Table settings** above a table. The first four buttons move a
+visible field to the top, up one place, down one place or to the bottom.
+Use **›** after these buttons to hide the field. Use **‹** in **Hidden
+columns** to return it to the end of **Visible columns**.
+At least one field stays visible. **Restore defaults**
 restores the original fields and order for that table. Changes apply
 immediately and stay in the current browser tab.
 
@@ -200,10 +201,12 @@ observed for that account anywhere on the source wiki.
 In the Chinese directory, **Weighted contribution** multiplies the
 editor's surviving prose on each selected article by its current
 [grade weight](../data/assessments.md#measure-surviving-contributions)
-and adds the results. For example, 500 units on a B article and 100 on
-a GA article give 4,500. The column shows the full number and sorts the
-entire selection before paging. The same article and contribution period
-filters apply as for prose. A dash means no measured prose was available.
+and adds the results. The column displays whole thousands, dropping the
+remainder after summing. For example, a total of 3,802,467 appears as
+3 802. Select the heading to show the highest scores first. Select it
+again to reverse the order. Sorting uses the full totals across the
+selection before paging. The same article and contribution period filters
+apply as for prose. A dash means no measured prose was available.
 
 ### Filter contributions by date
 

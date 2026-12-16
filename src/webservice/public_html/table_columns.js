@@ -74,7 +74,10 @@ function fieldList(parent, title) {
     return list;
 }
 
-const columnIcons = {add: "add", remove: "subtract", top: "page-first", up: "arrow-up", down: "arrow-down", bottom: "page-last"};
+const columnIcons = {
+    top: "page-first", up: "arrow-up", down: "arrow-down", bottom: "page-last",
+    remove: "page-next", add: "page-previous",
+};
 
 function columnIcon(sheet, symbol) {
     const ns = "http://www.w3.org/2000/svg";
@@ -138,7 +141,7 @@ function columnChoice(index, heading, labels, sheet, change) {
         remove.disabled = total === 1;
         top.disabled = up.disabled = position === 0;
         down.disabled = bottom.disabled = position === total - 1;
-        actions.replaceChildren(remove, top, up, down, bottom);
+        actions.replaceChildren(top, up, down, bottom, remove);
     }
     function focus(action) {
         if (action === "remove") add.focus();

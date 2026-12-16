@@ -290,7 +290,7 @@ function renderAuthorTotals(row, {prose, bytes, weighted}, words) {
     const weightedCell = row.querySelector("[data-weighted-contribution]");
     if (weightedCell) {
         weightedCell.dataset.sort = weighted ?? "";
-        weightedCell.textContent = weighted == null ? "—" : groupedNumber(weighted);
+        weightedCell.textContent = weighted == null ? "—" : groupedNumber(Math.floor(weighted / 1000));
     }
 }
 

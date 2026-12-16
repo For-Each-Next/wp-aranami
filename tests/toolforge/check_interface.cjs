@@ -569,7 +569,7 @@ async function checkInterface(assetRoot) {
                 const visible = row => [...row.cells].filter(cell => !cell.hidden).map(cell => Number(cell.dataset.columnIndex));
                 const fields = () => visible(table.tHead.rows[0]);
                 const control = (action, index) => panel.querySelector('button[data-column-' + action + '="' + index + '"]');
-                const actions = ['remove', 'top', 'up', 'down', 'bottom'];
+                const actions = ['top', 'up', 'down', 'bottom', 'remove'];
                 const focusedOn = index => actions.some(action => control(action, index) === document.activeElement);`;
             const defaults = await evaluate(`(() => {
                 ${view}
@@ -580,7 +580,11 @@ async function checkInterface(assetRoot) {
                 const [left, right] = groups.map(group => group.getBoundingClientRect());
                 const rows = [...panel.querySelectorAll('fieldset li')];
                 const buttons = rows.flatMap(row => [...row.querySelectorAll('button')]);
-                const named = buttons.every(button => {
+                const named = rows.every(row => {
+                    const expected = row.closest('fieldset') === groups[0] ? actions : ['add'];
+                    return [...row.querySelectorAll('button')].every((button, index) =>
+                        button.hasAttribute('data-column-' + expected[index]));
+                }) && buttons.every(button => {
                     const icon = button.querySelector('svg, .cdx-icon');
                     return button.matches('.cdx-button--weight-quiet.cdx-button--icon-only') &&
                         button.getAttribute('aria-label')?.trim() && icon?.getBoundingClientRect().width > 0;
@@ -4188,6 +4192,25 @@ async function checkInterface(assetRoot) {
                     })()`);
                     assert.deepEqual(weighted, [...['description', 'weighted_contribution', 'weighted_hint'].map(key =>
                         interfaceMessages['quality_authorship.' + key][locale]), true], 'the contributor list explains its purpose and the visible weighted totals');
+                    assert.deepEqual(await evaluate(`(() => {
+                        const table = document.querySelector('.quality-author-directory');
+                        const heading = table.querySelector('th[data-first-sort="descending"]');
+                        const directions = [];
+                        for (const sign of [-1, 1]) {
+                            heading.querySelector('button').click();
+                            const scores = [...table.querySelectorAll('tbody tr:not([hidden]) [data-weighted-contribution]')]
+                                .filter(cell => cell.dataset.sort !== '');
+                            const totals = scores.map(cell => Number(cell.dataset.sort));
+                            const ordered = totals.every((n, i) => !i || (n - totals[i - 1]) * sign >= 0);
+                            const labels = scores.every((cell, i) =>
+                                cell.textContent.trim().replaceAll('\\u2009', '') === String(Math.floor(totals[i] / 1000)));
+                            directions.push([heading.getAttribute('aria-sort'), scores.length > 0 && ordered && labels]);
+                        }
+                        const prose = table.tHead.rows[0].cells[3];
+                        prose.querySelector('button').click();
+                        if (prose.getAttribute('aria-sort') !== 'descending') prose.querySelector('button').click();
+                        return directions;
+                    })()`), [['descending', true], ['ascending', true]], 'weighted scores start highest first and show only whole thousands');
                     await checkDistributionLayout(locale);
                     await checkQualityDistributions('initial', renderVue ? 'browser' : 'prepared');
                     const chartControls = await evaluate(`(() => [...document.querySelectorAll('[data-quality-chart]')].map(host => {

@@ -4472,9 +4472,9 @@
     "zh-hant": "加權貢獻"
   },
   "quality_authorship.weighted_hint": {
-    "en": "Each editor’s prose on each page is multiplied by the current grade weight, then summed. Unassessed, Stub and Start count 1, C 3, B 6, B+ 10, GA 15, A 21 and FA 28. Lists use the corresponding article weight.",
-    "zh-hans": "将编者在各条目的贡献篇幅乘以当前品质权重后相加。未评级、小、初为1，丙为3，乙为6，乙上为10，优良为15，甲为21，典范为28。列表采用对应条目的权重。",
-    "zh-hant": "將編者在各條目的貢獻篇幅乘以目前品質權重後相加。未評級、小、初為1，丙為3，乙為6，乙上為10，優良為15，甲為21，典範為28。列表採用對應條目的權重。"
+    "en": "Multiply the editor’s prose on each page by its current grade weight and add the results. The table shows whole thousands and sorts by the full total. Unassessed, Stub and Start count 1, C 3, B 6, B+ 10, GA 15, A 21 and FA 28. Lists use the corresponding article weight.",
+    "zh-hans": "将编者在各条目的贡献篇幅乘以当前品质权重后相加。总分除以1,000后只显示整数部分，排序按原始总分。未评级、小、初为1，丙为3，乙为6，乙上为10，优良为15，甲为21，典范为28。列表采用对应条目的权重。",
+    "zh-hant": "將編者在各條目的貢獻篇幅乘以目前品質權重後相加。總分除以1,000後只顯示整數部分，排序按原始總分。未評級、小、初為1，丙為3，乙為6，乙上為10，優良為15，甲為21，典範為28。列表採用對應條目的權重。"
   },
   "quality_authorship.period": {
     "en": "Contribution period",

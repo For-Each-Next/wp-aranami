@@ -207,9 +207,11 @@ remains a search control. Native and Vue views share these rules.
 Each table keeps its own order and at least one data column. The row
 number stays first on numbered tables. Show equal-width **Visible
 columns** and **Hidden columns** groups, stacked in narrow containers.
-Use quiet icon buttons to add or remove fields and to move a visible
-field to the top, up, down or to the bottom. Keep the actions together
-and omit row dividers. Disable invalid moves and removal of the final
+In every settings panel, show quiet buttons for first, up, down, last
+and hide in that order. The right chevron hides a visible field. The
+left chevron restores a hidden field to the end of the visible list.
+Keep the actions together and omit row dividers.
+Disable invalid moves and removal of the final
 visible field. Give each button a localized name with the field label
 and retain keyboard focus on the affected field. **Restore defaults**
 recovers the table's initial selection and order. Provide focusable
@@ -262,10 +264,14 @@ The Chinese project directory adds **Weighted contribution** at
 the default prose ordering. Compute [weighted totals](quality-analysis.md#check-contributor-credit)
 from the same saved grades, author evidence and confirmed filters as the
 prose column. Use the exact integer or null in the prepared and dynamic
-models, including summary author totals. Display a localized heading, a
-grouped number or a dash in native and Vue views. Missing values sort
-last. The English project directory retains its own grade scale and
-rejects this contributor sort column.
+models, including summary author totals. For display, divide the final
+sum by 1,000 and discard the fractional part. Group the digits with thin
+spaces in native and Vue views, including after local filtering. Explain
+the unit in the help text. The first click sorts by the full score in
+descending order even after rearranging columns. Another click reverses
+the order. Missing values show a dash and sort last. The English project
+directory retains its own grade scale and rejects this contributor sort
+column.
 
 On the monitor, keep the visible execution history controls in place
 when changing pages or using Back and Forward. Check the entire pager

@@ -1186,7 +1186,7 @@ function QualityContributors(context) {
                                         <th scope="col" data-sort-type="date">
                                             {display(t.quality_authorship.latest_active)}
                                         </th>
-                                        <th scope="col" data-sort-type="number" title={attribute(t.quality_authorship.weighted_hint)}>
+                                        <th scope="col" data-sort-type="number" data-first-sort="descending" title={attribute(t.quality_authorship.weighted_hint)}>
                                             {display(t.quality_authorship.weighted_contribution)}
                                         </th>
                                     </tr>

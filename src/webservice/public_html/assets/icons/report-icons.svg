@@ -6,7 +6,7 @@
     Revision: dcd478e318d99a0361723557d7ed135ffb57a682 (Codex icons 2.7.0).
     help-notice source: helpNotice.svg from https://www.npmjs.com/package/@wikimedia/codex-icons/v/2.8.0
     link-external source: linkExternal.svg from https://www.npmjs.com/package/@wikimedia/codex-icons/v/2.8.0
-    add, subtract, arrow-up and arrow-down source: cdxIconAdd, cdxIconSubtract, cdxIconArrowUp and cdxIconArrowDown from https://www.npmjs.com/package/@wikimedia/codex-icons/v/2.8.0
+    arrow-up and arrow-down source: cdxIconArrowUp and cdxIconArrowDown from https://www.npmjs.com/package/@wikimedia/codex-icons/v/2.8.0
     License: https://creativecommons.org/licenses/by/4.0/
     License notice: https://doc.wikimedia.org/codex/latest/style-guide/icons.html
     Adaptation: unchanged SVG geometry grouped into currentColor symbols.
@@ -43,12 +43,6 @@
   </symbol>
   <symbol id="sort-desc" viewBox="0 0 20 20" fill="currentColor">
     <path d="M5 8h10v1l-5 5-5-5z"/>
-  </symbol>
-  <symbol id="add" viewBox="0 0 20 20" fill="currentColor">
-    <path d="M11 9h7v2h-7v7H9v-7H2V9h7V2h2z"/>
-  </symbol>
-  <symbol id="subtract" viewBox="0 0 20 20" fill="currentColor">
-    <path d="M18 11H2V9h16z"/>
   </symbol>
   <symbol id="arrow-up" viewBox="0 0 20 20" fill="currentColor">
     <path d="M16.414 7.71 15 9.124l-4-4V19H9V5.124l-4 4L3.586 7.71l5.707-5.707h1.414z"/>

@@ -88,14 +88,14 @@ test("column controls use named Codex icons and retain the field explanation whe
         field.update(-1, 3);
         const [add] = actions.childNodes;
         assert.equal(actions.childNodes.length, 1);
-        assert.equal(icon(add), sheet + "#add");
+        assert.equal(icon(add), sheet + "#page-previous");
         assert.equal(add.getAttribute("aria-label"), labels.add.replace("{column}", name));
         add.handlers.click[0]();
         field.update(3, 4);
         assert.equal(label.childNodes[0], help);
-        assert.deepEqual(actions.childNodes.map(icon), ["subtract", "page-first", "arrow-up", "arrow-down", "page-last"].map(id => sheet + "#" + id));
-        assert.deepEqual(actions.childNodes.map(button => button.disabled), [false, false, false, true, true]);
-        actions.childNodes[1].handlers.click[0]();
+        assert.deepEqual(actions.childNodes.map(icon), ["page-first", "arrow-up", "arrow-down", "page-last", "page-next"].map(id => sheet + "#" + id));
+        assert.deepEqual(actions.childNodes.map(button => button.disabled), [false, false, true, true, false]);
+        actions.childNodes[0].handlers.click[0]();
         assert.deepEqual(changes, [[8, "add"], [8, "top"]]);
         field.update(0, 1);
         assert.ok(actions.childNodes.every(button => button.disabled));
@@ -128,6 +128,16 @@ test("the local contributor table weights only the selected measured prose", () 
     assert.equal(totals("3").weighted, 0);
     assert.equal(totals("4").weighted, null);
     assert.equal(totals().weighted, null);
+});
+
+test("weighted totals display whole thousands while preserving the full sort value", () => {
+    const score = {dataset: {}};
+    const row = {querySelector: key => key === "[data-weighted-contribution]" ? score : {dataset: {}}};
+    for (const [weighted, label] of [[null, "—"], [0, "0"], [999, "0"], [1999, "1"], [3802467, "3\u2009802"]]) {
+        context.renderAuthorTotals(row, {prose: null, bytes: null, weighted});
+        assert.equal(score.textContent, label);
+        assert.equal(score.dataset.sort, weighted ?? "");
+    }
 });
 
 test("filter instructions name the matching control in each language", () => {

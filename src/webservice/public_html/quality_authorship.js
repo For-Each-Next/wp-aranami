@@ -513,7 +513,7 @@ function initializePagedAuthorship(host, table, detail, form) {
         }
     }
     initializeQualitySort(headings, host.dataset.sortCaption, (position, button) => {
-        descending = column === position ? !descending : false;
+        descending = column === position ? !descending : headings[position].dataset.firstSort === "descending";
         column = position;
         page = 1;
         void render(button);
@@ -616,7 +616,7 @@ export function initializeQualityAuthorship(root = document) {
             pager.show(range, range.end - range.start, rows.length);
         }
         initializeQualitySort(headings, host.dataset.sortCaption, position => {
-            descending = column === position ? !descending : false;
+            descending = column === position ? !descending : headings[position].dataset.firstSort === "descending";
             column = position;
             page = 1;
             render();
