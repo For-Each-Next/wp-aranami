@@ -44,6 +44,9 @@ class NewsletterPublicationTests(unittest.TestCase):
         assert plan["active"] == ["2026-10", "2027-01"]
         assert plan["default_issue"] == "2026-10"
         assert plan["source"] == reader.sources[PUBLICATION_PAGE]
+        assert plan["source"]["label"] == "Module:PJ:VG/NL/data"
+        assert valid_lifecycle(plan)
+        plan["source"] = {**plan["source"], "label": "Module:VGNL/data"}
         assert valid_lifecycle(plan)
 
     def test_reporting_period_gates_quarter_and_annual_acquisition(

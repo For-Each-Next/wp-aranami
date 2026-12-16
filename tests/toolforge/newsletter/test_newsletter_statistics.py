@@ -239,7 +239,7 @@ class NewsletterStatisticsTests(TestCase):
             render_annual_feature(Issue(2027, 1), review),
         )
         chart = _chart(code, "class_count")
-        assert chart.get("title").value == "2025年年终条目品质概况"
+        assert chart.get("title").value.strip() == "2025年年终条目品质概况"
         assert json.loads(str(chart.get("data").value)) == {
             "FA": 10,
             "Bplus": 7,
@@ -415,7 +415,7 @@ class NewsletterStatisticsTests(TestCase):
         assert "歷年資料來源" not in text
         assert "! 年份 !! 新增优良条目" not in text
         assert "! 日期 !! 累计新条目推荐" not in text
-        trend = _chart(code, "dyk_trend")
+        trend = _chart(code, "annual_trends")
         points = json.loads(str(trend.get("data").value))
         assert points == dyk_points(review, 2026)
         assert points == {
@@ -432,7 +432,7 @@ class NewsletterStatisticsTests(TestCase):
         assert "总浏览量为3,660万" in text
         assert "[[:Special:PermaLink/123456789#月瀏覽量|1月]]" in text
         assert "* 2月：" in text
-        assert "|400px|thumb|right|" in str(trend)
+        assert "|400px|thumb|right\n" in str(trend)
 
 
 class AnnualFigureIntroductionTests(TestCase):
@@ -477,7 +477,7 @@ class AnnualFigureIntroductionTests(TestCase):
         for name in ("dyk_years", "creation_years"):
             review[name].append({"year": 2027, "count": 999})
         text = render_annual_feature(Issue(2027, 1), review)
-        chart = _chart(mwparserfromhell.parse(text), "dyk_trend")
+        chart = _chart(mwparserfromhell.parse(text), "annual_trends")
         points = json.loads(str(chart.get("data").value))
         assert points["years"][-1] == 2026
         assert points["dyk"][-1] == 2
@@ -495,7 +495,7 @@ class AnnualFigureIntroductionTests(TestCase):
             })
             del review[key]
             assert not dyk_points(review, 2026)
-            assert "|dyk_trend|" not in render_annual_feature(
+            assert "|annual_trends|" not in render_annual_feature(
                 Issue(2027, 1), review
             )
 
@@ -519,19 +519,24 @@ class AnnualFigureIntroductionTests(TestCase):
 
     @staticmethod
     def test_each_chart_is_one_self_contained_module_call() -> None:
-        """Use one line per block with no image placeholders."""
+        """Keep each invocation intact and on its own lines."""
         text = render_annual_feature(Issue(2027, 1), _partial_annual_review())
         for legacy in ("{{Graph:Chart", "{{File2", "{{Image frame", ".png"):
             assert legacy not in text
-        lines = [
-            line
-            for line in text.splitlines()
-            if "{{#invoke:PJ:VG/NL/graph|" in line
+        charts = [
+            template
+            for template in mwparserfromhell.parse(text).filter_templates(
+                recursive=False,
+            )
+            if template.name.strip() == "#invoke:PJ:VG/NL/graph"
         ]
-        functions = ("promotions", "dyk_trend", "class_count")
-        for function, line in zip(functions, lines, strict=True):
-            chart = _chart(mwparserfromhell.parse(line), function)
-            assert str(chart) == line
+        assert [chart.get("1").value for chart in charts] == [
+            "promotions",
+            "annual_trends",
+            "class_count",
+        ]
+        for chart in charts:
+            assert f"\n{chart}\n" in text
 
     @staticmethod
     def test_pie_pair_follows_one_inline_notice() -> None:
@@ -542,10 +547,14 @@ class AnnualFigureIntroductionTests(TestCase):
             render_annual_feature(Issue(2027, 1), review),
         )
         chart = _chart(code, "class_count")
-        assert chart.get("2").value == "350px"
-        assert chart.get("3").value == "center"
-        assert chart.get("title1").value == "2026年年终条目品质概况"
-        assert chart.get("title2").value == "2025年年终条目品质概况"
+        assert str(chart) == (
+            "{{#invoke:PJ:VG/NL/graph|class_count|350px|center\n"
+            "| title1 = 2026年年终条目品质概况\n"
+            '| data1 = {"FA": 10}\n'
+            "| title2 = 2025年年终条目品质概况\n"
+            '| data2 = {"FA": 10, "GA": 1234}\n'
+            "}}"
+        )
         assert json.loads(str(chart.get("data1").value)) == {"FA": 10}
         assert json.loads(str(chart.get("data2").value)) == {
             "FA": 10,
@@ -654,13 +663,19 @@ class AnnualFigureIntroductionTests(TestCase):
         popularity_intro = _preceding_introduction(articles, columns[1])
         assert "2025-11-01至2026-10-31統計期間內" not in popularity_intro
         assert "歷年新條目推薦累計數量如下：" not in text
-        dyk_chart = _chart(dyk, "dyk_trend")
+        dyk_chart = _chart(dyk, "annual_trends")
         caption = (
             "{{Badge|截至2026年10月31日}}  新條目推薦按入選次數計算，"
             "同一條目可多次入選。新增篇數按2026年10月29日現存專題條目及列表的"
             "[[toolforge:aranami/article-list/#analysis-years-heading|建立年份]]統計。"
         )
-        assert str(dyk_chart) in str(dyk).splitlines()
+        assert str(dyk_chart) == (
+            "{{#invoke:PJ:VG/NL/graph|annual_trends|400px|thumb|right\n"
+            f"| caption = {caption}\n"
+            '| data = {"years": [2023, 2024, 2025, 2026], '
+            '"dyk": [false, 0, false, 2], "articles": [500, 499, 660, 505]}\n'
+            "}}"
+        )
         points = json.loads(str(dyk_chart.get("data").value))
         assert points["years"][-1] == 2026
         assert str(dyk_chart.get("caption").value).strip() == caption

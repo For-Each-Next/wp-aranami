@@ -97,7 +97,7 @@ available. Each link opens the latest available data for its issue.
 If clipboard access fails, the browser selects the source for Ctrl+C or
 Command+C. **Edit page** opens the wiki editor with an attributed summary.
 Paste and merge the reviewed changes manually. Preview and inspect the
-diff before saving. Updating `Module:VGNL/data` is a
+diff before saving. Updating `Module:PJ:VG/NL/data` is a
 separate editorial action.
 
 ## If the preview fails

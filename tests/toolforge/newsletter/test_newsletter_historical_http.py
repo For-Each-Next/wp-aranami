@@ -30,7 +30,7 @@ _ISSUE = Issue.parse("2027-01")
 _COUNTS = dict.fromkeys(("total", "fa", "fl", "ga", "dyk", "bplus", "topics"))
 _URL = "/newsletter/?issue=2027-01&date=2026-10-31&lang=en"
 _UNKNOWN = "尚未取得歷年新條目推薦入選次數與條目建立年份的完整資料。"
-_TREND = "{{#invoke:PJ:VG/NL/graph|dyk_trend|"
+_TREND = "{{#invoke:PJ:VG/NL/graph|annual_trends|"
 _OLD_CHARTS = Path("data/webservice/newsletter-charts")
 
 
@@ -42,8 +42,12 @@ def _trend_data(text: str) -> dict[str, list[int | bool]]:
     """
     assert _UNKNOWN not in text
     assert "/newsletter/charts/" not in text
-    (line,) = (line for line in text.splitlines() if line.startswith(_TREND))
-    (trend,) = mwparserfromhell.parse(line).filter_templates(recursive=False)
+    assert text.count(_TREND) == 1
+    trend = mwparserfromhell.parse(text[text.index(_TREND) :]).nodes[0]
+    assert isinstance(trend, mwparserfromhell.nodes.Template)
+    assert trend.get("4").value.strip() == "right"
+    (badge,) = trend.get("caption").value.filter_templates()
+    assert badge.name.matches("Badge")
     return json.loads(str(trend.get("data").value))
 
 

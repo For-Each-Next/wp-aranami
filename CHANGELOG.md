@@ -1,5 +1,14 @@
 # Aranami changelog
 
+## 2026.1216.6 · 16 December 2026
+
+- Read the publication registry at its new title, `Module:PJ:VG/NL/data`.
+  Preserve the module namespace when a title starts with a namespace
+  alias, and keep saved drafts that cite the former title readable.
+- Put each named newsletter graph parameter on its own line. Keep each
+  JSON object together and place each comparison title above its data.
+  Use `annual_trends` for the DYK and article creation chart.
+
 ## 2026.1216.5 · 16 December 2026
 
 - Generate responsive newsletter charts with `Module:PJ:VG/NL/graph`.

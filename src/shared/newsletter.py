@@ -41,6 +41,20 @@ _QUARTER_MONTHS = 3
 _LAST_QUARTER_MONTH = 10
 
 
+def graph_call(*arguments: str, **options: str) -> str:
+    """Lay out an editable newsletter graph invocation.
+
+    Returns:
+        The positional arguments together, then one named field per
+        line. A final newline separates JSON from the closing braces.
+    """
+    return "\n".join((
+        "{{" + "|".join((GRAPH, *arguments)),
+        *(f"| {name} = {value}" for name, value in options.items()),
+        "}}",
+    ))
+
+
 def annual_dyk_category_labels(year: int) -> dict[str, tuple[str, str]]:
     """Describe the assignable DYK categories for a reporting year.
 

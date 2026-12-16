@@ -15,8 +15,11 @@ quarter in UTC. For example, `2027-01` covers October through December
 facts in January 2026.
 
 The [publication reader](../../src/tasks/zhwiki/newsletter/publication.py)
-reads `Module:VGNL/data` on Chinese Wikipedia and retains the exact
-revision. It accepts a literal Lua table and never executes Lua.
+reads [Module:PJ:VG/NL/data](https://zh.wikipedia.org/wiki/Module:PJ:VG/NL/data)
+on Chinese Wikipedia and retains the exact revision. Saved observations
+from before the [page move](https://zh.wikipedia.org/wiki/Special:Log?logid=17257757)
+keep their original `Module:VGNL/data` label. The reader accepts a
+literal Lua table and never executes Lua.
 
 | Example record | Effect on collection |
 | --- | --- |
@@ -160,10 +163,16 @@ The chart shrinks to the available width. Titles and the optional
 counts. The module checks the keys and series, assigns grade colors
 in project order and reports invalid data to the editor.
 
+Keep the module, function, width and other positional arguments on the
+opening line. Put each named argument on a separate line beginning with
+`| `, with a space on both sides of `=`. Keep each JSON object on one
+line and place the closing `}}` on a line of its own. For pairs, keep
+each year's title immediately above its data, newest first.
+
 | Function | Input and result |
 | --- | --- |
 | `promotions` | `data` contains ordered `years` and equally long series for `featured` (FA and FL), `A` (A and AL), `GA` and `Bplus`. Each stack has its annual total above it. Only active series appear in the horizontal legend below the plot. |
-| `dyk_trend` | `data` contains ordered `years`, `dyk` appearances and `articles` created. Two lines share year positions. The left axis counts appearances, with 100 aligned to 500 articles on the right. A missing point is `false` and breaks the line. The frame includes the caption. |
+| `annual_trends` | `data` contains ordered `years`, `dyk` appearances and `articles` created. Two lines share year positions. The left axis counts appearances, with 100 aligned to 500 articles on the right. A missing point is `false` and breaks the line. The frame includes the caption. |
 | `class_count` | `data` maps assessment codes to counts, for example `{"FA":25,"GA":216}`. Use `title1`, `data1`, `title2` and `data2` for two wrapping charts. Set `legend=right` or `bottom` and optionally use `format=$label $value篇 <span style="font-size: 90%">$percent</span>`. Counts have thousands separators. Slices below 8% keep their percentages in the default legend to prevent label overlap. |
 | `new_articles` | Use a single grade object for the quarterly pie. Its default legend shows the grade, number of articles and percentage. |
 

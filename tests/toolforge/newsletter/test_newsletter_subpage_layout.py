@@ -187,9 +187,12 @@ class NewsletterChartLayoutTests(unittest.TestCase):
             "announcements",
         )
         assert layout is not None
-        assert layout["chart_template"] == chart.replace(
-            '{"GA": 3}',
-            "@@aranami:chart_values@@",
+        assert layout["chart_template"] == (
+            "{{#invoke:PJ:VG/NL/graph|new_articles|250px|thumb|right\n"
+            "| legend = bottom\n"
+            "| format = $label $value篇 ($percent)\n"
+            "| data = @@aranami:chart_values@@\n"
+            "}}"
         )
         following = render_issue(
             Issue.parse("2027-01"),
@@ -204,7 +207,13 @@ class NewsletterChartLayoutTests(unittest.TestCase):
                 },
             },
         )["pages"][2]["text"]
-        assert chart.replace('{"GA": 3}', '{"FA": 1, "FL": 4}') in following
+        assert (
+            "{{#invoke:PJ:VG/NL/graph|new_articles|250px|thumb|right\n"
+            "| legend = bottom\n"
+            "| format = $label $value篇 ($percent)\n"
+            '| data = {"FA": 1, "FL": 4}\n'
+            "}}"
+        ) in following
 
     def test_newsletter_pie_rejects_ambiguity(self) -> None:
         """Reject multiple charts, unsupported types and extra data."""
@@ -682,7 +691,7 @@ class NewsletterSubpageLayoutTests(unittest.TestCase):
         assert "#invoke:PJ:VG/NL/graph" not in announcements
         assert layouts["宣告"]["chart_template"] == (
             "{{#invoke:PJ:VG/NL/graph|new_articles|350px|thumb|right"
-            "|data=@@aranami:chart_values@@ }}"
+            "\n| data = @@aranami:chart_values@@\n}}"
         )
 
     @staticmethod

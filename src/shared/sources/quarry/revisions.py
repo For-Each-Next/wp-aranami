@@ -729,6 +729,17 @@ def _selection() -> Select:
     )
 
 
+def _database_title(site: BaseSite, namespace: int, key: str) -> str:
+    """Restore a canonical title from the two Replica fields.
+
+    Returns:
+        The localized namespace and title. An alias such as PJ inside
+        a module name is literal, even at the start of the key.
+    """
+    title = key.replace("_", " ")
+    return f"{site.namespace(namespace)}:{title}" if namespace else title
+
+
 def _read(
     site: BaseSite,
     statement: Select,
@@ -748,11 +759,7 @@ def _read(
         .to_dicts()
     )
     for row in rows:
-        row["title"] = pywikibot.Page(
-            site,
-            row["title"],
-            ns=row["namespace"],
-        ).title()
+        row["title"] = _database_title(site, row["namespace"], row["title"])
         if not current:
             del row["namespace"]
         row["timestamp"] = dt.datetime.strptime(
@@ -800,9 +807,7 @@ def _pinned(
     result = []
     for row in heads.select(column, keys).iter_rows(named=True):
         item = {name: row[name] for name in columns}
-        item["title"] = pywikibot.Page(
-            site, row["title"], ns=row["namespace"]
-        ).title()
+        item["title"] = _database_title(site, row["namespace"], row["title"])
         result.append(item)
     return result
 

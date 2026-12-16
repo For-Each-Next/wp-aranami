@@ -10,7 +10,7 @@ import re
 import mwparserfromhell
 from mwparserfromhell.nodes import Comment, Tag, Template, Text
 
-from shared.newsletter import GRAPH, Issue
+from shared.newsletter import GRAPH, Issue, graph_call
 
 _MAX_BYTES = 250_000
 
@@ -29,10 +29,8 @@ HOMEPAGE_KINDS = {
     "歷史上的今天": "history",
 }
 HOMEPAGE_UNAVAILABLE_BADGE = "{{Badge|來源資料暫未取得。}}"
-NEW_PAGES_CHART = (
-    "{{"
-    + GRAPH
-    + "|new_articles|350px|thumb|right|data=@@aranami:chart_values@@ }}"
+NEW_PAGES_CHART = graph_call(
+    "new_articles", "350px", "thumb", "right", data="@@aranami:chart_values@@"
 )
 
 _HOMEPAGE_SECTIONS = (
@@ -205,6 +203,19 @@ def complete_announcement_layout(layout: dict) -> dict:
     chart = mwparserfromhell.parse(result["chart_template"])
     if any(t.name.matches("Pie chart new") for t in chart.filter_templates()):
         result["chart_template"] = NEW_PAGES_CHART
+    elif (
+        len(chart.nodes) == 1
+        and isinstance(pie := chart.nodes[0], Template)
+        and pie.name.strip() == GRAPH
+    ):
+        result["chart_template"] = graph_call(
+            *(p.value.strip() for p in pie.params if not p.showkey),
+            **{
+                p.name.strip(): p.value.strip()
+                for p in pie.params
+                if p.showkey
+            },
+        )
     return result
 
 

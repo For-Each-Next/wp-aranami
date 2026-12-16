@@ -405,7 +405,7 @@ class NewsletterDykCurrentTests(TestCase):
                 "creation_years": [{"year": 2026, "count": 200}],
             },
         )
-        assert "|dyk_trend|" not in legacy
+        assert "|annual_trends|" not in legacy
         assert (
             "尚未取得歷年新條目推薦入選次數與條目建立年份的完整資料。"
             in legacy

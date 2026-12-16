@@ -9,7 +9,8 @@ import re
 from shared.newsletter import Issue
 from shared.support.dates import parse_iso_date
 
-PUBLICATION_PAGE = "Module:VGNL/data"
+PUBLICATION_PAGE = "Module:PJ:VG/NL/data"
+_REGISTRY_TITLES = (PUBLICATION_PAGE, "Module:VGNL/data")
 
 MAX_ISSUES = 320
 RETIRED_ISSUE = "2026-10"
@@ -55,7 +56,7 @@ def valid_lifecycle(value: object) -> bool:
     if (
         not isinstance(dates, dict)
         or not isinstance(source, dict)
-        or source.get("label") != PUBLICATION_PAGE
+        or source.get("label") not in _REGISTRY_TITLES
         or not isinstance(source.get("url"), str)
         or re.fullmatch(
             r"https://zh\.wikipedia\.org/w/index\.php\?oldid=[1-9]\d*",

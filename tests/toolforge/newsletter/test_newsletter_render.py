@@ -861,7 +861,11 @@ class NewsletterObservedRenderingTests(unittest.TestCase):
             "* 10月計36篇，其中乙級1篇、丙級4篇、初級2篇、"
             "小作品級5篇、未評級24篇。"
         ) in text
-        assert "\n" not in str(chart)
+        assert str(chart).splitlines() == [
+            "{{#invoke:PJ:VG/NL/graph|new_articles|350px|thumb|right",
+            "| data = " + json.dumps(values),
+            "}}",
+        ]
         assert "* 11月計0篇。" in text
         assert "* 12月計0篇。" in text
         assert "登記未完整" not in text

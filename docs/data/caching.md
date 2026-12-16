@@ -21,6 +21,12 @@ Nested passes isolate their observations. Closing a pass clears them, including
 copies of its context. An observed empty category is usable. An uncovered
 category can require a query.
 
+For both saved heads and live Replica rows, the database namespace
+determines the full title. Restore spaces in the database key and
+prepend the localized namespace once. Keep prefixes inside the key
+literal. For example, namespace 828 and `PJ:VG/NL/data` identify
+`Module:PJ:VG/NL/data` even where `PJ` is an alias for WikiProject.
+
 The [wiki reader](../../src/shared/sources/wiki.py) keeps the text, page
 ID, revision ID and UTC edit time together for each title and cutoff.
 Selecting a cached current or historical text restores its own evidence.

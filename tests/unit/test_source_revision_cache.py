@@ -304,17 +304,18 @@ class RevisionMetadataTests(TestCase):
                 [
                     {
                         "page_id": 42 + index,
-                        "page_namespace": 1,
+                        "page_namespace": namespace,
                         "page_title": title,
                         "page_latest": latest,
                         "page_touched": b"20261103080000",
                         "page_is_redirect": 0,
                     }
-                    for index, (title, latest) in enumerate([
-                        (b"Game", 3),
-                        (b"Game/Archive_1", 4),
-                        (b"Game/Archive_2", 5),
-                        (b"Game_other", 6),
+                    for index, (namespace, title, latest) in enumerate([
+                        (1, b"Game", 3),
+                        (1, b"Game/Archive_1", 4),
+                        (1, b"Game/Archive_2", 5),
+                        (1, b"Game_other", 6),
+                        (828, b"PJ:VG/NL/data", 7),
                     ])
                 ],
             )
@@ -335,6 +336,7 @@ class RevisionMetadataTests(TestCase):
                         (4, 43, b"20261101000000", 0),
                         (5, 44, b"20261101000000", 0),
                         (6, 45, b"20261101000000", 0),
+                        (7, 46, b"20261101000000", 0),
                     ]
                 ],
             )
@@ -415,6 +417,17 @@ class RevisionMetadataTests(TestCase):
             "Talk:Game#Discussion": by_id[42],
             "Talk:Game/Archive_1": by_id[43],
         }
+
+    def test_sql_module_keeps_project_alias_in_its_title(self) -> None:
+        """Find a PJ-prefixed module by page, title and revision."""
+        title = "Module:PJ:VG/NL/data"
+        head = metadata.current_page_revisions(self.site, [46])[46]
+        assert head["namespace"] == 828
+        assert head["title"] == title
+        assert metadata.current_title_revisions(
+            self.site, [title, "WikiProject:VG/NL/data"]
+        ) == {title: head}
+        assert metadata.revision_metadata(self.site, [7])[7]["title"] == title
 
     def test_archive_prefix_pagination_and_missing_titles(self) -> None:
         """Use title-index bounds and explicit missing observations."""

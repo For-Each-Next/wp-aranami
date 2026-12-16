@@ -74,6 +74,8 @@ class OfflineSite(BaseSite):
             (103, "WikiProject talk"),
             (118, "Draft"),
             (119, "Draft talk"),
+            (828, "Module"),
+            (829, "Module talk"),
         ):
             namespaces[number] = Namespace(
                 number,

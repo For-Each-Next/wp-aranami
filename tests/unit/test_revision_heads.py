@@ -130,6 +130,31 @@ class RevisionHeadTests(TestCase):
         reader.assert_called_once_with("zhwiki")
         self.lookup.assert_not_called()
 
+    def test_pinned_module_keeps_project_alias_in_its_title(self) -> None:
+        """Keep module titles starting with PJ in namespace 828."""
+        title = "Module:PJ:VG/NL/data"
+        row = dict(
+            _EXTRA,
+            page_id=44,
+            page_namespace=828,
+            page_title="PJ:VG/NL/data",
+            page_latest=13,
+            page_is_redirect=0,
+        )
+        base = replace(_base(), pages=pl.DataFrame([row], schema=PAGES_SCHEMA))
+        with revision_heads(lambda _wiki: base):
+            head = metadata.current_page_revisions(self.site, [44])[44]
+            assert head["namespace"] == 828
+            assert head["title"] == title
+            assert metadata.current_title_revisions(self.site, [title]) == {
+                title: head,
+            }
+            assert (
+                metadata.revision_metadata(self.site, [13])[13]["title"]
+                == title
+            )
+        self.lookup.assert_not_called()
+
     def test_hidden_and_absent_are_never_refetched(self) -> None:
         """Download only the selected public talk revision."""
         runtime = Path(self.enterContext(TemporaryDirectory()))

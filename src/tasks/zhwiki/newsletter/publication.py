@@ -1,6 +1,6 @@
 """Select daily newsletter drafts from the wiki publication registry.
 
-Read Module:VGNL/data during background acquisition. Its literal issue
+Read Module:PJ:VG/NL/data during acquisition. Its literal issue
 records define publication state; reporting dates decide when a draft
 becomes eligible. No Lua code is evaluated.
 """

@@ -38,9 +38,9 @@ from shared.newsletter import (
     DYK_PROJECTS,
     DYK_UNCLASSIFIED_HEADING,
     DYK_UNCLASSIFIED_SIMPLIFIED,
-    GRAPH,
     ROOT,
     annual_dyk_category_labels,
+    graph_call,
 )
 from updater.services.newsletter_layout import cutoff_badge, draft_source_link
 
@@ -613,15 +613,6 @@ def _dyk(review: Mapping, year: int) -> str:
     )
 
 
-def _draft_chart(function: str, *params: str) -> str:
-    """Keep a space between the closing JSON and invocation braces.
-
-    Returns:
-        A single newsletter graph invocation.
-    """
-    return "{{" + "|".join((GRAPH, function, *params)) + " }}"
-
-
 def _quality_charts(review: Mapping, year: int) -> str:
     """Compare saved distributions with one responsive pie invocation.
 
@@ -635,7 +626,7 @@ def _quality_charts(review: Mapping, year: int) -> str:
     )
     if not records:
         return ""
-    params = []
+    params = {}
     for index, row in enumerate(records, start=1):
         title = f"{row['year']}年年终条目品质概况"
         counts = {
@@ -644,10 +635,8 @@ def _quality_charts(review: Mapping, year: int) -> str:
             if (count := row["counts"].get(code.lower(), 0)) > 0
         }
         suffix = str(index) if len(records) > 1 else ""
-        params.extend((
-            f"title{suffix}={title}",
-            f"data{suffix}={json.dumps(counts)}",
-        ))
+        params[f"title{suffix}"] = title
+        params[f"data{suffix}"] = json.dumps(counts)
     return (
         _annual_intro(
             review,
@@ -655,7 +644,7 @@ def _quality_charts(review: Mapping, year: int) -> str:
             partial=any(row["provisional"] for row in records),
         )
         + "\n"
-        + _draft_chart("class_count", "350px", "center", *params)
+        + graph_call("class_count", "350px", "center", **params)
     )
 
 
@@ -1038,12 +1027,12 @@ def _milestone_charts(review: Mapping, year: int) -> tuple[str, str]:
         quality = (
             _annual_intro(review, "歷年高品質條目入選數量如下：")
             + "\n"
-            + _draft_chart(
+            + graph_call(
                 "promotions",
                 "600px",
                 "center",
-                "title=历年新入选、晋级高品质条目",
-                f"data={json.dumps(promotion_counts(rows))}",
+                title="历年新入选、晋级高品质条目",
+                data=json.dumps(promotion_counts(rows)),
             )
         )
     points = dyk_points(review, year)
@@ -1062,13 +1051,13 @@ def _milestone_charts(review: Mapping, year: int) -> tuple[str, str]:
         "現存專題條目及列表的"
         "[[toolforge:aranami/article-list/#analysis-years-heading|建立年份]]統計。",
     )
-    return quality, _draft_chart(
-        "dyk_trend",
+    return quality, graph_call(
+        "annual_trends",
         "400px",
         "thumb",
         "right",
-        f"caption={caption}",
-        f"data={json.dumps(points)}",
+        caption=caption,
+        data=json.dumps(points),
     )
 
 

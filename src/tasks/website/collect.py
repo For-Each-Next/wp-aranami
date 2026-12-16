@@ -318,7 +318,7 @@ def _report_plan(  # ruff: ignore[too-many-arguments]
                 "quarterly-newsletter:current-new-article-observation:"
                 "shared-homepage:3:exact-project-spellings:2:"
                 "annual-revision-timeline:game-releases:1:"
-                "creation-cohort:1:annual-dyk-appearances:1"
+                "creation-cohort:1:annual-dyk-appearances:1:registry:2"
             )
             if name == "newsletter"
             else (

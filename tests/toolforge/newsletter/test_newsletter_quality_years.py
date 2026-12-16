@@ -292,9 +292,13 @@ class NewsletterQualityYearTests(TestCase):
             ],
         }
         chart = _promotions(review)
-        assert chart.get("2").value == "600px"
-        assert chart.get("3").value == "center"
-        assert chart.get("title").value == "历年新入选、晋级高品质条目"
+        assert str(chart) == (
+            "{{#invoke:PJ:VG/NL/graph|promotions|600px|center\n"
+            "| title = 历年新入选、晋级高品质条目\n"
+            '| data = {"years": [2025, 2026], "featured": [0, 3], '
+            '"A": [0, 7], "GA": [0, 6], "Bplus": [0, 5]}\n'
+            "}}"
+        )
         assert json.loads(str(chart.get("data").value)) == {
             "years": [2025, 2026],
             "featured": [0, 3],
