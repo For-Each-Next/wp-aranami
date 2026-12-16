@@ -1,5 +1,12 @@
 # Aranami changelog
 
+## 2026.1216.10 · 16 December 2026
+
+- Keep the original green masthead in the Chinese Video games newsletter
+  draft. Give each annual pie and its legend up to 400px together.
+- Shorten the annual article creation and Did You Know chart caption.
+  The source and observation date remain in the copied wikitext.
+
 ## 2026.1216.9 · 16 December 2026
 
 - Browse each translated newsletter issue and its section links on a
