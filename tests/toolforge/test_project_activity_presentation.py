@@ -16,7 +16,7 @@ _ARTICLE = {"title": "Games", "url": "https://zh.wikipedia.org/wiki/Games"}
 _SOURCE = "https://zh.wikipedia.org/w/index.php?oldid=123#Games"
 _WORKFLOWS = (
     "AfD XfD CV LLM CSD N SUB RfC ER SPL MRG RM AFC FAC FAR "
-    "FLC FLRC ACR GAN GAR BPAN PR PPR DYKN ITNC ASSESS MP"
+    "FLC FLRC ACR GAN GAR BPAN PR PPR ASSESS DYKN ITNC MP"
 )
 
 

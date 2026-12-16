@@ -541,36 +541,88 @@ async function checkInterface(assetRoot) {
             };
             check();
         })`);
+        const checkColumnHelp = async (locale, english) => {
+            const hints = await evaluate(`['articles', 'contributors'].flatMap(key => {
+                const panel = document.querySelector('[data-column-settings="' + key + '"] details');
+                panel.open = true;
+                const result = [...panel.querySelectorAll('[data-column-help]')].map(help => {
+                    const text = help.getAttribute('aria-label');
+                    const content = () => getComputedStyle(help, '::after').content;
+                    help.focus({preventScroll: true});
+                    const shown = help.matches('.analysis-contribution-help[role="img"][tabindex="0"]:focus') && content().includes(text);
+                    help.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true, cancelable: true}));
+                    const dismissed = content() === 'none' && document.activeElement === help;
+                    help.blur();
+                    return [key, help.dataset.columnHelp, text, shown && dismissed];
+                });
+                panel.open = false;
+                return result;
+            })`);
+            const expected = [['articles', '5', interfaceMessages[english ? 'enwiki_articles.contribution_main_help' : 'quality_analysis.contribution_main_help'][locale], true]];
+            if (!english) expected.push(['articles', '8', interfaceMessages['quality_analysis.daily_views_help'][locale], true],
+                ['contributors', '6', interfaceMessages['quality_authorship.weighted_hint'][locale], true]);
+            assert.deepEqual(hints, expected, 'column help uses the directory’s definitions and Escape dismisses it without losing focus');
+        };
         const checkArticleColumns = async (locale, width) => {
             const view = `const panel = document.querySelector('[data-column-settings="articles"]');
                 const table = document.querySelector('[data-quality-analysis] table');
                 const visible = row => [...row.cells].filter(cell => !cell.hidden).map(cell => Number(cell.dataset.columnIndex));
                 const fields = () => visible(table.tHead.rows[0]);
-                const checkbox = index => panel.querySelector('input[value="' + index + '"]');`;
+                const control = (action, index) => panel.querySelector('button[data-column-' + action + '="' + index + '"]');
+                const actions = ['remove', 'top', 'up', 'down', 'bottom'];
+                const focusedOn = index => actions.some(action => control(action, index) === document.activeElement);`;
             const defaults = await evaluate(`(() => {
                 ${view}
                 const disclosure = panel.querySelector('summary');
-                const choices = [...panel.querySelectorAll('input')];
                 disclosure.click();
                 panel.scrollIntoView({block: 'start'});
-                checkbox(9).focus();
-                return {title: disclosure.textContent, columns: fields(), choices: choices.length,
-                    named: choices.every(input => input.labels[0].textContent.trim()),
+                const groups = [...panel.querySelectorAll('fieldset')];
+                const [left, right] = groups.map(group => group.getBoundingClientRect());
+                const rows = [...panel.querySelectorAll('fieldset li')];
+                const buttons = rows.flatMap(row => [...row.querySelectorAll('button')]);
+                const named = buttons.every(button => {
+                    const icon = button.querySelector('svg, .cdx-icon');
+                    return button.matches('.cdx-button--weight-quiet.cdx-button--icon-only') &&
+                        button.getAttribute('aria-label')?.trim() && icon?.getBoundingClientRect().width > 0;
+                });
+                control('add', 9).focus();
+                return {title: disclosure.textContent, columns: fields(),
+                    groups: groups.map(group => group.querySelector('legend').textContent.trim()),
+                    equal: Math.abs(left.width - right.width) <= 1,
+                    stacked: right.top >= left.bottom, choices: rows.length, named,
+                    controls: buttons.length, checkboxes: panel.querySelectorAll('input[type=checkbox]').length,
+                    plain: rows.every(row => getComputedStyle(row).borderBlockEndWidth === '0px'),
                     contributors: visible(document.querySelector('.quality-author-directory thead tr')),
                     fits: document.documentElement.scrollWidth <= innerWidth + 1};
             })()`);
             assert.deepEqual(defaults, {title: interfaceMessages['table_settings.title'][locale],
-                columns: [0,1,2,3,5,6,8], choices: 12, named: true, contributors: [0,1,2,3,5,6], fits: true});
+                columns: [0,1,2,3,5,6,8], groups: ['visible', 'hidden'].map(key => interfaceMessages['table_settings.' + key][locale]),
+                equal: true, stacked: width === 320, choices: 12, named: true, controls: 36, checkboxes: 0, plain: true,
+                contributors: [0,1,2,3,5,6], fits: true});
             const shot = await call('Page.captureScreenshot', {format: 'png', captureBeyondViewport: false}, sessionId);
             fs.writeFileSync(path.join(outputRoot, `${locale}-article-columns-${width}.png`), Buffer.from(shot.data, 'base64'));
             await press(' ', 32);
-            await evaluate(`document.querySelector('[data-column-settings="articles"] [data-column-up="9"]').focus()`);
+            const jumps = await evaluate(`(() => {
+                ${view}
+                const added = focusedOn(9) && !control('add', 9) && fields().at(-1) === 9;
+                control('top', 9).click();
+                const first = fields();
+                const atTop = focusedOn(9) && control('top', 9).disabled && control('up', 9).disabled;
+                control('bottom', 9).click();
+                const last = fields();
+                const atBottom = focusedOn(9) && control('bottom', 9).disabled && control('down', 9).disabled;
+                control('up', 9).focus();
+                return {added, first, atTop, last, atBottom};
+            })()`);
+            assert.deepEqual(jumps, {added: true, first: [0,9,1,2,3,5,6,8], atTop: true, last: [...defaults.columns, 9], atBottom: true},
+                'adding a field and moving it to either end keep focus on the field and the row number first');
             await press('Enter', 13);
             const order = await evaluate(`(async () => {
                 ${view}
-                const focused = document.activeElement.matches('[data-column-up="9"]');
-                checkbox(3).click();
-                panel.querySelector('[data-column-down="1"]').click();
+                const focused = document.activeElement === control('up', 9);
+                control('remove', 3).click();
+                const removed = document.activeElement === control('add', 3) && !control('remove', 3);
+                control('down', 1).click();
                 const selected = fields();
                 const pager = document.querySelector('[data-table-pager="articles"]');
                 pager.querySelector('[data-page-action="next"]').click();
@@ -578,14 +630,17 @@ async function checkInterface(assetRoot) {
                 const next = [...table.tBodies[0].rows].every(row =>
                     String(visible(row)) === String(selected) && row.cells[2].querySelector('a'));
                 pager.querySelector('[data-page-action="previous"]').click();
-                for (const input of panel.querySelectorAll('input:checked')) if (input.value !== '1') input.click();
-                const minimum = checkbox(1).disabled && fields().join() === '0,1';
+                for (const index of selected) if (index > 1) control('remove', index).click();
+                const minimum = actions.every(action => control(action, 1).disabled) && fields().join() === '0,1';
+                const hiddenHelp = [...control('add', 5).closest('fieldset').querySelectorAll('[data-column-help]')]
+                    .map(help => help.getAttribute('aria-label'));
                 panel.querySelector('[data-column-reset]').click();
                 panel.querySelector('summary').click();
-                return {focused, selected, next, minimum, reset: fields()};
+                return {focused, removed, selected, next, minimum, hiddenHelp, reset: fields()};
             })()`);
-            assert.deepEqual(order, {focused: true, selected: [0,2,1,5,6,9,8], next: true, minimum: true, reset: defaults.columns},
-                'Keyboard and pointer changes preserve row identity and the selected fields on later pages');
+            assert.deepEqual(order, {focused: true, removed: true, selected: [0,2,1,5,6,9,8], next: true, minimum: true,
+                hiddenHelp: ['contribution_main_help', 'daily_views_help'].map(key => interfaceMessages['quality_analysis.' + key][locale]),
+                reset: defaults.columns}, 'Keyboard and pointer changes preserve row identity, field help and the selection on later pages');
         };
         const checkQualityOrdinals = async () => {
             const columns = await evaluate(`(() => {
@@ -851,6 +906,13 @@ async function checkInterface(assetRoot) {
             assert.ok(states.every(state => state.actual === state.expected), 'author detail ranges must match visible ordinals and eligible totals: ' + JSON.stringify(states));
         };
         const checkDistributionLayout = async locale => {
+            assert.equal(await evaluate(`document.querySelectorAll('#analysis-distribution [data-column-settings], #analysis-years [data-column-settings]').length`),
+                0, 'distribution legends and year charts keep a fixed layout without table settings');
+            assert.ok(await evaluate(`[...document.querySelectorAll('.analysis-mini-violin')].every(svg =>
+                svg.getAttribute('aria-label') && !svg.querySelector('a, [data-chart-group], [aria-haspopup], [tabindex]') &&
+                !svg.matches('[data-chart-group], [aria-haspopup], [tabindex]') &&
+                getComputedStyle(svg.querySelector('[data-statistic]') || svg).cursor !== 'pointer')`),
+                'violin plots describe lengths without links, dialog prompts or a clickable cursor');
             const panels = await evaluate(`[...document.querySelectorAll('.analysis-pie-panel table')].map(table => {
                 const headers = [...table.tHead.rows[0].cells];
                 const [grade, count, plot] = headers.map(cell => cell.getBoundingClientRect().width);
@@ -877,7 +939,8 @@ async function checkInterface(assetRoot) {
                 const violins = [...document.querySelectorAll('.analysis-mini-violin')].map(svg => {
                     const outline = svg.querySelector('.analysis-violin-density');
                     if (outline && getComputedStyle(outline).stroke === 'none') return false;
-                    const anchor = svg.querySelector('a[data-chart-group]'), group = anchor?.dataset.chartGroup, code = svg.dataset.analysisViolin;
+                    const [group, code] = svg.closest('[data-quality-length]').dataset.qualityLength.split(':');
+                    if (code !== svg.dataset.analysisViolin) return false;
                     if (!metadata) return svg.dataset.chartRenderer === renderer && Boolean(svg.getAttribute('aria-label'));
                     const cells = metadata.cells.filter(cell => checked.has(cell.grade + '/' + cell.importance) && cell[group] === code);
                     const sample = cells.flatMap(cell => cell.histogram.flatMap(item => Array(item.count).fill(item.value))).sort((a,b) => a-b);
@@ -1212,7 +1275,7 @@ async function checkInterface(assetRoot) {
                     artwork: artwork?.textContent,
                     publicDomain: artwork?.parentElement.textContent.includes(${JSON.stringify(interfaceMessages['about.public_domain'][locale])})};
             })()`);
-            assert.deepEqual(credits, {tag: 'UL', items: 12, cards: 0, alerts: 'Alertlivebot',
+            assert.deepEqual(credits, {tag: 'UL', items: 11, cards: 0, alerts: 'Alertlivebot',
                 method: interfaceMessages['about.authorship_method'][locale] + ' · WikiWho · Fabian Flöck & Maribel Acosta (2014)',
                 design: interfaceMessages['about.advanced_condition_design'][locale] + ' · PetScan · Magnus Manske',
                 artwork: interfaceMessages['about.logo_artwork_title'][locale], publicDomain: true},
@@ -2363,44 +2426,22 @@ async function checkInterface(assetRoot) {
             })()`);
             assert.ok(controls.heights.length >= 4 && controls.heights.every(control => Math.abs(control.height - controls.expected) < 1), `newsletter controls must share the standard height: ${JSON.stringify(controls)}`);
         };
-        const checkNewsletterChart = async () => {
-            const preview = await evaluate(`(() => {
-                const image = document.querySelector('.newsletter-charts img');
-                const caption = image.parentElement.querySelector('figcaption');
-                return {
-                    closed: !image.closest('details').open,
-                    pending: image.dataset.newsletterChartSrc,
-                    src: image.getAttribute('src'),
-                    links: [...caption.querySelectorAll('a')].map(link => link.getAttribute('href')),
-                    title: caption.querySelector('a[download]').textContent.trim(),
-                    download: caption.querySelector('a[download]').download,
-                    cutoff: caption.querySelector('time').dateTime,
-                };
-            })()`);
-            assert.deepEqual(preview.links, ["/newsletter/charts/fixture.png", "/newsletter/charts/fixture.py", "/newsletter/charts/fixture.wikitext"], "chart captions must link to the image, source, and file description in order");
-            assert.equal(preview.title, "Chart 1 (zh-CN)");
-            assert.ok(preview.closed && preview.pending === '/newsletter/charts/fixture.png' && preview.src === null, 'closed figures stay deferred');
-            assert.equal(preview.download, 'fixture 2026-11-22.png');
-            assert.equal(preview.cutoff, '2026-11-22');
-            await evaluate("document.querySelector('[data-newsletter-figures]').click()");
-            assert.equal(await evaluate("document.querySelector('.newsletter-figures').open"), true);
-            const loaded = await evaluate(`new Promise(resolve => {
-                const image = document.querySelector('.newsletter-charts img');
-                if (image.complete && image.naturalWidth) return resolve(true);
-                const deadline = setTimeout(() => resolve(false), 3000);
-                image.addEventListener('load', () => {
-                    clearTimeout(deadline);
-                    resolve(true);
-                }, {once: true});
-                image.scrollIntoView({block: 'center'});
-            })`);
-            assert.equal(loaded, true, "the chart preview must load when scrolled into view");
-            await evaluate("scrollTo(0, 0)");
+        const checkNewsletterActions = async locale => {
+            const drafts = await evaluate(`[...document.querySelectorAll('.newsletter-draft')].map(section => ({
+                title: section.querySelector('.newsletter-code summary').textContent.trim(),
+                copy: section.querySelector('[data-newsletter-copy]').textContent.trim(),
+                figures: Boolean(section.querySelector('[data-newsletter-figures], .newsletter-figures, [download], a[href^="/newsletter/charts/"]')),
+            }))`);
+            assert.deepEqual(drafts, ['', '/宣告', '/特優內容', '/專題'].map(suffix => ({
+                title: 'WikiProject:電子遊戲/簡訊/2027-01' + suffix,
+                copy: interfaceMessages['newsletter.copy'][locale],
+                figures: false,
+            })), 'each draft should have its plain page title and localized copy action without separate figures');
         };
         const checkNewsletterKeyboardActions = async () => {
             await evaluate("document.querySelector('.newsletter-code').open = true; (document.querySelector('.newsletter-code .wikitext-preview') || document.querySelector('[data-newsletter-wikitext]')).focus()");
             await press("Tab", 9);
-            assert.equal(await evaluate("document.activeElement.matches('[data-newsletter-copy]:focus-visible')"), true, "Copy must be reachable with visible keyboard focus");
+            assert.equal(await evaluate("document.activeElement.matches('[data-newsletter-copy]:focus-visible')"), true, "Copy code must be reachable with visible keyboard focus");
             await press("Tab", 9);
             assert.equal(await evaluate("document.activeElement.matches('.newsletter-copy-controls a:first-of-type:focus-visible')"), true, "View newsletter page must be reachable with visible keyboard focus");
             await press("Tab", 9);
@@ -2471,7 +2512,7 @@ async function checkInterface(assetRoot) {
             assert.ok(result.literal && result.readonly && result.native && result.safe && result.unique, `newsletter source semantics failed: ${JSON.stringify(result)}`);
             assert.equal(result.fits, true, 'expanded newsletter source should fit its wrapped text');
             assert.equal(result.highlighted, enhanced, 'syntax highlighting preserves the complete source');
-            assert.equal(result.borderless, true, 'newsletter source and figure accordions use their native borderless frame');
+            assert.equal(result.borderless, true, 'newsletter source accordions use their native borderless frame');
         };
         const checkWikitextPalette = async () => {
             const sample = "== Example ==\n{{Template|key=[[Article#Anchor|caption]]}} <!-- comment -->\n<ref>[https://example.org reference]</ref> ''italic'' '''strong'''\n<nowiki>{{literal}}</nowiki> <script>text</script>";
@@ -2786,7 +2827,14 @@ async function checkInterface(assetRoot) {
                 for (const send of scripts) send();
                 await loaded;
                 assert.equal(await waitForApp(), usesVue(surface) ? 'vue' : undefined, 'unexpected document renderer');
-                if (articleList) await waitForQuality();
+                if (articleList) {
+                    await waitForQuality();
+                    await checkColumnHelp(locale, surface === 'enwiki-articles');
+                    const settings = await evaluate(`['articles', 'contributors', 'chart-articles'].map(key =>
+                        document.querySelector('[data-column-settings="' + key + '"] summary')?.textContent.trim())`);
+                    assert.deepEqual(settings, Array(3).fill(interfaceMessages['table_settings.title'][locale]),
+                        'article, contributor and chart result lists retain localized table settings');
+                }
                 const progressive = articleList && !usesVue(surface);
                 if (progressive) {
                     const stage = await evaluate(`(() => ({
@@ -3210,6 +3258,25 @@ async function checkInterface(assetRoot) {
                 }
                 if (surface === "home") {
                     await checkHomeIntroduction();
+                    const rankingLayout = await evaluate(`(() => {
+                        const list = document.querySelector('.ranking-list .reader-metadata');
+                        const [day, month] = list.children;
+                        const original = list.style.cssText;
+                        try {
+                            list.style.inlineSize = 'max-content';
+                            const together = day.offsetTop === month.offsetTop;
+                            list.style.inlineSize = Math.ceil(Math.max(
+                                day.getBoundingClientRect().width, month.getBoundingClientRect().width
+                            )) + 'px';
+                            return {together, separate: month.offsetTop > day.offsetTop,
+                                intact: [day, month].every(row =>
+                                    row.querySelector('time').offsetTop === row.querySelector('.site-rank').offsetTop),
+                            };
+                        } finally {
+                            list.style.cssText = original;
+                        }
+                    })()`);
+                    assert.deepEqual(rankingLayout, {together: true, separate: true, intact: true});
                     const metadata = await evaluate(`(() => ({
                         reviewAges: [...document.querySelectorAll('.reader-metadata [data-review-event] time')].map(time => ({
                             text: time.querySelector('button').textContent, value: time.dateTime,
@@ -3533,10 +3600,10 @@ async function checkInterface(assetRoot) {
                     assert.equal(welcome.reviewDate, '2026-10-07', 'project activity includes the review opening date');
                     const groupKeys = ['activity.afd', 'activity.mfd', 'activity.notability', 'activity.substub', 'activity.rfc',
                         'activity.split', 'activity.merge', 'reviews.fac', 'reviews.flc', 'reviews.acc', 'reviews.gan',
-                        'reviews.bpan', 'reviews.pr', 'reviews.ppr', 'reviews.dykc', 'activity.itnc', 'reviews.reassess'];
+                        'reviews.bpan', 'reviews.pr', 'reviews.ppr', 'reviews.reassess', 'reviews.dykc', 'activity.itnc'];
                     assert.deepEqual(welcome.groups, groupKeys.map(key => interfaceMessages[key][locale]), 'groups follow the Chinese project workflow');
                     assert.deepEqual(welcome.quickLinks, ['AfD', 'XfD', 'N', 'SUB', 'RfC', 'SPL', 'MRG',
-                        'FAC', 'FLC', 'ACR', 'GAN', 'BPAN', 'PR', 'PPR', 'DYKN', 'ITNC', 'ASSESS']);
+                        'FAC', 'FLC', 'ACR', 'GAN', 'BPAN', 'PR', 'PPR', 'ASSESS', 'DYKN', 'ITNC']);
                     assert.deepEqual(welcome.emptyLabels, ['CV', 'LLM', 'CSD', 'ER', 'RM', 'AFC',
                         'FAR', 'FLRC', 'GAR', 'MP']);
                     assert.ok(welcome.plainLabels, 'empty workflows use gray text outside the tab order');
@@ -3666,7 +3733,7 @@ async function checkInterface(assetRoot) {
                 }
                 if (surface === "newsletter") {
                     await checkNewsletterQuery(locale);
-                    if ([320, 1440].includes(width)) await checkNewsletterChart();
+                    await checkNewsletterActions(locale);
                     await checkNewsletterControlHeights();
                     await checkNewsletterAccordion();
                     if (locale === 'en' && width === 390) await checkWikitextPalette();
@@ -3754,7 +3821,7 @@ async function checkInterface(assetRoot) {
                         assert.equal(switched.noApplyButtons, true, "issue update restored redundant apply buttons");
                         assert.ok(switched.calendarReady && switched.copyReady, "replacement draft controls were not initialized");
                         assert.equal(switched.autosized, true, "replacement draft should autosize after expansion");
-                        assert.ok(switched.wikiReady && switched.buttonWeights, "replacement drafts need independent Copy, View, and Edit actions");
+                        assert.ok(switched.wikiReady && switched.buttonWeights, "replacement drafts need independent Copy code, View page, and Edit page actions");
                         assert.equal(switched.noDestination, true, "standalone newsletter destination should be removed");
                         assert.equal(switched.plainText, true, "draft text should not contain syntax highlighting spans");
                         await checkNewsletterControlHeights();
@@ -3998,7 +4065,7 @@ async function checkInterface(assetRoot) {
                         const table = document.querySelector('[data-quality-analysis] table');
                         const rows = () => [...table.tBodies[0].rows];
                         const ids = rows().map(row => Number(row.dataset.pageId));
-                        document.querySelector('[data-column-settings="articles"] input[value="4"]').click();
+                        document.querySelector('[data-column-settings="articles"] button[data-column-add="4"]').click();
                         const heading = table.tHead.querySelector('[data-column-index="4"]');
                         const initial = heading.getAttribute('aria-sort');
                         heading.querySelector('button').click();
@@ -4143,13 +4210,15 @@ async function checkInterface(assetRoot) {
                         const shown = guide && guide.getAttribute('x1') === guide.getAttribute('x2') &&
                             label && !label.hidden && label.dataset.unit === plot.dataset.lengthUnit && /[0-9]+\\.[0-9]$/.test(label.textContent);
                         const mark = [...document.querySelectorAll('[data-marker-label]')].find(node => node.dataset.markerLabel);
+                        mark.dispatchEvent(new MouseEvent('click', {bubbles: true, cancelable: true}));
+                        if (document.getElementById('analysis-chart-articles').open) return false;
                         const bounds = mark.getBoundingClientRect();
                         mark.dispatchEvent(new PointerEvent('pointermove', {bubbles: true, clientX: (bounds.left + bounds.right) / 2, clientY: (bounds.top + bounds.bottom) / 2, pointerType: 'mouse'}));
                         const named = label.textContent === mark.dataset.markerLabel && !label.dataset.unit;
                         mark.closest('svg').dispatchEvent(new PointerEvent('pointerleave'));
                         plot.dispatchEvent(new PointerEvent('pointerleave'));
                         return Boolean(shown && named && !plot.querySelector('.analysis-violin-guide') && label.hidden);
-                    })()`), true, 'hovering a measured violin must show a short reading and a vertical guide on the plot');
+                    })()`), true, 'violin marks show readings and a guide without opening the article list');
 
                     const initialYears = await evaluate(`(() => {
                         const data = document.querySelector('[data-quality-matrix]').qualityMetadata;
@@ -4332,7 +4401,7 @@ async function checkInterface(assetRoot) {
                             });
                             const oldImportance = host.analysisRows.map(row => row.dataset.importance);
                             host.analysisRows.forEach(row => row.dataset.importance = 'High');
-                            document.querySelector('[data-chart-group="importance"][data-chart-value="High"]').dispatchEvent(new MouseEvent('click', {bubbles:true,cancelable:true}));
+                            document.querySelector('[data-analysis-pie="importance"] [data-chart-value="High"]').dispatchEvent(new MouseEvent('click', {bubbles:true,cancelable:true}));
                             const firstChartPage = dialog.querySelectorAll('[data-chart-article]').length === 10;
                             dialog.querySelector('[data-table-pager="chart"] [data-page-action="next"]').click();
                             const chartPagination = firstChartPage && dialog.querySelectorAll('[data-chart-article]').length === 10 && dialog.querySelector('[data-chart-article] td').textContent === '11';
@@ -4352,7 +4421,7 @@ async function checkInterface(assetRoot) {
                             const nullsLast = missingAt >= 0 && tail.slice(missingAt).every(value => value === null);
                             const chartSorting = !chartHeadings[0].querySelector('button') && chartHeadings.slice(1).every(heading => heading.querySelector('button')) && dateAscending && dateDescending && numericAscending && nullsLast;
                             dialog.close();
-                            document.querySelector('[data-chart-group="importance"][data-chart-value="High"]').dispatchEvent(new MouseEvent('click', {bubbles:true,cancelable:true}));
+                            document.querySelector('[data-analysis-pie="importance"] [data-chart-value="High"]').dispatchEvent(new MouseEvent('click', {bubbles:true,cancelable:true}));
                             const chartSortReset = chartHeadings[4].getAttribute('aria-sort') === 'descending' && chartTable.tBodies[0].rows[0].cells[0].textContent === '1';
                             const chartSize = dialog.querySelector('[data-table-pager="chart"] select');
                             chartSize.value = '100'; chartSize.dispatchEvent(new Event('change'));
@@ -4455,7 +4524,7 @@ async function checkInterface(assetRoot) {
                             const violinMinimum = async (code, expected) => {
                                 await selectAnnualGrade(code);
                                 const svg = document.querySelector('[data-analysis-violin="' + code + '"]');
-                                return !svg.querySelector(':scope > title') && Boolean(svg.getAttribute('aria-label')) &&
+                                return !svg.querySelector(':scope > title, a, [data-chart-group]') && Boolean(svg.getAttribute('aria-label')) &&
                                     Number(svg.querySelector('[data-statistic="minimum"]')?.dataset.value) === expected;
                             };
                             const quantileStates = await violinMinimum('C', 0) && await violinMinimum('B', 2882);
@@ -4951,7 +5020,7 @@ async function checkInterface(assetRoot) {
                 await Promise.all([call('Page.navigate', {url: base + '/quality-history-enwiki/?lang=en'}, sessionId), loaded]);
                 await waitForApp();
                 await evaluate(`${settings}.querySelector('summary').click();
-                    ${settings}.querySelector('input[value="6"]').click()`);
+                    ${settings}.querySelector('button[data-column-add="6"]').click()`);
                 assert.ok(await evaluate(`(() => {
                     window.historyDirectoryDocument = document;
                     window.historyDirectoryChart = document.querySelector('[data-quality-history-chart]');
@@ -5521,7 +5590,7 @@ async function checkInterface(assetRoot) {
                 await waitForState(`performance.getEntriesByType('resource').some(entry =>
                     entry.initiatorType === 'fetch' && new URL(entry.name).searchParams.get('size') === '100')`);
                 await evaluate(`${settings}.querySelector('summary').click();
-                    ${settings}.querySelector('input[value="2"]').focus()`);
+                    ${settings}.querySelector('button[data-column-add="2"]').focus()`);
                 await press(' ', 32);
                 await evaluate(`(() => {
                     window.badgeDocument = document;
@@ -6116,7 +6185,7 @@ async function checkInterface(assetRoot) {
                 }
                 if (surface === "newsletter") {
                     await checkNewsletterQuery(locale);
-                    assert.equal(await evaluate("document.querySelector('.newsletter-charts img')?.getAttribute('src')"), "/newsletter/charts/fixture.png", "native chart previews must work without JavaScript");
+                    await checkNewsletterActions(locale);
                     await checkNewsletterControlHeights();
                     await checkNewsletterAccordion(false);
                     assert.equal(await evaluate("[...document.querySelectorAll('.newsletter-controls button[type=submit], .newsletter-date-controls button[type=submit]')].filter(button => button.getBoundingClientRect().height > 0).length"), 2, "issue and date forms need visible submit buttons without JavaScript");
@@ -6140,7 +6209,7 @@ async function checkInterface(assetRoot) {
                     if ([320, 640, 1440].includes(width)) await checkNewsletterKeyboardActions(false);
                     assert.equal(await evaluate(`(() => {
                         return [...document.querySelectorAll('.newsletter-copy-controls')].every(controls => {
-                            const links = [...controls.querySelectorAll('a:not([data-newsletter-figures])')];
+                            const links = [...controls.querySelectorAll('a')];
                             const [view, edit] = links.map(link => new URL(link.href));
                             return links.length === 2 && links.every(link => link.getBoundingClientRect().height > 0 && !link.hasAttribute('data-newsletter-copy') && new URL(link.href).origin === 'https://zh.wikipedia.org') && !view.search && edit.searchParams.get('action') === 'edit' && edit.searchParams.get('summary').startsWith('[[toolforge:aranami/newsletter/|');
                         });

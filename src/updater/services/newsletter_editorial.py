@@ -12,6 +12,7 @@ Statistics use supplied annual facts and full missing-data sentences.
 from __future__ import annotations
 
 import datetime as dt
+import json
 import re
 from operator import itemgetter
 from typing import TYPE_CHECKING
@@ -19,13 +20,15 @@ from typing import TYPE_CHECKING
 import polars as pl
 
 from data.newsletter.figures import (
-    CHART_VARIANTS,
     annual_data_through,
-    annual_figures,
-    distribution_title,
-    figure_filename,
+    dyk_points,
+    promotion_counts,
 )
-from data.newsletter.grades import QUALITY_HISTORY_GRADES, annual_quality_rows
+from data.newsletter.grades import (
+    QUALITY_HISTORY_GRADES,
+    QUALITY_SERIES,
+    annual_quality_rows,
+)
 from shared.newsletter import (
     DYK_CHARACTER_CATEGORY,
     DYK_GAME_HEADING,
@@ -35,6 +38,7 @@ from shared.newsletter import (
     DYK_PROJECTS,
     DYK_UNCLASSIFIED_HEADING,
     DYK_UNCLASSIFIED_SIMPLIFIED,
+    GRAPH,
     ROOT,
     annual_dyk_category_labels,
 )
@@ -43,7 +47,6 @@ from updater.services.newsletter_layout import cutoff_badge, draft_source_link
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping
 
-    from data.newsletter.figures import AnnualFigure
     from shared.newsletter import Issue
 
 _GRADES = {
@@ -610,63 +613,20 @@ def _dyk(review: Mapping, year: int) -> str:
     )
 
 
-def _figure_file(issue_year: int, number: int, options: str) -> str:
-    """Place the localized filenames in File2.
+def _draft_chart(function: str, *params: str) -> str:
+    """Keep a space between the closing JSON and invocation braces.
 
     Returns:
-        One wikitext image with the supplied caption and layout options.
+        A single newsletter graph invocation.
     """
-    files = "|".join(
-        f"{variant}={figure_filename(issue_year, number, variant)}"
-        for variant in CHART_VARIANTS
-    )
-    return f"{{{{File2|{files}|{options}|class=skin-invert-image}}}}"
+    return "{{" + "|".join((GRAPH, function, *params)) + " }}"
 
 
-def _draft_chart(
-    issue_year: int,
-    number: int,
-    options: str,
-    parts: Iterable[str],
-) -> str:
-    """Keep every replaceable chart on two adjacent source lines.
+def _quality_charts(review: Mapping, year: int) -> str:
+    """Compare saved distributions with one responsive pie invocation.
 
     Returns:
-        The commented File2 call followed by the complete live chart.
-    """
-    image = _figure_file(issue_year, number, options)
-    return f"<!-- {image} -->\n" + " ".join(parts)
-
-
-def _quality_pie_parts(chart: AnnualFigure) -> tuple[str, ...]:
-    """Project one saved quality distribution into the wiki chart.
-
-    Returns:
-        Template parts with the original counts, labels and colors.
-    """
-    labels = [f"{series.label}：{series.counts[0]}" for series in chart.series]
-    return (
-        "{{Graph:Chart",
-        "| type = pie | width = 220 | height = 250",
-        f"| title = {chart.title}",
-        "| x = " + ", ".join(labels),
-        "| y1 = "
-        + ", ".join(str(series.counts[0]) for series in chart.series),
-        "| colors = " + ", ".join(series.color for series in chart.series),
-        "| legend = true | showValues = false",
-        "}}",
-    )
-
-
-def _quality_charts(
-    review: Mapping,
-    year: int,
-    current: AnnualFigure | None,
-) -> str:
-    """Pair the wiki's current quality chart with the previous image.
-
-    Returns:
-        Wikitext charts and their coverage introduction.
+        The shared coverage introduction and each available year's data.
     """
     records = sorted(
         annual_quality_rows(review, year),
@@ -675,33 +635,27 @@ def _quality_charts(
     )
     if not records:
         return ""
-    charts = []
-    for row in records:
-        issue_year = row["year"] + 1
-        options = f"350px|center|{distribution_title(row['year'])}"
-        if row["year"] == year and current is not None:
-            chart = _draft_chart(
-                issue_year,
-                current.number,
-                options,
-                _quality_pie_parts(current),
-            )
-        else:
-            chart = _figure_file(issue_year, 3, options)
-        charts.append(f"  <div>\n{chart}\n  </div>")
+    params = []
+    for index, row in enumerate(records, start=1):
+        title = f"{row['year']}年年终条目品质概况"
+        counts = {
+            code: count
+            for code in QUALITY_SERIES
+            if (count := row["counts"].get(code.lower(), 0)) > 0
+        }
+        suffix = str(index) if len(records) > 1 else ""
+        params.extend((
+            f"title{suffix}={title}",
+            f"data{suffix}={json.dumps(counts)}",
+        ))
     return (
         _annual_intro(
             review,
             "各年度條目品質分布如下：",
             partial=any(row["provisional"] for row in records),
         )
-        + '\n<div style="display: grid; '
-        "grid-template-columns: "
-        "repeat(auto-fill, minmax(min(100%, 380px), 380px)); "
-        "column-gap: 0.2em; margin-left: auto; margin-right: auto; "
-        'justify-content: center; max-width: calc(760px + 0.3em);">\n'
-        + "\n".join(charts)
-        + "\n</div>"
+        + "\n"
+        + _draft_chart("class_count", "350px", "center", *params)
     )
 
 
@@ -891,11 +845,7 @@ def _annual_ranking(
     )
 
 
-def _article_report(  # ruff: ignore[too-many-locals]
-    review: Mapping,
-    year: int,
-    distribution: AnnualFigure | None,
-) -> str:
+def _article_report(review: Mapping, year: int) -> str:  # ruff: ignore[too-many-locals]
     """Render annual reference prose and measured popularity rankings.
 
     Returns:
@@ -913,7 +863,7 @@ def _article_report(  # ruff: ignore[too-many-locals]
     parts = [
         _article_growth_prose(review, year, current, previous),
         _assessment_prose(review, year),
-        _quality_charts(review, year, distribution),
+        _quality_charts(review, year),
         _annual_intro(
             review,
             "以下是各月瀏覽量最高的條目：",
@@ -1077,96 +1027,48 @@ def _awards(review: Mapping) -> str:
     return "\n".join(lines)
 
 
-def _quality_history_parts(chart: AnnualFigure) -> list[str]:
-    """Project prepared yearly cohorts into a wiki stacked bar chart.
+def _milestone_charts(review: Mapping, year: int) -> tuple[str, str]:
+    """Render promotions, DYK appearances and creation-year counts.
 
     Returns:
-        The chart title, integer axes and original grade series.
-    """
-    positive = tuple(series for series in chart.series if any(series.counts))
-    displayed = positive or chart.series[:1]
-    legend = "true" if positive else "false"
-    peak = max(
-        sum(value or 0 for value in values)
-        for values in zip(
-            *(series.counts for series in displayed),
-            strict=True,
-        )
-    )
-    limit = max(50, (peak + 9) // 10 * 10)
-    parts = [
-        "{{Graph:Chart",
-        f"| title = {chart.title}",
-        "| type = stackedrect | width = 600 | height = 300",
-        "| xType = string | x = " + ", ".join(map(str, chart.axis)),
-    ]
-    for index, series in enumerate(displayed, start=1):
-        counts = ", ".join(
-            "null" if count is None else str(count) for count in series.counts
-        )
-        parts.append(f"| y{index} = {counts} | y{index}Title = {series.label}")
-    parts.extend((
-        "| colors = " + ", ".join(series.color for series in displayed),
-        f"| legend = {legend} | interactive = true | animate = true",
-        "| xAxisAngle = -30 | xAxisTitle = 年份",
-        (
-            "| yAxisTitle = 入選篇數 | yType = integer "
-            f"| yAxisMin = 0 | yAxisMax = {limit} | yGrid = true"
-        ),
-        "}}",
-    ))
-    return parts
-
-
-def _milestone_charts(
-    review: Mapping,
-    issue_year: int,
-    figures: Mapping[int, AnnualFigure],
-) -> tuple[str, str]:
-    """Render milestone graphs with commented PNG alternatives.
-
-    Returns:
-        Wikitext for both milestone figures and their coverage notices.
+        The two module calls with their own coverage notices.
     """
     quality = ""
-    if chart := figures.get(1):
+    if rows := review.get("quality_year_ends"):
         quality = (
             _annual_intro(review, "歷年高品質條目入選數量如下：")
-            + '\n<div class="center" '
-            'style="max-width: 100%; overflow-x: auto; text-align: center;">\n'
+            + "\n"
             + _draft_chart(
-                issue_year,
-                chart.number,
-                f"600px|center|{chart.title}",
-                _quality_history_parts(chart),
+                "promotions",
+                "600px",
+                "center",
+                "title=历年新入选、晋级高品质条目",
+                f"data={json.dumps(promotion_counts(rows))}",
             )
-            + "\n</div>"
         )
-    chart = figures.get(2)
-    if chart is None:
-        return quality, "尚未取得累計新條目推薦數量的完整歷史資料。"
+    points = dyk_points(review, year)
+    if not points:
+        return (
+            quality,
+            "尚未取得歷年新條目推薦入選次數與條目建立年份的完整資料。",
+        )
+    observed = dt.datetime.fromisoformat(
+        review["creation_observed_at"]
+    ).astimezone(dt.UTC)
     caption = _annual_intro(
         review,
-        chart.title,
-        partial=not review.get("complete") or chart.data_through is not None,
-        data_through=chart.data_through,
-    )
-    series = chart.series[0]
-    frame = (
-        "{{Image frame | align = right | width = 400",
-        "| content = {{Graph:Chart | type = area | width = 400 | height = 250",
-        "| xType = date | x = " + ", ".join(map(str, chart.axis)),
-        "| y1 = " + ", ".join(map(str, series.counts)),
-        f"| colors = {series.color} | xAxisTitle = 日期 | yAxisTitle = 條目數",
-        "}}",
-        f"| caption = {caption}",
-        "}}",
+        "新條目推薦按入選次數計算，同一條目可多次入選。"
+        f"新增篇數按{observed.year}年{observed.month}月{observed.day}日"
+        "現存專題條目及列表的"
+        "[[toolforge:aranami/article-list/#analysis-years-heading|建立年份]]統計。",
     )
     return quality, _draft_chart(
-        issue_year,
-        chart.number,
-        f"thumb|right|upright=1.4|{caption}",
-        frame,
+        "dyk_trend",
+        "400px",
+        "thumb",
+        "right",
+        f"caption={caption}",
+        f"data={json.dumps(points)}",
     )
 
 
@@ -1295,8 +1197,7 @@ def _annual(issue: Issue, review: Mapping) -> str:
         Annual wikitext without introductions or editor comments.
     """
     year = issue.year - 1
-    figures = annual_figures(review, year)
-    quality_chart, dyk_chart = _milestone_charts(review, issue.year, figures)
+    quality_chart, dyk_chart = _milestone_charts(review, year)
     quality_list, author_table = _quality(review)
     if quality_list:
         quality_list = (
@@ -1333,8 +1234,7 @@ def _annual(issue: Issue, review: Mapping) -> str:
         + _dyk_summary(review, year)
         + "\n\n"
         + _dyk(review, year),
-        "==== 条目报告 ====\n\n"
-        + _article_report(review, year, figures.get(3)),
+        "==== 条目报告 ====\n\n" + _article_report(review, year),
         "==== 榮譽表彰 ====\n\n" + _awards(review),
         _invitation(issue),
         (

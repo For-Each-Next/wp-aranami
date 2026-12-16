@@ -64,6 +64,10 @@ late. Traffic has its own daily data date.
   schedule can change before the day of display. Exclude unassigned
   dates, estimates and subjects outside the project. News nominations
   are separate from these assignments.
+- Current review cards wait for the [article introduction](../data/caching.md#dashboard-and-parser-checkpoints)
+  from the selected public revision. A pending card leaves its nomination
+  in project activity and out of the general talk feed. Other completed
+  reviews remain available.
 - [Review classification](../../src/tasks/zhwiki/reviews.py) also determines
   which entries need a [nomination banner](../webservice/maintenance.md).
   The FAC, FLC and GAN boards also carry FAR, FLRC and GAR discussions.

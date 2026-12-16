@@ -3,11 +3,13 @@
 # Inspect prepared renderer metadata without publishing a newsletter.
 # ruff: file-ignore[private-member-access]
 
+import re
+from pathlib import Path
 from unittest import TestCase
 
 import polars as pl
 
-from data.newsletter.grades import QUALITY_GRADES
+from data.newsletter.grades import QUALITY_SERIES
 from shared.assessment_profiles import assessment_profile
 from updater.services import newsletter
 
@@ -47,26 +49,40 @@ class AssessmentColorTests(TestCase):
 
     @staticmethod
     def test_named_variants_preserve_existing_chart_styles() -> None:
-        """Keep annual and monthly colors through declared variants."""
+        """Keep the Lua palette aligned with both profile variants."""
         profile = assessment_profile("zhwiki", "电子游戏")
-        for code, (_, color) in QUALITY_GRADES.items():
-            assert color == profile.color(
+        module = (
+            Path(__file__).resolve().parents[2] / "wiki/PJ-VG-NL/graph.lua"
+        ).read_text(encoding="utf-8")
+        grades = module.split("local grades =", 1)[1].split("\n}", 1)[0]
+        palette = dict(
+            re.findall(
+                r'\{\s*"([A-Za-z]+)",\s*"[^"]+",\s*"(#[0-9A-F]{6})"\s*\}',
+                grades,
+            )
+        )
+        for code in QUALITY_SERIES:
+            assert palette[code] == profile.color(
                 code,
                 "class",
                 variant="newsletter_annual",
             )
-        for code, (_, _, color) in newsletter._NEW_PAGE_GRADES.items():
-            assert (
-                color
-                == profile.color(
-                    code,
-                    "class",
-                    variant="newsletter_new_pages",
-                ).lower()
+        quarterly = palette | dict(
+            re.findall(
+                r'quarterly and key == "([A-Za-z]+)" then '
+                r'color = "(#[0-9A-F]{6})"',
+                module,
             )
-        assert QUALITY_GRADES["unassessed"][1] == "#EEEEEE"
-        assert newsletter._NEW_PAGE_GRADES["Unassessed"][2] == "#dcdcdc"
+        )
+        for code in newsletter._NEW_PAGE_GRADES:
+            assert quarterly[code] == profile.color(
+                code,
+                "class",
+                variant="newsletter_new_pages",
+            )
+        assert palette["Unassessed"] == "#EEEEEE"
+        assert quarterly["Unassessed"] == "#DCDCDC"
         assert profile.color("D", "class") == "#FFD466"
-        assert newsletter._NEW_PAGE_GRADES["D"][2] == "#ffffaa"
+        assert quarterly["D"] == "#FFFFAA"
         assert profile.color("Substub", "class") == "#FF9292"
-        assert newsletter._NEW_PAGE_GRADES["Substub"][2] == "#ff6666"
+        assert quarterly["Substub"] == "#FF6666"

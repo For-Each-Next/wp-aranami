@@ -23,12 +23,17 @@ totals with the [daily assessments](../data/assessments.md).
 
 ## Choose columns
 
-Open **Table settings** above a table. Check a field to add it to the
-end of the visible columns or uncheck it to hide it. Move a checked field
-up to place it earlier in the table or down to place it later. Keep at
-least one field checked. **Restore defaults** restores the initial columns
-and their order for that table. Changes follow the results as you search,
-sort and page in the same browser tab.
+Open **Table settings** above a table. Use **+** to add a hidden field
+at the end of **Visible columns**. Use **−** to move it back to **Hidden
+columns**. The arrows move a field one place or directly to the first
+or last position. At least one field stays visible. **Restore defaults**
+restores the original fields and order for that table. Changes apply
+immediately and stay in the current browser tab.
+
+Focus or hover over the help icon next to **Main contributors**,
+**Weighted contribution** or **Daily views** to check the definition.
+The contributor threshold follows the wiki being viewed. Press Escape
+to dismiss the explanation.
 
 The Chinese article directory starts with title, grade, importance,
 main contributors, prose length and daily views. The English directory
@@ -48,8 +53,8 @@ The underlying sort still applies when you hide its column.
    and underscores are equivalent and `|` separates alternatives. Choose a
    contribution scope below.
 4.  Select **Search**. The overview, article table and contributor list use the
-   applied filters before pagination. Select a chart mark to inspect its
-   articles. **Reset** clears the controls.
+   applied filters before pagination. Select a pie slice, category name
+   or year bar to inspect its articles. **Reset** clears the controls.
 
 In both directories the article table starts with the largest page ID.
 The **#** column numbers rows in the current results. Choose a heading
@@ -133,10 +138,14 @@ provided. The card timestamp identifies the project observation. Background
 work can fill gaps later.
 
 -  **Content distribution** counts selected pages by grade and importance.
-  On narrow screens the share appears below the count. **Prose length
-  distribution** uses measured pages, including zeros.
+  Each chart legend keeps the category, count and length plot together
+  in a fixed order. Select a category to open its article list with
+  **Table settings**. On narrow screens the share appears below the count.
+  **Prose length distribution** uses measured pages, including zeros.
   [Length plots](../../src/data/articles/quality_selection.py) show the range,
-  quartiles, median and mean. Width shows relative density within a group. The
+  quartiles, median and mean. Move the pointer over a violin plot to read
+  lengths and marker values. The plot keeps the article list closed.
+  Width shows relative density within a group. The
   scale compresses the tail above 25,000 Chinese units or 12,500 English words.
 -  **Creation year** groups articles by first recorded edit and current grade.
   Pages with unknown creation dates still count in the overview.

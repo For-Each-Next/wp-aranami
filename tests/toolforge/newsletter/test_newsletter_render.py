@@ -9,17 +9,20 @@ import datetime as dt
 import json
 import unittest
 from pathlib import Path
-from unittest.mock import Mock
 
 import mwparserfromhell
 
 from newsletter.fixtures import subpage_layouts
+from newsletter.test_newsletter_data import creation_rows
 from shared.newsletter import Issue
 from tasks.zhwiki.newsletter.layout import prepare_main_layout
 from tasks.zhwiki.newsletter.newpages import collect_new_pages
 from tasks.zhwiki.newsletter.subpages import prepare_subpage_layout
 from updater.services.newsletter import render_issue
-from updater.services.newsletter_layout import newsletter_source_banner
+from updater.services.newsletter_layout import (
+    main_page_styles,
+    newsletter_source_banner,
+)
 
 
 def _render(facts: dict) -> list[dict]:
@@ -50,24 +53,43 @@ def _render(facts: dict) -> list[dict]:
     )["pages"]
 
 
+def _new_articles_chart(text: str) -> mwparserfromhell.nodes.Template:
+    """Find the single quarterly pie in the rendered announcement.
+
+    Returns:
+        The module invocation with its original parameter structure.
+    """
+    templates = mwparserfromhell.parse(text).filter_templates()
+    assert not any(t.name.matches("Pie chart new") for t in templates)
+    (chart,) = (
+        t for t in templates if t.name.strip() == "#invoke:PJ:VG/NL/graph"
+    )
+    assert chart.get("1").value.strip() == "new_articles"
+    return chart
+
+
 class NewsletterAnnouncementHintTests(unittest.TestCase):
     """Align quarterly cutoff hints with saved observations."""
 
     @staticmethod
     def test_november_new_page_count_advances_each_completed_day() -> None:
-        """Render new November registrations as each day completes."""
+        """Render new November articles as each day completes."""
         issue = Issue.parse("2027-01")
-        register = (
-            "== 2026年 ==\n"
-            "* 11月1日 - {{vgc|First}}\n"
-            "* 11月2日 - {{vgc|Second}}、{{vgc|Third}}\n"
+        creations = creation_rows(
+            (1, "GA", dt.datetime(2026, 11, 1, tzinfo=dt.UTC)),
+            (2, "B", dt.datetime(2026, 11, 2, tzinfo=dt.UTC)),
+            (3, "C", dt.datetime(2026, 11, 2, tzinfo=dt.UTC)),
         )
         for cutoff, expected in (
             (dt.date(2026, 11, 2), 1),
             (dt.date(2026, 11, 3), 3),
         ):
-            read = Mock(side_effect=[register, ""])
-            figures = collect_new_pages(read, issue, through=cutoff)
+            figures = collect_new_pages(
+                creations,
+                issue,
+                through=cutoff,
+                observed_at=dt.datetime.combine(cutoff, dt.time.min, dt.UTC),
+            )
             text = _render({
                 "observation_end": cutoff.isoformat(),
                 "complete": False,
@@ -150,7 +172,7 @@ class NewsletterAnnouncementHintTests(unittest.TestCase):
     def test_announcement_hints_refresh_with_reused_source() -> None:
         """Replace old cutoff hints in the following issue."""
         observations = {
-            "new_pages_data": {"total": 0, "months": []},
+            "new_pages_data": {"total": 0, "grades": {"GA": 0}, "months": []},
             "dyk": [],
             "homepage": {
                 kind: [] for kind in ("featured", "good", "news", "history")
@@ -181,6 +203,7 @@ class NewsletterAnnouncementHintTests(unittest.TestCase):
         expected_hints = 6
         assert following.count("{{Badge|截至2027年1月31日}}") == expected_hints
         assert "2027年第一季度，專題共新進條目0篇" in following
+        assert "#invoke:PJ:VG/NL/graph" not in source + following
         assert (
             "{{Badge|截至2027年1月31日}}  2027年第一季度，專題共新進條目0篇"
         ) in following
@@ -308,7 +331,7 @@ class NewsletterObservedRenderingTests(unittest.TestCase):
             "bplus": 7,
             "topics": 3,
         }
-        previous = {**counts, "total": 13016, "dyk": 1470}
+        previous = {**counts, "total": 13016, "ga": 217, "dyk": 1470}
         main = _render({
             "overview": counts,
             "previous_overview": previous,
@@ -323,12 +346,21 @@ class NewsletterObservedRenderingTests(unittest.TestCase):
         assert regenerated_layout["text"].replace(
             "專題報導兼訪談：2026年年終回顧",
             "專題報導：<待定>",
-        ) == newsletter_source_banner(old_layout["text"], "主頁")
+        ) == newsletter_source_banner(
+            main_page_styles(old_layout["text"]), "主頁"
+        )
         assert "第廿九號" in main
         assert "2026年第四季" in main
         assert "13,062篇條目" in main
-        assert '<small style="color: grey;">（+46）</small>' in main
-        assert '<small style="color: grey;">（+9）</small>' in main
+        delta = regenerated_layout["delta_open"]
+        assert delta.startswith('<span style="font-size:')
+        assert "var(--color-subtle," in delta
+        assert f"{delta}（+46）</span>" in main
+        assert f"{delta}（-1）</span>" in main
+        assert f"{delta}（+9）</span>" in main
+        assert "（+0）" not in main
+        assert 'style="color: grey;"' not in main
+        assert "width: 100%; max-width: 750px;" in main
         assert "13,016篇條目" not in main
         assert "（+216）" not in main
         assert (
@@ -768,6 +800,7 @@ class NewsletterObservedRenderingTests(unittest.TestCase):
         })
         text = pages[2]["text"]
         assert "18篇" in text
+        assert "#invoke:PJ:VG/NL/graph" not in text
         assert "* 10月計18篇。" in text
         assert "* 11月計0篇。" in text
         assert "* 12月計0篇。" in text
@@ -775,8 +808,8 @@ class NewsletterObservedRenderingTests(unittest.TestCase):
         assert "登記未完整" not in text
 
     @staticmethod
-    def test_new_pages_include_monthly_grades_and_original_pie_chart() -> None:
-        """Populate the prior issue's chart and class-count prose."""
+    def test_new_pages_include_monthly_grades_and_newsletter_pie() -> None:
+        """Match the pie counts with the monthly prose."""
         grades = {
             "B": 1,
             "C": 3,
@@ -806,38 +839,29 @@ class NewsletterObservedRenderingTests(unittest.TestCase):
                 ],
             },
         })[2]["text"]
-        chart = next(
-            template
-            for template in mwparserfromhell.parse(text).filter_templates()
-            if template.name.matches("Pie chart new")
-        )
-        values = json.loads(str(chart.get("1").value))
-        assert values == [
-            {"label": "乙級", "value": 1, "color": "#b2ff66"},
-            {"label": "丙級", "value": 4, "color": "#ffff66"},
-            {"label": "初級", "value": 2, "color": "#ffaa66"},
-            {"label": "小作品", "value": 5, "color": "#ffa4a4"},
-            {"label": "未評級", "value": 24, "color": "#dcdcdc"},
-        ]
-        assert str(chart.get("radius").value).strip() == "60"
-        assert str(chart.get("direction").value).strip() == "row-reverse"
+        chart = _new_articles_chart(text)
+        assert chart.get("2").value.strip() == "350px"
+        assert chart.get("3").value.strip() == "thumb"
+        assert chart.get("4").value.strip() == "right"
+        values = json.loads(str(chart.get("data").value))
+        assert values == {
+            "B": 1,
+            "C": 4,
+            "Start": 2,
+            "Stub": 5,
+            "Unassessed": 24,
+        }
         assert (
             text.index(str(chart))
             < text.index("{{Badge|截至2026年10月30日}}")
             < text.index("2026年第四季度，專題共新進條目36篇。其中：")
         )
-        assert sum(row["value"] for row in values) == registered
+        assert sum(values.values()) == registered
         assert (
             "* 10月計36篇，其中乙級1篇、丙級4篇、初級2篇、"
             "小作品級5篇、未評級24篇。"
         ) in text
-        chart_lines = str(chart.get("1").value).strip().splitlines()
-        assert len(chart_lines) == len(values) + 2
-        assert all(
-            line.strip().startswith('{"label": ')
-            and line.rstrip(",").endswith("}")
-            for line in chart_lines[1:-1]
-        )
+        assert "\n" not in str(chart)
         assert "* 11月計0篇。" in text
         assert "* 12月計0篇。" in text
         assert "登記未完整" not in text
@@ -850,7 +874,7 @@ class NewsletterObservedRenderingTests(unittest.TestCase):
             ("B", "BL", "乙級"),
             ("C", "CL", "丙級"),
             ("Start", "List", "初級"),
-            ("Stub", "SL", "小作品"),
+            ("Stub", "SL", "小作品級"),
         ):
             with self.subTest(article=article, listing=listing):
                 grades = {article: 1, listing: 2}
@@ -868,18 +892,10 @@ class NewsletterObservedRenderingTests(unittest.TestCase):
                         ],
                     },
                 })[2]["text"]
-                templates = mwparserfromhell.parse(text).filter_templates()
-                chart = next(
-                    template
-                    for template in templates
-                    if template.name.matches("Pie chart new")
-                )
-                values = json.loads(str(chart.get("1").value))
-                assert len(values) == 1
-                assert values[0]["label"] == label
-                assert values[0]["value"] == registered
-                prose = "小作品級" if article == "Stub" else label
-                assert f"* 10月計3篇，其中{prose}3篇。" in text
+                chart = _new_articles_chart(text)
+                values = json.loads(str(chart.get("data").value))
+                assert values == {article: registered}
+                assert f"* 10月計3篇，其中{label}3篇。" in text
                 assert grades == {article: 1, listing: 2}
 
     @staticmethod

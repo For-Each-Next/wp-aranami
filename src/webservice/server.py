@@ -84,7 +84,7 @@ from shared.config import routine_configuration
 from shared.deployment import project_revision, project_version, resource_root
 from shared.newsletter import Issue
 from shared.support.dates import parse_iso_date
-from shared.support.files import file_identity, open_regular
+from shared.support.files import file_identity
 from shared.toolforge.jobs import PAGEVIEWS
 from shared.toolforge.state import (
     ACTIVE_PATH,
@@ -129,16 +129,6 @@ from webservice.job_history import (
     dataset_link_scope,
 )
 from webservice.live import LiveFeed
-from webservice.newsletter_charts import (
-    CHART_BASENAME,
-    CHART_DIRECTORY,
-    CHART_GENERATION,
-    CHART_NAME,
-    CHART_ROUTE,
-    FONT_ASSETS,
-    SOURCE_HAN_FONT_FILES,
-    available_charts,
-)
 from webservice.page_cache import PageCache, PageDocument
 from webservice.quality_directory import (
     DirectorySearchError,
@@ -158,10 +148,6 @@ lazy from data.caching import repair_metadata
 lazy from data.newsletter.archive import (
     DEFAULT_PATH as DRAFT_ARCHIVE_PATH,
     NewsletterDraftArchive,
-)
-lazy from data.newsletter.historical import (
-    historical_identity,
-    with_canonical_dyk_series,
 )
 lazy from data.newsletter.schema import (
     preview_recent_deaths,
@@ -233,7 +219,6 @@ _PAGE_QUERY_FIELDS = {
 _MAX_HEADER_BYTES = 64 * 1024
 _MAX_PORT = 65535
 _CHUNK_BYTES = 64 * 1024
-_MAX_CHART_FONT_BYTES = 32 * 1024 * 1024
 _SOCKET_CLIENTS = 16
 _SOCKET_MESSAGE_BYTES = 512
 _SOCKET_HEARTBEAT_SECONDS = 15
@@ -435,116 +420,78 @@ def _newsletter_archives(context: _NewsletterContext) -> list[str]:
     )
 
 
-def _newsletter_feature(  # ruff: ignore[too-many-arguments]
+def _newsletter_feature(
     archive: NewsletterDraftArchive,
     issue: Issue,
-    requested: str | None,
+    day: dt.date | None,
     value: dict,
-    current_facts: dict | None = None,
-    *,
-    runtime: Path,
-) -> dict | None:
-    """Select annual evidence for the shared newsletter data date.
+    current_facts: dict | None,
+) -> str | None:
+    """Attach the annual evidence for the selected data date.
 
     Returns:
-        Annual selection metadata, or none for non-January issues.
+        Generation time of the selected annual review, if available.
     """
-    if issue.month != 1:
+    if issue.month != 1 or day is None:
         return None
-    selected = requested
     review = (current_facts or {}).get("year_review")
     if (
-        selected
-        and current_facts
+        current_facts
         and review
         and review["observation_end"]
-        == (dt.date.fromisoformat(selected) + dt.timedelta(days=1)).isoformat()
+        == (day + dt.timedelta(days=1)).isoformat()
     ):
-        entry = {
-            "year_review": review,
-            "generated_at": current_facts["updated_at"],
-        }
+        generated_at = current_facts["updated_at"]
+        if value["available"]:
+            # The matching quarterly draft already includes this review.
+            return generated_at
     else:
-        entry = (
-            archive.read_feature(issue, dt.date.fromisoformat(selected))
-            if selected
-            else None
-        )
-    if entry is not None:
-        review = _newsletter_figures(issue, entry["year_review"], runtime)
-        value["pages"] = [
-            page for page in value["pages"] if page["label"] != "專題"
-        ]
-        value["pages"].append({
-            "label": "專題",
-            "title": f"WikiProject:電子遊戲/簡訊/{issue.value}/專題",
-            "url": issue.page_url("專題"),
-            "text": render_annual_feature(issue, review),
-            "charts": available_charts(runtime, issue, review),
-            "data_through": selected,
-        })
-        value["available"] = True
-    return {
-        "selected_date": selected,
-        "generated_at": entry["generated_at"] if entry else None,
-        "missing": selected is not None and entry is None,
-    }
+        entry = archive.read_feature(issue, day)
+        if entry is None:
+            return None
+        review = entry["year_review"]
+        generated_at = entry["generated_at"]
+    value["pages"] = [
+        page for page in value["pages"] if page["label"] != "專題"
+    ]
+    value["pages"].append({
+        "label": "專題",
+        "title": f"WikiProject:電子遊戲/簡訊/{issue.value}/專題",
+        "url": issue.page_url("專題"),
+        "text": render_annual_feature(issue, review),
+        "data_through": day.isoformat(),
+    })
+    value["available"] = True
+    return generated_at
 
 
-def _newsletter_figures(
-    issue: Issue,
-    review: dict,
-    runtime: Path,
-) -> dict:
-    """Enrich an older annual review from validated canonical figures.
-
-    Args:
-        issue: Selected issue identifying the annual reporting year.
-        review: Saved annual facts, including any prepared DYK series.
-        runtime: Explicit runtime whose retained figures may be read.
-
-    Returns:
-        Original facts when already prepared or unavailable; otherwise
-        a copied review with covered historical points. No saved facts
-        or filesystem paths are changed.
-
-    Raises:
-        OSError: Existing canonical data cannot be safely read.
-        ValueError: Existing canonical data fails validation.
-    """  # ruff: ignore[docstring-extraneous-exception]
-    if issue.month != 1:
-        return review
-    return with_canonical_dyk_series(runtime, review, issue.year - 1)
-
-
-def _newsletter_facts(issue: Issue, facts: dict, runtime: Path) -> dict:
-    """Supply canonical figure enrichment to an older full issue.
-
-    Returns:
-        A facts copy only when its annual review needs enrichment.
-    """
-    original = facts.get("year_review")
-    if original is None:
-        return facts
-    review = _newsletter_figures(issue, original, runtime)
-    return (
-        {**facts, "year_review": review} if review is not original else facts
-    )
-
-
-def _newsletter_dates(
+def _newsletter_saved(
     archive: NewsletterDraftArchive,
     issue: Issue,
-) -> list[str]:
-    """List dates with saved quarterly or annual newsletter evidence.
+    day: dt.date | None,
+    retained: dict | None,
+) -> tuple[dt.date | None, list[str], dict | None, dict | None]:
+    """Select saved facts and combine the quarter and year calendars.
 
     Returns:
-        Sorted calendar choices within the issue's reporting period.
+        Selected date, available dates, current facts and dated entry.
     """
+    durable_facts = (
+        (retained or {}).get("issues", {}).get(issue.value)
+        if day is None
+        else None
+    )
     dates = archive.available_dates(issue)
     if issue.month == 1:
         dates = sorted(set(dates) | set(archive.feature_dates(issue)))
-    return dates
+    if day is None and dates and durable_facts is None:
+        day = dt.date.fromisoformat(dates[-1])
+    entry = (
+        archive.read_entry(issue, day)
+        if day is not None and issue.start <= day < issue.end
+        else None
+    )
+    return day, dates, durable_facts, entry
 
 
 def _newsletter_current_day(
@@ -1071,54 +1018,6 @@ def _download(
             resources=resources.pop_all(),
         )
         return response
-
-
-def _newsletter_font(
-    request: Request,
-    path: Path,
-    media_type: str,
-) -> Response:
-    """Stream an allowlisted chart font from the immutable source.
-
-    Returns:
-        The bounded font download or a missing-file response.
-    """
-    with ExitStack() as resources:
-        try:
-            stream = resources.enter_context(
-                open_regular(path, _MAX_CHART_FONT_BYTES),
-            )
-        except OSError, ValueError:
-            return _error(HTTPStatus.NOT_FOUND)
-        size = os.fstat(stream.fileno()).st_size
-        return _DownloadResponse(
-            _download_chunks(stream, 0 if request.method == "HEAD" else size),
-            media_type=media_type,
-            headers={"Content-Length": str(size)},
-            resources=resources.pop_all(),
-        )
-
-
-def _newsletter_chart_path(
-    runtime: Path,
-    name: str,
-    generation: str | None,
-) -> Path | None:
-    """Resolve legacy and generation-bound chart names safely.
-
-    Returns:
-        The expected file path, or none for unsupported paths.
-    """
-    directory = runtime / CHART_DIRECTORY
-    if directory.is_symlink() or directory.parent.is_symlink():
-        return None
-    if generation is None:
-        return directory / name if CHART_NAME.fullmatch(name) else None
-    if not CHART_GENERATION.fullmatch(
-        generation,
-    ) or not CHART_BASENAME.fullmatch(name):
-        return None
-    return directory / generation / name
 
 
 class _PublicViews:
@@ -2357,69 +2256,9 @@ class _PublicViews:
                 for candidate in dict.fromkeys((issue, annual))
                 if candidate.month == 1
             )
-            figure_identity = (
-                historical_identity(self.runtime) if issue.month == 1 else None
-            )
         except OSError, ValueError:
             return None
-        chart_directory = self.runtime / CHART_DIRECTORY
-        try:
-            chart_identity = (
-                chart_directory.stat().st_mtime_ns
-                if issue.month == 1
-                else None
-            )
-        except OSError:
-            chart_identity = None
-        return (
-            archive,
-            feature_calendars,
-            figure_identity,
-            chart_identity,
-        )
-
-    def _newsletter_saved(
-        self,
-        archive: NewsletterDraftArchive,
-        issue: Issue,
-        day: dt.date | None,
-        retained: dict | None,
-    ) -> tuple[dt.date | None, list[str], dict | None, dict | None]:
-        """Read selected saved facts with optional canonical figures.
-
-        Returns:
-            Selected date, available dates, current facts, and the dated
-            archive entry. Canonical enrichment changes only copies.
-        """
-        durable_facts = (
-            (retained or {}).get("issues", {}).get(issue.value)
-            if day is None
-            else None
-        )
-        dates = _newsletter_dates(archive, issue)
-        if day is None and dates and durable_facts is None:
-            day = dt.date.fromisoformat(dates[-1])
-        entry = (
-            archive.read_entry(issue, day)
-            if day is not None and issue.start <= day < issue.end
-            else None
-        )
-        if durable_facts is not None:
-            durable_facts = _newsletter_facts(
-                issue,
-                durable_facts,
-                self.runtime,
-            )
-        if entry is not None:
-            entry = {
-                **entry,
-                "facts": _newsletter_facts(
-                    issue,
-                    entry["facts"],
-                    self.runtime,
-                ),
-            }
-        return day, dates, durable_facts, entry
+        return archive, feature_calendars
 
     def _newsletter_page(
         self,
@@ -2457,7 +2296,7 @@ class _PublicViews:
             )
         archive = NewsletterDraftArchive(self.runtime / DRAFT_ARCHIVE_PATH)
         try:
-            day, dates, durable_facts, entry = self._newsletter_saved(
+            day, dates, durable_facts, entry = _newsletter_saved(
                 archive,
                 issue,
                 day,
@@ -2499,17 +2338,10 @@ class _PublicViews:
             value = render_issue(issue)
             generated_at = None
         try:
-            feature_history = _newsletter_feature(
-                archive,
-                issue,
-                day.isoformat() if day is not None else None,
-                value,
-                durable_facts,
-                runtime=self.runtime,
+            generated_at = (
+                _newsletter_feature(archive, issue, day, value, durable_facts)
+                or generated_at
             )
-            generated_at = (feature_history or {}).get(
-                "generated_at",
-            ) or generated_at
             choices = _newsletter_choices(archive, issue, context)
         except OSError, ValueError:
             return _page_error(
@@ -3393,44 +3225,6 @@ class _PublicViews:
         })
         return self._quality_directory_response(match, encoded, html=True)
 
-    def newsletter_chart(self, request: Request) -> Response:
-        """Serve annual charts, their sources, file pages, and fonts.
-
-        Returns:
-            A publication asset or a missing-file response.
-        """
-        name = request.path_params["name"]
-        generation = request.path_params.get("generation")
-        media_type = FONT_ASSETS.get(name) if generation is None else None
-        if media_type is None:
-            location = _newsletter_chart_path(self.runtime, name, generation)
-            if location is None:
-                return _error(HTTPStatus.NOT_FOUND)
-            media_type = {
-                ".png": "image/png",
-                ".py": "text/plain; charset=utf-8",
-                ".wikitext": "text/plain; charset=utf-8",
-                ".svg": "image/svg+xml",
-            }[location.suffix]
-            cache_control = "public, max-age=31536000, immutable"
-        else:
-            location = Path(__file__).with_name(name)
-            if name in SOURCE_HAN_FONT_FILES:
-                return _newsletter_font(request, location, media_type)
-            cache_control = "public, max-age=3600"
-        try:
-            asset = self.asset_cache.read(location)
-        except OSError, ValueError:
-            return _error(HTTPStatus.NOT_FOUND)
-        return _AssetResponse(
-            asset.content,
-            media_type=media_type,
-            headers={
-                "Cache-Control": cache_control,
-                "ETag": asset.etag,
-            },
-        )
-
     def asset(self, request: Request) -> Response:
         """Revalidate cached source assets without directory listings.
 
@@ -4114,8 +3908,6 @@ def create_app(runtime: Path, assets: Path = _ASSETS) -> Website:
         (enwiki_articles.QUERY_ROUTE, views.article_query),
         ("/api/live", views.live_api),
         ("/api/logs", views.api_logs),
-        (CHART_ROUTE + "{name}", views.newsletter_chart),
-        (CHART_ROUTE + "{generation}/{name}", views.newsletter_chart),
         (
             "/article-list/resources/{locale}/{cohort}/{basis}/directory-{name}",
             views.quality_directory,

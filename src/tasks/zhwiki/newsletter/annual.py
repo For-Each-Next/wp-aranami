@@ -1,8 +1,9 @@
 """Prepare annual newsletter facts independently of quarter totals.
 
 January features use the preceding year's recorded milestones and
-new-page register. Historical evidence uses the issue observation
-cutoff. Editorial placements come from the current feature revision.
+current members by creation date. Use the historical cutoff for
+recorded milestones. Editorial placements come from the current
+feature revision.
 """
 
 # Match Chinese punctuation from the generated wiki draft.
@@ -12,7 +13,6 @@ from __future__ import annotations
 
 import datetime as dt
 import re
-from functools import cache
 from typing import TYPE_CHECKING
 
 import mwparserfromhell
@@ -47,7 +47,7 @@ if TYPE_CHECKING:
 
     from pywikibot.site import BaseSite
 
-    from data.homepage_metadata import GameReleases, NewsletterMetadata
+    from data.homepage_metadata import GameReleases
     from shared.sources.wiki import WikiReader
 
 _ASSESSMENTS = assessment_profile("zhwiki", "电子游戏")
@@ -521,44 +521,23 @@ def enrich_year_dyk(  # ruff: ignore[too-many-arguments]
 
 
 def collect_year_new_pages(
-    read: Callable[[str, dt.datetime], str],
+    creations: pl.DataFrame,
     issue: Issue,
     through: dt.date,
     *,
-    metadata: tuple[WikiReader, NewsletterMetadata] | None = None,
+    observed_at: dt.datetime,
 ) -> list[dict]:
-    """Count twelve months from one historical register observation.
-
-    Args:
-        read: Historical source reader accepting an exclusive boundary.
-        issue: January publication following the reviewed year.
-        through: Exclusive observation date within the reporting year.
-        metadata: Retained dated rows at the same historical cutoff.
+    """Group the same creation cohort used in the announcements.
 
     Returns:
-        Four quarterly count records, retaining gaps and future months.
-        Past quarters include corrections recorded before this cutoff.
+        Quarterly figures with each period bounded by the annual cutoff.
     """
-    boundary = dt.datetime.combine(through, dt.time.min, dt.UTC)
-
-    @cache
-    def source(title: str) -> str:
-        """Read each annual source once at the common cutoff.
-
-        Returns:
-            Original historical source text.
-        """
-        try:
-            return read(title, boundary)
-        except NoPageError:
-            return ""
-
     return [
         collect_new_pages(
-            lambda title, _boundary: source(title),
+            creations,
             quarter,
-            metadata=metadata,
             through=max(quarter.start, min(quarter.end, through)),
+            observed_at=observed_at,
         )
         for quarter in year_quarters(issue)
     ]
@@ -701,6 +680,53 @@ def prepare_quality_year_ends(
         .with_columns(pl.col(*QUALITY_HISTORY_GRADES).fill_null(0))
         .sort("year")
         .select("year", pl.struct(*QUALITY_HISTORY_GRADES).alias("grades"))
+        .to_dicts()
+    )
+
+
+def prepare_dyk_years(
+    events: pl.DataFrame | None,
+    through: dt.date,
+) -> list[dict[str, int]] | None:
+    """Count separate DYK appearances by calendar year.
+
+    Args:
+        events: Project milestones or dated DYK register entries.
+        through: Exclusive annual observation date.
+
+    Returns:
+        Counts from the first dated appearance to the cutoff, including
+        intervening zero years. Missing evidence stays null. A history
+        with no dated appearances records zero for the cutoff year.
+    """
+    if events is None:
+        return None
+    last = (through - dt.timedelta(days=1)).year
+    dated = events.filter(pl.col("kind") == "dyk", pl.col("date") < through)
+    if dated.is_empty():
+        return [{"year": last, "count": 0}]
+    identity = pl.col("title")
+    if "page_id" in dated.columns:
+        # Use titles only for records without an ID, keeping renames
+        # and repeated talk notices on the same day together.
+        identity = pl.struct(
+            "page_id",
+            pl.when(pl.col("page_id").is_null()).then("title"),
+        )
+    counts = (
+        dated
+        .select("date", identity.alias("subject"))
+        .unique()
+        .group_by(pl.col("date").dt.year().alias("year"))
+        .len(name="count")
+    )
+    first = counts["year"].min()
+    return (
+        pl
+        .DataFrame({"year": range(first, last + 1)}, schema={"year": pl.Int32})
+        .join(counts, on="year", how="left")
+        .with_columns(pl.col("count").fill_null(0))
+        .sort("year")
         .to_dicts()
     )
 

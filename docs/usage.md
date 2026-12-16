@@ -71,7 +71,7 @@ coverage and contributor definitions, see the
 - In **Tools → Newsletter drafts** (`/newsletter/`), choose an issue or
   archive link and a saved data date. Check the coverage and generation
   time before copying a draft. Compare it with the linked destination.
-  Chart downloads can include the plotting source and file-page text.
+  **Copy code** includes the data for the wiki chart module.
   See the [newsletter guide](webservice/newsletter.md).
 
 ## Investigate a report

@@ -19,13 +19,29 @@ from data.newsletter.publication import PUBLICATION_PAGE
 from data.newsletter.schema import valid_newsletter
 from shared.newsletter import ROOT, Issue
 from tasks.zhwiki.newsletter.collection import collect_source_facts
-from tasks.zhwiki.newsletter.newpages import collect_new_pages
 from updater.services.newsletter import render_issue
 
 _DYK = """<!-- aranami begin="dyk" -->
 # {{PJ:VG/DYK/item|Game|GA|date=2026-12-31}}
 # {{PJ:VG/DYK/item|Older|GA|date=2026-09-30}}
 <!-- aranami end="dyk" -->"""
+
+
+def creation_rows(*rows: tuple[int, str, dt.datetime]) -> pl.DataFrame:
+    """Build one daily observation of surviving project members.
+
+    Returns:
+        Current grades and first edits with UTC resolution.
+    """
+    return pl.DataFrame(
+        rows,
+        schema={
+            "page_id": pl.Int64,
+            "grade": pl.String,
+            "created_at": pl.Datetime("us", "UTC"),
+        },
+        orient="row",
+    )
 
 
 class Reader:
@@ -151,9 +167,19 @@ class NewsletterDataTests(unittest.TestCase):
         for year in (2026, 2028):
             with self.subTest(year=year):
                 now = dt.datetime(year, 1, 2, tzinfo=dt.UTC)
-                result = collect_source_facts(Reader(), now=now)
+                result = collect_source_facts(
+                    Reader(),
+                    now=now,
+                    creations=creation_rows(
+                        (1, "Stub", dt.datetime(year, 1, 1, tzinfo=dt.UTC)),
+                    ),
+                )
                 facts = result["issues"][f"{year + 1}-01"]
                 assert facts["observation_end"] == f"{year}-10-01"
+                assert facts["new_pages_data"] is None
+                quarters = facts["year_review"]["new_pages_quarters"]
+                totals = [row["total"] for row in quarters]
+                assert totals == [1, None, None, None]
                 assert facts["year_review"]["observation_end"] == (
                     f"{year}-01-02"
                 )
@@ -423,6 +449,7 @@ class NewsletterDataTests(unittest.TestCase):
         result = collect_source_facts(
             reader,
             now=dt.datetime(2027, 1, 5, tzinfo=dt.UTC),
+            creations=creation_rows(),
         )
         facts = result["issues"]["2027-01"]
         assert valid_newsletter(result)
@@ -443,6 +470,10 @@ class NewsletterDataTests(unittest.TestCase):
             "https://zh.wikipedia.org/w/index.php?oldid=1",
             "https://zh.wikipedia.org/w/index.php?oldid=2",
         }
+        assert not any(
+            title.endswith(("/新进条目", "/新進條目"))
+            for title, _ in reader.calls
+        )
         assert {
             boundary
             for title, boundary in reader.calls
@@ -662,31 +693,30 @@ class NewsletterDataTests(unittest.TestCase):
         self,
     ) -> None:
         """Refresh grades for open and delayed closed-quarter drafts."""
-        current = pl.DataFrame({"full_title": ["Game"], "pa_class": ["Stub"]})
         previous = pl.DataFrame({"full_title": ["Game"], "pa_class": ["GA"]})
         observed = "2026-10-01T05:37:12+00:00"
         lookup = Mock(return_value=(previous, observed))
         now = dt.datetime(2026, 10, 31, 12, tzinfo=dt.UTC)
-        with patch(
-            "tasks.zhwiki.newsletter.collection.collect_new_pages",
-            wraps=collect_new_pages,
-        ) as collect:
-            result = collect_source_facts(
-                Reader(),
-                now=now,
-                current_assessments=current,
-                assessments_at=lookup,
-            )
-        lookup.assert_not_called()
-        closed, opened = collect.call_args_list
-        assert closed.kwargs["assessments"] is current
-        assert closed.kwargs["assessment_observed_at"] == now.isoformat()
-        assert opened.kwargs["assessments"] is current
-        assert opened.kwargs["assessment_observed_at"] == now.isoformat()
-        assert (
-            result["issues"]["2026-10"]["new_pages_data"]["grades_observed_at"]
-            == now.isoformat()
+        result = collect_source_facts(
+            Reader(),
+            now=now,
+            creations=creation_rows(
+                (1, "Stub", dt.datetime(2026, 9, 30, 23, 59, tzinfo=dt.UTC)),
+                (2, "List", dt.datetime(2026, 10, 1, tzinfo=dt.UTC)),
+                (3, "Unassessed", dt.datetime(2026, 10, 30, tzinfo=dt.UTC)),
+                (4, "GA", dt.datetime(2026, 10, 31, tzinfo=dt.UTC)),
+            ),
+            assessments_at=lookup,
         )
+        lookup.assert_not_called()
+        closed = result["issues"]["2026-10"]["new_pages_data"]
+        opened = result["issues"]["2027-01"]["new_pages_data"]
+        assert closed["grades"] == {"Stub": 1}
+        assert opened["grades"] == {"List": 1, "Unassessed": 1}
+        assert opened["months"][0]["observed_days"] == 30
+        for data in (closed, opened):
+            assert data["grades_observed_at"] == now.isoformat()
+            assert data["source_observed_at"] == now.isoformat()
         assert valid_newsletter(result)
         future = copy.deepcopy(result)
         future["issues"]["2027-01"]["new_pages_data"]["grades_observed_at"] = (
@@ -694,19 +724,33 @@ class NewsletterDataTests(unittest.TestCase):
         )
         assert not valid_newsletter(future)
 
-    def test_missing_historical_grades_do_not_block_current_draft_grades(
-        self,
-    ) -> None:
-        """Refresh draft grades without requiring old snapshots."""
-        current = pl.DataFrame({"full_title": ["Game"], "pa_class": ["GA"]})
+    def test_empty_and_missing_creation_observations(self) -> None:
+        """Keep observed zeroes distinct from missing creation dates."""
+        now = dt.datetime(2026, 10, 31, tzinfo=dt.UTC)
         result = collect_source_facts(
             Reader(),
-            now=dt.datetime(2026, 10, 31, tzinfo=dt.UTC),
-            current_assessments=current,
+            now=now,
+            creations=creation_rows(),
             assessments_at=lambda _day: None,
         )
-        assert result["issues"]["2026-10"]["new_pages_data"]["grades"] == {}
-        assert result["issues"]["2027-01"]["new_pages_data"]["grades"] == {}
+        for key in ("2026-10", "2027-01"):
+            data = result["issues"][key]["new_pages_data"]
+            assert data["grades"] == {}
+            assert data["total"] == 0
+        assert valid_newsletter(result)
+
+        current = pl.DataFrame({"full_title": ["Game"], "pa_class": ["GA"]})
+        missing = collect_source_facts(
+            Reader(),
+            now=now,
+            current_assessments=current,
+            creations=None,
+        )
+        assert missing["issues"]["2026-10"]["new_pages_data"] is None
+        january = missing["issues"]["2027-01"]
+        assert january["new_pages_data"] is None
+        assert january["year_review"]["new_pages_quarters"] is None
+        assert valid_newsletter(missing)
 
     def test_awards_keep_fifth_place_ties_and_newcomer_threshold(self) -> None:
         """Include every award user tied at fifth place."""

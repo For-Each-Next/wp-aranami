@@ -16,8 +16,7 @@ import polars as pl
 
 from data.newsletter.archive import NewsletterDraftArchive
 from data.newsletter.schema import valid_newsletter
-from data.newsletter.validation import year_quarters
-from newsletter.test_newsletter_data import Reader
+from newsletter.test_newsletter_data import Reader, creation_rows
 from shared.newsletter import ROOT, Issue
 from tasks.zhwiki.newsletter.annual import (
     apply_dyk_categories,
@@ -28,20 +27,6 @@ from tasks.zhwiki.newsletter.annual import (
 )
 from tasks.zhwiki.newsletter.collection import collect_source_facts
 from updater.services.newsletter_editorial import render_editorial
-
-
-def _register(quarter: Issue) -> str:
-    """Return daily source rows, including one January article.
-
-    Returns:
-        Complete synthetic register rows with explicit empty dates.
-    """
-    rows = [f"== {quarter.start.year}年 =="]
-    for offset in range((quarter.end - quarter.start).days):
-        day = quarter.start + dt.timedelta(days=offset)
-        text = "[[Early]]" if day.month == day.day == 1 else "無新條目"
-        rows.append(f"* {day.month}月{day.day}日 - {text}")
-    return "\n".join(rows)
 
 
 class TestYearReview(TestCase):
@@ -170,26 +155,38 @@ class TestYearReview(TestCase):
         }
 
     @staticmethod
-    def test_all_register_months_share_cutoff_and_keep_gaps() -> None:
-        """Include early corrections and preserve later unknowns."""
+    def test_annual_creations_share_cutoff_and_keep_future_months() -> None:
+        """Separate observed zeroes from months awaiting observation."""
         issue = Issue.parse("2027-01")
-        source = "\n".join(
-            _register(quarter) for quarter in year_quarters(issue)
-        ).replace("* 6月1日 - 無新條目\n", "")
-        read = Mock(return_value=source)
-        quarters = collect_year_new_pages(read, issue, dt.date(2026, 10, 31))
+        now = dt.datetime(2026, 10, 31, 12, tzinfo=dt.UTC)
+        quarters = collect_year_new_pages(
+            creation_rows(
+                (1, "GA", dt.datetime(2025, 12, 31, 23, 59, tzinfo=dt.UTC)),
+                (2, "FA", dt.datetime(2026, 1, 1, tzinfo=dt.UTC)),
+                (3, "List", dt.datetime(2026, 4, 1, tzinfo=dt.UTC)),
+                (4, "Stub", dt.datetime(2026, 7, 1, tzinfo=dt.UTC)),
+                (5, "GA", dt.datetime(2026, 9, 30, 23, 59, tzinfo=dt.UTC)),
+                (6, "B", dt.datetime(2026, 10, 31, tzinfo=dt.UTC)),
+            ),
+            issue,
+            now.date(),
+            observed_at=now,
+        )
+        assert [quarter["total"] for quarter in quarters] == [1, 1, 2, 0]
+        assert {row["source_observed_at"] for row in quarters} == {
+            now.isoformat(),
+        }
+        assert quarters[2]["grades"] == {"Stub": 1, "GA": 1}
         months = [row for quarter in quarters for row in quarter["months"]]
         assert len(months) == 12
-        assert months[0]["count"] == 1
-        assert months[5]["count"] is None
-        assert months[5]["missing_days"] == 1
+        assert months[0]["grades"] == {"FA": 1}
+        assert months[5]["count"] == 0
+        assert months[5]["missing_days"] == 0
         assert months[9]["count"] == 0
+        assert months[9]["observed_days"] == 30
         assert months[10]["count"] is None
         assert months[10]["observed_days"] == 0
-        assert read.call_count == 2
-        assert {call.args[1] for call in read.call_args_list} == {
-            dt.datetime(2026, 10, 31, tzinfo=dt.UTC),
-        }
+        assert months[11]["count"] is None
 
     @staticmethod
     def test_annual_awards_compare_january_not_quarter_rankings() -> None:

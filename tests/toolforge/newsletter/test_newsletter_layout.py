@@ -19,11 +19,12 @@ from unittest.mock import Mock
 
 from pywikibot.exceptions import NoPageError
 
-from data.newsletter.layout import valid_main_layout
+from data.newsletter.layout import DELTA_OPEN, valid_main_layout
 from shared.newsletter import ROOT, Issue
 from tasks.zhwiki.newsletter.collection import collect_source_facts
 from tasks.zhwiki.newsletter.layout import prepare_main_layout
 from updater.services.newsletter import render_issue
+from updater.services.newsletter_layout import main_page_styles
 
 _FIXTURE = (
     Path(__file__).parents[2] / "fixtures/newsletter-main-2026-10.wikitext"
@@ -165,6 +166,28 @@ class NewsletterSourceLayoutTests(unittest.TestCase):
         assert "skin-invert-image" in layout["text"]
         assert "|典範條目]]" in layout["text"]
         assert "#典范条目" in layout["text"]
+
+    @staticmethod
+    def test_updated_issue_can_supply_the_next_layout() -> None:
+        """Reuse span deltas and migrate the original masthead once."""
+        source = (
+            _original()
+            .replace('<small style="color: grey;">', DELTA_OPEN)
+            .replace("</small>", "</span>")
+        )
+        updated = main_page_styles(source)
+        assert 'class="skin-invert"' not in updated
+        assert "skin-invert-image" in updated
+        assert "width: 100%; max-width: 750px" in updated
+        assert 'color: inherit;">' in updated
+        assert "padding: min(1em, 7%);" in updated
+        assert main_page_styles(updated) == updated
+        layout = prepare_main_layout(updated, _SOURCE_ISSUE)
+        assert layout is not None
+        assert layout["delta_open"] == DELTA_OPEN
+        assert layout["delta_close"] == "</span>"
+        assert _restore(layout) == updated
+        assert not valid_main_layout({**layout, "delta_close": "</small>"})
 
     @staticmethod
     def test_missing_authored_links_are_restored_in_contents() -> None:
@@ -324,8 +347,14 @@ class NewsletterSourceLayoutTests(unittest.TestCase):
         )[0]
         rows = re.findall(r"^\* [\d,]+(?:篇|組)", overview, re.MULTILINE)
         assert len(rows) == 7
-        assert '|新條目推薦]]<small style="color: grey;">（+14）' in overview
-        assert '|專題優良話題]]<small style="color: grey;">（+1）' in overview
+        assert f"|新條目推薦]]{DELTA_OPEN}（+14）</span>" in overview
+        assert f"|專題優良話題]]{DELTA_OPEN}（+1）</span>" in overview
+        assert (
+            "font-size: 90%; color: var(--color-subtle, inherit)" in overview
+        )
+        assert "<small" not in overview
+        assert "width: clamp" not in text
+        assert "#ccf7e6" not in text
 
     @staticmethod
     def test_older_layout_never_supplies_an_immediate_prior_count() -> None:

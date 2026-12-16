@@ -133,6 +133,24 @@ class TestArticleExtractCache(ExtractFixture):
         assert row["extract"] is None
         self.fetch.assert_called_once_with("Game", "zh", 1, 11)
 
+    def test_only_unverified_public_originals_are_pending(self) -> None:
+        """Distinguish an unread page from a verified empty lead."""
+        rows = [*self.records, {"title": "Other"}, {"title": "Missing"}]
+        cache = self._cache()
+        assert cache.pending_originals(rows) == {"Game", "Other"}
+        self.fetch.return_value = None
+        cache.enrich(self.records)
+        assert self._cache().pending_originals(rows) == {"Other"}
+        self.members = self.members.with_columns(
+            page_revision=pl.Series([12, 22]),
+            page_is_redirect=pl.Series([0, 1]),
+        )
+        assert self._cache().pending_originals(rows) == {"Game"}
+        self.members = self.members.with_columns(
+            page_deleted=pl.Series([1, 0])
+        )
+        assert not self._cache().pending_originals(rows)
+
     def test_ranked_original_retries_empty_once_per_quarter(self) -> None:
         """Respect deadlines and give other ranked articles a turn."""
         self.fetch.return_value = None

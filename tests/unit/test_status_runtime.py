@@ -205,7 +205,6 @@ class TestScheduledCollectionIdentity(TestCase):
                 },
             ),
             patch.object(website.NewsletterDraftArchive, "save"),
-            patch.object(website, "prepare_newsletter_charts"),
         ):
             root = Path(directory)
             with patch("pathlib.Path.cwd", return_value=root):

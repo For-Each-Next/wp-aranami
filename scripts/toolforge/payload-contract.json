@@ -16,9 +16,7 @@
     ".json",
     ".svg",
     ".png",
-    ".ico",
-    ".otf",
-    ".LICENSE"
+    ".ico"
   ],
   "scripts": [
     "setup-env.sh",

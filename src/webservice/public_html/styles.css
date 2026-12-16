@@ -1325,8 +1325,9 @@ main {
     font-variant-numeric: tabular-nums;
 }
 
-.ranking-list .reader-metadata {
-    display: grid;
+.ranking-list .reader-metadata > li {
+    inline-size: max-content;
+    max-inline-size: 100%;
 }
 
 .ranking-list .reader-metadata a {

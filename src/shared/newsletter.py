@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from urllib.parse import quote
 
 ROOT = "WikiProject:電子遊戲/簡訊"
+GRAPH = "#invoke:PJ:VG/NL/graph"
 SUFFIXES = ("", "特優內容", "宣告")
 # Banner links keep their targets when only one draft is available.
 DRAFT_HEADINGS = {

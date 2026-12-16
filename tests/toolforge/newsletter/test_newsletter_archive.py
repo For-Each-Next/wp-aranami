@@ -522,11 +522,10 @@ class NewsletterDraftCollectionTests(test_section_cache.DashboardFixture):
                 website, "DEFAULT_OUTPUT", self.cache / "dashboard.json"
             ),
             patch.object(website, "dt", wraps=dt) as clock,
-            patch.object(website, "prepare_newsletter_charts") as charts,
         ):
             clock.datetime.now.return_value = attempt + dt.timedelta(days=1)
             website.publish_newsletter()
-        charts.assert_called_once()
+        assert not (self.cache / "data/webservice/newsletter-charts").exists()
         archive = NewsletterDraftArchive(self.cache / DEFAULT_PATH)
         issue = Issue.parse("2027-01")
         day = dt.date(2026, 12, 12)

@@ -3,19 +3,16 @@
 from __future__ import annotations
 
 import datetime as dt
+import json
 from copy import deepcopy
-from pathlib import Path
-from runpy import run_path
-from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest import TestCase
 from unittest.mock import patch
 
 import mwparserfromhell
 import polars as pl
-from matplotlib.figure import Figure
 
-from data.newsletter.figures import annual_figures
+from data.newsletter.figures import promotion_counts
 from data.newsletter.grades import QUALITY_HISTORY_GRADES
 from data.newsletter.schema import valid_newsletter
 from newsletter.test_newsletter_data import Reader
@@ -26,7 +23,6 @@ from tasks.zhwiki.newsletter.refresh import (
     _add_bl_cohorts,  # ruff: ignore[import-private-name] - Verify exact evidence binding.
 )
 from updater.services.newsletter_editorial import render_annual_feature
-from webservice import newsletter_png
 
 
 def _events() -> pl.DataFrame:
@@ -63,6 +59,24 @@ def _events() -> pl.DataFrame:
         pl.lit(1).alias("revision_id"),
         pl.lit("Stub").alias("current_class"),
     )
+
+
+def _promotions(review: dict) -> mwparserfromhell.nodes.Template:
+    """Find the only top-level chart in a promotion-only fixture.
+
+    Returns:
+        The newsletter module invocation with its JSON argument.
+    """
+    text = render_annual_feature(Issue(2027, 1), review)
+    (chart,) = [
+        template
+        for template in mwparserfromhell.parse(text).filter_templates(
+            recursive=False,
+        )
+        if template.name.strip() == "#invoke:PJ:VG/NL/graph"
+    ]
+    assert chart.get("1").value == "promotions"
+    return chart
 
 
 class NewsletterQualityYearTests(TestCase):
@@ -111,10 +125,7 @@ class NewsletterQualityYearTests(TestCase):
         )
         assert "BL" not in rows[0]["grades"]
         assert rows[1]["grades"]["BL"] == 1
-        assert all(
-            series.counts == (0, 0)
-            for series in annual_figures(review, 2026)[1].series
-        )
+        assert promotion_counts(rows) == {"years": [2025, 2026]}
         del rows[1]["grades"]["BL"]
         review.update(complete=True, observation_end="2027-01-01")
         snapshot = membership.rename({"talk_revision": "talk_page_rev"})
@@ -254,8 +265,8 @@ class NewsletterQualityYearTests(TestCase):
         )
 
     @staticmethod
-    def test_figure_preserves_stack_order_and_issue_names() -> None:
-        """Keep data series ordered and link each localized image."""
+    def test_figure_groups_article_and_list_promotions_by_year() -> None:
+        """Send the four promotion groups, including the empty year."""
         review = {
             "quality_year_ends": [
                 {
@@ -280,67 +291,21 @@ class NewsletterQualityYearTests(TestCase):
                 },
             ],
         }
-        chart = annual_figures(review, 2026)[1]
-        assert chart.axis == (2025, 2026)
-        assert tuple(series.counts for series in chart.series) == (
-            (0, 3),
-            (0, 7),
-            (0, 6),
-            (0, 5),
-        )
-        assert tuple(series.label for series in chart.series) == (
-            "典特级",
-            "甲级 / 甲级列表级",
-            "优良级",
-            "乙上级",
-        )
-        assert tuple(series.color for series in chart.series) == (
-            "#9CBDFF",
-            "#66FFFF",
-            "#66FF66",
-            "#8CFF66",
-        )
-        source = newsletter_png.figure_source(chart, "zh-cn", "feature.png")
-        assert "QUALITY_YEARS: list[QualityYear] = [" in source
-        assert "SERIES =" not in source
-        with TemporaryDirectory() as directory:
-            script = Path(directory) / "figure.py"
-            script.write_text(source, encoding="utf-8")
-            generated = run_path(str(script))
-        quality_year = generated["QualityYear"]
-        assert generated["QUALITY_YEARS"] == [
-            quality_year(2025, 0, 0, 0, 0),
-            quality_year(2026, 3, 7, 6, 5),
-        ]
-        assert generated["COLORS"] == {
-            "fa": "#9CBDFF",
-            "a": "#66FFFF",
-            "ga": "#66FF66",
-            "bplus": "#8CFF66",
+        chart = _promotions(review)
+        assert chart.get("2").value == "600px"
+        assert chart.get("3").value == "center"
+        assert chart.get("title").value == "历年新入选、晋级高品质条目"
+        assert json.loads(str(chart.get("data").value)) == {
+            "years": [2025, 2026],
+            "featured": [0, 3],
+            "A": [0, 7],
+            "GA": [0, 6],
+            "Bplus": [0, 5],
         }
-        text = render_annual_feature(Issue(2027, 1), review)
-        code = mwparserfromhell.parse(text)
-        chart = next(
-            template
-            for template in code.filter_templates()
-            if template.name.matches("Graph:Chart")
-        )
-        assert chart.get("type").value.strip() == "stackedrect"
-        assert chart.get("y1Title").value.strip() == "典特级"
-        picture = mwparserfromhell.parse(
-            code.filter_comments()[0].contents,
-        ).filter_templates()[0]
-        for variant in ("zh-cn", "zh-hk", "zh-tw"):
-            assert picture.get(variant).value == (
-                f"WPVG Newsletter 202701 Feature Graph 1 ({variant}).png"
-            )
-        assert picture.get("1").value == "600px"
-        assert picture.get("2").value == "center"
-        assert picture.get("class").value == "skin-invert-image"
 
     @staticmethod
-    def test_stack_axis_expands_instead_of_clipping_large_cohorts() -> None:
-        """Leave room above a stack of more than fifty titles."""
+    def test_stack_keeps_large_cohorts() -> None:
+        """Pass counts above fifty without an upper axis bound."""
         cohort = 64
         review = {
             "quality_year_ends": [
@@ -353,15 +318,11 @@ class NewsletterQualityYearTests(TestCase):
                 },
             ],
         }
-        chart = annual_figures(review, 2026)[1]
-        figure = Figure()
-        draw, labels, data = newsletter_png._drawing(chart, "zh-cn")  # ruff: ignore[private-member-access]
-        draw(figure, labels, **data)
-        minimum, maximum = figure.axes[0].get_ylim()
-        assert minimum == 0
-        assert maximum > cohort
-        counts = {series.label: series.counts for series in chart.series}
-        assert counts["优良级"] == (cohort,)
+        chart = _promotions(review)
+        assert json.loads(str(chart.get("data").value)) == {
+            "years": [2026],
+            "GA": [cohort],
+        }
 
     @staticmethod
     def test_zero_group_stays_in_data_and_off_the_inline_chart() -> None:
@@ -381,24 +342,19 @@ class NewsletterQualityYearTests(TestCase):
                 },
             ],
         }
-        chart = annual_figures(review, 2026)[1]
-        assert chart.axis == (2025,)
-        assert tuple(series.counts for series in chart.series) == (
-            (3,),
-            (0,),
-            (6,),
-            (5,),
-        )
-        text = render_annual_feature(Issue(2027, 1), review)
-        assert "甲级 / 甲级列表级" not in text
-        assert "| y2Title = 优良级" in text
-        assert "| y3Title = 乙上级" in text
+        chart = _promotions(review)
+        assert json.loads(str(chart.get("data").value)) == {
+            "years": [2025],
+            "featured": [3],
+            "GA": [6],
+            "Bplus": [5],
+        }
+        assert review["quality_year_ends"][0]["grades"]["A"] == 0
         review["quality_year_ends"][0]["grades"] = dict.fromkeys(
             QUALITY_HISTORY_GRADES,
             0,
         )
-        empty = render_annual_feature(Issue(2027, 1), review)
-        assert "| legend = false" in empty
-        assert "Feature Graph 1" in empty
+        empty = _promotions(review)
+        assert json.loads(str(empty.get("data").value)) == {"years": [2025]}
         missing = render_annual_feature(Issue(2027, 1), {})
-        assert "Feature Graph 1" not in missing
+        assert "|promotions|" not in missing

@@ -6,7 +6,7 @@
 {%- endmacro %}
 
 {% macro table_settings(key, defaults='') -%}
-<div data-column-settings="{{ key }}" data-column-defaults="{{ defaults }}" data-column-labels='{{ t.table_settings | tojson }}' hidden></div>
+<div data-column-settings="{{ key }}" data-column-defaults="{{ defaults }}" data-column-icons="{{ asset_url('assets/icons/report-icons.svg') }}" data-column-labels='{{ t.table_settings | tojson }}' hidden></div>
 {%- endmacro %}
 
 {% macro date_input(name, value, label, error_id=none) -%}

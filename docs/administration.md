@@ -27,7 +27,7 @@ Verify the installed resource limits separately.
 
 Python jobs start the selected managed **Python 3.15.0** environment.
 The image provides bootstrap tools. [Runtime setup](../scripts/toolforge/runtime-env.sh)
-sets the source path, external bytecode and Matplotlib caches, and a
+sets the source path, the external bytecode cache, and a
 default of two Polars threads. Web Python disables Pywikibot user
 configuration. Background workers use the tool's private settings.
 

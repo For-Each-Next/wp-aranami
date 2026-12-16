@@ -19,7 +19,6 @@ from runtime.fetch.consistency_repairs import save_dashboard_snapshot
 from runtime.fetch.website import DEFAULT_DAYS, DEFAULT_OUTPUT
 from runtime.observability.collection_status import collection_run
 from tasks.website.collect import LIVE_REPORTS, collect_dashboard
-lazy from webservice.newsletter_charts import prepare_newsletter_charts
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -129,7 +128,7 @@ def publish(now: dt.datetime) -> None:
 
 
 def publish_newsletter() -> None:
-    """Generate the draft archive and charts from saved facts.
+    """Generate the draft archive from saved facts.
 
     Raises:
         FileNotFoundError: No successful newsletter record exists.
@@ -154,4 +153,3 @@ def publish_newsletter() -> None:
             data,
             generated_at=observed,
         )
-        prepare_newsletter_charts(DEFAULT_OUTPUT.parents[2], data)

@@ -32,6 +32,7 @@ from tasks.zhwiki.newsletter.annual import (
     apply_dyk_categories,
     collect_year_new_pages,
     enrich_year_dyk,
+    prepare_dyk_years,
     prepare_history,
     prepare_quality_year_ends,
     prepare_year_dyk_current,
@@ -43,7 +44,7 @@ from tasks.zhwiki.newsletter.homepage import (
     newsletter_news,
 )
 from tasks.zhwiki.newsletter.layout import prepare_main_layout
-from tasks.zhwiki.newsletter.newpages import collect_new_pages, register_titles
+from tasks.zhwiki.newsletter.newpages import collect_new_pages
 from tasks.zhwiki.newsletter.publication import (
     read_publication_plan,
     reporting_start,
@@ -172,24 +173,23 @@ def _wiki_overview_counts(
     return counts
 
 
-def _dyk(
-    text: str | None,
-    issue: Issue,
-    through: dt.date,
-    *,
-    start: dt.date | None = None,
-) -> list[dict[str, str]] | None:
-    """Extract dated DYK entries within the selected quarter.
+def _dyk_register(
+    read: Callable[[str, dt.datetime], str],
+    boundary: dt.datetime,
+) -> pl.DataFrame | None:
+    """Read dated entries once for the series and the article list.
 
     Returns:
-        Dated article records, or none for an unavailable source.
+        DYK events from a managed register, or none if unavailable.
     """
-    if text is None or 'begin="dyk"' not in text:
+    text = _read_optional(lambda title: read(title, boundary), _DYK_PAGE)
+    if text is None:
+        return None
+    region = region_content(text, "dyk")
+    if region is None:
         return None
     rows = []
-    for template in mwparserfromhell.parse(
-        region_content(text, "dyk") or "",
-    ).filter_templates():
+    for template in mwparserfromhell.parse(region).filter_templates():
         if not template.name.matches("PJ:VG/DYK/item"):
             continue
         if not template.has("1") or not template.has("date"):
@@ -199,11 +199,33 @@ def _dyk(
             if label.strip() == "日期不詳":
                 continue
             day = dt.date.fromisoformat(label.strip())
-            if (start or issue.start) <= day < through:
-                rows.append({"title": title, "date": day.isoformat()})
+            rows.append({"title": title, "date": day})
+    # A cumulative headline alone cannot establish yearly appearances.
+    if not rows and _dyk_overview_count(text) != 0:
+        return None
+    return pl.DataFrame(
+        rows, schema={"title": pl.String, "date": pl.Date}
+    ).with_columns(
+        pl.lit("dyk").alias("kind"),
+    )
+
+
+def _dyk(
+    register: pl.DataFrame | None,
+    start: dt.date,
+    through: dt.date,
+) -> list[dict[str, str]] | None:
+    """Select DYK subjects for the quarterly or annual list.
+
+    Returns:
+        Dated article records, or none for an unavailable source.
+    """
+    if register is None:
+        return None
     return (
-        pl
-        .DataFrame(rows, schema={"title": pl.String, "date": pl.String})
+        register
+        .filter(pl.col("date").is_between(start, through, closed="left"))
+        .select("title", pl.col("date").dt.to_string("%Y-%m-%d"))
         .unique()
         .sort("date", "title")
         .to_dicts()
@@ -438,6 +460,7 @@ def _year_review(  # ruff: ignore[too-many-arguments]
     quality_history: pl.DataFrame | None,
     current_counts: Mapping[str, int] | None,
     current_assessments: pl.DataFrame | None,
+    creations: pl.DataFrame | None,
     dyk_projects: pl.DataFrame | None,
     assessments_at: (
         Callable[[dt.date], tuple[pl.DataFrame, str] | None] | None
@@ -536,14 +559,13 @@ def _year_review(  # ruff: ignore[too-many-arguments]
     if through < issue.end and current_counts:
         result["overview"].update(current_counts)
         result["overview_observed_at"] = now.isoformat()
+    dyk_history = article_history
+    if creations is not None:
+        result["new_pages_quarters"] = collect_year_new_pages(
+            creations, issue, through, observed_at=now
+        )
     if historical is not None:
         boundary = dt.datetime.combine(through, dt.time.min, dt.UTC)
-        result["new_pages_quarters"] = collect_year_new_pages(
-            historical,
-            issue,
-            through,
-            metadata=metadata,
-        )
         result["awards"], result["newcomers"] = _awards(
             _read_optional(
                 lambda title: historical(
@@ -560,15 +582,9 @@ def _year_review(  # ruff: ignore[too-many-arguments]
             first_score=True,
         )
         if article_history is None:
-            result["dyk"] = _dyk(
-                _read_optional(
-                    lambda title: historical(title, boundary),
-                    _DYK_PAGE,
-                ),
-                issue,
-                through,
-                start=start,
-            )
+            dyk_history = _dyk_register(historical, boundary)
+            result["dyk"] = _dyk(dyk_history, start, through)
+    result["dyk_years"] = prepare_dyk_years(dyk_history, through)
     result["dyk"] = enrich_year_dyk(
         result["dyk"],
         historical,
@@ -649,6 +665,7 @@ def _issue_facts(  # ruff: ignore[complex-structure, too-many-arguments, too-man
         Callable[[dt.date], tuple[Mapping[str, int | None], str] | None] | None
     ),
     current_assessments: pl.DataFrame | None,
+    creations: pl.DataFrame | None,
     dyk_projects: pl.DataFrame | None,
     assessments_at: (
         Callable[[dt.date], tuple[pl.DataFrame, str] | None] | None
@@ -793,25 +810,14 @@ def _issue_facts(  # ruff: ignore[complex-structure, too-many-arguments, too-man
         facts["overview"].update(_wiki_overview_counts(historical, end))
         if article_history is None:
             facts["dyk"] = _dyk(
-                _read_optional(
-                    lambda title: historical(title, end),
-                    _DYK_PAGE,
-                ),
-                issue,
+                _dyk_register(historical, end),
+                issue.start,
                 observation_end,
             )
-        facts["new_pages_data"] = collect_new_pages(
-            historical,
-            issue,
-            through=observation_end,
-            metadata=(read, metadata) if metadata else None,
-            observed_at=now,
-            assessments=current_assessments,
-            assessment_observed_at=now.isoformat(),
-            resolve=read.resolve,
-            resolve_many=read.resolve_many,
-            resolve_page_id=read.resolve_page_id,
-        )
+        if creations is not None:
+            facts["new_pages_data"] = collect_new_pages(
+                creations, issue, through=observation_end, observed_at=now
+            )
         facts["awards"], facts["newcomers"] = _awards(
             _read_optional(
                 lambda title: historical(title, start),
@@ -825,11 +831,7 @@ def _issue_facts(  # ruff: ignore[complex-structure, too-many-arguments, too-man
                 facts[name] is not None
                 for name in ("dyk", "quality_changes", "awards")
             )
-            or any(
-                row["count"] is not None
-                for row in facts["new_pages_data"]["months"]
-            )
-            or facts["new_pages_data"]["known_count"] > 0
+            or facts["new_pages_data"] is not None
         )
     elif current_counts and issue.start <= now.date() < issue.end:
         if overview_at is not None:
@@ -883,6 +885,7 @@ def _issue_facts(  # ruff: ignore[complex-structure, too-many-arguments, too-man
             quality_history=quality_history,
             current_counts=current_counts,
             current_assessments=current_assessments,
+            creations=creations,
             dyk_projects=dyk_projects,
             assessments_at=assessments_at,
             overview_at=overview_at,
@@ -931,14 +934,9 @@ def _prime_issues(
                 for title in (_DYK_PAGE, _TOPICS_PAGE, _AWARDS_PAGE)
                 for boundary in (start, end)
             )
-            windows.extend((title, now) for title in register_titles(issue))
         if issue.month == 1:
             year = dt.datetime(issue.year - 1, 1, 1, tzinfo=dt.UTC)
             windows.extend((_AWARDS_PAGE, point) for point in (year, end))
-            if end > year:
-                windows.extend(
-                    (title, end) for title in register_titles(issue)
-                )
     read.prime(targets)
     read.prime_history(dict.fromkeys(windows))
 
@@ -963,6 +961,7 @@ def collect_source_facts(  # ruff: ignore[too-many-arguments]
         Callable[[dt.date], tuple[Mapping[str, int | None], str] | None] | None
     ) = None,
     current_assessments: pl.DataFrame | None = None,
+    creations: pl.DataFrame | None = None,
     current_observed_at: dt.datetime | None = None,
     dyk_projects: pl.DataFrame | None = None,
     assessments_at: (
@@ -986,7 +985,7 @@ def collect_source_facts(  # ruff: ignore[too-many-arguments]
         quality_history: Full Parquet-backed milestone inventory for
             annual recognition counts, including former project members.
             Defaults to supplied article_history for existing callers.
-        metadata: Retained article and register measurements.
+        metadata: Retained game release measurements.
         homepage_appearances: Already retained actual homepage ledger.
         homepage_archive_through: Completed shared FA/GA archive date.
         homepage_anniversaries: Saved daily anniversary subjects.
@@ -996,9 +995,9 @@ def collect_source_facts(  # ruff: ignore[too-many-arguments]
         overview_at: Read retained database counts for an exclusive UTC
             date boundary with their actual observation timestamp.
             Missing snapshots leave their counts unknown.
-        current_assessments: Fresh internal grades for registered new
-            articles in every active draft, including closed quarters.
-            Historical annual statistics retain their own boundaries.
+        current_assessments: Project grades for annual statistics.
+        creations: Current article IDs, grades and UTC first edits for
+            every active draft, including closed quarters.
         current_observed_at: Actual membership capture time, separate
             from draft preparation; defaults to the collection time.
         dyk_projects: Complete current article memberships with
@@ -1080,6 +1079,7 @@ def collect_source_facts(  # ruff: ignore[too-many-arguments]
             withheld_news=withheld_news,
             overview_at=overview_at,
             current_assessments=current_assessments,
+            creations=creations,
             dyk_projects=dyk_projects,
             assessments_at=assessments_at,
             prior=prior.get(issue.value),

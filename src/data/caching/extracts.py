@@ -426,6 +426,24 @@ class ExtractCache:
             for row, text in zip(records, extracts, strict=True)
         ]
 
+    def pending_originals(
+        self, records: Sequence[Mapping[str, object]]
+    ) -> set[str]:
+        """Identify public articles awaiting a verified original read.
+
+        Returns:
+            Titles with an eligible head and no successful Chinese
+            observation. A confirmed empty lead counts as a success.
+        """
+        observed = self._frame.filter(
+            pl.col("variant") == "zh", pl.col("observed_at").is_not_null()
+        )
+        return set(
+            _titles(records)
+            .join(self._heads, on="title", how="semi")
+            .join(observed, on="title", how="anti")["title"]
+        )
+
     def save(self) -> None:
         """Persist updates and retire old observations atomically."""
         if self.path is None or not self._dirty:

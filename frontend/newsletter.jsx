@@ -3,39 +3,6 @@ import { Fragment } from "@vue/runtime-dom";
 import { jsx, iconHref, attribute, display, hasContent } from "./rendering.js";
 import { Accordion, NewsletterDraft, Time } from "./shared.jsx";
 
-/** Keep available figure previews and downloads in a closed disclosure. */
-function FigureFiles({ charts, draftNumber, t }) {
-    const label = <span id={`newsletter-figures-heading-${draftNumber}`}>{t.newsletter.figure_files}</span>;
-    return (
-        <Accordion class="newsletter-figures" label={label}>
-            <div class="newsletter-charts" id={`newsletter-figures-${draftNumber}`}>
-                {charts.map((chart) => (
-                    <figure key={chart.filename}>
-                        <img data-newsletter-chart-src={attribute(chart.url)} lang={attribute(chart.language)} alt={attribute(chart.title)} loading="lazy" />
-                        <figcaption>
-                            <a href={attribute(chart.url)} download={attribute(chart.filename)} lang={chart.caption ? "en" : attribute(chart.language)}>
-                                {display(chart.caption ?? `${chart.title} · ${chart.label}`)}
-                            </a>
-                            {chart.source_url || chart.file_page_url ? (
-                                <div class="newsletter-chart-links">
-                                    {chart.source_url ? <a href={attribute(chart.source_url)}>{t.newsletter.chart_source}</a> : null}
-                                    {chart.file_page_url ? <a href={attribute(chart.file_page_url)}>{t.newsletter.chart_file_page}</a> : null}
-                                </div>
-                            ) : null}
-                            {chart.data_through ? (
-                                <div class="context">
-                                    {t.newsletter.history.through}{" "}
-                                    <time datetime={chart.data_through}>{chart.data_through}</time>
-                                </div>
-                            ) : null}
-                        </figcaption>
-                    </figure>
-                ))}
-            </div>
-        </Accordion>
-    );
-}
-
 export function NewsletterContents(context) {
     const { available, drafts } = context;
     if (!hasContent(available)) return null;
@@ -222,13 +189,9 @@ export function Newsletter(context) {
                                   {display(draft?.heading)}
                               </h2>
                               {NewsletterDraft({
-                                  ...context,
-                                  draft: draft,
+                                  draft,
                                   draft_index: draftIndex + 1,
                               })}
-                              {draft.charts?.length ? (
-                                  <FigureFiles charts={draft.charts} draftNumber={draftIndex + 1} t={t} />
-                              ) : null}
                               <div class="newsletter-copy-controls">
                                   <button
                                       type="button"
@@ -256,12 +219,6 @@ export function Newsletter(context) {
                                   >
                                       {display(t.newsletter.edit_page)}
                                   </a>
-                                  {draft.charts?.length ? (
-                                      <a class="ui-button ui-button--fake-button ui-button--fake-button--enabled"
-                                          href={"#newsletter-figures-" + (draftIndex + 1)} data-newsletter-figures="">
-                                          {t.newsletter.download_figures}
-                                      </a>
-                                  ) : null}
                                   <span
                                       id={"newsletter-copy-status-" + attribute(draftIndex + 1)}
                                       role="status"

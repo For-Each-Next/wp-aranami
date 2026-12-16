@@ -148,7 +148,7 @@ class StatusPresentationTests(unittest.TestCase):  # ruff: ignore[too-many-publi
                 re.DOTALL,
             )[1]
             items = re.findall(r"<li>(.*?)</li>", credit_list, re.DOTALL)
-            assert len(items) == 12
+            assert len(items) == 11
             assert "ui-card" not in credit_list
             project, logo_artwork, *other_items = items
             assert project.startswith(
@@ -171,7 +171,6 @@ class StatusPresentationTests(unittest.TestCase):  # ruff: ignore[too-many-publi
                 "/codex-license.html",
                 "https://creativecommons.org/licenses/by/4.0/",
                 "https://www.mediawiki.org/wiki/Extension:SyntaxHighlight",
-                "/newsletter/charts/SourceHanSans.LICENSE",
                 "/assets/icons/credits.html",
                 "/assets/icons/maintenance/credits.html",
                 "https://github.com/shizhao/alertlive",
@@ -184,17 +183,13 @@ class StatusPresentationTests(unittest.TestCase):  # ruff: ignore[too-many-publi
                 strict=True,
             ):
                 assert f'href="{target}"' in item
-            for name in ("wikicode_colors", "newsletter_chart_fonts"):
-                assert interface.text(f"about.{name}") in credit_list
+            assert interface.text("about.wikicode_colors") in credit_list
+            assert "/newsletter/charts/" not in credit_list
             pygments = (
                 "https://github.com/pygments/pygments/blob/master/LICENSE"
             )
             assert f'href="{pygments}"' in credit_list
-            for license_name in (
-                "GPL-2.0-or-later",
-                "BSD-2-Clause",
-                "SIL OFL 1.1",
-            ):
+            for license_name in ("GPL-2.0-or-later", "BSD-2-Clause"):
                 assert f">{license_name}</a>" in credit_list
 
     @staticmethod

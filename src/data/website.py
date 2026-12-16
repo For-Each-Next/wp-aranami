@@ -856,6 +856,10 @@ def _valid_saved_review(row: object) -> bool:
         _cache_article(row)
         and row.get("review_type") in REVIEW_TYPES
         and (
+            "extract_pending" not in row
+            or (row["extract_pending"] is True and not row.get("extract_zh"))
+        )
+        and (
             row.get("activity_kind") is None
             or _REVIEW_ACTIVITY_TYPES.get(row["activity_kind"])
             == row["review_type"]

@@ -1,5 +1,22 @@
 # Aranami changelog
 
+## 2026.1216.5 · 16 December 2026
+
+- Generate responsive newsletter charts with `Module:PJ:VG/NL/graph`.
+  Count each DYK appearance and plot annual article creations on a
+  second axis. Remove chart downloads, image files and bundled fonts.
+- Count articles and lists in active newsletters by UTC creation date
+  and current project membership. Recalculate monthly and quarterly
+  totals, grades and annual comparisons from the same observation.
+- List upcoming Main Page appearances within the quarter in date order.
+  Mark future dates with 預定 and include the full 28-day MP schedule.
+- Wait for article introductions before showing new review cards.
+  Keep each date, view count and rank together when space permits.
+  Order the final Project activity links as ASSESS, DYKN, ITNC and MP.
+- Move fields between visible and hidden lists in table settings.
+  Explain contribution and daily view metrics. Keep article lists on
+  pie charts and omit table controls from distribution charts.
+
 ## 2026.1216.4 · 16 December 2026
 
 - Shorten the Project activity shortcuts for copyright violations to

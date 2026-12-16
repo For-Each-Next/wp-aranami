@@ -1076,7 +1076,6 @@ class TestPublicationRecovery(_ServiceRuntime):
                 return_value=record,
             ) as read,
             mock.patch.object(website, "NewsletterDraftArchive") as archive,
-            mock.patch.object(website, "prepare_newsletter_charts"),
         ):
             workloads.run_workload("analyze", "newsletter-daily", self.cycle)
         assert read.call_args.args[-1] == self.now

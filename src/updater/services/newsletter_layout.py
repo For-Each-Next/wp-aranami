@@ -25,6 +25,54 @@ _SOURCE_NOTICE = re.compile(
 )
 
 
+def main_page_styles(text: str) -> str:
+    """Update only known presentation markup in saved issue layouts.
+
+    Returns:
+        A fluid masthead with the skin's foreground and link colors.
+    """
+    overlay = (
+        '<div style="position: relative; overflow: hidden;">\n'
+        '<div class="skin-invert" style="position: absolute; z-index: 0; '
+        "top: 0; right: 0; bottom: 0; left: 0; background-color: #ccf7e6;"
+        '" role="presentation" aria-hidden="true"></div>\n'
+        '<div style="position: relative; z-index: 1; display: flex; '
+        "flex-wrap: wrap; gap: 5px; align-items: center; "
+        "justify-content: center; padding: 1em; text-align: center; "
+        'word-break: keep-all;">'
+    )
+    return (
+        text
+        .replace(
+            "width: clamp(264px, 100%, 750px);",
+            "width: 100%; max-width: 750px;",
+            1,
+        )
+        .replace(
+            overlay,
+            '<div style="background-color: rgba(60, 204, 162, 0.06); '
+            'color: inherit;">\n'
+            '<div style="display: flex; flex-wrap: wrap; gap: 5px; '
+            "align-items: center; justify-content: center; "
+            "padding: min(1em, 7%); text-align: center; "
+            'word-break: keep-all; overflow-wrap: anywhere;">',
+            1,
+        )
+        .replace(
+            "gap: 15px; box-sizing: border-box; padding: 2em;",
+            "gap: 15px; padding: clamp(1em, 4vw, 2em);",
+            1,
+        )
+        .replace(
+            "border-bottom: 1px solid #a2a9b1;",
+            "border-bottom: 1px solid var(--border-color-base, #a2a9b1);",
+        )
+        .replace(
+            'style="margin-bottom: inherit;"', 'style="margin-bottom: 0;"'
+        )
+    )
+
+
 def cutoff_badge(day: dt.date | None, *, supplement: str = "") -> str:
     """Format a coverage date before a newsletter introduction.
 

@@ -133,6 +133,16 @@ class DashboardFixture(TestCase):
                 "pa_importance": ["低", "不适用"],
             }),
         )
+        self._patch(
+            "tasks.zhwiki.newsletter.refresh.creation_cohort",
+            return_value=pl.DataFrame(
+                schema={
+                    "page_id": pl.Int64,
+                    "grade": pl.String,
+                    "created_at": pl.Datetime("us", "UTC"),
+                },
+            ),
+        )
         self.page_projects = self._patch(
             "tasks.zhwiki.newsletter.refresh.query_project_intersections",
             return_value=pl.DataFrame(
@@ -1324,6 +1334,63 @@ class TestDashboardCapture(DashboardFixture):
         assert self.reader.summary.call_count == 5
         self.popularity.assert_called_once()
 
+    def test_new_review_waits_for_its_original_across_restarts(self) -> None:
+        """Retain completed cards through a deadline and failed read."""
+        self.membership.return_value = (
+            self.membership.return_value.with_columns(
+                full_title=pl.Series(["Game", "New"]),
+                page_namespace=pl.lit(0, dtype=pl.Int64),
+            )
+        )
+        rows = [
+            {
+                "title": title,
+                "url": f"https://zh.wikipedia.org/wiki/{title}",
+                "review_type": "dykc",
+                "review_url": f"https://zh.wikipedia.org/wiki/Wikipedia:DYK#{title}",
+                "started_at": None,
+            }
+            for title in ("Game", "New")
+        ]
+        reports = frozenset({"reviews"})
+        self.reviews.return_value = {"items": rows[:1]}
+        self.reader.summary.return_value = "旧介绍。"
+        first = self._collect(only_reports=reports)
+        [original] = first["reviews"]["items"]
+        self.reviews.return_value = {"items": rows}
+        self.reader.summary.reset_mock()
+        with patch("data.caching.extracts._MAX_REQUESTS", 0):
+            deferred = self._collect(
+                dt.timedelta(minutes=15), only_reports=reports
+            )
+        self.reader.summary.assert_not_called()
+        saved = self._collect(
+            dt.timedelta(minutes=16), only_reports=frozenset()
+        )
+        assert saved["reviews"] == deferred["reviews"]
+        assert not saved["reports"]["reviews"]["failed"]
+        ready, waiting = saved["reviews"]["items"]
+        assert ready == original
+        assert waiting["extract_pending"] is True
+        assert waiting["extract_zh"] is None
+        self.reader.summary.side_effect = TimeoutError
+        with self.assertLogs("data.caching.extracts", level="WARNING"):
+            failed = self._collect(
+                dt.timedelta(minutes=30), only_reports=reports
+            )
+        assert failed["reviews"] == saved["reviews"]
+        self.reader.summary.side_effect = None
+        self.reader.summary.return_value = "新介绍。"
+        with patch("data.caching.extracts._MAX_REQUESTS", 1):
+            done = self._collect(
+                dt.timedelta(minutes=45), only_reports=reports
+            )
+        ready, new = done["reviews"]["items"]
+        assert ready == original
+        assert "extract_pending" not in new
+        assert new["extract_zh"] == "新介绍。"
+        assert new["extract"] is None
+
     def test_introduction_budget_reaches_later_sections(self) -> None:
         """Share original text before collecting additional variants."""
         titles = ["A", "B", "C"]
@@ -1656,6 +1723,7 @@ class TestDashboardRefreshIntervals(DashboardFixture):
             ("started_at", "2026-10-25"),
             ("started_at", "2026-10-25T12:00:00"),
             ("review_type", "unexpected"),
+            ("extract_pending", "true"),
             ("activity_kind", "far"),
             ("activity_kind", "unexpected"),
             ("review_url", "javascript:alert(1)"),
@@ -1744,8 +1812,8 @@ class TestDashboardRefreshIntervals(DashboardFixture):
         first["reviews"]["items"] = [{**row, "ends_at": row["started_at"]}]
         assert not validate_dashboard_snapshot(first)
 
-    def test_discussion_variant_contract_refreshes_only_reviews(self) -> None:
-        """Rebuild reviews that did not number external links."""
+    def test_review_intro_contract_refreshes_only_reviews(self) -> None:
+        """Recheck reviews without an introduction status."""
         first = self._collect()
         path = self.cache / "reviews.json"
         record = read_snapshot(path)
@@ -1753,7 +1821,7 @@ class TestDashboardRefreshIntervals(DashboardFixture):
         previous_id = hashlib.sha256(
             (
                 "dashboard:reviews:nomination-sources:discussions:"
-                f"recent-outcomes:17:archived-gar:{interval}"
+                f"recent-outcomes:18:autonumber:{interval}"
             ).encode(),
         ).hexdigest()
         record.update(config_id=previous_id, attempt_config_id=previous_id)

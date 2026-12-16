@@ -700,7 +700,7 @@ def _statistic_mark(  # ruff: ignore[too-many-arguments] - Each exact mark has i
     _mark(mark, "title", text=title)
 
 
-def _violin(  # ruff: ignore[too-many-locals, too-many-arguments] - The chart and its scale use exact source geometry.
+def _violin(  # ruff: ignore[too-many-arguments] - The chart and its scale use exact source geometry.
     category: Category,
     row: dict,
     maximum: float,
@@ -708,12 +708,11 @@ def _violin(  # ruff: ignore[too-many-locals, too-many-arguments] - The chart an
     interface: Interface,
     *,
     linear: float,
-    directory_anchor: str,
 ) -> str:
     """Draw measurements and density on the shared length scale.
 
     Returns:
-        A linked inline plot, or empty text when no marks can be drawn.
+        An inline plot, or empty text when no marks can be drawn.
     """
     group, value, label = category
     length = row["length"]
@@ -733,8 +732,6 @@ def _violin(  # ruff: ignore[too-many-locals, too-many-arguments] - The chart an
         "data-length-linear-maximum": str(linear),
         "data-length-unit": interface.text("quality_analysis.words"),
     })
-    anchor = _link(svg, category, caption, directory_anchor=directory_anchor)
-    anchor.set("data-chart-measured", "1")
     height = (
         18 * (1 + math.log10(measured / maximum_measured) / 10)
         if measured
@@ -753,7 +750,7 @@ def _violin(  # ruff: ignore[too-many-locals, too-many-arguments] - The chart an
             "class" if group == "grade" else group,
         )
         _mark(
-            anchor,
+            svg,
             "path",
             css="analysis-violin-density",
             fill=color,
@@ -762,7 +759,7 @@ def _violin(  # ruff: ignore[too-many-locals, too-many-arguments] - The chart an
         start = 10 + prose_length_position(marks["minimum"], maximum, linear)
         end = 10 + prose_length_position(marks["maximum"], maximum, linear)
         _mark(
-            anchor,
+            svg,
             "line",
             css="analysis-violin-spine",
             x1=round(start, 2),
@@ -777,7 +774,7 @@ def _violin(  # ruff: ignore[too-many-locals, too-many-arguments] - The chart an
             else _marker_title(kind, measurement, interface)
         )
         _statistic_mark(
-            anchor,
+            svg,
             kind,
             measurement,
             title,
@@ -860,7 +857,6 @@ def render_prepared_charts(analysis: dict, interface: Interface) -> dict:
                 maximum_measured,
                 interface,
                 linear=linear,
-                directory_anchor=directory_anchor,
             )
             for group, row in lengths
         },

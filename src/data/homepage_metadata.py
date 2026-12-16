@@ -24,18 +24,6 @@ type Release = tuple[bool | None, int | None]
 type _Key = tuple[str | int, int]
 
 _LOG = logging.getLogger(__name__)
-REGISTER_SCHEMA = {"date": pl.Date, "titles": pl.List(pl.String)}
-_REGISTERS = ParquetCache(
-    schema={
-        "page_id": pl.Int64,
-        "revision_id": pl.Int64,
-        "entries": pl.List(pl.Struct(REGISTER_SCHEMA)),
-        "digest": pl.String,
-    },
-    contract="zhwiki:newsletter:registers:schema-1:vgc-1",
-    max_rows=100,
-    max_bytes=16 * 1024 * 1024,
-)
 _RELEASES = ParquetCache(
     schema={
         "page_id": pl.Int64,
@@ -246,41 +234,13 @@ class HomepageSubjects(_ParsedRevisions):
         return subjects.copy()
 
 
-class RegisterEntries(_ParsedRevisions):
-    """Store the complete register before applying reporting periods."""
-
-    def __init__(self, directory: Path) -> None:
-        """Locate the register alongside newsletter observations."""
-        super().__init__(
-            artifact_path(directory, "zhwiki-registers.parquet"), _REGISTERS
-        )
-
-    def measure(
-        self,
-        page: int | None,
-        revision: int | None,
-        text: str,
-        parse: Callable[[str], list[dict]],
-    ) -> pl.DataFrame:
-        """Select an exact register before grade and redirect joins.
-
-        Returns:
-            All dated rows including explicit zeroes and unknowns.
-        """
-        key = _revision_key(page, revision)
-        (entries,) = self._select(key, text, lambda: (parse(text),))
-        return pl.DataFrame(entries, schema=REGISTER_SCHEMA)
-
-
 class NewsletterMetadata:
     """Keep measurements for the active newsletter issues."""
 
     def __init__(self, directory: Path) -> None:
         """Open one scoped set of measurements for a scheduled pass."""
         self.games = GameReleases(directory)
-        self.registers = RegisterEntries(directory)
 
     def commit(self) -> None:
         """Publish measurements after validating the issue set."""
         self.games.commit()
-        self.registers.commit()

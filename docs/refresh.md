@@ -57,8 +57,13 @@ enough time to finish any transition.
 | Website dashboard | Website fetch with successful reviews, project alerts, consistency, recognized content, DYK and news/history at the same Chinese project observation |
 | Prepared pages | Website dashboard and query indexes. Confirm withdrawals and the visibility of the saved article projections before selecting the HTTP generation. |
 | DYK report | Prepared pages, then a fresh report fetch |
-| Daily newsletter | Successful newsletter history, then the daily source fetch |
+| Daily newsletter | Successful newsletter history, then the daily source fetch and draft archive. Chart rendering runs on the wiki. |
 | Other scheduled wiki reports | Each report's own input bundle. Pageviews waits for the current project capture and daily snapshot outside worker slots. |
+
+The newsletter source identity includes the creation-date cohort and the
+annual DYK series. Their introduction invalidates previous successful
+fetches for active drafts, including a fetch earlier on the same UTC
+day. Preserve the original dated archive when refreshing a current draft.
 
 The Chinese project capture requests both daily Main Page assignments
 for today and the next 28 UTC dates. The recognized content check reads

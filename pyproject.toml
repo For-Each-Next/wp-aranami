@@ -1,6 +1,6 @@
 [project]
 name = "aranami"
-version = "2026.1216.4"
+version = "2026.1216.5"
 description = "Wikipedia reports and a read-only web dashboard."
 readme = "README.md"
 authors = [
@@ -32,7 +32,6 @@ dependencies = [
     "fastapi",
     "jinja2",
     "markupsafe",
-    "matplotlib>=3.11.2",
     "mwparserfromhell",
     "numpy",
     "opencc-python-reimplemented",
@@ -53,6 +52,7 @@ Source = "https://github.com/For-Each-Next/wp-aranami"
 [dependency-groups]
 dev = [
     "httpx2",
+    "matplotlib>=3.11.2",
     "ruff",
 ]
 

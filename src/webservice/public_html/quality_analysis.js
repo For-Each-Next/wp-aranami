@@ -4,7 +4,7 @@ import { groupedNumber } from "./number_format.js";
 import { applyPageAtCurrentScroll } from "./page_fragments.js";
 import { compareValues, initializeQualityAuthorship, initializeQualitySort, updateQualitySort } from "./quality_authorship.js";
 import { initializeLocalPager, pageWindow } from "./table_pager.js";
-import { initializeDetailColumns, initializeTableColumns, originalCells, refreshTableColumns } from "./table_columns.js";
+import { initializeDetailColumns, initializeTableColumns, initializeTableTooltips, originalCells, refreshTableColumns } from "./table_columns.js";
 import { initializeQualityCoverage } from "./quality_coverage.js";
 import { initializeQualityChartControls } from "./quality_chart_controls.js";
 import { traditional } from "./quality_search_characters.js";
@@ -43,14 +43,7 @@ function initializeQualityResults(form) {
         initializeQualityFigures(overview, figures, figures.labels);
     }
     initializeQualityChartControls();
-    if (document.querySelector("[data-quality-results]")) {
-        for (const figure of document.querySelectorAll(".analysis-pie-panel")) {
-            const table = figure.querySelector(".analysis-pie-key");
-            const chart = figure.querySelector("[data-quality-chart]");
-            initializeDetailColumns(table, chart.dataset.qualityChart, table.closest(".table-scroll"));
-        }
-        initializeQualityAuthorship();
-    }
+    if (document.querySelector("[data-quality-results]")) initializeQualityAuthorship();
     const complete = rows => {
         // Server-paged tables need the initial selection; inline selection needs the full catalog.
         if (remote) initializeQualityMatrix();
@@ -417,8 +410,7 @@ export function initializeQualityAnalysis(extraRows = []) {
 /** Select a chart mark within the applied article cohort. */
 export function chartArticleMatches(row, selection) {
     return row.dataset.cohort !== "0" && row.dataset[selection.chartGroup] === selection.chartValue &&
-        (!selection.chartYear || row.dataset.year === selection.chartYear) &&
-        (!selection.chartMeasured || row.dataset.measured === "1");
+        (!selection.chartYear || row.dataset.year === selection.chartYear);
 }
 
 const chartArticleColumns = [0, 1, 2, 3, 4, 6, 7];
@@ -505,7 +497,6 @@ function initializeChartArticles(rows, form) {
                 view: "chart", page, size, column: chartArticleColumns[column], descending,
                 group: chart.chartGroup, value: chart.chartValue,
                 ...(chart.chartYear ? {year: Number(chart.chartYear)} : {}),
-                measured: !!chart.chartMeasured,
             }, request.signal);
             if (request.signal.aborted || !dialog.open) return;
             total = response.total;
@@ -597,25 +588,6 @@ function initializeChartArticles(rows, form) {
     document.addEventListener("keydown", activateChart);
 }
 
-const tooltipIcons = ":is(.analysis-date-source, .analysis-contribution-help)";
-
-/** Dismiss a visible tooltip without moving focus or the pointer. */
-function dismissDateTooltips(event) {
-    if (event.key !== "Escape") return;
-    const notes = document.querySelectorAll(`${tooltipIcons}:not([data-tooltip-dismissed]):is(:hover, :focus)`);
-    if (!notes.length) return;
-    for (const note of notes) note.setAttribute("data-tooltip-dismissed", "");
-    event.preventDefault();
-}
-
-/** Allow the tooltip to appear again when its icon is entered anew. */
-function resetDateTooltip(event) {
-    const note = event.target.closest?.(tooltipIcons);
-    if (note && !note.contains(event.relatedTarget)) note.removeAttribute("data-tooltip-dismissed");
-}
-
-document.addEventListener?.("keydown", dismissDateTooltips);
-document.addEventListener?.("pointerover", resetDateTooltip);
-document.addEventListener?.("focusin", resetDateTooltip);
+initializeTableTooltips();
 document.addEventListener?.("quality-charts-replaced", () => initializeQualityChartControls());
 initializeQualityPage();

@@ -85,7 +85,7 @@ def _valid_month(
 
 
 def _valid_grades(value: object, count: int) -> bool:
-    """Check bounded grade counts against the registered article total.
+    """Check bounded grade counts against the observed article total.
 
     Returns:
         Whether every bucket is supported and all articles are counted.
@@ -137,7 +137,7 @@ def valid_new_pages(  # ruff: ignore[too-many-return-statements]
     *,
     through: dt.date | None = None,
 ) -> bool:
-    """Validate optional curated counts and their quarter identity.
+    """Validate optional new-article counts and their quarter identity.
 
     Args:
         value: Decoded saved count observations, or none.

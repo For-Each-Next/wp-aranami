@@ -41,9 +41,14 @@ Without `issue`, `date` selects the issue following that quarter and
 `feature_date` selects the following January. The latter works only
 for January issues.
 
-For an open, incomplete issue, the undated preview may add scheduled or
-estimated main-page items for the next two UTC dates. Check entries
-marked `預計` before publication. It can also show today's confirmed
+For an open, incomplete issue, the undated preview includes future
+featured articles, featured lists and good articles from the same
+28-day schedule as the dashboard's MP group. Use the two-day forecast
+for other sections and for older dashboards without that schedule.
+List future appearances in date order with observed ones, only within
+the issue's quarter. Add `預定` immediately after each future date,
+as in `12月20日預定典範條目`. Leave actual totals and links unchanged.
+The preview can also show today's confirmed
 **Recent deaths** from the same visible dashboard. The news badge
 separates these appearances from the last completed UTC day, for example
 `截至2026年12月15日，另含12月16日最近逝世`. A current entry needs a
@@ -54,7 +59,7 @@ evidence.
 
 ## Review each destination
 
-Expand the title above **Copy** to see the literal source. The highlighted
+Expand the page title above **Copy code** to see the source. The highlighted
 view shows markup. Use MediaWiki preview to check template expansion.
 
 The draft banner links back to the chosen issue. The heading anchors
@@ -75,20 +80,25 @@ available. Each link opens the latest available data for its issue.
 - Write the feature and interview in `/專題` and `/訪談`. January combines
   both on `/專題`. Replace example credits, blank introductions and
   placeholders. Check unclassified DYK entries and missing sources.
-- For January issues from 2027, **Download figures** opens **Figure files**
-  when saved PNGs exist. Check the data date and variant (`zh-cn`,
-  `zh-hk` or `zh-tw`) for each promotion, cumulative DYK or grade
-  distribution chart. A date suffix identifies a preview. Check the
-  intended wiki filename against the draft and review the linked plotting
-  source and file description, including attribution and licensing.
+- Check new articles against the current Chinese Article List by UTC
+  creation date through the last completed day. A deleted page disappears
+  from the monthly figures and the pie together on the next daily capture.
+- Preview the [newsletter charts](../tasks/newsletter.md#draw-the-newsletter-charts)
+  on Chinese Wikipedia with `Module:PJ:VG/NL/graph` installed. Check the
+  new article pie against the monthly counts, the totals above each
+  year's stack and the dates under the dual-axis DYK chart. Compare
+  appearances on the left with creations on the right. A repeated
+  appearance counts again. Check each pie's
+  legend against its own year. The code contains the chart data.
+  No separate figure files or uploads are needed.
 
 **Get explicit maintainer authorization before any live change.** Use
-**View page** to compare the target and **Copy** to copy its whole draft.
+**View page** to compare the target and **Copy code** to copy its whole draft.
 If clipboard access fails, the browser selects the source for Ctrl+C or
 Command+C. **Edit page** opens the wiki editor with an attributed summary.
 Paste and merge the reviewed changes manually. Preview and inspect the
-diff before saving. Uploading figures and updating `Module:VGNL/data`
-are separate editorial actions.
+diff before saving. Updating `Module:VGNL/data` is a
+separate editorial action.
 
 ## If the preview fails
 
@@ -103,6 +113,5 @@ are separate editorial actions.
   issue and date to the maintainer. For missing files, check the
   `newsletter-daily` logs. Browser requests cannot regenerate them.
 
-See the [request handler](../../src/webservice/server.py),
-[copy controls](../../src/webservice/public_html/newsletter.js) and
-[figure downloads](../../src/webservice/newsletter_charts.py).
+See the [request handler](../../src/webservice/server.py)
+and [copy controls](../../src/webservice/public_html/newsletter.js).

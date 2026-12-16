@@ -1,8 +1,8 @@
 # Preparing a quarterly newsletter
 
 Aranami prepares Chinese wikitext for editors. The daily job saves facts
-and figures locally. Editors own the issue pages, uploads and publication
-record. Get explicit maintainer authorization before any live change.
+locally. Editors own the issue pages and publication record. Get
+explicit maintainer authorization before any live change.
 See [Reviewing newsletter drafts](../webservice/newsletter.md) for the
 preview, copy controls and final checks.
 
@@ -72,24 +72,45 @@ missing evidence.
   (DYK) register and topic page supply separate totals. Talk records
   date promotions, removals, DYK and news. Saved main-page appearances
   supply display history and evidence for recent deaths.
-- **New articles.** The
-  [register reader](../../src/tasks/zhwiki/newsletter/newpages.py)
-  reconciles `WikiProject:电子游戏/新进条目` with the annual archive
-  `/YYYY年存档`. Blank, missing or conflicting days leave totals unknown.
-  Active drafts can reflect register corrections and current grades
-  after quarter end. The [keyword report](project-activity.md) screens
-  potential entries separately.
+- **New articles.** On every active refresh, select current nonredirect
+  mainspace articles and lists in the Chinese Article List's all-grade
+  scope. Count each page ID once by the UTC time of its first surviving
+  revision. For the January 2027 issue, the window starts on 1 October
+  2026 and ends just before 1 January 2027. Clip it to completed days.
+  A rename keeps the page identity. Deletion or leaving the project
+  removes the page, and a later addition can bring in an earlier
+  creation from the same quarter. Recompute the monthly lines, grade
+  chart, quarter total and annual quarterly counts from the same daily
+  observation, including current grades, until the issue freezes.
+  Count only an observed unassessed grade as unassessed. Treat missing
+  creation evidence as unavailable. The [keyword report](project-activity.md)
+  continues to screen potential entries separately.
 - **Awards.** Quarterly gains compare whole points at both boundaries in
   `Module:ACGaward/list`. Fifth-place ties count. New recipients cross
   ten points.
 - **Annual review.** Check surviving promotions, contributor credits,
-  DYK classifications, edit counts and calendar-year traffic. The current
-  cumulative DYK point uses the observation date capped at December 31,
-  even when the archive is saved on a later UTC day. The
+  DYK classifications, edit counts and calendar-year traffic. The DYK
+  chart counts dated appearances of current project members before the
+  annual cutoff. Each appearance of a page on a different date counts,
+  even within a year. Collapse duplicate notices for the same page and
+  day. Use page ID where available, otherwise the article title. The
+  prose and classified list still count distinct titles. The
   [traffic reader](../../src/tasks/zhwiki/newsletter/popularity.py)
   combines saved daily aggregates and retained historical periods. It
   consults older HOT reports for gaps. Check provisional dates before
   quoting a full-year total.
+
+## Check the main page
+
+Keep the verified issue layout, navigation, links and authored content.
+Render signed overview changes in a `span` with relative font size,
+a skin-aware text color and a fallback. Read both legacy `small` and
+updated `span` delimiters, including on archived drafts. Keep unknown
+and unchanged comparisons blank. Use the available width up to 750px.
+Tint the masthead over the page background and let skin colors control
+text and links. Check the masthead, links, columns and deltas on Vector
+2022, legacy Vector, Minerva, Timeless and MonoBook with light and dark
+backgrounds.
 
 ## Check the announcements
 
@@ -124,6 +145,47 @@ period. When reusing an announcement layout, recognize generated
 `{{Badge}}` and legacy `{{Memo|…|inline:info}}` notices in their
 managed positions. Keep editors' notices and comments intact.
 
+## Draw the newsletter charts
+
+Editors install [the Scribunto module](../../wiki/PJ-VG-NL/graph.lua)
+manually at `Module:PJ:VG/NL/graph` on Chinese Wikipedia. Preview the
+module and the [example calls](../../wiki/PJ-VG-NL/) together before
+using a draft. Aranami only prepares the wikitext. The module uses
+`strict`, `Module:Arguments` and `mw.svg` without fetching any data.
+
+Use a maximum pixel width per chart (`600px` or `600`), an optional
+`thumb`, `frame` or `frameless` and `left`, `right`, `center` or `none` in the positional arguments.
+The chart shrinks to the available width. Titles and the optional
+`caption` are wikitext. Supply JSON objects with nonnegative integer
+counts. The module checks the keys and series, assigns grade colors
+in project order and reports invalid data to the editor.
+
+| Function | Input and result |
+| --- | --- |
+| `promotions` | `data` contains ordered `years` and equally long series for `featured` (FA and FL), `A` (A and AL), `GA` and `Bplus`. Each stack has its annual total above it. Only active series appear in the horizontal legend below the plot. |
+| `dyk_trend` | `data` contains ordered `years`, `dyk` appearances and `articles` created. Two lines share year positions. The left axis counts appearances, with 100 aligned to 500 articles on the right. A missing point is `false` and breaks the line. The frame includes the caption. |
+| `class_count` | `data` maps assessment codes to counts, for example `{"FA":25,"GA":216}`. Use `title1`, `data1`, `title2` and `data2` for two wrapping charts. Set `legend=right` or `bottom` and optionally use `format=$label $value篇 <span style="font-size: 90%">$percent</span>`. Counts have thousands separators. Slices below 8% keep their percentages in the default legend to prevent label overlap. |
+| `new_articles` | Use a single grade object for the quarterly pie. Its default legend shows the grade, number of articles and percentage. |
+
+The drawing functions `stack`, `line` and `pie` are private.
+
+For the right axis, use the Chinese [Article List](../webservice/quality-analysis.md)
+default creation-year counts across all grades. Each current article or
+list with a known first revision contributes once to its UTC creation
+year. Use the same daily membership and first edits as the monthly
+counts. Keep their observation time separate from the DYK cutoff.
+Exclude later years. Changes in stock and
+cumulative first appearances cannot supply these two annual series.
+Show a missing-data notice when either series is absent. Never apply
+today's membership to an older saved draft.
+
+For `新進條目`, combine article and list grades at the same level as
+the monthly prose. Preserve the separate FA and FL counts. On reuse,
+replace the old `Pie chart new` layout with the newsletter pie, retaining
+saved observations. A single newsletter pie keeps its display options
+and receives fresh data. Reject ambiguous charts. Omit the chart when
+there are no positive counts.
+
 ## Edit the January feature
 
 The [annual renderer](../../src/updater/services/newsletter_editorial.py)
@@ -133,18 +195,19 @@ the introduction, credits, community honors and personal reflections.
 
 Each provisional lead or caption starts with an inline date such as
 `{{Badge|截至2026年12月14日}}`. The default is the last completed UTC
-day. Article growth uses the overview observation, cumulative DYK uses
-its last plotted point and annual traffic uses its own inclusive end.
-Keep the same cutoff in both versions of a caption. Use
+day. Article growth uses the overview observation, DYK events use
+the annual cutoff and annual traffic uses its own inclusive end.
+Keep the plotted cutoff in the module caption. Use
 `{{Badge|截止日期待補}}` for an unknown cutoff and omit the badge for
 final figures. Keep the individual listing dates in `<!-- MMDD -->`
 comments.
 
-Give each replaceable chart two adjacent lines. The first contains
-only `<!-- {{File2|…}} -->`. The second holds the entire chart, including
-any `{{Image frame}}` wrapper and caption. Use this format for the quality
-history, cumulative DYK and current quality distribution. Older quality
-distributions already use a single active `{{File2}}` line.
+Use one module call per chart block, without image placeholders or
+external frame templates. Use one pie call for the two comparison
+years, newest first. Skip years without positive counts. The same
+renderer builds current and dated drafts from the saved observations.
+The daily job archives facts only. Chart images, plotting scripts and
+file descriptions are no longer generated or served.
 
 Summarize new and promoted articles and their year-on-year change in
 one sentence. Follow the grade lists with the main contributors.
@@ -152,8 +215,7 @@ Write each table header on its own line with `scope="col"` and start
 each data cell on a new line. Center rank numbers and share a rank cell
 across tied rows. Keep each editor's dated entries in a collapsible list.
 The annual promotion chart combines featured articles and featured
-lists under `典特级` in wikitext and the Simplified Chinese PNG, and
-`典特級` in both Traditional Chinese PNGs.
+lists under `典特級` in the module legend.
 Pair the Start and C shares and compare B counts using the saved
 distributions. Leave explanations of changes to the editors. Introduce
 monthly leaders and both annual top 25 lists separately. Use
@@ -191,9 +253,8 @@ classification.
    issue's own timestamp. Published facts can be older than the file.
 3. If the current draft exists but a date is missing, check
    [newsletter-daily](../../src/runtime/reporting/website.py). It reads
-   the successful `data/parsed/newsletter.json` report, saves daily facts
-   and prepares charts. The [archive](../../src/data/newsletter/archive.py)
-   keeps the first valid capture per data date in separate quarterly
+   the successful `data/parsed/newsletter.json` report and saves daily
+   facts. The [archive](../../src/data/newsletter/archive.py) keeps the first valid capture per data date in separate quarterly
    and annual calendars. Scheduled publication uses the saved daily
    observation as `generated_at` in both calendars with full UTC
    precision. The private report retains the acquisition clock separately
@@ -204,15 +265,10 @@ classification.
    and the [layout](../../src/tasks/zhwiki/newsletter/layout.py). When
    the main, quality or announcement page lacks a parsed layout, the
    collector searches the four preceding issues for a supported one.
-5. If a saved annual draft opens without its figure downloads, check
-   the [chart cache](../../src/webservice/newsletter_charts.py) for that
-   date. A renderer or font change can give the same facts a new cache
-   key. The latest draft can have downloads while older dates lack them.
-   With [backfill authorization](../administration.md), prepare only the
-   approved dates from their saved annual records. Keep the original
-   records and verify their hashes afterward. For each figure supported
-   by the day's facts, check the PNG, plotting source and file description
-   in all three language variants on the dated draft.
+5. If a chart is missing, check that the selected observations have
+   promotion cohorts, dated DYK points or grade counts. Verify the
+   module name, input keys and coverage notice in the draft. Preview
+   on the wiki to check the rendered SVG.
 
 The [publication tests](../../tests/toolforge/newsletter/test_publication.py)
 and [archive tests][archive-tests] cover rollover, freezing and interrupted

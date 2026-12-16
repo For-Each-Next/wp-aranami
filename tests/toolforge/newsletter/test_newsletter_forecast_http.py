@@ -130,7 +130,20 @@ class TestNewsletterForecastRequests(TestCase):
                 period=dashboard["period"],
             )
             dashboard["homepage"].update(featured=[], good=[])
-            dashboard["homepage_forecasts"] = {"upcoming": [upcoming]}
+            later = {
+                **upcoming,
+                "title": "LaterFA",
+                "url": "https://zh.wikipedia.org/wiki/LaterFA",
+                "date": "2026-11-20",
+                "source_url": "https://zh.wikipedia.org/w/index.php?oldid=88",
+            }
+            dashboard["homepage_forecasts"] = {
+                "upcoming": [upcoming],
+                "featured_schedule": [
+                    {**upcoming, "source_url": later["source_url"]},
+                    later,
+                ],
+            }
             assert validate_dashboard_snapshot(dashboard)
             save_snapshot(runtime / "data/parsed/dashboard.json", dashboard)
             with (
@@ -142,6 +155,8 @@ class TestNewsletterForecastRequests(TestCase):
                 preview = client.get("/newsletter/?issue=2027-01&lang=en")
                 assert preview.status_code == 200
                 assert "FutureFA" in preview.text
+                assert "LaterFA" in preview.text
+                assert "11月20日預定典範條目" in preview.text
                 dashboard = client.get("/?lang=en")
                 assert dashboard.status_code == 200
                 assert ">FutureFA</a>" in dashboard.text
@@ -187,7 +202,7 @@ class TestNewsletterForecastRequests(TestCase):
                 text = unescape(response.text)
                 assert "FutureFA" in text
                 assert "FutureDYK" in text
-                assert "預計" in text
+                assert "11月15日預定" in text
                 assert "TooLate" not in text
                 assert saved.call_count == 1
                 assert _files(runtime) == original

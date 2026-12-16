@@ -134,6 +134,101 @@ class NewsletterBannerTests(unittest.TestCase):
                 assert text.count(suffix) == 1
 
 
+class NewsletterChartLayoutTests(unittest.TestCase):
+    """Read earlier pie layouts and preserve editorial settings."""
+
+    @staticmethod
+    def test_saved_legacy_pie_migrates_without_changing_layout() -> None:
+        """Migrate the stored template and preserve archived input."""
+        layout = subpage_layouts()["宣告"]
+        expected = layout["chart_template"]
+        layout["chart_template"] = (
+            "{{Pie chart new|radius=60|autoscale=true"
+            "|1=@@aranami:chart_values@@ }}"
+        )
+        original = deepcopy(layout)
+        result = complete_announcement_layout(layout)
+        assert layout == original
+        assert result["chart_template"] == expected
+        assert complete_announcement_layout(result) == result
+        assert valid_subpage_layout(result)
+
+    @staticmethod
+    def _source() -> tuple[str, str]:
+        """Load the October issue's announcements.
+
+        Returns:
+            Complete source and the old pie to replace.
+        """
+        source = (
+            Path(__file__).resolve().parents[2]
+            / "fixtures"
+            / "newsletter-announcements-2026-10.wikitext"
+        ).read_text(encoding="utf-8")
+        (legacy,) = (
+            str(t)
+            for t in mwparserfromhell.parse(source).filter_templates()
+            if t.name.matches("Pie chart new")
+        )
+        return source, legacy
+
+    @staticmethod
+    def test_newsletter_pie_reuses_options() -> None:
+        """Replace the sole data object and retain editor settings."""
+        source, legacy = NewsletterChartLayoutTests._source()
+        chart = (
+            "{{#invoke:PJ:VG/NL/graph|new_articles|250px|thumb|right"
+            "|legend=bottom|format=$label $value篇 ($percent)"
+            '|data={"GA": 3} }}'
+        )
+        layout = prepare_subpage_layout(
+            source.replace(legacy, chart),
+            Issue.parse("2026-10"),
+            "announcements",
+        )
+        assert layout is not None
+        assert layout["chart_template"] == chart.replace(
+            '{"GA": 3}',
+            "@@aranami:chart_values@@",
+        )
+        following = render_issue(
+            Issue.parse("2027-01"),
+            {
+                "available": True,
+                "issue": "2027-01",
+                "subpage_layouts": {"宣告": layout},
+                "new_pages_data": {
+                    "total": 5,
+                    "grades": {"FL": 4, "FA": 1, "GA": 0},
+                    "months": [],
+                },
+            },
+        )["pages"][2]["text"]
+        assert chart.replace('{"GA": 3}', '{"FA": 1, "FL": 4}') in following
+
+    def test_newsletter_pie_rejects_ambiguity(self) -> None:
+        """Reject multiple charts, unsupported types and extra data."""
+        source, legacy = self._source()
+        chart = '{{#invoke:PJ:VG/NL/graph|new_articles|data={"GA": 3} }}'
+        for ambiguous in (
+            chart + "\n" + chart,
+            chart + "\n" + legacy,
+            chart.replace("data=", 'data={"FA": 2}|data='),
+            chart.replace("data=", 'data1={"FA": 2}|data='),
+            chart.replace("data=", "data1="),
+            chart.replace("new_articles", "class_count"),
+        ):
+            with self.subTest(ambiguous=ambiguous):
+                assert (
+                    prepare_subpage_layout(
+                        source.replace(legacy, ambiguous),
+                        Issue.parse("2026-10"),
+                        "announcements",
+                    )
+                    is None
+                )
+
+
 class NewsletterSubpageLayoutTests(unittest.TestCase):
     """Keep verified source styling while replacing factual content."""
 
@@ -407,34 +502,6 @@ class NewsletterSubpageLayoutTests(unittest.TestCase):
         assert "保留原本說明。" in result["text"]
         assert valid_subpage_layout(result)
 
-    def test_saved_count_pies_always_scale_to_their_total(self) -> None:
-        """Scale saved pies without changing their observations."""
-        for autoscale in (None, "false", "true"):
-            with self.subTest(autoscale=autoscale):
-                layout = subpage_layouts()["宣告"]
-                code = mwparserfromhell.parse(layout["chart_template"])
-                chart = code.filter_templates()[0]
-                if autoscale is None:
-                    chart.remove("autoscale")
-                else:
-                    chart.add("autoscale", autoscale)
-                layout["chart_template"] = str(code)
-                original = deepcopy(layout)
-                result = complete_announcement_layout(layout)
-                normalized = mwparserfromhell.parse(
-                    result["chart_template"],
-                ).filter_templates()[0]
-                assert layout == original
-                assert str(normalized.get("autoscale").value).strip() == "true"
-                assert str(normalized.get("radius").value).strip() == "60"
-                assert str(normalized.get("precision").value).strip() == "0"
-                assert str(normalized.get("labelformat").value).strip() == (
-                    "$label $value篇 <small>$percent</small>"
-                )
-                assert "@@aranami:chart_values@@" in str(normalized)
-                assert complete_announcement_layout(result) == result
-                assert valid_subpage_layout(result)
-
     @staticmethod
     def test_saved_layout_requires_unambiguous_source_sections() -> None:
         """Reject missing or duplicate headings before rendering."""
@@ -597,7 +664,7 @@ class NewsletterSubpageLayoutTests(unittest.TestCase):
 
     @staticmethod
     def test_old_facts_and_chart_values_are_not_reused() -> None:
-        """Replace old observations and retain chart settings."""
+        """Remove old counts and omit the chart without observations."""
         layouts = subpage_layouts()
         quality, announcements = (page["text"] for page in _pages()[1:3])
         for old_title in ("超执刀2", "Unhinged", "ZywOo"):
@@ -612,13 +679,11 @@ class NewsletterSubpageLayoutTests(unittest.TestCase):
             assert old_text not in announcements
         assert "2026年第三季" not in quality + announcements
         assert "{{Pie chart new" not in announcements
-        chart = layouts["宣告"]["chart_template"]
-        assert "radius = 60" in chart
-        assert "precision = 0" in chart
-        assert "legend = true" in chart
-        assert "direction = row-reverse" in chart
-        assert "$label $value篇 <small>$percent</small>" in chart
-        assert "@@aranami:chart_values@@" in chart
+        assert "#invoke:PJ:VG/NL/graph" not in announcements
+        assert layouts["宣告"]["chart_template"] == (
+            "{{#invoke:PJ:VG/NL/graph|new_articles|350px|thumb|right"
+            "|data=@@aranami:chart_values@@ }}"
+        )
 
     @staticmethod
     def test_missing_subpage_layout_never_builds_a_new_page() -> None:

@@ -94,6 +94,13 @@ six live sections to succeed against the same Chinese observation before
 replacing `dashboard.json`. Pageviews and newsletter have separate daily
 checks.
 
+Newsletter pages use the saved observations and quarterly and annual
+calendars. Annual chart values belong to the observation. Requests do
+not consult the historical first-appearance provider, the current
+Article List or a rendered image cache. The former `data/webservice/newsletter-charts/` directory
+contains derived files only. Keep authorized cleanup separate from
+drafts and the dated JSON observations in `data/parsed/`.
+
 Refresh project alerts on the next collection after retiring topic
 reviews. Discard their rows from fallback data before reusing earlier
 cases. The discussion collector still reads the project talk page.
@@ -121,6 +128,13 @@ title and permanent revision link. Rebuild the previous input contract
 on the next scheduled collection. Current and archived drafts already
 holding that evidence can show recent deaths when rendered. Reads leave
 the retained facts and publication dates untouched.
+
+Newsletter creation counts reuse the Article List's first edit for each
+matching page ID and selected revision. Look up uncovered heads in bounded
+Replica batches and keep only the creation timestamp. Missing evidence
+must never invent a zero or an unassessed page. Drop the old parsed
+new-page register dependency from new captures. Existing daily captures
+remain immutable.
 
 For new daily drafts, pin the settled revision restriction marker
 before collecting the issue. After a restriction, use the dashboard's
@@ -168,6 +182,15 @@ switches to the new observation and its verified text in one write.
 Interrupted passes can reuse the separate introduction checkpoints. A
 failed section write leaves the other sections eligible to save their
 new introductions.
+
+For a current content review, including a DYK nomination, use the
+original Chinese observation time to distinguish an unfinished request
+from a verified empty introduction. A public article with no successful
+original read waits for the next pass. Reuse verified text for the same
+page, revision and touched time. A missing, redirected or restricted
+subject has no eligible introduction to fetch. Keep the review facts for
+activity, closure history and discussion matching in every case. Recheck
+reviews once on upgrade to record which cards are still waiting.
 
 The hourly Pageviews collector owns the private candidate ranking and
 its traffic date, success and attempt timestamps. Updates to introductions

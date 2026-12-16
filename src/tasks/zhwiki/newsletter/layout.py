@@ -16,6 +16,7 @@ import re
 from typing import TYPE_CHECKING
 
 from data.newsletter.layout import (
+    DELTA_OPEN,
     OVERVIEW_STAT_LABELS,
     bounded_text,
     valid_main_layout,
@@ -25,8 +26,8 @@ if TYPE_CHECKING:
     from shared.newsletter import Issue
 
 _DELTA = re.compile(
-    r"(?P<open><small\b[^>]*>)\s*[（(][+\-−]?\d[\d,]*[）)]"
-    r"\s*(?P<close></small>)$",
+    r"(?P<open><(?P<tag>small|span)\b[^>]*>)\s*[（(][+\-−]?\d[\d,]*[）)]"
+    r"\s*(?P<close></(?P=tag)>)$",
 )
 _NUMBER = re.compile(r"第([0-9一二三四五六七八九十廿卅百零〇兩]+)號")
 _AUTHORED_LINKS = (("專題", "專題報導：<待定>"), ("訪談", "訪談：<待定>"))
@@ -41,7 +42,7 @@ def _overview_slots(text: str) -> tuple[str, str, str, dict] | None:
     """Replace only verified overview figures and old signed deltas.
 
     Returns:
-        Prepared source and its original small-element delimiters, or
+        Prepared source and its original delta delimiters, or
         none when the seven overview rows cannot be identified exactly.
     """
     start = text.find(">專題概覽</div>")
@@ -60,7 +61,7 @@ def _overview_slots(text: str) -> tuple[str, str, str, dict] | None:
         return None
     replacements = []
     counts = {}
-    delta_open, delta_close = '<small style="color: grey;">', "</small>"
+    delta_open, delta_close = DELTA_OPEN, "</span>"
     for row, (key, label) in zip(rows, OVERVIEW_STAT_LABELS, strict=True):
         counts[key] = int(row[2].replace(",", ""))
         tail = row[3]

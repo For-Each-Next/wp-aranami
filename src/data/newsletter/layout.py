@@ -10,6 +10,11 @@ _MAX_BYTES = 250_000
 
 _MAX_COUNT = 10_000_000
 
+DELTA_OPEN = (
+    '<span style="font-size: 90%; color: var(--color-subtle, inherit); '
+    'white-space: nowrap;">'
+)
+
 OVERVIEW_STAT_LABELS = (
     ("total", "篇條目"),
     ("fa", "|典範條目"),
@@ -72,11 +77,16 @@ def valid_main_layout(value: object) -> bool:
         "baseline_counts",
     }:
         return False
-    if not bounded_text(value["text"]):
+    if not bounded_text(value["text"]) or not bounded_text(
+        value["delta_open"]
+    ):
         return False
     try:
         Issue.parse(value["source_issue"])
     except TypeError, ValueError:
+        return False
+    tag = re.fullmatch(r"<(small|span)(?: [^<>\r\n]*)?>", value["delta_open"])
+    if not tag or value["delta_close"] != f"</{tag[1]}>":
         return False
     expected = set(_BASE_NAMES) | {
         f"{kind}:{key}"
@@ -97,8 +107,4 @@ def valid_main_layout(value: object) -> bool:
             type(count) is int and 0 <= count <= _MAX_COUNT
             for count in counts.values()
         )
-        and bounded_text(value["delta_open"])
-        and re.fullmatch(r"<small(?: [^<>\r\n]*)?>", value["delta_open"])
-        is not None
-        and value["delta_close"] == "</small>"
     )

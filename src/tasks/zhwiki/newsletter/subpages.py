@@ -20,6 +20,7 @@ import mwparserfromhell
 from data.newsletter.subpages import (
     HOMEPAGE_KINDS,
     HOMEPAGE_UNAVAILABLE_BADGE,
+    NEW_PAGES_CHART,
     award_heading,
     bounded_layout_text,
     complete_announcement_layout,
@@ -30,6 +31,7 @@ from data.newsletter.subpages import (
     replace_layout_regions,
     valid_subpage_layout,
 )
+from shared.newsletter import GRAPH
 
 if TYPE_CHECKING:
     from shared.newsletter import Issue
@@ -38,12 +40,6 @@ _QUARTER_MONTHS = 3
 _QUALITY_HEADING = "== 特色內容及優良條目狀態變動 =="
 _THANKS = "感謝所有為電子遊戲專題條目做出貢獻的維基人！"
 _MONTH = re.compile(r"^=== (\d{4})年(\d{1,2})月 ===$", re.MULTILINE)
-_CHART_PROTOTYPE = (
-    "{{Pie chart new | radius = 60 | precision = 0 | legend = true "
-    "| direction = row-reverse | autoscale = true\n"
-    "| labelformat = $label $value篇 <small>$percent</small>\n"
-    "| 1 = @@aranami:chart_values@@\n}}"
-)
 _AWARD_PROTOTYPE = (
     "* @@aranami:user_link@@：共得@@aranami:gained@@分"
     "<small>（累計分數@@aranami:total@@分）</small>"
@@ -195,6 +191,42 @@ def _quality(text: str, issue: Issue) -> dict | None:
     )
 
 
+def _pie_prototype(body: str) -> str | None:
+    """Replace the quarterly pie's data without retaining old counts.
+
+    Returns:
+        A single editable template, or none for ambiguous input.
+    """
+    charts = [
+        template
+        for template in mwparserfromhell.parse(body).filter_templates()
+        if template.name.matches("Pie chart new")
+        or template.name.strip() == GRAPH
+    ]
+    if not charts:
+        return NEW_PAGES_CHART
+    if len(charts) != 1:
+        return None
+    chart = charts[0]
+    if chart.name.matches("Pie chart new"):
+        return NEW_PAGES_CHART if chart.has("1") else None
+    data = [
+        param
+        for param in chart.params
+        if re.fullmatch(r"data\d*", param.name.strip())
+    ]
+    if (
+        not chart.has("1")
+        or chart.get("1").value.strip() != "new_articles"
+        or len(data) != 1
+        or data[0].name.strip() != "data"
+    ):
+        return None
+    # Separate the closing JSON brace from the two invocation braces.
+    data[0].value = layout_slot("chart_values") + " "
+    return str(chart)
+
+
 def _new_pages_prototypes(body: str, issue: Issue) -> dict | None:
     """Keep chart options and count prose without old observations.
 
@@ -203,7 +235,7 @@ def _new_pages_prototypes(body: str, issue: Issue) -> dict | None:
     """
     if body.strip() in {"（無）", "來源資料暫未取得。"}:
         return {
-            "chart_template": _CHART_PROTOTYPE,
+            "chart_template": NEW_PAGES_CHART,
             "new_pages_summary": layout_slot("quarter")
             + "度，專題共新進條目"
             + layout_slot("count")
@@ -216,23 +248,9 @@ def _new_pages_prototypes(body: str, issue: Issue) -> dict | None:
             + layout_slot("grade_details")
             + "。",
         }
-    templates = mwparserfromhell.parse(body).filter_templates()
-    charts = [
-        template
-        for template in templates
-        if template.name.matches("Pie chart new")
-    ]
-    if len(charts) > 1 or (charts and not charts[0].has("1")):
+    chart_text = _pie_prototype(body)
+    if chart_text is None:
         return None
-    chart_text = _CHART_PROTOTYPE
-    if charts:
-        chart = charts[0]
-        old_values = str(chart.get("1").value)
-        chart_text = str(chart).replace(
-            old_values,
-            layout_slot("chart_values"),
-            1,
-        )
     summary = re.search(
         r"^[ \t]*"
         + re.escape(issue.quarter_label)
@@ -325,7 +343,7 @@ def _homepage_slots(
         old_body = _homepage_date_text(_without_cutoffs(columns[2]))
         bullet = re.search(
             r"^(\*\s*)(\[\[[^\r\n]+?\]\])(<small[^>]*>（)"
-            r"(?:(?:預計)?\d{1,2}月\d{1,2}日"
+            r"(?:(?:預計)?\d{1,2}月\d{1,2}日(?:預定)?"
             r"(?:典範條目|特色列表|優良條目|最近逝世)?"
             r"|期初已在首頁，首次日期不詳)(）</small>)$",
             old_body,

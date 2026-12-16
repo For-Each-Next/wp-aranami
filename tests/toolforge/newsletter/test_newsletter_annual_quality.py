@@ -73,8 +73,7 @@ class AnnualQualityLayoutTests(TestCase):
         assert "題材分布待補充" not in quality
         sequence = (
             summary,
-            "{{File2",
-            "{{Graph:Chart",
+            "{{#invoke:PJ:VG/NL/graph|promotions|",
             "新入選或晉級條目如下：",
             "[[:Featured game]]<!-- 0101 -->",
             "主要貢獻者如下：",

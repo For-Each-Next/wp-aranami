@@ -4,33 +4,6 @@ import {
 } from "./page_fragments.js";
 import { initializeWikitext, showWikitextSource } from "./wikitext.js";
 
-let chartObserver;
-
-/** Load saved chart previews as they enter the viewport. */
-function initializeChartPreviews(root) {
-    chartObserver?.disconnect();
-    chartObserver = null;
-    const images = root.querySelectorAll("img[data-newsletter-chart-src]");
-    if (!images.length) return;
-
-    const load = (image) => {
-        image.src = image.dataset.newsletterChartSrc;
-        delete image.dataset.newsletterChartSrc;
-    };
-    if (typeof IntersectionObserver !== "function") {
-        images.forEach(load);
-        return;
-    }
-    chartObserver = new IntersectionObserver((entries, observer) => {
-        for (const { target, isIntersecting } of entries) {
-            if (!isIntersecting || !target.isConnected) continue;
-            load(target);
-            observer.unobserve(target);
-        }
-    });
-    for (const image of images) chartObserver.observe(image);
-}
-
 function sizeNewsletterText(source) {
     if (
         globalThis.CSS?.supports("field-sizing", "content") ||
@@ -48,13 +21,6 @@ function sizeNewsletterText(source) {
     );
 }
 function initializeNewsletterResult(root = document) {
-    initializeChartPreviews(root);
-    for (const link of root.querySelectorAll("[data-newsletter-figures]")) {
-        link.addEventListener("click", () => {
-            const files = document.getElementById(link.hash.slice(1))?.closest("details");
-            if (files) files.open = true;
-        });
-    }
     for (const source of root.querySelectorAll("[data-newsletter-wikitext]")) {
         source
             .closest("details")

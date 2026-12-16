@@ -52,6 +52,56 @@ test("tab column settings accept only a nonempty, distinct subset of the table's
     }
 });
 
+test("column commands keep unrelated fields in order and reject an empty selection", () => {
+    const visible = [1, 2, 5, 8];
+    const move = (index, action) => Array.from(context.moveColumn(visible, index, action));
+    assert.deepEqual(move(4, "add"), [1, 2, 5, 8, 4]);
+    assert.deepEqual(move(2, "remove"), [1, 5, 8]);
+    assert.deepEqual(move(5, "top"), [5, 1, 2, 8]);
+    assert.deepEqual(move(5, "up"), [1, 5, 2, 8]);
+    assert.deepEqual(move(2, "down"), [1, 5, 2, 8]);
+    assert.deepEqual(move(2, "bottom"), [1, 5, 8, 2]);
+    assert.deepEqual(move(1, "up"), visible);
+    assert.deepEqual(move(8, "down"), visible);
+    assert.equal(context.validColumns(context.moveColumn([1], 1, "remove"), visible), false);
+    assert.deepEqual(visible, [1, 2, 5, 8]);
+});
+
+test("column controls use named Codex icons and retain the field explanation when hidden", () => {
+    const {context} = attributionFixture();
+    const sheet = "/assets/icons/report-icons.svg?v=123";
+    for (const locale of ["en", "zh-hans", "zh-hant"]) {
+        const labels = Object.fromEntries(Object.entries(interfaceMessages)
+            .filter(([key]) => key.startsWith("table_settings."))
+            .map(([key, label]) => [key.split(".")[1], label[locale]]));
+        const name = interfaceMessages["quality_analysis.daily_views"][locale];
+        const title = interfaceMessages["quality_analysis.daily_views_help"][locale];
+        const changes = [];
+        const field = context.columnChoice(8, {textContent: name, title}, labels, sheet,
+            (index, action) => changes.push([index, action]));
+        const [label, actions] = field.item.childNodes;
+        const help = label.childNodes[0];
+        assert.equal(help.getAttribute("aria-label"), title);
+        assert.equal(help.tabIndex, 0);
+        const icon = button => button.childNodes[0].childNodes[0].getAttribute("href");
+        assert.equal(icon(help), sheet + "#help-notice");
+        field.update(-1, 3);
+        const [add] = actions.childNodes;
+        assert.equal(actions.childNodes.length, 1);
+        assert.equal(icon(add), sheet + "#add");
+        assert.equal(add.getAttribute("aria-label"), labels.add.replace("{column}", name));
+        add.handlers.click[0]();
+        field.update(3, 4);
+        assert.equal(label.childNodes[0], help);
+        assert.deepEqual(actions.childNodes.map(icon), ["subtract", "page-first", "arrow-up", "arrow-down", "page-last"].map(id => sheet + "#" + id));
+        assert.deepEqual(actions.childNodes.map(button => button.disabled), [false, false, false, true, true]);
+        actions.childNodes[1].handlers.click[0]();
+        assert.deepEqual(changes, [[8, "add"], [8, "top"]]);
+        field.update(0, 1);
+        assert.ok(actions.childNodes.every(button => button.disabled));
+    }
+});
+
 test("cloned rows retain original fields and an empty result spans the restored columns", () => {
     const cells = [2, 0, 1].map(index => ({dataset: {columnIndex: String(index)}}));
     assert.deepEqual(Array.from(context.originalCells({cells})), [cells[1], cells[2], cells[0]]);
@@ -193,7 +243,7 @@ test("chart selections match the exact year and grade independently of table vis
     assert.equal(matches({dataset: {grade: "B", year: "2025"}}, selection), false);
     assert.equal(matches({dataset: {grade: "BL", year: "2026"}}, selection), false);
     assert.equal(matches({dataset: {grade: "B", year: ""}}, selection), false);
-    assert.equal(matches({dataset: {grade: "B", measured: "0"}}, {chartGroup: "grade", chartValue: "B", chartMeasured: "1"}), false);
+    assert.equal(matches({dataset: {grade: "B", measured: "0"}}, {chartGroup: "grade", chartValue: "B"}), true);
 });
 
 

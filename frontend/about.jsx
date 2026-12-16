@@ -71,13 +71,6 @@ export function About(context) {
                         {")"}
                     </li>
                     <li>
-                        {t.about.newsletter_chart_fonts}
-                        {" · "}
-                        <a href="https://github.com/adobe-fonts/source-han-sans/releases/tag/2.005R">{"Adobe Source Han Sans"}</a>
-                        {" · "}
-                        <a href="/newsletter/charts/SourceHanSans.LICENSE">{"SIL OFL 1.1"}</a>
-                    </li>
-                    <li>
                         <a href="/assets/icons/credits.html">{t.about.review_icons}</a>
                     </li>
                     <li>

@@ -1,5 +1,5 @@
 /** Render saved assessments, charts and contributor directories. */
-import { jsx, iconHref, attribute, display, format, hasContent, OptionalLink } from "./rendering.js";
+import { jsx, assetUrl, iconHref, attribute, display, format, hasContent, OptionalLink } from "./rendering.js";
 import { Fragment } from "@vue/runtime-dom";
 import { tableAssessmentDate } from "../src/webservice/public_html/quality_matrix.js";
 import { Accordion, LocalTablePager, popup, table_labels } from "./shared.jsx";
@@ -579,14 +579,16 @@ function ArticleHeaders(context, title, showContributors = true, showDailyViews 
                     <th scope="col" data-sort-type="number">{display(t.quality_authorship.grade)}</th>
                     <th scope="col" data-sort-type="number">{display(t.quality_analysis.importance)}</th>
                     <th scope="col" data-sort-type="date">{display(t.quality_authorship.listed)}</th>
-                    {showContributors ? <th scope="col">{display(t.quality_analysis.contributors)}</th> : null}
+                    {showContributors ? <th scope="col" title={attribute(t.quality_analysis.contribution_main_help)}>
+                        {display(t.quality_analysis.contributors)}
+                    </th> : null}
                     <th scope="col" data-sort-type="number">
                         {display(t.quality_analysis.prose)}
                     </th>
                     <th scope="col" data-sort-type="number">
                         {display(t.quality_analysis.source_size)}
                     </th>
-                    {showDailyViews ? <th scope="col" data-sort-type="number">
+                    {showDailyViews ? <th scope="col" data-sort-type="number" title={attribute(t.quality_analysis.daily_views_help)}>
                         {display(t.quality_analysis.daily_views)}
                     </th> : null}
                     {showContributors ? <>
@@ -960,6 +962,7 @@ function ArticleDirectory(context) {
             {hasContent(quality_analysis?.available) ? (
                 <>
                     <div data-column-settings="articles" data-column-defaults="1 2 3 5 6 8"
+                        data-column-icons={assetUrl(context, "assets/icons/report-icons.svg")}
                         data-column-labels={JSON.stringify(t.table_settings)} hidden />
                     <div
                         class="analysis-directory"
@@ -1135,6 +1138,7 @@ function QualityContributors(context) {
             {quality_authorship?.available && quality_authorship.total !== undefined && <ContributionFilters t={t} />}
             {quality_authorship?.available && (quality_authorship.total !== undefined || hasContent(quality_authorship.authors)) &&
                 <div data-column-settings="contributors" data-column-defaults="1 2 3 5 6"
+                    data-column-icons={assetUrl(context, "assets/icons/report-icons.svg")}
                     data-column-labels={JSON.stringify(t.table_settings)} hidden />}
             {!hasContent(quality_authorship?.available) ? (
                 <p class="context">{t.quality_authorship.unavailable}</p>

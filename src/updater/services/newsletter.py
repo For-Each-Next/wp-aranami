@@ -24,6 +24,7 @@ from typing import TYPE_CHECKING
 import polars as pl
 from opencc import OpenCC
 
+from data.newsletter.layout import DELTA_OPEN
 from data.newsletter.schema import (
     STAT_KEYS,
     news_source,
@@ -43,6 +44,7 @@ from updater.services.newsletter_editorial import (
 from updater.services.newsletter_layout import (
     cutoff_badge,
     issue_contents,
+    main_page_styles,
     newsletter_source_banner,
 )
 
@@ -55,27 +57,31 @@ _ANNOUNCEMENT_PLACEHOLDER = (
     "<small>（M月D日）</small>"
 )
 _ASSESSMENTS = assessment_profile("zhwiki", "电子游戏")
-# Pie slices retain their order, colors, and compact/full style.
-_NEW_PAGE_STYLES = {
-    "FA": False,
-    "FL": False,
-    "A": True,
-    "GA": False,
-    "Bplus": False,
-    "B": True,
-    "C": True,
-    "D": True,
-    "Start": True,
-    "Stub": False,
-    "Substub": False,
-    "Disambig": False,
-    "Unassessed": True,
+# Match the order of the grade breakdown in each monthly bullet.
+_TRADITIONAL = OpenCC("s2t").convert
+_NEW_PAGE_GRADES = {
+    code: _TRADITIONAL(_ASSESSMENTS.resolve(code, "class").long_name)
+    for code in (
+        "FA",
+        "FL",
+        "A",
+        "GA",
+        "Bplus",
+        "B",
+        "C",
+        "D",
+        "Start",
+        "Stub",
+        "Substub",
+        "Disambig",
+        "Unassessed",
+    )
 }
 _NEW_PAGE_LEVELS = {
     **{
         label.code: label.article_group
         for label in _ASSESSMENTS.classes
-        if label.article_group and label.code not in _NEW_PAGE_STYLES
+        if label.article_group and label.code not in _NEW_PAGE_GRADES
     },
     "Unknown": "Unassessed",
 }
@@ -105,32 +111,6 @@ _QUALITY_IMAGES = """{{multiple image
 }}"""
 _TEN = 10
 _HUNDRED = 100
-
-
-def _new_page_grades() -> dict[str, tuple[str, str, str]]:
-    """Apply the newsletter's chart style to central assessment labels.
-
-    Returns:
-        Traditional Chinese short/full labels and existing slice colors.
-    """
-    convert = OpenCC("s2t").convert
-    result = {}
-    for code, full in _NEW_PAGE_STYLES.items():
-        label = _ASSESSMENTS.resolve(code, "class")
-        long_name = convert(label.long_name)
-        result[code] = (
-            long_name if full else long_name.removesuffix("級"),
-            long_name,
-            _ASSESSMENTS.color(
-                code,
-                "class",
-                variant="newsletter_new_pages",
-            ).lower(),
-        )
-    return result
-
-
-_NEW_PAGE_GRADES = _new_page_grades()
 
 
 def _link(target: str, label: str | None = None) -> str:
@@ -257,7 +237,7 @@ def _main(issue: Issue, facts: Mapping[str, object]) -> str:
     if not isinstance(layout, dict):
         return _UNAVAILABLE
     text = issue_contents(
-        newsletter_source_banner(layout["text"], "主頁"),
+        newsletter_source_banner(main_page_styles(layout["text"]), "主頁"),
         issue,
     )
     observed = facts.get("overview_observed_at")
@@ -298,10 +278,7 @@ def _main(issue: Issue, facts: Mapping[str, object]) -> str:
         values[f"count:{key}"] = f"{count:,}"
         delta = ""
         if before is not None and count != before:
-            delta = (
-                f"{layout['delta_open']}（{count - before:+,}）"
-                f"{layout['delta_close']}"
-            )
+            delta = f"{DELTA_OPEN}（{count - before:+,}）</span>"
         values[f"delta:{key}"] = delta
     return re.sub(
         r"@@aranami:([^@]+)@@",
@@ -599,10 +576,10 @@ def _source_homepage_rows(  # ruff: ignore[too-many-arguments]
             if row.get("date_kind") == "window_start"
             else _date_label(row["date"])
         )
+        if row.get("_forecast"):
+            date += "預定"
         if section == "recognized":
             date += labels.get(row.get("kind"), "")
-        if row.get("_forecast"):
-            date = "預計" + date
         target = (
             None
             if row.get("_forecast")
@@ -735,7 +712,7 @@ def _source_new_pages(issue: Issue, facts: Mapping, layout: Mapping) -> str:
     """Fill all quarterly count slots with the figures collected so far.
 
     Returns:
-        Monthly grade counts and the original pie chart populated from
+        Monthly grade counts and a newsletter pie chart populated from
         observed assessments. Facts retain coverage gaps.
     """
     hint = _quarter_as_of(issue, facts)
@@ -747,23 +724,14 @@ def _source_new_pages(issue: Issue, facts: Mapping, layout: Mapping) -> str:
     value = f"{count if count is not None else data.get('known_count', 0):,}"
     lines = []
     grades = _new_page_grade_counts(data.get("grades") or {})
-    if grades:
-        slices = [
-            {"label": label, "value": grades[grade], "color": color}
-            for grade, (label, _, color) in _NEW_PAGE_GRADES.items()
-            if grades.get(grade)
-        ]
+    slices = {
+        grade: grades[grade] for grade in _NEW_PAGE_GRADES if grades.get(grade)
+    }
+    if slices:
         lines.extend([
             _fill(
                 layout["chart_template"],
-                {
-                    "chart_values": "[\n"
-                    + ",\n".join(
-                        "  " + json.dumps(row, ensure_ascii=False)
-                        for row in slices
-                    )
-                    + "\n]",
-                },
+                {"chart_values": json.dumps(slices)},
             ),
             "",
         ])
@@ -781,11 +749,11 @@ def _source_new_pages(issue: Issue, facts: Mapping, layout: Mapping) -> str:
     for month in range(issue.start.month, issue.start.month + 3):
         row = months.get(f"{issue.start.year}-{month:02}", {})
         count = row.get("count")
-        registered = count if count is not None else row.get("known_count", 0)
+        created = count if count is not None else row.get("known_count", 0)
         monthly_grades = _new_page_grade_counts(row.get("grades") or {})
         details = "、".join(
             f"{label}{monthly_grades[grade]:,}篇"
-            for grade, (_, label, _) in _NEW_PAGE_GRADES.items()
+            for grade, label in _NEW_PAGE_GRADES.items()
             if monthly_grades.get(grade)
         )
         lines.append(
@@ -793,7 +761,7 @@ def _source_new_pages(issue: Issue, facts: Mapping, layout: Mapping) -> str:
                 layout["new_pages_month"],
                 {
                     "month": month,
-                    "count": f"{registered:,}",
+                    "count": f"{created:,}",
                     "grade_details": "，其中" + details if details else "",
                 },
             ),

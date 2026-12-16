@@ -187,8 +187,7 @@ Retry with `render=html` to inspect the server response.
 | `/quality-history/`, `/quality-history-enwiki/` | Current counts by grade and independent event and article tables. Events use `grade`, `view` (added or removed), `date_from`, `date_to`, `article`, `year`, `sort`, `order`, `page` and `size`. The current list uses `title`, `case_sensitive`, `script_sensitive` (Chinese articles only), `regex`, `article_grade`, `workgroup`, `listed_from`, `listed_to`, `article_page` and `article_size`. |
 | `/badges/` | Repeat `badge` with [badge QIDs](../../src/shared/wiki_badges.py), `edition` with language codes and `zh_status` with project grades, `Other`, `NoBanner` or `Missing`. Each group defaults to all. A lone `none` value clears that group. When checked values accompany the native form's `none` marker, only the checked values count. |
 | `/checks/` | [Maintenance filters, worklists, comparison and repair responses](maintenance.md). |
-| `/newsletter/` | [Newsletter drafts](newsletter.md) by `issue=YYYY-MM` and optional `date=YYYY-MM-DD`. Undated open drafts can include today's confirmed recent deaths and forecasts from the visible dashboard, keyed by the UTC day, dashboard and visibility state. The alternative `feature_date` applies to January issues. Out-of-period selections return 400 and retired issues return 404. |
-| `/newsletter/charts/{generation}/{name}`, `/newsletter/charts/{name}` | Follow generated links. The [chart registry](../../src/webservice/newsletter_charts.py) limits names to published chart images, plotting source, file-page text, legacy files and specific fonts or notices. |
+| `/newsletter/` | [Newsletter drafts](newsletter.md) by `issue=YYYY-MM` and optional `date=YYYY-MM-DD`. Undated open drafts can include today's confirmed recent deaths and forecasts from the visible dashboard, keyed by the UTC day, dashboard and visibility state. Each draft shows its plain page title, **Copy code**, **View page** and **Edit page**. Charts use module calls in the copied source. Retired chart and font URLs return 404. The alternative `feature_date` applies to January issues. Out-of-period selections return 400 and retired issues return 404. |
 | `/monitor/` | UTC report history, `page` starting at 1 and `size` of 10, 20 or 50. Select one configured `report` or one 32-digit lowercase hexadecimal `run_id` for details. Invalid combinations return 400 and missing details return 404. |
 | `/logs/`, `/data/` | Activity and saved Parquet previews described below. |
 | `/about/` | Contact and [credits, license and artwork routes](branding.md). |
@@ -201,13 +200,21 @@ meaning of each measure and the search controls.
 
 The two article directories, both history pages and the badges page
 enhance their result tables with a localized **Table settings** accordion.
-Include the article and contributor detail tables, chart results,
-coverage details and distribution keys. The assessment grid remains a
-search control. The native and Vue views use the same column controls.
+Include article and contributor details, lists of articles opened from
+charts and coverage detail tables. Keep the grade and importance legends
+in a fixed order without settings or pagination. The assessment grid
+remains a search control. Native and Vue views share these rules.
 Each table keeps its own order and at least one data column. The row
-number stays first on numbered tables. Use checkboxes to show or hide
-columns, buttons to move a visible column up or down and **Restore
-defaults** to recover that table's initial selection and order.
+number stays first on numbered tables. Show equal-width **Visible
+columns** and **Hidden columns** groups, stacked in narrow containers.
+Use quiet icon buttons to add or remove fields and to move a visible
+field to the top, up, down or to the bottom. Keep the actions together
+and omit row dividers. Disable invalid moves and removal of the final
+visible field. Give each button a localized name with the field label
+and retain keyboard focus on the affected field. **Restore defaults**
+recovers the table's initial selection and order. Provide focusable
+explanations beside main contributors, weighted contribution and daily
+views in either group. Use the directory's own language and thresholds.
 
 Apply display changes immediately to the heading and every row, including
 rows loaded after a search, sort or page change. Keep the underlying sort
@@ -299,7 +306,11 @@ In both article directories, each grade or importance table reserves more
 than half its width for the prose length distribution. In narrow panels
 the share appears below the count. This layout applies to prepared and
 filtered results, including rows without a measured length. Prepared and
-filtered plots use the same outlines and grade colors. Follow the
+filtered plots use the same outlines and grade colors. Keep the violin
+plots informational, with accessible summaries, marker labels and a
+pointer guide. They have no links or dialog actions. Pie sectors,
+category names and year bars open the corresponding article lists.
+Follow the
 [Codex chart guidance](https://doc.wikimedia.org/codex/latest/style-guide/data-visualization.html)
 for distinct baselines and muted grid lines. In keeping with the
 [design principles](https://doc.wikimedia.org/codex/latest/style-guide/design-principles-overview.html),
@@ -445,7 +456,10 @@ This display rule leaves the saved rankings and API response unchanged.
 refresh for its **Updated** time. A newer dashboard observation or
 refreshed introduction leaves that time unchanged. Omit the timestamp if
 it is unknown. In native HTML, conditional updates and Vue, keep the
-daily article order and show one line per measured period. The day
+daily article order. Keep each date, count and site rank together.
+Place consecutive periods on the same line when they fit and wrap
+whole periods first. Allow a single oversized period to wrap within
+its card. Use 瀏覽 or 浏览 after the Chinese date. The day
 comes first. Add the previous complete month and year independently
 when the article appeared in those rankings. Omit the current year from
 day and month labels. Keep each period's full ISO value in the markup.
@@ -464,7 +478,9 @@ tracked workflows in display order. Topic nominations and removal
 discussions have no shortcut or activity group. Use the same abbreviations
 and fragment IDs in all languages, including AfD for articles and XfD for the
 combined page deletion group. Use CV for copyright violations, SUB
-for substubs and MP for Main Page assignments. Keep the existing
+for substubs and MP for Main Page assignments. End the shortcuts with
+ASSESS, DYKN, ITNC and MP in that order. Use the same order for the
+corresponding activity headings when present. Keep the existing
 `#project-activity-tfa` destination for MP. In date order, name each
 scheduled featured article, featured list or good article and link its
 dated blurb. Older two-day forecasts without revision links open the
@@ -505,6 +521,14 @@ by the time of the last comment, newest first. The eight subsection links
 keep their existing fragment IDs. Topic titles are fourth-level headings.
 Spacing separates the groups without panel borders or tinted backgrounds.
 An empty group keeps its heading and a missing archive shows a single notice.
+
+On `/#reviews`, show a new nomination's heading, metadata and article
+introduction together. Native HTML, reader updates and Vue keep displaying
+the completed cards while a public article's original text is pending.
+Confirmed empty leads and subjects without an eligible public article
+can still show their review metadata. The saved nomination remains
+available to project activity, discussion matching and `/api/dashboard`
+throughout. Discussion openings have their own source and timing.
 
 On both pages, opening excerpts use the same plain text in native HTML,
 reader updates and Vue. A named external link keeps its label. When the

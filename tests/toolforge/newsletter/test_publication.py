@@ -8,13 +8,10 @@ from __future__ import annotations
 import copy
 import datetime as dt
 import unittest
-from unittest.mock import patch
-
-import polars as pl
 
 from data.newsletter.publication import PUBLICATION_PAGE, valid_lifecycle
 from data.newsletter.schema import valid_newsletter
-from newsletter.test_newsletter_data import Reader
+from newsletter.test_newsletter_data import Reader, creation_rows
 from tasks.zhwiki.newsletter.collection import collect_source_facts
 from tasks.zhwiki.newsletter.publication import read_publication_plan
 
@@ -119,54 +116,50 @@ class NewsletterPublicationTests(unittest.TestCase):
         assert valid_newsletter(frozen)
 
     def test_managed_issues_retire_october_and_freeze_grades(self) -> None:
-        """Keep fresh grades on January until publication."""
+        """Refresh membership and grades until January is published."""
         reader = _reader('{id="2026-10", date={2026,10,nil}},')
         october = collect_source_facts(
             reader,
             now=dt.datetime(2026, 11, 22, tzinfo=dt.UTC),
         )
         assert "2026-10" in october["issues"]
-        read_at = reader.at
-
-        def registered(title: str, at: dt.datetime) -> str:
-            """Supply one registered page from the closed quarter.
-
-            Returns:
-                Retained source text for the requested title and date.
-            """
-            source = read_at(title, at)
-            if title.endswith("/新进条目"):
-                return "== 2026年 ==\n* 12月31日 - {{vgc|Game}}"
-            return source
-
-        membership = pl.DataFrame({
-            "full_title": ["Game"],
-            "pa_class": ["Stub"],
-        })
-        with patch.object(reader, "at", side_effect=registered):
-            january = collect_source_facts(
-                reader,
-                now=dt.datetime(2027, 1, 1, tzinfo=dt.UTC),
-                current_assessments=membership,
-                prior_facts=october,
-            )
-            current = collect_source_facts(
-                reader,
-                now=dt.datetime(2027, 1, 2, tzinfo=dt.UTC),
-                current_assessments=membership.with_columns(
-                    pl.lit("GA").alias("pa_class"),
-                ),
-                prior_facts=january,
-            )
+        created = dt.datetime(2026, 12, 31, 23, 59, tzinfo=dt.UTC)
+        january = collect_source_facts(
+            reader,
+            now=dt.datetime(2027, 1, 1, tzinfo=dt.UTC),
+            creations=creation_rows(
+                (1, "Stub", created),
+                (2, "List", dt.datetime(2026, 10, 1, tzinfo=dt.UTC)),
+            ),
+            prior_facts=october,
+        )
+        current = collect_source_facts(
+            reader,
+            now=dt.datetime(2027, 1, 2, tzinfo=dt.UTC),
+            creations=creation_rows(
+                (1, "GA", created),
+                (3, "Stub", dt.datetime(2027, 1, 1, tzinfo=dt.UTC)),
+            ),
+            prior_facts=january,
+        )
         assert "2026-10" not in current["issues"]
         assert current["lifecycle"]["default_issue"] == "2027-01"
         assert "2027-04" in january["issues"]
         initial = january["issues"]["2027-01"]["new_pages_data"]
         latest = current["issues"]["2027-01"]["new_pages_data"]
-        assert initial["grades"] == {"Stub": 1}
+        assert initial["grades"] == {"Stub": 1, "List": 1}
+        assert [row["count"] for row in initial["months"]] == [1, 0, 1]
         assert latest["grades"] == {"GA": 1}
+        assert [row["count"] for row in latest["months"]] == [0, 0, 1]
         assert latest["observation_end"] == "2027-01-01"
         assert latest["grades_observed_at"] == "2027-01-02T00:00:00+00:00"
+        for snapshot in (january, current):
+            facts = snapshot["issues"]["2027-01"]
+            assert (
+                facts["year_review"]["new_pages_quarters"][-1]
+                == facts["new_pages_data"]
+            )
+            assert valid_newsletter(snapshot)
 
         reader.existing[PUBLICATION_PAGE] = (
             'return {{id="2027-01", date={2027,1,3}}}'
@@ -174,7 +167,7 @@ class NewsletterPublicationTests(unittest.TestCase):
         frozen = collect_source_facts(
             reader,
             now=dt.datetime(2027, 1, 4, tzinfo=dt.UTC),
-            current_assessments=membership,
+            creations=creation_rows(),
             prior_facts=current,
         )
         assert frozen["lifecycle"]["default_issue"] == "2027-04"

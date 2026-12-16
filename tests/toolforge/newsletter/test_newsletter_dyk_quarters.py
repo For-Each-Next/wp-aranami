@@ -1,4 +1,4 @@
-"""Verify completed-quarter DYK counts and saved fact validation."""
+"""Verify annual DYK appearances and saved first-appearance counts."""
 
 # Dates and counters express exact reporting boundary expectations.
 
@@ -10,12 +10,12 @@ from unittest import TestCase
 
 import polars as pl
 
-from data.newsletter.figures import annual_figures
 from data.newsletter.schema import valid_newsletter
 from newsletter.test_newsletter_data import Reader
 from shared.newsletter import Issue
 from tasks.zhwiki.legacy.newsletter_figures import prepare_dyk_series
 from tasks.zhwiki.newsletter.annual import (
+    prepare_dyk_years,
     prepare_year_dyk_current,
     prepare_year_dyk_quarters,
 )
@@ -59,6 +59,112 @@ def _events() -> pl.DataFrame:
         "action": [None] * 8 + ["added", None],
         "revision_id": [1] * 10,
     })
+
+
+class NewsletterDykYearTests(TestCase):
+    """Count every distinct dated appearance of current members."""
+
+    @staticmethod
+    def test_repeats_count_across_and_within_calendar_years() -> None:
+        """Count each date once and use the exclusive annual cutoff."""
+        events = _events()
+        duplicate = events.filter(pl.col("title") == "March")
+        history = pl.concat([events, duplicate]).reverse()
+        assert prepare_dyk_years(history, dt.date(2027, 1, 1)) == [
+            {"year": 2025, "count": 1},
+            {"year": 2026, "count": 6},
+        ]
+        # Old appeared again this year. March and April have April 1
+        # notices, which remain outside an April 1 observation.
+        assert prepare_dyk_years(history, dt.date(2026, 4, 1)) == [
+            {"year": 2025, "count": 1},
+            {"year": 2026, "count": 2},
+        ]
+
+    @staticmethod
+    def test_identity_follows_ids_then_falls_back_to_titles() -> None:
+        """Keep distinct IDs and merge renamed same-day notices."""
+        day = dt.date(2024, 3, 18)
+        events = pl.DataFrame({
+            "page_id": [1, 1, 2, None, None, None],
+            "title": ["Old", "New", "New", "Alpha", "Beta", "Beta"],
+            "kind": ["dyk"] * 6,
+            "date": [day] * 6,
+        })
+        assert prepare_dyk_years(events, dt.date(2026, 12, 1)) == [
+            {"year": 2024, "count": 4},
+            {"year": 2025, "count": 0},
+            {"year": 2026, "count": 0},
+        ]
+
+    @staticmethod
+    def test_empty_evidence_and_unavailable_histories_differ() -> None:
+        """Keep observed zero counts without guessing earlier years."""
+        through = dt.date(2027, 1, 1)
+        assert prepare_dyk_years(None, through) is None
+        assert prepare_dyk_years(_events().clear(), through) == [
+            {"year": 2026, "count": 0},
+        ]
+
+    @staticmethod
+    def test_register_headline_cannot_supply_annual_events() -> None:
+        """Only an explicit zero can establish an empty register."""
+        for total, expected in (
+            (1484, None),
+            (0, [{"year": 2026, "count": 0}]),
+        ):
+            reader = Reader()
+            reader.dyk_text = (
+                f'<!-- aranami begin="dyk" -->共計{total:,}篇條目\n'
+                '<!-- aranami end="dyk" -->'
+            )
+            result = collect_source_facts(
+                reader,
+                now=dt.datetime(2026, 4, 1, tzinfo=dt.UTC),
+            )
+            assert (
+                result["issues"]["2027-01"]["year_review"]["dyk_years"]
+                == expected
+            )
+
+    @staticmethod
+    def test_collector_uses_current_members_for_dyk_history() -> None:
+        """Leave former members out of the annual DYK series."""
+        all_members = _events()
+        result = collect_source_facts(
+            Reader(),
+            now=dt.datetime(2027, 1, 3, tzinfo=dt.UTC),
+            article_history=all_members.filter(pl.col("title") != "Old"),
+            quality_history=all_members,
+        )
+        review = result["issues"]["2027-01"]["year_review"]
+        assert review["dyk_years"] == [{"year": 2026, "count": 5}]
+        assert valid_newsletter(result)
+
+    @staticmethod
+    def test_register_fallback_preserves_earlier_appearances() -> None:
+        """Use all register dates but list only the reviewed year."""
+        reader = Reader()
+        reader.dyk_text = """<!-- aranami begin="dyk" -->
+# {{PJ:VG/DYK/item|Game|GA|date=2023-12-31、2026-01-01、2026-03-15}}
+# {{PJ:VG/DYK/item|Game|GA|date=2026-03-15、2026-04-01、日期不詳}}
+<!-- aranami end="dyk" -->"""
+        result = collect_source_facts(
+            reader,
+            now=dt.datetime(2026, 4, 1, tzinfo=dt.UTC),
+        )
+        review = result["issues"]["2027-01"]["year_review"]
+        assert review["dyk_years"] == [
+            {"year": 2023, "count": 1},
+            {"year": 2024, "count": 0},
+            {"year": 2025, "count": 0},
+            {"year": 2026, "count": 2},
+        ]
+        assert [row["date"] for row in review["dyk"]] == [
+            "2026-01-01",
+            "2026-03-15",
+        ]
+        assert valid_newsletter(result)
 
 
 class NewsletterDykQuarterTests(TestCase):
@@ -218,8 +324,8 @@ class NewsletterDykCurrentTests(TestCase):
             assert valid_newsletter(legacy)
 
     @staticmethod
-    def test_chart_keeps_quarters_and_appends_today_once() -> None:
-        """Show today's point until the single December 31 endpoint."""
+    def test_saved_series_keeps_quarters_and_appends_today_once() -> None:
+        """Keep the legacy cumulative series through December 31."""
         issue = Issue(2027, 1)
         for day, expected in (
             (dt.date(2026, 3, 31), ["2026-03-31"]),
@@ -245,17 +351,17 @@ class NewsletterDykCurrentTests(TestCase):
                 ),
                 "dyk_current": prepare_year_dyk_current(_events(), issue, day),
             }
-            review["dyk_series"] = prepare_dyk_series(review, issue.year - 1)
-            chart = annual_figures(review, issue.year - 1)[2]
-            dates = chart.axis
-            counts = chart.series[0].counts
+            series = prepare_dyk_series(review, issue.year - 1)
+            points = {row["date"]: row["count"] for row in series}
+            assert len(points) == len(series)
             assert [
-                value for value in dates if value.startswith("2026-")
+                date for date in points if date.startswith("2026-")
             ] == expected
-            baseline = counts[dates.index("2025-12-31")]
-            assert counts[-1] - baseline == review["dyk_current"]["count"]
-            if day >= dt.date(2026, 12, 31):
-                assert dates.count("2026-12-31") == 1
+            baseline = points["2025-12-31"]
+            assert (
+                points[expected[-1]] - baseline
+                == review["dyk_current"]["count"]
+            )
 
     @staticmethod
     def test_closed_year_point_matches_final_quarter_and_null_history() -> (
@@ -287,10 +393,20 @@ class NewsletterDykCurrentTests(TestCase):
         """Leave unsupported years unextended and old facts readable."""
         review = {"dyk_current": {"date": "2027-11-01", "count": 12}}
         review["dyk_series"] = prepare_dyk_series(review, 2027)
-        assert "2027-11-01" not in annual_figures(review, 2027)[2].axis
+        assert review["dyk_series"]
+        assert "2027-11-01" not in {
+            row["date"] for row in review["dyk_series"]
+        }
         legacy = render_annual_feature(
             Issue(2027, 1),
-            {"dyk_new_quarters": [{"date": "2026-03-31", "count": 1}]},
+            {
+                "dyk_new_quarters": [{"date": "2026-03-31", "count": 1}],
+                "dyk_series": review["dyk_series"],
+                "creation_years": [{"year": 2026, "count": 200}],
+            },
         )
-        assert "2026-03-31" not in legacy
-        assert "尚未取得累計新條目推薦數量的完整歷史資料。" in legacy
+        assert "|dyk_trend|" not in legacy
+        assert (
+            "尚未取得歷年新條目推薦入選次數與條目建立年份的完整資料。"
+            in legacy
+        )

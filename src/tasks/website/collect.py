@@ -298,7 +298,7 @@ def _report_plan(  # ruff: ignore[too-many-arguments]
     due = []
     for name in REPORT_KEYS:
         source_id = (
-            "nomination-sources:discussions:recent-outcomes:18:autonumber"
+            "nomination-sources:discussions:recent-outcomes:19:review-leads"
             if name == "reviews"
             else "zhwiki-project-alert-discussions-and-recent-closures:8"
             if name == "project_alerts"
@@ -317,7 +317,8 @@ def _report_plan(  # ruff: ignore[too-many-arguments]
             else (
                 "quarterly-newsletter:current-new-article-observation:"
                 "shared-homepage:3:exact-project-spellings:2:"
-                "annual-revision-timeline:game-releases:1"
+                "annual-revision-timeline:game-releases:1:"
+                "creation-cohort:1:annual-dyk-appearances:1"
             )
             if name == "newsletter"
             else (
@@ -1083,6 +1084,21 @@ def _ordered_cards(
     ]
 
 
+def _mark_pending_reviews(
+    extracts: ExtractCache, cards: list[tuple[str, dict]]
+) -> None:
+    """Keep nomination facts while their article cards await text."""
+    rows = [row for name, row in cards if name == "reviews"]
+    if not rows:
+        return
+    waiting = extracts.pending_originals(rows)
+    for row in rows:
+        if row["title"] in waiting:
+            row["extract_pending"] = True
+        else:
+            row.pop("extract_pending", None)
+
+
 def _refresh_introductions(
     plan: _ReportPlan,
     extracts: ExtractCache,
@@ -1111,6 +1127,7 @@ def _refresh_introductions(
             # only the hourly collector can replace the traffic report.
             if name == "pageviews" and check_ranking:
                 changed.add(name)
+    _mark_pending_reviews(extracts, cards)
     for name in sorted(changed):
         record = plan["caches"][name]
         if record is None:

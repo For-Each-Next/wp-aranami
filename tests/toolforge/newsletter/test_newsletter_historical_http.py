@@ -1,11 +1,11 @@
-"""Verify saved historical enrichment for older newsletters."""
+"""Verify that HTTP drafts use only their saved annual series."""
 
 # Exact chart fixtures make preservation and cache invalidation visible.
 
 from __future__ import annotations
 
 import datetime as dt
-from contextlib import chdir
+import json
 from html import unescape
 from http import HTTPStatus
 from pathlib import Path
@@ -13,23 +13,15 @@ from tempfile import TemporaryDirectory
 from unittest import TestCase
 from unittest.mock import patch
 
+import mwparserfromhell
 from starlette.testclient import TestClient
 
 from data.newsletter.archive import DEFAULT_PATH, NewsletterDraftArchive
-from data.newsletter.historical import (
-    import_historical_data,
-    with_canonical_dyk_series,
-)
+from data.newsletter.historical import import_historical_data
 from data.newsletter.observations import OBSERVATIONS_PATH, save_observation
 from data.newsletter.schema import valid_newsletter
 from data.paths import artifact_path
 from shared.newsletter import SUFFIXES, Issue
-from webservice.newsletter_charts import (
-    CHART_DIRECTORY,
-    CHART_ROUTE,
-    available_charts,
-    prepare_newsletter_charts,
-)
 from webservice.server import create_app
 
 _DAY = dt.date(2026, 10, 31)
@@ -37,7 +29,22 @@ _CLOCK = dt.datetime(2026, 11, 1, tzinfo=dt.UTC)
 _ISSUE = Issue.parse("2027-01")
 _COUNTS = dict.fromkeys(("total", "fa", "fl", "ga", "dyk", "bplus", "topics"))
 _URL = "/newsletter/?issue=2027-01&date=2026-10-31&lang=en"
-_UNKNOWN = "尚未取得累計新條目推薦數量的完整歷史資料。"
+_UNKNOWN = "尚未取得歷年新條目推薦入選次數與條目建立年份的完整資料。"
+_TREND = "{{#invoke:PJ:VG/NL/graph|dyk_trend|"
+_OLD_CHARTS = Path("data/webservice/newsletter-charts")
+
+
+def _trend_data(text: str) -> dict[str, list[int | bool]]:
+    """Read the two annual series from the editable draft.
+
+    Returns:
+        Years, appearances and articles from one trend invocation.
+    """
+    assert _UNKNOWN not in text
+    assert "/newsletter/charts/" not in text
+    (line,) = (line for line in text.splitlines() if line.startswith(_TREND))
+    (trend,) = mwparserfromhell.parse(line).filter_templates(recursive=False)
+    return json.loads(str(trend.get("data").value))
 
 
 def _review() -> dict:
@@ -61,7 +68,30 @@ def _review() -> dict:
     }
 
 
-def _seed(count: int = 41) -> dict:
+def _annual_review(clock: dt.datetime, dyk: int, articles: int) -> dict:
+    """Prepare independent annual counts and an earlier catalog time.
+
+    Returns:
+        An annual review containing both chart observations.
+    """
+    review = _review()
+    del review["dyk_current"]
+    review["observation_end"] = clock.date().isoformat()
+    review["dyk_years"] = [
+        {"year": 2025, "count": 36},
+        {"year": 2026, "count": dyk},
+    ]
+    review["creation_years"] = [
+        {"year": 2025, "count": 290},
+        {"year": 2026, "count": articles},
+    ]
+    review["creation_observed_at"] = (
+        clock - dt.timedelta(hours=25)
+    ).isoformat()
+    return review
+
+
+def _seed() -> dict:
     """Build an explicit synthetic historical import fixture.
 
     Returns:
@@ -75,7 +105,7 @@ def _seed(count: int = 41) -> dict:
                 "kind": "dyk_cumulative",
                 "date": "2025-12-31",
                 "grade": None,
-                "count": count,
+                "count": 41,
                 "source_title": None,
                 "source_revision": None,
                 "source_url": None,
@@ -131,113 +161,111 @@ class HistoricalNewsletterRequests(TestCase):
                 "pywikibot.Page.__init__",
                 side_effect=AssertionError("page"),
             ),
+            patch(
+                "data.newsletter.historical.read_historical_data",
+                side_effect=AssertionError("legacy cumulative data"),
+            ),
             patch.object(Path, "mkdir", side_effect=AssertionError("write")),
         ):
             response = self.client.get(url)
         assert _files(self.runtime) == before
         return response.status_code, unescape(response.text)
 
-    def test_missing_provider_keeps_unknown_and_creates_no_data(self) -> None:
-        """Render a saved annual page without reconstructing history."""
-        self._save_feature()
+    def test_old_review_keeps_unknown_and_creates_no_data(self) -> None:
+        """Read a legacy draft without reconstructing missing lines."""
+        review = _review()
+        review["dyk_series"] = [{"date": "2025-12-31", "count": 777}]
+        self._save_feature(review)
         status, text = self._get()
         assert status == HTTPStatus.OK
         assert _UNKNOWN in text
-        assert "Feature Graph 2" not in text
+        assert _TREND not in text
         assert not (
             self.runtime / "data/parsed/newsletter/historical"
         ).exists()
 
-    def test_chart_routes_keep_legacy_links_and_refuse_symlinks(self) -> None:
-        """Read legacy sources and refuse a linked digest directory."""
-        directory = self.runtime / CHART_DIRECTORY
-        directory.mkdir(parents=True)
+    def test_retired_chart_routes_ignore_cached_assets(self) -> None:
+        """Reject old charts, sources, descriptions and fonts."""
+        directory = self.runtime / _OLD_CHARTS
         digest = "abcdef0123456789"
-        legacy = f"Aranami-newsletter-202701-2-zh-hk-{digest}.py"
-        original = "# Original chart source\n"
-        (directory / legacy).write_text(original, encoding="utf-8")
-        response = self.client.get(CHART_ROUTE + legacy)
-        assert response.status_code == HTTPStatus.OK
-        assert response.text == original
+        name = "WPVG_Newsletter_202701_Feature_Graph_2_(zh-hk)_20261101"
+        for asset in (
+            f"Aranami-newsletter-202701-2-zh-hk-{digest}.py",
+            f"Aranami-quality-2026-zh-hans-{digest}.svg",
+            f"{digest}/{name}.png",
+            f"{digest}/{name}.py",
+            f"{digest}/{name}.wikitext",
+            "newsletter-font.otf",
+            "SourceHanSansHC-Regular.otf",
+            "SourceHanSans.LICENSE",
+        ):
+            with self.subTest(asset=asset):
+                path = directory / asset
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(b"retired asset")
+                status, text = self._get(f"/newsletter/charts/{asset}")
+                assert status == HTTPStatus.NOT_FOUND
+                assert "retired asset" not in text
 
-        name = "WPVG_Newsletter_202701_Feature_Graph_2_(zh-hk).py"
-        outside = self.runtime / "other-charts"
-        outside.mkdir()
-        (outside / name).write_text(original, encoding="utf-8")
-        (directory / digest).symlink_to(outside, target_is_directory=True)
-        response = self.client.get(f"{CHART_ROUTE}{digest}/{name}")
-        assert response.status_code == HTTPStatus.NOT_FOUND
-
-    def test_import_invalidates_warm_page_and_uses_explicit_runtime(
-        self,
-    ) -> None:
-        """Replace unknown output when canonical data appears."""
+    def test_cumulative_import_and_images_leave_warm_page_intact(self) -> None:
+        """Keep the draft cache independent of older providers."""
         self._save_feature()
         assert _UNKNOWN in self._get()[1]
         import_historical_data(self.runtime, seed=_seed())
-        other = Path(self.enterContext(TemporaryDirectory()))
-        import_historical_data(other, seed=_seed(900))
-        review = with_canonical_dyk_series(self.runtime, _review(), 2026)
-        assert [point["count"] for point in review["dyk_series"]] == [41, 43]
-        prepare_newsletter_charts(
-            self.runtime,
-            {"issues": {_ISSUE.value: {"year_review": _review()}}},
-        )
-        previews = available_charts(self.runtime, _ISSUE, review)
-        assert {chart["language"] for chart in previews} == {
-            "zh-cn",
-            "zh-hk",
-            "zh-tw",
-        }
-        with chdir(other):
+        (self.runtime / _OLD_CHARTS).mkdir(parents=True)
+        with patch.object(
+            NewsletterDraftArchive,
+            "read_feature",
+            side_effect=AssertionError("expected cached annual draft"),
+        ):
             status, text = self._get()
         assert status == HTTPStatus.OK
-        for chart in previews:
-            assert chart["filename"] in text
-            assert chart["url"] in text
-            assert chart["caption"] in text
-            assert chart["file_page_url"] in text
-            response = self.client.get(chart["url"])
-            assert response.status_code == HTTPStatus.OK
-            assert response.headers["Content-Type"] == "image/png"
-            assert response.content.startswith(b"\x89PNG\r\n\x1a\n")
-        assert _UNKNOWN not in text
-        with patch(
-            "data.newsletter.historical.read_historical_data",
-            side_effect=AssertionError("warm HTML should reuse saved figures"),
-        ):
-            assert _UNKNOWN not in self._get()[1]
+        assert _UNKNOWN in text
+        assert _TREND not in text
         saved = self.archive.read_feature(_ISSUE, _DAY)
-        assert "dyk_series" not in saved["year_review"]
+        assert saved["year_review"] == _review()
 
-    def test_corrupt_provider_invalidates_warm_page_with_read_error(
-        self,
-    ) -> None:
-        """Expose corrupt saved history instead of cached good HTML."""
-        self._save_feature()
-        bundle = import_historical_data(self.runtime, seed=_seed())
-        assert self._get()[0] == HTTPStatus.OK
-        (artifact_path(bundle.path, "figures.parquet")).write_bytes(b"damaged")
-        status, text = self._get()
-        assert status == HTTPStatus.SERVICE_UNAVAILABLE
-        assert "data-newsletter-wikitext" not in text
-
-    def test_prepared_series_survives_unrelated_corrupt_provider(self) -> None:
-        """Preserve the observation already retained in newer facts."""
+    def test_first_appearances_cannot_supply_annual_counts(self) -> None:
+        """Do not turn old cumulative points into repeat appearances."""
         review = _review()
-        review["dyk_series"] = [{"date": "2025-12-31", "count": 777}]
+        review["dyk_series"] = [
+            {"date": "2025-12-31", "count": 777},
+            {"date": "2026-11-01", "count": 779},
+        ]
+        review["creation_years"] = [{"year": 2026, "count": 321}]
+        review["creation_observed_at"] = _CLOCK.isoformat()
         self._save_feature(review)
-        bundle = import_historical_data(self.runtime, seed=_seed())
-        (artifact_path(bundle.path, "figures.parquet")).write_bytes(b"damaged")
+        import_historical_data(self.runtime, seed=_seed())
         status, text = self._get()
         assert status == HTTPStatus.OK
-        assert "Feature Graph 2" in text
-        assert _UNKNOWN not in text
+        assert _UNKNOWN in text
+        assert _TREND not in text
 
-    def test_current_and_dated_full_issues_receive_same_saved_baseline(
-        self,
-    ) -> None:
-        """Enrich both issue paths without changing saved files."""
+    def test_missing_creation_series_keeps_the_notice(self) -> None:
+        """Avoid filling an archived draft with today's Article List."""
+        review = _review()
+        review["dyk_years"] = [{"year": 2026, "count": 13}]
+        self._save_feature(review)
+        status, text = self._get()
+        assert status == HTTPStatus.OK
+        assert _UNKNOWN in text
+        assert _TREND not in text
+
+    def test_saved_lines_ignore_corrupt_cumulative_history(self) -> None:
+        """Render both series from the annual archive alone."""
+        self._save_feature(_annual_review(_CLOCK, 31, 301))
+        bundle = import_historical_data(self.runtime, seed=_seed())
+        artifact_path(bundle.path, "figures.parquet").write_bytes(b"damaged")
+        status, text = self._get()
+        assert status == HTTPStatus.OK
+        assert _trend_data(text) == {
+            "years": [2025, 2026],
+            "dyk": [36, 31],
+            "articles": [290, 301],
+        }
+
+    def test_current_and_dated_full_issues_keep_their_series(self) -> None:
+        """Use each observation's own counts and catalog timestamp."""
         facts = {
             "issue": _ISSUE.value,
             "period": "2026-10-01/2027-01-01",
@@ -249,91 +277,29 @@ class HistoricalNewsletterRequests(TestCase):
             "previous_overview": _COUNTS,
             "existing": dict.fromkeys(SUFFIXES),
             "sources": [],
-            "year_review": _review(),
+            "year_review": _annual_review(_CLOCK, 31, 301),
         }
         data = {"issues": {_ISSUE.value: facts}}
-        assert valid_newsletter(data)
+        self.archive.save(data, generated_at=_CLOCK)
+        later = _CLOCK + dt.timedelta(days=1)
+        facts["updated_at"] = later.isoformat()
+        facts["observation_end"] = later.date().isoformat()
+        facts["year_review"] = _annual_review(later, 35, 307)
         save_observation(
             self.runtime / OBSERVATIONS_PATH,
             data,
             valid_newsletter,
         )
-        self.archive.save(data, generated_at=_CLOCK)
-        import_historical_data(self.runtime, seed=_seed())
-        for url in ("/newsletter/?issue=2027-01&lang=en", _URL):
+        for url, dyk, articles, observed in (
+            ("/newsletter/?issue=2027-01&lang=en", 35, 307, "2026年10月31日"),
+            (_URL, 31, 301, "2026年10月30日"),
+        ):
             with self.subTest(url=url):
                 status, text = self._get(url)
                 assert status == HTTPStatus.OK
-                assert "Feature Graph 2" in text
-                assert _UNKNOWN not in text
-        prepare_newsletter_charts(self.runtime, data)
-        charts = available_charts(
-            self.runtime,
-            _ISSUE,
-            with_canonical_dyk_series(self.runtime, _review(), 2026),
-        )
-        chart = next(item for item in charts if item["language"] == "zh-hk")
-        source = self.client.get(chart["source_url"])
-        assert source.status_code == HTTPStatus.OK
-        assert source.headers["Content-Type"] == "text/plain; charset=utf-8"
-        assert "Content-Disposition" not in source.headers
-        assert "SourceHanSansHC-Regular.otf" in source.text
-        assert "SourceHanSans.LICENSE" in source.text
-        assert '"title": "首頁「新條目推薦」數量"' in source.text
-        assert chart["file_page_url"] == (
-            chart["url"].removesuffix(".png") + ".wikitext"
-        )
-        file_page = self.client.get(chart["file_page_url"])
-        assert file_page.status_code == HTTPStatus.OK
-        assert file_page.headers["Content-Type"] == "text/plain; charset=utf-8"
-        assert "Content-Disposition" not in file_page.headers
-        assert file_page.text.startswith("{{Esoteric file}}\n\n== 摘要 ==\n")
-        assert file_page.text.endswith("[[Category:電子遊戲專題簡訊檔案]]\n")
-        for expected in (
-            "{{Information\n",
-            (
-                "{{self|GFDL|cc-by-sa-4.0|migration=redundant\n"
-                "|author=[[User:SuperGrey|SuperGrey]], et al.}}"
-            ),
-            "90959511#製圖代碼|改編自原圖]]、[[#製圖代碼]]",
-            "File:WPVG Newsletter 202701 Feature Graph 2 (zh-cn).png",
-            "File:WPVG Newsletter 202701 Feature Graph 2 (zh-tw).png",
-            (
-                '<syntaxhighlight lang="python" line>\n'
-                f"{source.text}</syntaxhighlight>"
-            ),
-        ):
-            assert expected in file_page.text
-        for unexpected in (
-            "FILE_PAGE_WIKITEXT",
-            "{{Esoteric file}}",
-            "<syntaxhighlight",
-            "pip install",
-            "opencc",
-            "OpenCC",
-            "首页“新条目推荐”数量",
-            "localized_title",
-            "def _quality_history",
-            "def _quality_distribution",
-        ):
-            assert unexpected not in source.text
-        assert chart["filename"].startswith(
-            "WPVG_Newsletter_202701_Feature_Graph_2_(zh-hk)_",
-        )
-        assert chart["filename"].endswith("_20261101.png")
-        assert chart["filename"] in source.text
-        compile(source.text, "figure.py", "exec")
-        font = self.client.get("/newsletter/charts/newsletter-font.otf")
-        assert font.status_code == HTTPStatus.OK
-        assert font.content.startswith(b"OTTO")
-        font = self.client.get(
-            "/newsletter/charts/SourceHanSansHC-Regular.otf",
-        )
-        assert font.status_code == HTTPStatus.OK
-        assert font.headers["Content-Type"] == "font/otf"
-        assert font.content.startswith(b"OTTO")
-        license_response = self.client.get(
-            "/newsletter/charts/SourceHanSans.LICENSE",
-        )
-        assert license_response.status_code == HTTPStatus.OK
-        assert "SIL OPEN FONT LICENSE" in license_response.text
+                assert _trend_data(text) == {
+                    "years": [2025, 2026],
+                    "dyk": [36, dyk],
+                    "articles": [290, articles],
+                }
+                assert f"新增篇數按{observed}" in text

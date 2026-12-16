@@ -137,11 +137,10 @@ export function HiddenFields(fields, excluded = []) {
 }
 
 export function NewsletterDraft(context) {
-    const { draft, draft_index, t } = context;
+    const { draft, draft_index } = context;
     const label = (
-        <span id={"newsletter-code-label-" + attribute(draft_index)}>
-            <span lang="zh">{display(draft?.title)}</span>
-            {t.newsletter.generated_source}
+        <span id={"newsletter-code-label-" + attribute(draft_index)} lang="zh">
+            {display(draft?.title)}
         </span>
     );
     return (

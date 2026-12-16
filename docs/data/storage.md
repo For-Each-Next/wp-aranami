@@ -109,6 +109,31 @@ subsection from that revision's unique label. Missing or conflicting
 labels leave a plain news date. Existing captures use the same format.
 Today's supplemental preview rows are never written to the archive.
 
+The announcement layout keeps a single `chart_values` slot in
+`chart_template`. [Layout completion](../../src/data/newsletter/subpages.py)
+adapts the legacy `Pie chart new` template to the newsletter module on
+a copy. New layouts retain the module's display options and replace
+only its `data` argument. Counts come from the selected observation.
+Main-page layouts accept matching `small` or `span` pairs for the
+overview changes. Existing archives are read in place. The renderer
+uses a styled `span` for both forms.
+
+Active newsletter captures derive `new_pages_data` and January's
+`new_pages_quarters` from first revision times of current project
+members. The membership observation supplies both the source and grade
+timestamps. Retain only the monthly and quarterly aggregates. Older
+captures keep their original register counts and coverage gaps.
+
+An annual review may contain `dyk_years` and `creation_years`. Each
+is a chronological list of distinct `year` and nonnegative integer
+`count` pairs through the reviewed year. The former counts dated
+page appearances at the annual cutoff. The latter groups the daily Chinese
+Article List population by first edit year, with the same source time
+in `creation_observed_at` as the quarterly counts. Select the exact
+article heads even when a later directory has become available.
+Old snapshots and their cumulative first-time DYK counts stay readable.
+Never derive repeat appearances from that cumulative series.
+
 ## Project list proposals
 
 The [consistency report](../../src/data/consistency.py) can retain
@@ -207,6 +232,12 @@ open file identity. They recheck generation selection independently.
 For `data/parsed/article-query/`, only the selected generation and its valid
 predecessor are eligible. A staging directory or an abandoned generation
 cannot supply a preview.
+
+Current reviews in `reviews.json` (`data.items`) and `dashboard.json`
+(`reviews.items`) can carry `extract_pending: true` while the article's original
+introduction awaits verification. A successful read, including a confirmed
+empty lead, clears the flag. Older rows without this flag remain readable.
+The flag only controls inclusion in the dashboard's review cards.
 
 Saved discussion rows in `reviews.json` and `dashboard.json` can include
 paired `title_variants` and `extract_variants` maps of plain display text.

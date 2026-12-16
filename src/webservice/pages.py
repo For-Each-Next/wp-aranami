@@ -166,9 +166,9 @@ _PROJECT_ACTIVITY_GROUPS = {
     "bpan": "BPAN",
     "pr": "PR",
     "ppr": "PPR",
+    "reassess": "ASSESS",
     "dykc": "DYKN",
     "itnc": "ITNC",
-    "reassess": "ASSESS",
     "tfa": "MP",
 }
 _LOCALLY_OPENED_REVIEWS = frozenset({"acc", "bpan", "ppr", "reassess"})
@@ -1250,6 +1250,14 @@ class _Page:
                 data = {
                     "items": [items[index] for index in selected["index"]],
                 }
+        elif data is not None:
+            data = {
+                "items": [
+                    row
+                    for row in data["items"]
+                    if not row.get("extract_pending")
+                ]
+            }
         if data is not None and not data["items"] and not dashboard:
             return None
         cards = []

@@ -149,7 +149,7 @@ class TestNewsletterForecasts(TestCase):
         assert output["updated_at"] == facts["updated_at"]
         text = output["pages"][2]["text"]
         assert "Special:PermanentLink/77|11月14日最近逝世" in text
-        assert "預計11月14日" not in text
+        assert "11月14日預定" not in text
         layout = prepare_subpage_layout(text, issue, "announcements")
         assert layout is not None
         assert "最近逝世" not in layout["text"]
@@ -255,15 +255,45 @@ class TestNewsletterForecasts(TestCase):
             assert not valid_newsletter({"issues": {"2027-01": broken}})
 
     @staticmethod
+    def test_assignments_replace_legacy_forecasts_within_quarter() -> None:
+        """List scheduled appearances only in their own issue."""
+        now = dt.datetime(2026, 12, 16, tzinfo=dt.UTC)
+        facts = _facts()
+        facts["homepage"]["featured"] = [
+            _row("Earlier", "2026-11-13", kind="fa")
+        ]
+        scheduled = _row(
+            "洞窟物語", "2026-12-20", kind="fa", date_kind="scheduled"
+        )
+        home = {
+            "upcoming": [{**scheduled, "date": "2026-12-17"}],
+            "featured_schedule": [
+                scheduled,
+                {**scheduled, "date": "2026-12-16"},
+                {**scheduled, "date": "2027-01-05", "kind": "ga"},
+            ],
+        }
+        result = with_homepage_forecasts(facts, {"homepage": home}, now=now)
+        assert valid_newsletter({"issues": {"2027-01": result}})
+        text = _render(result)[2]["text"]
+        assert text.count("洞窟物語") == 1
+        assert "洞窟物語]]<small>\uff0812月20日預定典範條目\uff09" in text
+        assert text.index("Earlier") < text.index("洞窟物語")
+        assert "11月13日預定" not in text
+        home["featured_schedule"] = []
+        empty = with_homepage_forecasts(facts, {"homepage": home}, now=now)
+        assert not empty["homepage_forecasts"]
+
+    @staticmethod
     def test_forecasts_keep_reusable_layouts() -> None:
         """Label forecasts and retain reusable source layouts."""
         facts = with_homepage_forecasts(_facts(), _dashboard(), now=_NOW)
         text = _render(facts)[2]["text"]
         for label in (
-            "預計11月15日典範條目",
-            "預計11月16日優良條目",
-            "預計11月15日",
-            "預計11月16日",
+            "11月15日預定典範條目",
+            "11月16日預定優良條目",
+            "11月15日預定\uff09",
+            "11月16日預定\uff09",
         ):
             assert label in text
         assert "Wikipedia:典范条目/2026年11月15日" not in text

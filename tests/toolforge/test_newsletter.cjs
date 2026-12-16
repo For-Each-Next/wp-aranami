@@ -59,7 +59,7 @@ test("copy preserves literal displayed wikitext and announces completion", async
     let writes = 0;
     const {button, source, display, status, navigated} = fixture({writeText: async value => { copied = value; writes++; }});
     assert.equal(button.hidden, false);
-    source.value = "\n{{模板|中文}}\n[[Article]]";
+    source.value = '\n{{模板|中文}}\n[[Article]]\n{{#invoke:PJ:VG/NL/graph|class_count|data={"FA":25,"GA":216} }}';
     await button.click();
     assert.equal(copied, source.value);
     assert.equal(writes, 1);

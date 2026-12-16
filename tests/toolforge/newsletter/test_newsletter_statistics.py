@@ -7,37 +7,20 @@ from __future__ import annotations
 
 import datetime as dt
 import json
-from pathlib import Path
-from tempfile import TemporaryDirectory
 from unittest import TestCase
 
 import mwparserfromhell
 import polars as pl
-from matplotlib.figure import Figure
-from PIL import Image
 
-from data.newsletter.figures import (
-    AnnualFigure,
-    ChartSeries,
-    annual_figures,
-    figure_filename,
-)
+from data.newsletter.figures import dyk_points, promotion_counts
 from data.newsletter.grades import QUALITY_GRADES
 from shared.newsletter import Issue
-from tasks.zhwiki.legacy.newsletter_figures import prepare_dyk_series
 from tasks.zhwiki.legacy.newsletter_popularity import parse_popularity
 from tasks.zhwiki.newsletter.statistics import (
     collect_popularity,
     quality_statistics,
 )
 from updater.services.newsletter_editorial import render_annual_feature
-from webservice import newsletter_png
-from webservice.newsletter_charts import (
-    CHART_DIRECTORY,
-    CHART_GENERATION,
-    available_charts,
-    prepare_newsletter_charts,
-)
 
 
 def _popular(start: str, end: str, duration: str = "yearly") -> str:
@@ -64,6 +47,24 @@ def _popular(start: str, end: str, duration: str = "yearly") -> str:
     )
 
 
+def _chart(
+    code: mwparserfromhell.wikicode.Wikicode,
+    function: str,
+) -> mwparserfromhell.nodes.Template:
+    """Identify one invocation by function without matching comments.
+
+    Returns:
+        The complete module call as a top-level template.
+    """
+    (chart,) = [
+        template
+        for template in code.filter_templates(recursive=False)
+        if template.name.strip() == "#invoke:PJ:VG/NL/graph"
+        and template.get("1").value == function
+    ]
+    return chart
+
+
 def _preceding_introduction(
     code: mwparserfromhell.wikicode.Wikicode,
     node: mwparserfromhell.nodes.Node,
@@ -82,22 +83,35 @@ def _preceding_introduction(
     return prefix.rstrip().rsplit("\n\n", 1)[-1]
 
 
-def _with_dyk_series(review: dict) -> dict:
-    """Prepare explicit chart facts before invoking the pure renderer.
+def _with_dyk_years(review: dict) -> dict:
+    """Prepare observations with independent source coverage.
 
     Returns:
-        Fixture observations with an audited cumulative series.
+        Appearances and creation cohorts, with gaps and a known zero.
     """
-    return {**review, "dyk_series": prepare_dyk_series(review, 2026)}
+    return {
+        **review,
+        "dyk_years": [
+            {"year": 2024, "count": 0},
+            {"year": 2026, "count": 2},
+        ],
+        "creation_years": [
+            {"year": 2023, "count": 500},
+            {"year": 2024, "count": 499},
+            {"year": 2025, "count": 660},
+            {"year": 2026, "count": 505},
+        ],
+        "creation_observed_at": "2026-10-29T08:00:00+00:00",
+    }
 
 
 def _partial_annual_review() -> dict:
     """Prepare all annual figures and lists with distinct cutoff dates.
 
     Returns:
-        Partial observations whose DYK chart ends before the report.
+        Partial observations with distinct DYK and directory dates.
     """
-    return _with_dyk_series({
+    return _with_dyk_years({
         "complete": False,
         "observation_end": "2026-11-01",
         "quality_statistics": [
@@ -152,35 +166,41 @@ class NewsletterStatisticsTests(TestCase):
 
     @staticmethod
     def test_quality_history_keeps_zero_bars_without_legend_items() -> None:
-        """Omit an all-zero group while preserving the stack order."""
-        chart = AnnualFigure(
-            1,
-            "各年新增、晋级高品质条目数量",
-            (2025, 2026),
-            (
-                ChartSeries("典特级", "blue", (1, 0)),
-                ChartSeries("甲级 / 甲级列表级", "green", (0, 0)),
-                ChartSeries("优良级", "orange", (2, 3)),
-                ChartSeries("乙上级", "gray", (0, 4)),
-            ),
-            None,
-        )
-        figure = Figure()
-        draw, labels, data = newsletter_png._drawing(chart, "zh-tw")  # ruff: ignore[private-member-access]
-        draw(figure, labels, **data)
-        (axes,) = figure.axes
-        labels = axes.get_legend().get_texts()
-        assert [label.get_text() for label in labels] == [
-            "典特級",
-            "優良級",
-            "乙上級",
+        """Retain each year of a group with any positive counts."""
+        rows = [
+            {
+                "year": 2025,
+                "grades": {
+                    "FA": 1,
+                    "FL": 0,
+                    "A": 0,
+                    "AL": 0,
+                    "GA": 2,
+                    "Bplus": 0,
+                },
+            },
+            {
+                "year": 2026,
+                "grades": {
+                    "FA": 0,
+                    "FL": 0,
+                    "A": 0,
+                    "AL": 0,
+                    "GA": 3,
+                    "Bplus": 4,
+                },
+            },
         ]
-        assert len(axes.containers) == 4
-        assert [bar.get_y() for bar in axes.containers[-1]] == [3, 3]
+        assert promotion_counts(rows) == {
+            "years": [2025, 2026],
+            "featured": [1, 0],
+            "GA": [2, 3],
+            "Bplus": [0, 4],
+        }
 
     @staticmethod
-    def test_pie_percentages_apply_exact_five_percent_boundary() -> None:
-        """Keep raw geometry and omit rounded-up subthreshold shares."""
+    def test_pie_preserves_raw_counts_for_percentage_labels() -> None:
+        """Keep similar small shares distinct and skip zero grades."""
         review = {
             "observation_end": "2026-11-01",
             "quality_statistics": [
@@ -199,62 +219,37 @@ class NewsletterStatisticsTests(TestCase):
             ],
         }
         text = render_annual_feature(Issue(2027, 1), review)
-        chart = annual_figures(review, 2026)[3]
-        counts = tuple(series.counts[0] for series in chart.series)
-        assert counts == (499, 500, 5150, 3851)
-        assert newsletter_png._percentages(counts) == (  # ruff: ignore[private-member-access]
-            "",
-            "",
-            "51.5%",
-            "38.5%",
-        )
-        issue = Issue(2027, 1)
-        with TemporaryDirectory() as temporary:
-            runtime = Path(temporary)
-            payload = {
-                "issues": {
-                    "2026-01": {"year_review": review},
-                    issue.value: {"year_review": review},
-                },
+        chart = _chart(mwparserfromhell.parse(text), "class_count")
+        for key in ("data1", "data2"):
+            assert json.loads(str(chart.get(key).value)) == {
+                "FA": 499,
+                "FL": 500,
+                "A": 5150,
+                "GA": 3851,
             }
-            prepare_newsletter_charts(runtime, payload)
-            files = sorted((runtime / CHART_DIRECTORY).glob("*/*.png"))
-            assert len(files) == 3
-            families = {"zh-cn": "SC", "zh-tw": "TC", "zh-hk": "HC"}
-            for path in files:
-                assert CHART_GENERATION.fullmatch(path.parent.name)
-                variant = path.name.split("(")[-1].split(")")[0]
-                with Image.open(path) as image:
-                    assert image.format == "PNG"
-                    assert image.width > image.height > 1_000
-                    assert image.info["FontFamily"] == (
-                        f"Source Han Sans {families[variant]}"
-                    )
-                    image.verify()
-            previews = available_charts(runtime, issue, review)
-            assert len(previews) == 3
-            for item in previews:
-                publication = figure_filename(issue.year, 3, item["language"])
-                assert publication in text
-                assert item["filename"] == (
-                    publication.removesuffix(".png").replace(" ", "_")
-                    + "_20261031.png"
-                )
-                assert item["url"].endswith("/" + item["filename"])
-            assert "WPVG Newsletter 202601 Feature Graph 3" in text
-            stamps = [path.stat().st_mtime_ns for path in files]
-            prepare_newsletter_charts(runtime, payload)
-            assert stamps == [path.stat().st_mtime_ns for path in files]
-            review["quality_statistics"][-1]["provisional"] = False
-            prepare_newsletter_charts(runtime, payload)
-            finals = available_charts(runtime, issue, review)
-            assert len(finals) == 3
-            for item in finals:
-                publication = figure_filename(issue.year, 3, item["language"])
-                assert item["filename"] == publication.replace(" ", "_")
-            assert {item["url"] for item in previews}.isdisjoint(
-                {item["url"] for item in finals},
-            )
+
+    @staticmethod
+    def test_one_positive_year_uses_unnumbered_pie_arguments() -> None:
+        """Keep the available year and omit the empty comparison."""
+        review = _partial_annual_review()
+        previous, current = review["quality_statistics"]
+        current["counts"]["fa"] = 0
+        previous["counts"].update(bplus=7, unassessed=1290)
+        code = mwparserfromhell.parse(
+            render_annual_feature(Issue(2027, 1), review),
+        )
+        chart = _chart(code, "class_count")
+        assert chart.get("title").value == "2025年年终条目品质概况"
+        assert json.loads(str(chart.get("data").value)) == {
+            "FA": 10,
+            "Bplus": 7,
+            "Unassessed": 1290,
+        }
+        assert not chart.has("data1")
+        assert not chart.has("data2")
+        assert (
+            _preceding_introduction(code, chart) == "各年度條目品質分布如下："
+        )
 
     @staticmethod
     def test_zero_pie_counts_do_not_create_percentages() -> None:
@@ -272,7 +267,7 @@ class NewsletterStatisticsTests(TestCase):
                 ],
             },
         )
-        assert "Feature Graph 3" not in text
+        assert "|class_count|" not in text
 
     @staticmethod
     def test_current_and_legacy_popularity_contracts() -> None:
@@ -368,7 +363,7 @@ class NewsletterStatisticsTests(TestCase):
             "yearly",
         )
         popularity["provisional"] = True
-        review = _with_dyk_series({
+        review = _with_dyk_years({
             "overview": {"total": 13000},
             "previous_overview": {"total": 12497},
             "quality_statistics": quality_statistics(
@@ -409,32 +404,35 @@ class NewsletterStatisticsTests(TestCase):
         assert "# [[:Game]]：123笔修订" in text
         assert "年内共有1名编辑获得ACG专题奖得分。其中1名編者首次得分" in text
         assert "1名首次達到10分。" in text
-        assert text.count("{{Graph:Chart") == 2
-        assert text.count("<!-- {{File2|") == 2
-        assert "WPVG Newsletter 202701 Feature Graph 2" in text
-        assert "WPVG Newsletter 202701 Feature Graph 3" in text
-        assert "WPVG Newsletter 202601 Feature Graph 3" in text
-        assert "WPVG Newsletter 202501" not in text
+        assert text.count("{{#invoke:PJ:VG/NL/graph|") == 2
+        code = mwparserfromhell.parse(text)
+        chart = _chart(code, "class_count")
+        assert json.loads(str(chart.get("data1").value)) == {"FA": 25}
+        previous = json.loads(str(chart.get("data2").value))
+        assert sum(previous.values()) == 12497
+        assert "2024年年终条目品质概况" not in text
         assert '<svg xmlns="http://www.w3.org/2000/svg"' not in text
         assert "歷年資料來源" not in text
         assert "! 年份 !! 新增优良条目" not in text
         assert "! 日期 !! 累计新条目推荐" not in text
-        chart = annual_figures(review, 2026)[2]
-        assert chart.axis[-4:] == (
-            "2025-12-31",
-            "2026-03-31",
-            "2026-06-30",
-            "2026-09-30",
-        )
-        assert "2026-10-31" not in chart.axis
-        assert chart.series[0].counts[-5:] == (1323, 1360, 1380, 1400, 1420)
+        trend = _chart(code, "dyk_trend")
+        points = json.loads(str(trend.get("data").value))
+        assert points == dyk_points(review, 2026)
+        assert points == {
+            "years": [2023, 2024, 2025, 2026],
+            "dyk": [False, 0, False, 2],
+            "articles": [500, 499, 660, 505],
+        }
+        assert points["dyk"][0] is False
+        assert type(points["dyk"][1]) is int
+        assert points["dyk"][2] is False
         assert "! 品質 !!" not in text
         assert "2025年年终条目品质概况" in text
         assert "2026年年终条目品质概况" in text
         assert "总浏览量为3,660万" in text
         assert "[[:Special:PermaLink/123456789#月瀏覽量|1月]]" in text
         assert "* 2月：" in text
-        assert "|thumb|right|upright=1.4|" in text
+        assert "|400px|thumb|right|" in str(trend)
 
 
 class AnnualFigureIntroductionTests(TestCase):
@@ -473,16 +471,44 @@ class AnnualFigureIntroductionTests(TestCase):
         assert "去年占比資料待補充。乙級內容共12篇，去年數量待補充。" in text
 
     @staticmethod
+    def test_chart_limits_saved_observations_to_the_reviewed_year() -> None:
+        """Exclude the next year from both counts and chart coverage."""
+        review = _with_dyk_years({"complete": True})
+        for name in ("dyk_years", "creation_years"):
+            review[name].append({"year": 2027, "count": 999})
+        text = render_annual_feature(Issue(2027, 1), review)
+        chart = _chart(mwparserfromhell.parse(text), "dyk_trend")
+        points = json.loads(str(chart.get("data").value))
+        assert points["years"][-1] == 2026
+        assert points["dyk"][-1] == 2
+        assert points["articles"][-1] == 505
+        assert "{{Badge" not in str(chart.get("caption").value)
+
+    @staticmethod
+    def test_first_appearances_cannot_supply_either_line() -> None:
+        """Do not substitute a cumulative series or a stock increase."""
+        for key in ("dyk_years", "creation_years"):
+            review = _with_dyk_years({
+                "dyk_series": [{"date": "2025-12-31", "count": 1360}],
+                "overview": {"total": 13500},
+                "previous_overview": {"total": 12497},
+            })
+            del review[key]
+            assert not dyk_points(review, 2026)
+            assert "|dyk_trend|" not in render_annual_feature(
+                Issue(2027, 1), review
+            )
+
+    @staticmethod
     def test_final_year_keeps_independently_provisional_dates() -> None:
         """Remove each badge only when its own coverage is final."""
         review = _partial_annual_review()
         review.update(complete=True, observation_end="2027-01-01")
         review["quality_statistics"][-1]["provisional"] = False
         text = render_annual_feature(Issue(2027, 1), review)
-        assert text.count("{{Badge|截至2026年9月30日}}") == 2
         assert text.count("{{Badge|截至2026年10月30日}}") == 1
-        assert text.count("{{Badge|截至") == 3
-        review["dyk_series"].append({"date": "2026-12-31", "count": 1362})
+        assert text.count("{{Badge|截至") == 1
+        assert "2026年10月29日現存專題條目" in text
         review["annual_popularity"].update(end="2026-12-31", provisional=False)
         text = render_annual_feature(Issue(2027, 1), review)
         assert "{{Badge|截至" not in text
@@ -492,69 +518,40 @@ class AnnualFigureIntroductionTests(TestCase):
         assert "[[:Quality]]<!-- 0301 -->" in text
 
     @staticmethod
-    def test_each_replaceable_chart_uses_two_lines() -> None:
-        """Pair each complete graph with only its commented PNG call."""
+    def test_each_chart_is_one_self_contained_module_call() -> None:
+        """Use one line per block with no image placeholders."""
         text = render_annual_feature(Issue(2027, 1), _partial_annual_review())
-        lines = text.splitlines()
-        positions = [
-            index
-            for index, line in enumerate(lines)
-            if "{{Graph:Chart" in line
+        for legacy in ("{{Graph:Chart", "{{File2", "{{Image frame", ".png"):
+            assert legacy not in text
+        lines = [
+            line
+            for line in text.splitlines()
+            if "{{#invoke:PJ:VG/NL/graph|" in line
         ]
-        assert len(positions) == text.count("<!-- {{File2|") == 3
-        types = ("stackedrect", "area", "pie")
-        for number, (index, kind) in enumerate(
-            zip(positions, types, strict=True), start=1
-        ):
-            comment = lines[index - 1]
-            (picture,) = mwparserfromhell.parse(
-                comment.removeprefix("<!-- ").removesuffix(" -->"),
-            ).filter_templates(recursive=False)
-            assert picture.name.matches("File2")
-            assert comment == f"<!-- {picture} -->"
-            assert picture.get("zh-cn").value == (
-                f"WPVG Newsletter 202701 Feature Graph {number} (zh-cn).png"
-            )
-            code = mwparserfromhell.parse(lines[index])
-            (outer,) = code.filter_templates(recursive=False)
-            assert str(outer) == lines[index]
-            (graph,) = [
-                node
-                for node in code.filter_templates()
-                if node.name.matches("Graph:Chart")
-            ]
-            assert graph.get("type").value.strip() == kind
+        functions = ("promotions", "dyk_trend", "class_count")
+        for function, line in zip(functions, lines, strict=True):
+            chart = _chart(mwparserfromhell.parse(line), function)
+            assert str(chart) == line
 
     @staticmethod
     def test_pie_pair_follows_one_inline_notice() -> None:
-        """Keep the paired figures in one grid after their notice."""
+        """Compare current and prior distributions after one notice."""
+        review = _partial_annual_review()
+        review["quality_statistics"][0]["counts"]["ga"] = 1234
         code = mwparserfromhell.parse(
-            render_annual_feature(Issue(2027, 1), _partial_annual_review()),
+            render_annual_feature(Issue(2027, 1), review),
         )
-        grid = next(
-            tag
-            for tag in code.filter_tags(recursive=False)
-            if tag.tag == "div" and "display: grid" in str(tag)
-        )
-        charts = [
-            template
-            for template in grid.contents.filter_templates()
-            if template.name.matches("File2")
-        ]
-        picture = mwparserfromhell.parse(
-            str(grid.contents.filter_comments()[0].contents),
-        ).filter_templates()[0]
-        assert len(charts) == 1
-        assert any(
-            template.name.matches("Graph:Chart")
-            for template in grid.contents.filter_templates()
-        )
-        for chart, issue in ((picture, 202701), (charts[0], 202601)):
-            for variant in ("zh-cn", "zh-hk", "zh-tw"):
-                assert chart.get(variant).value == (
-                    f"WPVG Newsletter {issue} Feature Graph 3 ({variant}).png"
-                )
-        introduction = _preceding_introduction(code, grid)
+        chart = _chart(code, "class_count")
+        assert chart.get("2").value == "350px"
+        assert chart.get("3").value == "center"
+        assert chart.get("title1").value == "2026年年终条目品质概况"
+        assert chart.get("title2").value == "2025年年终条目品质概况"
+        assert json.loads(str(chart.get("data1").value)) == {"FA": 10}
+        assert json.loads(str(chart.get("data2").value)) == {
+            "FA": 10,
+            "GA": 1234,
+        }
+        introduction = _preceding_introduction(code, chart)
         assert "各年度條目品質分布如下：" in introduction
         notices = mwparserfromhell.parse(introduction).filter_templates()
         assert len(notices) == 1
@@ -592,7 +589,7 @@ class AnnualFigureIntroductionTests(TestCase):
         blocks = (
             (
                 quality,
-                next(tag for tag in quality_blocks if tag.tag == "div"),
+                _chart(quality, "promotions"),
                 "歷年高品質條目入選數量如下：",
                 "2026年10月31日",
             ),
@@ -657,19 +654,17 @@ class AnnualFigureIntroductionTests(TestCase):
         popularity_intro = _preceding_introduction(articles, columns[1])
         assert "2025-11-01至2026-10-31統計期間內" not in popularity_intro
         assert "歷年新條目推薦累計數量如下：" not in text
-        dyk_chart = next(
-            template
-            for template in dyk.filter_templates(recursive=False)
-            if template.name.matches("Image frame")
+        dyk_chart = _chart(dyk, "dyk_trend")
+        caption = (
+            "{{Badge|截至2026年10月31日}}  新條目推薦按入選次數計算，"
+            "同一條目可多次入選。新增篇數按2026年10月29日現存專題條目及列表的"
+            "[[toolforge:aranami/article-list/#analysis-years-heading|建立年份]]統計。"
         )
-        caption = "{{Badge|截至2026年9月30日}}  电子游戏专题累计新条目推荐数量"
         assert str(dyk_chart) in str(dyk).splitlines()
-        (graph,) = dyk_chart.get("content").value.filter_templates()
-        assert graph.name.matches("Graph:Chart")
-        assert str(graph.get("type").value).strip() == "area"
-        assert str(graph.get("x").value).strip().endswith("2026-09-30")
+        points = json.loads(str(dyk_chart.get("data").value))
+        assert points["years"][-1] == 2026
         assert str(dyk_chart.get("caption").value).strip() == caption
-        assert f"|upright=1.4|{caption}|class=" in str(dyk)
+        assert str(dyk).count(caption) == 1
         revision_tail = str(articles).partition("[[:Revised]]")[2]
         assert not any(
             template.name.matches("Badge")

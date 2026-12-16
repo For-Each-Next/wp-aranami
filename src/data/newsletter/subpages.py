@@ -10,7 +10,7 @@ import re
 import mwparserfromhell
 from mwparserfromhell.nodes import Comment, Tag, Template, Text
 
-from shared.newsletter import Issue
+from shared.newsletter import GRAPH, Issue
 
 _MAX_BYTES = 250_000
 
@@ -29,6 +29,11 @@ HOMEPAGE_KINDS = {
     "歷史上的今天": "history",
 }
 HOMEPAGE_UNAVAILABLE_BADGE = "{{Badge|來源資料暫未取得。}}"
+NEW_PAGES_CHART = (
+    "{{"
+    + GRAPH
+    + "|new_articles|350px|thumb|right|data=@@aranami:chart_values@@ }}"
+)
 
 _HOMEPAGE_SECTIONS = (
     ("recognized", "典優內容", "「典範條目（特色列表）」和「優良條目」"),
@@ -178,7 +183,7 @@ def complete_announcement_layout(layout: dict) -> dict:
         layout: Prepared layout from current or older saved facts.
 
     Returns:
-        A copied layout with ordered sections and a count-scaled pie.
+        A copied layout with ordered sections and a newsletter pie.
 
     Raises:
         ValueError: The supplied layout does not satisfy its contract.
@@ -198,11 +203,8 @@ def complete_announcement_layout(layout: dict) -> dict:
         result["homepage_rows"],
     )
     chart = mwparserfromhell.parse(result["chart_template"])
-    for template in chart.filter_templates():
-        if template.name.matches("Pie chart new"):
-            # Module:Piechart 91397381 otherwise assumes percentages.
-            template.add("autoscale", "true", before="1")
-    result["chart_template"] = str(chart)
+    if any(t.name.matches("Pie chart new") for t in chart.filter_templates()):
+        result["chart_template"] = NEW_PAGES_CHART
     return result
 
 

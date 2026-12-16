@@ -349,8 +349,10 @@ class EditorialDraftTests(unittest.TestCase):
         assert "共有篇條目" not in text
         assert "社群表彰：" in text
         assert "ACG專題獎年度得分名單如下：" in text
-        assert "{{Graph:Chart" not in text
-        assert "尚未取得累計新條目推薦數量的完整歷史資料。" in text
+        assert "{{#invoke:PJ:VG/NL/graph|" not in text
+        assert (
+            "尚未取得歷年新條目推薦入選次數與條目建立年份的完整資料。" in text
+        )
         expected_categories = 2
         assert text.count("[[Category:") == expected_categories
 
@@ -607,7 +609,7 @@ class EditorialDraftTests(unittest.TestCase):
         assert "共有0篇條目，與去年年末的0篇持平。日均增長統計待補充。" in text
         assert "987" not in text
         assert "* 1月：本月資料待補充。\n" in text
-        assert "| type = pie" not in text
+        assert "|class_count|" not in text
 
     @staticmethod
     def test_invitation_links_use_selected_issue_and_comment_preload() -> None:

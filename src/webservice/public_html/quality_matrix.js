@@ -561,7 +561,7 @@ export function violinDensityPath(density, maximum, scale = 18, linearMaximum = 
 }
 
 /** Draw measured lengths and show one bar for a single distinct value. */
-function violinFigure(summary, group, option, labels, maximum, maximumMeasured, linearMaximum) {
+function violinFigure(summary, option, labels, maximum, maximumMeasured, linearMaximum) {
     const description = violinSummary(summary, labels.violin_summary, labels);
     const caption = option.label + " · " + description;
     const svg = svgNode("svg", {
@@ -572,13 +572,12 @@ function violinFigure(summary, group, option, labels, maximum, maximumMeasured, 
         "data-length-linear-maximum": linearMaximum,
         "data-length-maximum": maximum, "data-length-unit": labels.words,
     });
-    const plot = svgNode("g");
     const x = value => 10 + proseLengthPosition(value, maximum, linearMaximum);
     const height = 18 * violinHeight(summary.measured, maximumMeasured);
     const outline = violinDensityPath(summary.density, maximum, height, linearMaximum);
     const capHeight = outline ? height / 2 : 7;
     if (outline) {
-        plot.append(svgNode("path", {
+        svg.append(svgNode("path", {
             d: outline,
             class: "analysis-violin-density", fill: option.color,
         }), svgNode("line", {
@@ -622,13 +621,8 @@ function violinFigure(summary, group, option, labels, maximum, maximumMeasured, 
         const title = kind === "length" ? description : violinMarkerTitle(kind, value, labels);
         mark.setAttribute("aria-label", title);
         if (kind !== "length") mark.dataset.markerLabel = title;
-        plot.append(mark);
+        svg.append(mark);
     }
-    const link = chartLink(group, option.value, option.label, undefined, true);
-    link.setAttribute("aria-label", caption);
-    link.dataset.chartMeasured = "1";
-    link.append(plot);
-    svg.append(link);
     return svg;
 }
 
@@ -717,7 +711,7 @@ export function initializeQualityFigures(root, analysis, labels) {
             if (!row?.length) continue;
             const summary = summaries.get(row.length);
             const option = {value, label: row.label, color: row.color};
-            cell.replaceChildren(violinFigure(summary, group, option, labels, maximum, maximumMeasured, linearMaximum));
+            cell.replaceChildren(violinFigure(summary, option, labels, maximum, maximumMeasured, linearMaximum));
         }
     }
     const host = root.querySelector('[data-quality-chart="years"]');
@@ -1294,7 +1288,7 @@ export function initializeQualityMatrix() {
             countCell.append(count);
             const length = node("td", undefined, "analysis-mini-cell");
             length.dataset.qualityLength = key(group, option.value);
-            length.append(violinFigure(summary, group, option, data.labels, maximum, maximumMeasured, linearMaximum));
+            length.append(violinFigure(summary, option, data.labels, maximum, maximumMeasured, linearMaximum));
             row.append(heading, countCell, length);
             return row;
         });

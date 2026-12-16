@@ -6,11 +6,13 @@
 from __future__ import annotations
 
 import datetime as dt
+import json
 import re
 from html import unescape
 from unittest import TestCase
 
-from webservice.pages import render_dashboard
+from webservice.browser import browser_document
+from webservice.pages import render_dashboard, render_reader_observations
 from webservice.presentation import Interface, utc_time
 
 _NOW = dt.datetime(2026, 11, 10, 12, tzinfo=dt.UTC)
@@ -95,6 +97,45 @@ def read_review_times(section: str) -> list[tuple[str, str, str]]:
 
 class ReviewCardTests(TestCase):
     """Keep review facts visible without inventing responses."""
+
+    @staticmethod
+    def test_nomination_and_original_appear_together() -> None:
+        """Keep completed reviews while a second article is pending."""
+        nomination = _row(
+            title="海猫络合物",
+            url="https://zh.wikipedia.org/wiki/海猫络合物",
+            review_url="https://zh.wikipedia.org/wiki/Wikipedia:DYK#New",
+            review_type="dykc",
+            extract_pending=True,
+        )
+        rows = [_row(extract_zh="Completed."), nomination]
+        snapshot = {"reviews": {"items": rows}}
+        for ready in (False, True):
+            if ready:
+                del nomination["extract_pending"]
+                nomination["extract_zh"] = "Game producer."
+            for locale in ("zh", "zh-hans", "zh-hant", "en"):
+                args = (snapshot, {}, {}, locale, _NOW)
+                for output in (
+                    render_dashboard(*args),
+                    render_reader_observations("/", snapshot, locale, _NOW),
+                ):
+                    section = output.split('id="reviews"', 1)[1].split(
+                        "</section>", 1
+                    )[0]
+                    assert "Completed." in section
+                    assert ("Wikipedia:DYK#New" in section) is ready
+                    assert ("Game producer." in section) is ready
+                    assert 'id="project-activity-dykc"' in output
+                with browser_document("/?render=html", data_only=True):
+                    model = json.loads(render_dashboard(*args))
+                cards = model["context"]["reviews"]["cards"]
+                assert [card["extract"] for card in cards] == (
+                    ["Completed.", "Game producer."]
+                    if ready
+                    else ["Completed."]
+                )
+                assert len(rows) == 2
 
     @staticmethod
     def test_legacy_board_link_reaches_the_existing_discussion() -> None:

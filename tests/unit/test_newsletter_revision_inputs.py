@@ -14,10 +14,10 @@ from unittest.mock import Mock, patch
 import polars as pl
 from pywikibot.exceptions import NoPageError
 
-from data.homepage_metadata import GameReleases, NewsletterMetadata
+from data.homepage_metadata import GameReleases
 from shared.sources.wiki import WikiReader
 from tasks.zhwiki import homepage
-from tasks.zhwiki.newsletter import annual, newpages, refresh
+from tasks.zhwiki.newsletter import annual, refresh
 
 _FIRST = dt.datetime(2026, 1, 1, tzinfo=dt.UTC)
 _STOP = dt.datetime(2026, 11, 1, tzinfo=dt.UTC)
@@ -151,20 +151,6 @@ class GameReleaseTests(TestCase):
             assert all(row["is_game"] is None for row in self._collect())
             assert pl.read_parquet(path).is_empty()
 
-    def test_register_restart_preserves_unknown_and_empty_days(self) -> None:
-        """Keep grades and reporting periods outside parsing."""
-        body = (
-            "== 2026年 ==\n* 1月1日 - {{vgc|Game}}\n"
-            "* 1月2日 - 無新條目\n* 1月3日 - ?"
-        )
-        with patch.object(newpages, "_daily", wraps=newpages._daily) as parse:
-            for _ in range(2):
-                store = NewsletterMetadata(self.directory)
-                result = newpages._register("Game", body, (self.source, store))
-                assert result["titles"].to_list() == [["Game"], [], None]
-                store.commit()
-            parse.assert_called_once()
-
     def test_changed_owner_and_corruption_rebuild_metadata(self) -> None:
         """Reject mismatched owners and changed content."""
         with patch.object(
@@ -181,6 +167,105 @@ class GameReleaseTests(TestCase):
             with self.assertLogs("data.homepage_metadata", "WARNING"):
                 assert self._collect()[0]["release_year"] == 1990
             assert parse.call_count == 6
+
+
+class CreationYearTests(TestCase):
+    """Share first edits between active January and quarter drafts."""
+
+    def setUp(self) -> None:
+        """Give each draft a different year and publication state."""
+        self.runtime = Path(self.enterContext(TemporaryDirectory()))
+        self.facts = {
+            "lifecycle": {"active": ["2026-01", "2026-10", "2027-01"]},
+            "issues": {
+                "2025-01": {"year_review": {"year": 2024}},
+                "2026-01": {"year_review": {"year": 2025}},
+                "2026-10": {},
+                "2027-01": {"year_review": {"year": 2026}},
+            },
+        }
+        self.creations = pl.DataFrame({
+            "created_at": [
+                _FIRST.replace(year=2024),
+                _FIRST,
+                _STOP,
+                _STOP + dt.timedelta(seconds=1),
+            ]
+        })
+
+    def test_creation_counts_share_membership_and_preserve_zeros(self) -> None:
+        """Clip at both boundaries and preserve explicit zeros."""
+        refresh._add_creation_years(self.facts, self.creations, _STOP)
+        issues = self.facts["issues"]
+        assert issues["2025-01"] == {"year_review": {"year": 2024}}
+        assert issues["2026-10"] == {}
+        assert issues["2026-01"]["year_review"]["creation_years"] == [
+            {"year": 2024, "count": 1},
+            {"year": 2025, "count": 0},
+        ]
+        assert issues["2027-01"]["year_review"] == {
+            "year": 2026,
+            "creation_observed_at": _STOP.isoformat(),
+            "creation_years": [
+                {"year": 2024, "count": 1},
+                {"year": 2025, "count": 0},
+                {"year": 2026, "count": 2},
+            ],
+        }
+
+    def test_missing_evidence_keeps_the_annual_series_unknown(self) -> None:
+        """Leave the annual source unavailable if no years are known."""
+        for creations in (None, self.creations.clear()):
+            refresh._add_creation_years(self.facts, creations, _STOP)
+            assert self.facts["issues"]["2027-01"]["year_review"] == {
+                "year": 2026,
+            }
+
+    def test_visibility_change_during_creation_read_blocks_save(self) -> None:
+        """Keep the creation read inside the visibility guard."""
+        reader = Mock()
+        reader.site.dbName.return_value = "zhwiki"
+        members = pl.DataFrame({
+            "page_id": [1],
+            "page_namespace": [0],
+            "full_title": ["Game"],
+            "pa_class": ["GA"],
+        })
+        with (
+            patch.object(
+                refresh,
+                "query_project_intersections",
+                return_value=pl.DataFrame(
+                    schema={"page_id": pl.Int64, "project": pl.String},
+                ),
+            ),
+            patch.object(
+                refresh.collection,
+                "collect_source_facts",
+                return_value=self.facts,
+            ),
+            patch.object(
+                refresh, "creation_cohort", return_value=self.creations
+            ) as load,
+            patch.object(
+                refresh,
+                "settled_epoch",
+                side_effect=lambda _: (int(load.called),),
+            ),
+            patch.object(refresh, "save_observation") as save,
+            self.assertRaisesRegex(ValueError, "visibility changed"),
+        ):
+            refresh.collect_newsletter(
+                reader,
+                members,
+                now=_STOP,
+                observations_path=self.runtime / "observations",
+                article_history=pl.DataFrame(),
+                quality_history=pl.DataFrame(),
+                today_history_path=None,
+            )
+        load.assert_called_once_with(reader.site, members, self.runtime)
+        save.assert_not_called()
 
 
 class AnnualCountTests(TestCase):

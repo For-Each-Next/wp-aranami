@@ -1,7 +1,7 @@
 """Describe newsletter grade series and annual distributions.
 
 Use shared assessment metadata for labels and normalization. These
-inventories select grades and colors for persisted newsletter charts.
+inventories select grades for persisted newsletter observations.
 """
 
 from __future__ import annotations
@@ -20,8 +20,8 @@ NEW_PAGE_GRADES = frozenset(
     for label in _ASSESSMENTS.labels("class")
     if label.order is not None or label.code == "Unknown"
 )
-# Select persisted series; grade labels and colors come from metadata.
-_QUALITY_SERIES = (
+# Saved annual observations use lowercase keys.
+QUALITY_SERIES = (
     "FA",
     "FL",
     "A",
@@ -38,13 +38,7 @@ _QUALITY_SERIES = (
     "SL",
     "Unassessed",
 )
-QUALITY_GRADES = {
-    code.lower(): (
-        _ASSESSMENTS.resolve(code, "class").long_name,
-        _ASSESSMENTS.color(code, "class", variant="newsletter_annual"),
-    )
-    for code in _QUALITY_SERIES
-}
+QUALITY_GRADES = tuple(code.lower() for code in QUALITY_SERIES)
 
 
 def annual_quality_rows(review: Mapping, year: int) -> list[dict]:

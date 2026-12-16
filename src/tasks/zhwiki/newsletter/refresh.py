@@ -42,6 +42,7 @@ from tasks.zhwiki.legacy.newsletter_figures import (
     import_historical_data,
 )
 from tasks.zhwiki.newsletter import collection
+from tasks.zhwiki.newsletter.newpages import creation_cohort
 from tasks.zhwiki.newsletter.popularity import (
     PopularitySource,
     using_popularity_source,
@@ -227,6 +228,39 @@ def _assessments_at(
         message = "Assessment snapshot lacks an observation timestamp."
         raise ValueError(message)
     return snapshot.tables["members"], observed_at
+
+
+def _add_creation_years(
+    facts: dict,
+    creations: pl.DataFrame | None,
+    observed: dt.datetime,
+) -> None:
+    """Use the same first edits for the active January graphs."""
+    if creations is None or creations.is_empty():
+        return
+    counts = dict(
+        creations
+        .filter(pl.col("created_at") <= observed)
+        .group_by(pl.col("created_at").dt.year().alias("year"))
+        .len()
+        .iter_rows()
+    )
+    if not counts:
+        return
+    for key in (facts.get("lifecycle") or {}).get("active", ()):
+        review = facts["issues"][key].get("year_review")
+        if not review:
+            continue
+        end = min(review["year"], observed.year)
+        rows = [
+            {"year": year, "count": counts.get(year, 0)}
+            for year in range(min(counts), end + 1)
+        ]
+        if rows:
+            review.update(
+                creation_years=rows,
+                creation_observed_at=observed.isoformat(),
+            )
 
 
 def _add_bl_cohorts(
@@ -419,6 +453,7 @@ def collect_newsletter(  # ruff: ignore[too-many-arguments,too-many-locals]
             ),
         }
     epoch = settled_epoch(runtime) if runtime is not None else ()
+    creations = creation_cohort(read.site, membership, runtime)
     lookup = cache(partial(_assessments_at, read))
     with (
         using_sources(providers),
@@ -443,6 +478,7 @@ def collect_newsletter(  # ruff: ignore[too-many-arguments,too-many-locals]
             ),
             annual_pageviews=annual_popularity,
             current_assessments=membership,
+            creations=creations,
             dyk_projects=dyk_projects,
             overview_at=cache(partial(_overview_at, read, lookup=lookup)),
             assessments_at=lookup,
@@ -463,6 +499,7 @@ def collect_newsletter(  # ruff: ignore[too-many-arguments,too-many-locals]
         )
     if metadata is not None:
         metadata.commit()
+    _add_creation_years(facts, creations, observed)
     if observations_path is not None and runtime is not None:
         with suppress(OSError, ValueError):
             proofs = rating_history.load(runtime)["inference"]

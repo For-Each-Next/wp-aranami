@@ -1251,8 +1251,8 @@
   },
   "pageviews.period": {
     "en": "{date}: {views}",
-    "zh-hans": "{date}浏览量：{views}",
-    "zh-hant": "{date}瀏覽量：{views}"
+    "zh-hans": "{date}浏览：{views}",
+    "zh-hant": "{date}瀏覽：{views}"
   },
   "pageviews.ranked": {
     "en": "{period} ({rank})",
@@ -2257,29 +2257,9 @@
     "zh-hant": "暫未取得草稿。"
   },
   "newsletter.copy": {
-    "en": "Copy",
-    "zh-hans": "复制",
-    "zh-hant": "複製"
-  },
-  "newsletter.chart_source": {
-    "en": "Plotting source code",
-    "zh-hans": "制图源代码",
-    "zh-hant": "製圖原始碼"
-  },
-  "newsletter.chart_file_page": {
-    "en": "File description page",
-    "zh-hans": "文件描述页",
-    "zh-hant": "檔案描述頁"
-  },
-  "newsletter.figure_files": {
-    "en": "Figure files",
-    "zh-hans": "图表文件",
-    "zh-hant": "圖表檔案"
-  },
-  "newsletter.download_figures": {
-    "en": "Download figures",
-    "zh-hans": "下载图表",
-    "zh-hant": "下載圖表"
+    "en": "Copy code",
+    "zh-hans": "复制代码",
+    "zh-hant": "複製代碼"
   },
   "newsletter.view_page": {
     "en": "View page",
@@ -2390,11 +2370,6 @@
     "en": "Wikicode colors",
     "zh-hans": "维基代码配色",
     "zh-hant": "維基代碼配色"
-  },
-  "about.newsletter_chart_fonts": {
-    "en": "Newsletter chart fonts",
-    "zh-hans": "简讯图表字体",
-    "zh-hant": "簡訊圖表字型"
   },
   "about.alert_categories": {
     "en": "Maintenance alert category references",
@@ -2793,11 +2768,6 @@
     "en": "WikiProject importance assessment: {grade}",
     "zh-hans": "专题重要度评级：{grade}",
     "zh-hant": "專題重要度評級：{grade}"
-  },
-  "newsletter.generated_source": {
-    "en": " (automatically generated wikitext)",
-    "zh-hans": "（自动生成的维基代码）",
-    "zh-hant": "（自動產生的維基代碼）"
   },
   "consistency.heading": {
     "en": "Consistency checks",
@@ -4421,10 +4391,25 @@
     "zh-hans": "显示字段",
     "zh-hant": "顯示欄位"
   },
-  "table_settings.available": {
-    "en": "Other columns",
-    "zh-hans": "其他字段",
-    "zh-hant": "其他欄位"
+  "table_settings.hidden": {
+    "en": "Hidden columns",
+    "zh-hans": "隐藏字段",
+    "zh-hant": "隱藏欄位"
+  },
+  "table_settings.add": {
+    "en": "Show {column}",
+    "zh-hans": "显示“{column}”",
+    "zh-hant": "顯示「{column}」"
+  },
+  "table_settings.remove": {
+    "en": "Hide {column}",
+    "zh-hans": "隐藏“{column}”",
+    "zh-hant": "隱藏「{column}」"
+  },
+  "table_settings.top": {
+    "en": "Move {column} to the top",
+    "zh-hans": "将“{column}”置顶",
+    "zh-hant": "將「{column}」置頂"
   },
   "table_settings.up": {
     "en": "Move {column} up",
@@ -4435,6 +4420,11 @@
     "en": "Move {column} down",
     "zh-hans": "下移“{column}”",
     "zh-hant": "下移「{column}」"
+  },
+  "table_settings.bottom": {
+    "en": "Move {column} to the bottom",
+    "zh-hans": "将“{column}”置底",
+    "zh-hant": "將「{column}」置底"
   },
   "table_settings.position": {
     "en": "{column} is now column {position} of {total}.",
@@ -5791,6 +5781,11 @@
     "zh-hant": "大小"
   },
   "quality_analysis.daily_views": {"en": "Daily views", "zh-hans": "日均浏览", "zh-hant": "日均瀏覽"},
+  "quality_analysis.daily_views_help": {
+    "en": "Average daily views in the last 60 days, rounded to the nearest whole number. Days with zero views count. Days with missing data are skipped. A dash means no data is available.",
+    "zh-hans": "最近60天内有记录的日浏览量平均值，四舍五入到整数。计入浏览量为零的日期，跳过缺少数据的日期。没有数据时显示破折号。",
+    "zh-hant": "最近60天內有紀錄的每日瀏覽量平均值，四捨五入至整數。計入瀏覽量為零的日期，略過缺少資料的日期。沒有資料時顯示破折號。"
+  },
   "quality_analysis.daily_views_unit": {"en": "views", "zh-hans": "次", "zh-hant": "次"},
   "quality_analysis.daily_views_unit_one": {"en": "view", "zh-hans": "次", "zh-hant": "次"},
   "routine.quality-authorship": {

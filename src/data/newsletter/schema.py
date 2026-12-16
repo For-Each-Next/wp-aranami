@@ -31,6 +31,7 @@ from shared.newsletter import (
     Issue,
     annual_dyk_category_labels,
 )
+from shared.review_sources import FEATURED_SCHEDULE_DAYS
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable
@@ -369,11 +370,13 @@ def _homepage_facts(  # ruff: ignore[too-many-return-statements]
     return True
 
 
-def _forecast_row(row: object, issue: Issue, as_of: dt.date) -> bool:
+def _forecast_row(
+    row: object, issue: Issue, as_of: dt.date, *, legacy: bool = False
+) -> bool:
     """Keep scheduled records separate from observed quarter history.
 
     Returns:
-        Whether a bounded forecast belongs to the next two UTC dates.
+        Whether the forecast fits its source window and issue.
     """
     if not isinstance(row, dict) or set(row) != {
         "section",
@@ -384,12 +387,20 @@ def _forecast_row(row: object, issue: Issue, as_of: dt.date) -> bool:
         "status",
     }:
         return False
+    section = row.get("section")
+    days = (
+        FEATURED_SCHEDULE_DAYS
+        if not legacy
+        and isinstance(section, str)
+        and section in {"featured", "good"}
+        and row.get("status") == "scheduled"
+        else HOMEPAGE_FORECAST_DAYS
+    )
     try:
         day = dt.date.fromisoformat(row["date"])
-        limit = as_of + dt.timedelta(days=HOMEPAGE_FORECAST_DAYS)
+        limit = as_of + dt.timedelta(days=days)
     except KeyError, TypeError, ValueError, OverflowError:
         return False
-    section = row.get("section")
     return (
         isinstance(section, str)
         and section in _FORECAST_KINDS
@@ -436,12 +447,12 @@ def with_homepage_forecasts(
     *,
     now: dt.datetime,
 ) -> dict:
-    """Add next-two-day forecasts to a current issue preview.
+    """Add saved future assignments to a current issue preview.
 
     Args:
         facts: Selected issue fields with actual observations.
         homepage: Saved forecasts or legacy homepage rows.
-        now: Aware preview clock selecting the next two UTC dates.
+        now: Aware preview clock selecting future UTC dates.
 
     Returns:
         Detached issue fields with optional scheduled or estimated rows.
@@ -462,13 +473,16 @@ def with_homepage_forecasts(
         if key not in {"homepage_forecasts", "homepage_forecast_as_of"}
     }
     saved = homepage.get("homepage")
-    if not isinstance(saved, dict) or not any(
-        isinstance(saved.get(section), list)
-        for section in ("upcoming", "dyk", "news", "history")
-    ):
+    if not isinstance(saved, dict):
+        return result
+    schedule = (
+        "featured_schedule" if "featured_schedule" in saved else "upcoming"
+    )
+    sections = (schedule, "dyk", "news", "history")
+    if not any(isinstance(saved.get(key), list) for key in sections):
         return result
     forecasts = {}
-    for source in ("upcoming", "dyk", "news", "history"):
+    for source in sections:
         rows = saved.get(source)
         for row in rows if isinstance(rows, list) else []:
             if not isinstance(row, dict):
@@ -480,7 +494,7 @@ def with_homepage_forecasts(
                     if isinstance(kind, str) and kind in {"fa", "fl"}
                     else "good"
                 )
-                if source == "upcoming"
+                if source == schedule
                 else source
             )
             record = {
@@ -494,7 +508,9 @@ def with_homepage_forecasts(
                 ),
                 "status": row.get("date_kind"),
             }
-            if _forecast_row(record, issue, stamp.date()):
+            if _forecast_row(
+                record, issue, stamp.date(), legacy=source == "upcoming"
+            ):
                 key = (
                     section,
                     record["date"],
@@ -637,6 +653,52 @@ def _valid_quality_years(value: object, year: int) -> bool:
         and [row["year"] for row in value]
         == sorted({row["year"] for row in value})
     )
+
+
+def valid_year_counts(rows: object, year: int) -> bool:
+    """Check a measured annual series before retaining it.
+
+    Args:
+        rows: Untrusted year and count records.
+        year: The latest year covered by the source and the issue.
+
+    Returns:
+        Whether records have ordered years and valid counts.
+    """
+    return (
+        isinstance(rows, list)
+        and 0 < len(rows) <= year - _EARLIEST_STATISTIC_YEAR + 1
+        and all(
+            isinstance(row, dict)
+            and set(row) == {"year", "count"}
+            and type(row["year"]) is int
+            and _EARLIEST_STATISTIC_YEAR <= row["year"] <= year
+            and type(row["count"]) is int
+            and 0 <= row["count"] <= _MAX_COUNT
+            for row in rows
+        )
+        and [row["year"] for row in rows]
+        == sorted({row["year"] for row in rows})
+    )
+
+
+def _valid_trend(review: dict, year: int, stamp: dt.datetime) -> bool:
+    """Validate the independent coverage of the two annual lines.
+
+    Returns:
+        Whether each available series is bounded by its own source.
+    """
+    appearances = review.get("dyk_years")
+    if appearances is not None and not valid_year_counts(appearances, year):
+        return False
+    created = review.get("creation_years")
+    observed = review.get("creation_observed_at")
+    if created is None:
+        return observed is None
+    if observed is None or not _valid_observation_stamp(observed, stamp, None):
+        return False
+    last = dt.datetime.fromisoformat(observed).astimezone(dt.UTC).year
+    return valid_year_counts(created, min(year, last))
 
 
 def _valid_dyk_series(value: object, through: dt.date) -> bool:
@@ -891,6 +953,7 @@ def _valid_year_review(
         and type(value.get("complete")) is bool
         and value["complete"] == (through == issue.end)
         and _valid_annual_statistics(value, start.year, through)
+        and _valid_trend(value, start.year, stamp)
         and _valid_dyk_current(
             value.get("dyk_current"),
             start.year,

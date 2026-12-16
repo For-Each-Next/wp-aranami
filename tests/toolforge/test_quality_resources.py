@@ -1433,7 +1433,10 @@ class QualityResourcePresentationTests(unittest.TestCase):
                 "mean": 17.5,
             }
             assert "analysis-violin-density" in violin
-            assert 'data-chart-measured="1"' in violin
+            assert "<title>" in violin
+            assert "<a " not in violin
+            assert "data-chart-group" not in violin
+            assert "aria-haspopup" not in violin
             assert "data-quality-figures" not in output
             assert length["extrema"] == [
                 {"kind": "minimum", "value": 0, "x": 0.0},

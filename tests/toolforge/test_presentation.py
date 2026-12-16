@@ -543,7 +543,6 @@ def _enwiki_fragments(
             "page": 1,
             "group": "grade",
             "value": "B",
-            "measured": False,
         },
         "lead-details": {"view": "article", "page_id": 1, "value": "details"},
         "lead-history": {
@@ -1263,25 +1262,6 @@ def write_interface_fixtures(
             },
         ],
     }
-    newsletter_charts = destination / "newsletter/charts"
-    newsletter_charts.mkdir(parents=True, exist_ok=True)
-    (newsletter_charts / "fixture.png").write_bytes(
-        (
-            resource_root("webservice")
-            / "public_html/assets/images/favicon.png"
-        ).read_bytes(),
-    )
-    newsletter_chart = {
-        "url": "/newsletter/charts/fixture.png",
-        "source_url": "/newsletter/charts/fixture.py",
-        "file_page_url": "/newsletter/charts/fixture.wikitext",
-        "filename": "fixture 2026-11-22.png",
-        "data_through": "2026-11-22",
-        "language": "zh-cn",
-        "label": "简体中文",
-        "caption": "Chart 1 (zh-CN)",
-        "title": "Annual chart preview",
-    }
     native_articles = (
         _native_article_documents(destination) if suffix == ".html" else {}
     )
@@ -1417,9 +1397,6 @@ def write_interface_fixtures(
                             "text": "\n{{模板|標題}}\r\n"
                             + "長條目名稱" * 100
                             + "\n</textarea><script>literal</script>\n",
-                            "charts": [newsletter_chart]
-                            if suffix == "/專題"
-                            else [],
                         }
                         for suffix in ("", "/特優內容", "/宣告", "/專題")
                     ],
@@ -2827,12 +2804,12 @@ class PresentationTests(unittest.TestCase):
             ),
             (
                 "zh-hans",
-                "2025年10月31日浏览量\uff1a10\N{THIN SPACE}110次",
+                "2025年10月31日浏览\uff1a10\N{THIN SPACE}110次",
                 "\uff08全站第14名\uff09",
             ),
             (
                 "zh-hant",
-                "2025年10月31日瀏覽量\uff1a10\N{THIN SPACE}110次",
+                "2025年10月31日瀏覽\uff1a10\N{THIN SPACE}110次",
                 "\uff08全站第14名\uff09",
             ),
         ):
@@ -2887,9 +2864,9 @@ class PresentationTests(unittest.TestCase):
         body = output.split('class="reader-list ranking-list"', 1)[1]
         rows = re.findall(r"<li>(.*?)</li>", body.split("</ul>", 1)[0])
         assert [re.sub(r"<[^>]+>", "", row) for row in rows] == [
-            "12月14日瀏覽量\uff1a3\u2009867次\uff08全站第33名\uff09",
-            "11月瀏覽量\uff1a98\u2009765次\uff08全站第22名\uff09",
-            "2025年瀏覽量\uff1a683\u2009228次\uff08全站第42名\uff09",
+            "12月14日瀏覽\uff1a3\u2009867次\uff08全站第33名\uff09",
+            "11月瀏覽\uff1a98\u2009765次\uff08全站第22名\uff09",
+            "2025年瀏覽\uff1a683\u2009228次\uff08全站第42名\uff09",
         ]
         windows = (
             ("2026-11-15", "2026-12-14", "2026-12-14"),
@@ -2917,8 +2894,8 @@ class PresentationTests(unittest.TestCase):
 
         del article["monthly"], article["creation_month"]
         output = render_dashboard(snapshot, {}, {}, "zh-hant", now)
-        assert "11月瀏覽量" not in output
-        assert "2025年</time>瀏覽量\uff1a683\u2009228次\uff08" in output
+        assert "11月瀏覽" not in output
+        assert "2025年</time>瀏覽\uff1a683\u2009228次\uff08" in output
         assert output.count('class="pageviews-number"') == 1
         assert output.count('class="site-rank"') == 2
 

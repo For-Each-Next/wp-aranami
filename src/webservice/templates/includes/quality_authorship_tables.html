@@ -74,10 +74,10 @@
   <th scope="col" data-sort-type="number">{{ t.quality_authorship.grade }}</th>
   <th scope="col" data-sort-type="number">{{ t.quality_analysis.importance }}</th>
   <th scope="col" data-sort-type="date">{{ t.quality_authorship.listed }}</th>
-  {% if show_contributors %}<th scope="col">{{ t.quality_analysis.contributors }}</th>{% endif %}
+  {% if show_contributors %}<th scope="col" title="{{ t.quality_analysis.contribution_main_help }}">{{ t.quality_analysis.contributors }}</th>{% endif %}
   <th scope="col" data-sort-type="number">{{ t.quality_analysis.prose }}</th>
   <th scope="col" data-sort-type="number">{{ t.quality_analysis.source_size }}</th>
-  {% if show_counterpart %}<th scope="col" class="enwiki-counterpart">{{ t.enwiki_articles.zh_article }}</th>{% elif show_daily_views %}<th scope="col" data-sort-type="number">{{ t.quality_analysis.daily_views }}</th>{% endif %}
+  {% if show_counterpart %}<th scope="col" class="enwiki-counterpart">{{ t.enwiki_articles.zh_article }}</th>{% elif show_daily_views %}<th scope="col" data-sort-type="number" title="{{ t.quality_analysis.daily_views_help }}">{{ t.quality_analysis.daily_views }}</th>{% endif %}
   {% if show_contributors %}
   <th scope="col" data-sort-type="date">{{ t.quality_analysis.created }}</th>
   <th scope="col" data-sort-type="date">{{ t.quality_analysis.last_edited }}</th>
