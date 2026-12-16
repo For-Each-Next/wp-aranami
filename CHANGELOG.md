@@ -1,5 +1,11 @@
 # Aranami changelog
 
+## 2026.1216.8 · 16 December 2026
+
+- Read Chinese translations of the English Video games newsletter under
+  Tools. Open an issue or jump directly to a feature, interview or news
+  item. Each section links to the source and the revision translated.
+
 ## 2026.1216.7 · 16 December 2026
 
 - Filter either contributor list by recent activity on the source wiki.

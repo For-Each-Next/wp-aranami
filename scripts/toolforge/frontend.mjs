@@ -68,6 +68,7 @@ const menus = [
     ["nav.tools", [
         ["/checks/", "nav.checks"],
         ["/newsletter/", "nav.newsletter"],
+        ["/newsletter-enwiki/", "nav.enwiki_newsletter"],
     ]],
 ];
 const htmlEntities = {

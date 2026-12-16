@@ -12,7 +12,7 @@ import json
 import secrets
 from functools import lru_cache
 from hashlib import sha256
-from itertools import product
+from itertools import groupby, product
 from math import ceil
 from operator import itemgetter
 from typing import TYPE_CHECKING, cast
@@ -121,6 +121,7 @@ from webservice.status_view import (
 if TYPE_CHECKING:
     from collections.abc import Iterator, Mapping
 
+    from data.newsletter.enwiki import Archive, Edition
     from webservice.consistency import HistorySelection
     from webservice.presentation import Record
     from webservice.quality_history import (
@@ -3683,6 +3684,65 @@ def render_newsletter(  # ruff: ignore[too-many-arguments]
         ],
     )
     return _render("newsletter.html", context)
+
+
+def render_enwiki_newsletter(
+    archive: Archive, issue: Edition | None, locale: str, navigation: Record
+) -> str:
+    """Render an uploaded newsletter or its index as native HTML.
+
+    Returns:
+        Stable headings and links to the original destinations.
+    """
+    page = _Page(locale)
+    source = "https://en.wikipedia.org/wiki/Wikipedia:WikiProject_Video_games/Newsletter/"
+    simplified = page.interface.message_locale == "zh-hans"
+
+    def label(key: str) -> str:
+        """Format an issue title from its publication month.
+
+        Returns:
+            The localized month and year with the edition suffix.
+        """
+        month = page.interface.date(f"{key[:4]}-{key[4:6]}", month_only=True)
+        return page.text("enwiki_newsletter.month", month=month)
+
+    heading = page.text("nav.enwiki_newsletter")
+    if issue:
+        heading = f"{heading} · {label(issue.date)}"
+    context = page.context(heading)
+    context.update(
+        navigation=navigation,
+        archive=archive,
+        issue=issue,
+        source=source,
+        issue_label=label,
+        years={
+            year: list(items)
+            for year, items in groupby(
+                archive.issues, key=lambda entry: entry.date[:4]
+            )
+        },
+        text_language="zh-Hans" if simplified else "zh-Hant",
+        convert=lambda value: (
+            display_title(value, "zh-hans") if simplified else value
+        ),
+    )
+    if issue:
+        context["credit"] = escape(
+            page.text("enwiki_newsletter.credit")
+        ).format(
+            model=archive.model,
+            original=wiki_link(
+                f"{source}{issue.date}?oldid={issue.revision}",
+                page.text("enwiki_newsletter.original"),
+            ),
+            license=Markup(
+                '<a href="https://creativecommons.org/licenses/by-sa/4.0/"'
+                ' rel="license">CC BY-SA 4.0</a>'
+            ),
+        )
+    return _render("enwiki_newsletter.html", context)
 
 
 def render_about(

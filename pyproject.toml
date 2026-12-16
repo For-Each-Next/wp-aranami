@@ -1,6 +1,6 @@
 [project]
 name = "aranami"
-version = "2026.1216.7"
+version = "2026.1216.8"
 description = "Wikipedia reports and a read-only web dashboard."
 readme = "README.md"
 authors = [
@@ -36,6 +36,7 @@ dependencies = [
     "numpy",
     "opencc-python-reimplemented",
     "polars",
+    "pydantic",
     "pymysql",
     "pywikibot[mwoauth]",
     "python-dateutil",

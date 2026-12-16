@@ -1,0 +1,81 @@
+{% extends "base.html" %}
+{% set copy = t.enwiki_newsletter %}
+{% macro line(parts, linked=true) -%}
+  {%- for part in parts -%}
+    {%- if part is string -%}{{ convert(part) }}
+    {%- elif linked -%}<a href="{{ part[1] }}">{{ convert(part[0]) }}</a>
+    {%- else -%}{{ convert(part[0]) }}
+    {%- endif -%}
+  {%- endfor -%}
+{%- endmacro %}
+{% macro original(item, section=none) -%}
+  {%- set page = source ~ item.date ~ (section.source if section else '') -%}
+  <a class="translation-source" href="{{ page }}" hreflang="en">{{ copy.source }}</a>
+{%- endmacro %}
+{% macro status(item) -%}
+  {% if item.status != 'published' %}<span class="metadata"> · {{ copy[item.status] }}</span>{% endif %}
+{%- endmacro %}
+{% block assets %}
+<link rel="stylesheet" href="{{ asset_url('enwiki_newsletter.css') }}">
+{% endblock %}
+{% block contents_links %}
+  {% if issue %}
+    {% for section in issue.sections %}
+      <li><a href="#{{ section.anchor }}" lang="{{ text_language }}">{{ line(section.title, false) }}</a></li>
+    {% endfor %}
+  {% else %}
+    {% for year in years %}
+      <li><a href="#year-{{ year }}">{{ copy.year.format(year=year) }}</a></li>
+    {% endfor %}
+  {% endif %}
+{% endblock %}
+{% block content %}
+{% if issue %}
+  <article class="translation">
+    <p><a href="/newsletter-enwiki/#issue-{{ issue.date }}">{{ copy.back }}</a>{{ status(issue) }}</p>
+    <p class="page-description">{{ credit }} <a href="{{ source }}{{ issue.date }}?action=history" hreflang="en">{{ copy.history }}</a></p>
+    {% for section in issue.sections %}
+      <section class="section-flat" aria-labelledby="{{ section.anchor }}" lang="{{ text_language }}">
+        <h2 id="{{ section.anchor }}">{{ line(section.title) }}</h2>
+        <p class="metadata" lang="{{ language_tag }}">{{ original(issue, section) }} · <a href="https://en.wikipedia.org/wiki/Special:PermanentLink/{{ section.revision }}" hreflang="en">{{ copy.revision }}</a></p>
+        {% for block in section.blocks %}
+          {% if block.kind == 'row' %}
+            {% set first = not loop.previtem or loop.previtem.kind != 'row' %}
+            {% if first %}<div class="table-scroll" tabindex="0"><table aria-labelledby="{{ section.anchor }}"><tbody>{% endif %}
+            <tr>{% for cell in block.lines %}{% if first %}<th scope="col">{{ line(cell) }}</th>{% else %}<td>{{ line(cell) }}</td>{% endif %}{% endfor %}</tr>
+            {% if not loop.nextitem or loop.nextitem.kind != 'row' %}</tbody></table></div>{% endif %}
+          {% elif block.kind in ('ul', 'ol') %}
+            <{{ block.kind }}>{% for entry in block.lines %}<li>{{ line(entry) }}</li>{% endfor %}</{{ block.kind }}>
+          {% else %}
+            {% for text in block.lines %}
+              {% if block.kind == 'question' %}<p class="interview-question"><strong>{{ line(text) }}</strong></p>
+              {% elif block.kind == 'quote' %}<blockquote>{{ line(text) }}</blockquote>
+              {% else %}<{{ block.kind }}>{{ line(text) }}</{{ block.kind }}>{% endif %}
+            {% endfor %}
+          {% endif %}
+        {% endfor %}
+      </section>
+    {% endfor %}
+    <a href="/newsletter-enwiki/#issue-{{ issue.date }}">{{ copy.back }}</a>
+  </article>
+{% else %}
+  <p class="page-description">{{ copy.intro }} <a href="{{ source }}Index?oldid={{ archive.index_revision }}" hreflang="en">{{ copy.index }}</a></p>
+  {% for year, issues in years.items() %}
+    <section class="section-flat" aria-labelledby="year-{{ year }}">
+      <h2 id="year-{{ year }}">{{ copy.year.format(year=year) }}</h2>
+      <ul class="translation-index">
+        {% for item in issues %}
+          {% set url = '/newsletter-enwiki/' ~ item.date ~ '/' %}
+          <li id="issue-{{ item.date }}"><a href="{{ url }}">{{ issue_label(item.date) }}</a>（{{ original(item) }}）{{ status(item) }}
+            <ul lang="{{ text_language }}">
+              {% for section in item.sections %}
+                <li><a href="{{ url }}#{{ section.anchor }}">{{ line(section.title, false) }}</a>（<span lang="{{ language_tag }}">{{ original(item, section) }}</span>）</li>
+              {% endfor %}
+            </ul>
+          </li>
+        {% endfor %}
+      </ul>
+    </section>
+  {% endfor %}
+{% endif %}
+{% endblock %}

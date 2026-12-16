@@ -73,6 +73,8 @@ coverage and contributor definitions, see the
   time before copying a draft. Compare it with the linked destination.
   **Copy code** includes the data for the wiki chart module.
   See the [newsletter guide](webservice/newsletter.md).
+- In **Tools → English Wikipedia newsletter**, open the
+  [Chinese translations](#read-the-english-project-newsletter).
 
 ## Investigate a report
 
@@ -101,3 +103,13 @@ and any run ID. **About Aranami** (`/about/`) provides the source,
 maintainer contact and [credits](webservice/branding.md). The
 [web reference](webservice/frontend.md) covers saved data, request limits
 and response formats.
+
+## Read the English project newsletter
+
+Open [English Wikipedia newsletter](https://aranami.toolforge.org/newsletter-enwiki/) under **Tools**.
+Select a month to read the issue in Chinese or a title beneath it to go
+straight to that section. For example, [July 2008](https://aranami.toolforge.org/newsletter-enwiki/20080709/)
+includes [writing about reception](https://aranami.toolforge.org/newsletter-enwiki/20080709/#feature).
+The original links beside each title lead to English Wikipedia. The issue
+pages identify the AI translation, original contributors and license.
+These historical accounts reflect project practice at the time of writing.

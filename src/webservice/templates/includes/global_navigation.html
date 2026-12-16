@@ -17,6 +17,7 @@
       <ul class="navigation-tools-list">
         <li><a href="/checks/"{% if navigation and navigation.path == '/checks/' %} aria-current="page"{% endif %}>{{ t.nav.checks }}</a></li>
         <li><a href="/newsletter/"{% if navigation and navigation.path == '/newsletter/' %} aria-current="page"{% endif %}>{{ t.nav.newsletter }}</a></li>
+        <li><a href="/newsletter-enwiki/"{% if navigation and navigation.path.startswith('/newsletter-enwiki/') %} aria-current="page"{% endif %}>{{ t.nav.enwiki_newsletter }}</a></li>
       </ul>
     </details>
   </div>

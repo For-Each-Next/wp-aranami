@@ -49,6 +49,7 @@ function Navigation({ context, contents }) {
         [t.nav.tools, [
             ["/checks/", t.nav.checks],
             ["/newsletter/", t.nav.newsletter],
+            ["/newsletter-enwiki/", t.nav.enwiki_newsletter],
         ]],
     ];
     const languages = navigation?.languages ?? [

@@ -1465,6 +1465,7 @@ async function checkInterface(assetRoot) {
                 links: [
                     ['/checks/', interfaceMessages['nav.checks'][locale]],
                     ['/newsletter/', interfaceMessages['nav.newsletter'][locale]],
+                    ['/newsletter-enwiki/', interfaceMessages['nav.enwiki_newsletter'][locale]],
                 ],
             }], 'Article lists must precede Tools with the localized links in each native disclosure');
             const currentPath = {'enwiki-articles': '/article-list-enwiki/', 'quality-history': '/quality-history/',

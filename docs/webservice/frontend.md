@@ -187,6 +187,7 @@ Retry with `render=html` to inspect the server response.
 | `/quality-history/`, `/quality-history-enwiki/` | Current counts by grade and independent event and article tables. Events use `grade`, `view` (added or removed), `date_from`, `date_to`, `article`, `year`, `sort`, `order`, `page` and `size`. The current list uses `title`, `case_sensitive`, `script_sensitive` (Chinese articles only), `regex`, `article_grade`, `workgroup`, `listed_from`, `listed_to`, `article_page` and `article_size`. |
 | `/badges/` | Repeat `badge` with [badge QIDs](../../src/shared/wiki_badges.py), `edition` with language codes and `zh_status` with project grades, `Other`, `NoBanner` or `Missing`. Each group defaults to all. A lone `none` value clears that group. When checked values accompany the native form's `none` marker, only the checked values count. |
 | `/checks/` | [Maintenance filters, worklists, comparison and repair responses](maintenance.md). |
+| `/newsletter-enwiki/`, `/newsletter-enwiki/YYYYMMDD/` | Read the [English project newsletter translations](../usage.md#read-the-english-project-newsletter). The date is the exact eight-digit issue key from the English index. The native archive accepts the standard language choice, including with `render=vue`. Unknown issues, malformed keys and missing trailing slashes return 404. |
 | `/newsletter/` | [Newsletter drafts](newsletter.md) by `issue=YYYY-MM` and optional `date=YYYY-MM-DD`. Undated open drafts can include today's confirmed recent deaths and forecasts from the visible dashboard, keyed by the UTC day, dashboard and visibility state. Each draft shows its plain page title, **Copy code**, **View page** and **Edit page**. Charts use module calls in the copied source. Retired chart and font URLs return 404. The alternative `feature_date` applies to January issues. Out-of-period selections return 400 and retired issues return 404. |
 | `/monitor/` | UTC report history, `page` starting at 1 and `size` of 10, 20 or 50. Select one configured `report` or one 32-digit lowercase hexadecimal `run_id` for details. Invalid combinations return 400 and missing details return 404. |
 | `/logs/`, `/data/` | Activity and saved Parquet previews described below. |
@@ -612,6 +613,26 @@ clients. Only a text `{"type":"ping"}` is accepted from a client, with
 a 512-byte message limit. Idle connections receive 15 second heartbeats.
 An `unavailable` frame with `error=status_unavailable` indicates a failed
 read. Keep the last valid view while waiting for recovery.
+
+## Read archived newsletters
+
+The Tools menu links to the chronological index. Issue titles open their
+own page. Each nested title goes to a stable section fragment on that page.
+Both levels also link to the English source. Credit English Wikipedia
+contributors, identify the translation model, link the license and retain
+original link destinations, including those in interviews. Preserve the
+index's publication notes. Leave out routine statistics and promotion lists.
+
+Use the site's three interface languages. The translation is Chinese,
+with Traditional Chinese as the reading text in the English interface.
+Read the [uploaded archive](../data/storage.md#english-newsletter-translations)
+independently of report generations. Only listed dates are selectable.
+Use the usual request limits, at most five query fields, and no extra
+filters. A missing or damaged archive gives a localized 503. A malformed
+date returns 404 even when the archive is unavailable. Render without
+JavaScript, wiki requests or translation services. Check
+each edition's links, the localized navigation, invalid dates, and direct
+fragment navigation in narrow and wide layouts.
 
 ## Write interface messages
 

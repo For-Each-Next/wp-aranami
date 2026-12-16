@@ -86,7 +86,7 @@ test("forwards native navigations and serves compatibility assets and live socke
     const destinations = menus.map(([, , links]) => Array.from(links.matchAll(/href="([^"]+)"/g), match => match[1]));
     assert.deepEqual(destinations, [
         ["/article-list/", "/article-list-enwiki/", "/quality-history/", "/quality-history-enwiki/", "/badges/"],
-        ["/checks/", "/newsletter/"],
+        ["/checks/", "/newsletter/", "/newsletter-enwiki/"],
     ]);
     assert.match(menus[0][2], /<a href="\/article-list\/" aria-current="page">专题条目<\/a>/);
     assert.match(menus[0][2], /<a href="\/article-list-enwiki\/">英语维基百科条目<\/a>/);

@@ -45,6 +45,7 @@ from data.caching.game_titles import (
 )
 from data.caching.http_views import Document, PreparedViews
 from data.consistency import current_history_checks, review_repair
+from data.newsletter.enwiki import read_archive
 from data.newsletter.observations import OBSERVATIONS_PATH
 from data.newsletter.publication import (
     FIRST_MANAGED_ISSUE,
@@ -186,6 +187,7 @@ if TYPE_CHECKING:
 _ASSETS = resource_root("webservice") / "public_html"
 _MAX_BYTES = 8 * 1024 * 1024
 _MAX_QUERY_BYTES = 4096
+_ENGLISH_NEWSLETTER = "/newsletter-enwiki/"
 _MAX_DIRECTORY_QUERY_BYTES = 7600
 _DIRECTORY_PAGE_WAIT_SECONDS = 10
 _CONTRIBUTOR_WAIT_SECONDS = 3
@@ -789,7 +791,7 @@ def _browser_request(request: Request) -> tuple[Request, str | None]:
             },
             receive=request.receive,
         )
-    if path in {
+    if path.startswith(_ENGLISH_NEWSLETTER) or path in {
         *_PAGE_ROUTES["native_pages"],
         article_badges.ROUTE,
         enwiki_articles.ROUTE,
@@ -1416,6 +1418,10 @@ class _PublicViews:
         navigation = _navigation(request, locale)
         if path == "/checks/":
             return self._checks(request, parameters, locale, navigation)
+        if path.startswith(_ENGLISH_NEWSLETTER):
+            return self._english_newsletter(
+                request.path_params.get("issue"), locale, navigation
+            )
         if path == enwiki_articles.ROUTE:
             return self._enwiki_articles_page(
                 parameters, locale, navigation, now
@@ -1424,16 +1430,50 @@ class _PublicViews:
             "/quality-authorship/": self._article_list_redirect,
             "/article-list/": self._quality_analysis_page,
         }.get(path)
-        if saved_tool is not None:
-            return saved_tool(parameters, locale, navigation)
-        return self._cacheable_page(
-            path,
-            parameters,
-            locale,
-            navigation,
-            now=now,
-            observation_generation=observation_generation,
+        return (
+            saved_tool(parameters, locale, navigation)
+            if saved_tool is not None
+            else self._cacheable_page(
+                path,
+                parameters,
+                locale,
+                navigation,
+                now=now,
+                observation_generation=observation_generation,
+            )
         )
+
+    def _english_newsletter(
+        self, key: str | None, locale: str, navigation: dict[str, object]
+    ) -> Response:
+        """Select a published translation or the issue index.
+
+        Returns:
+            Native HTML or a localized selection or archive error.
+        """
+        if key is not None and not re.fullmatch(r"[0-9]{8}", key):
+            return _page_error("page.not_found", locale, HTTPStatus.NOT_FOUND)
+        try:
+            archive = read_archive(self.runtime)
+        except OSError, ValueError:
+            return _page_error(
+                "enwiki_newsletter.unavailable",
+                locale,
+                HTTPStatus.SERVICE_UNAVAILABLE,
+            )
+        issue = None
+        if key is not None:
+            issue = next(
+                (item for item in archive.issues if item.date == key), None
+            )
+            if issue is None:
+                return _page_error(
+                    "page.not_found", locale, HTTPStatus.NOT_FOUND
+                )
+        content = pages.render_enwiki_newsletter(
+            archive, issue, locale, navigation
+        )
+        return self._native_document(content, locale)
 
     def _cacheable_page(  # ruff: ignore[too-many-arguments]
         self,
@@ -3898,6 +3938,7 @@ def create_app(runtime: Path, assets: Path = _ASSETS) -> Website:
     http.state.page_cache = views.pages
     routes = (
         *((route, views.page) for route in page_routes),
+        (_ENGLISH_NEWSLETTER + "{issue}/", views.page),
         *((route, views.api) for route in ("/api/config", *buffered_api)),
         ("/healthz", _health),
         (
@@ -3932,7 +3973,10 @@ def create_app(runtime: Path, assets: Path = _ASSETS) -> Website:
         Returns:
             Which buffer limits apply before dispatch.
         """
-        if request.scope["path"] not in buffered:
+        path = request.scope["path"]
+        if path.startswith(_ENGLISH_NEWSLETTER):
+            return Buffering.CUSTOM
+        if path not in buffered:
             return Buffering.NONE
         if _prepared_variant(request) is not None:
             return Buffering.PREPARED

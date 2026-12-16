@@ -101,6 +101,7 @@ class NavigationTests(unittest.TestCase):
                 assert re.findall(r'<a href="([^"]+)"', tools_menu) == [
                     "/checks/",
                     "/newsletter/",
+                    "/newsletter-enwiki/",
                 ]
                 about = render_about(None, locale)
                 assert 'href="/logs/"' not in about
@@ -127,6 +128,7 @@ class NavigationTests(unittest.TestCase):
                 "/badges/",
                 "/checks/",
                 "/about/",
+                "/newsletter-enwiki/",
                 "/newsletter/",
             ):
                 with self.subTest(locale=locale, path=path):

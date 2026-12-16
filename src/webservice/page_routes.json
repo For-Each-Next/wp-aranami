@@ -11,6 +11,7 @@
     "/newsletter/": "newsletter.heading"
   },
   "native_pages": {
+    "/newsletter-enwiki/": "nav.enwiki_newsletter",
     "/quality-history/": "quality_analysis.guide_quality",
     "/quality-history-enwiki/": "quality_history.enwiki_heading"
   },

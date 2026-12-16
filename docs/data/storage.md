@@ -561,3 +561,25 @@ new frames above the ceiling alone. In that case confirmed counts can
 omit the interrupted batch. Keep the completion record to prevent a
 later command from starting the same migration again. A missing record
 disables compaction. An invalid or mismatched record requires review.
+
+## English newsletter translations
+
+The maintainer prepares the Chinese translations outside Toolforge.
+Keep them outside Git and the deployment payload. The web reader selects
+one regular UTF-8 file at `data/newsletter-enwiki.json` (8 MiB maximum).
+Schema 1 stores the English index revision, translation model and an
+ordered list of issues. Each has its eight-digit date, English revision,
+publication status and sections. Each section supplies a unique local
+anchor, English subpage or text fragment, source revision, translated
+title and blocks of text. Blocks identify paragraphs, questions, lists,
+headings, quotations, code or table rows. Each line is a sequence of
+plain strings and pairs of label and absolute HTTP(S) URL. HTML in a
+string stays literal text.
+
+Validate the complete file locally with the archive reader and check the
+original links and attribution before uploading. Under the tool account,
+stage a regular file beside the destination. Verify its SHA-256 against
+the reviewed copy, retain the previous file if present and rename the
+validated file into place atomically. Keep the published archive across
+code changes. Restore a verified copy the same way if needed. No job
+collects, modifies or retires these translations.

@@ -438,3 +438,10 @@ Offline examples cover
 [Pageviews gaps](../../tests/unit/test_pageviews_cache.py),
 [section failures](../../tests/toolforge/test_section_cache.py) and
 [prepared responses](../../tests/toolforge/test_prepared_pages.py).
+
+## English newsletter translations
+
+Keep one validated translation archive per web process, keyed by its
+regular file identity. An atomic replacement invalidates the cached
+selection. Missing or invalid inputs cannot serve an older copy.
+The web service renders the requested language and issue on demand.

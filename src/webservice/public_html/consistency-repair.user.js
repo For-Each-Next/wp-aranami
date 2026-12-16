@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name              Aranami consistency corrections
 // @namespace         https://aranami.toolforge.org/
-// @version           2026.1216.7
+// @version           2026.1216.8
 // @description       Open the native wiki diff using a repair prepared on Aranami.
 // @match             https://aranami.toolforge.org/checks/*
 // @match             https://zh.wikipedia.org/w/index.php*

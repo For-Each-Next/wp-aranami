@@ -2181,6 +2181,76 @@
     "zh-hans": "简讯草稿",
     "zh-hant": "簡訊草稿"
   },
+  "nav.enwiki_newsletter": {
+    "en": "English Wikipedia newsletter",
+    "zh-hans": "英维游戏专题简讯",
+    "zh-hant": "英維遊戲專題簡訊"
+  },
+  "enwiki_newsletter.month": {
+    "en": "{month}",
+    "zh-hans": "{month}刊",
+    "zh-hant": "{month}刊"
+  },
+  "enwiki_newsletter.year": {
+    "en": "{year}",
+    "zh-hans": "{year}年",
+    "zh-hant": "{year}年"
+  },
+  "enwiki_newsletter.source": {
+    "en": "Original",
+    "zh-hans": "原文",
+    "zh-hant": "原文"
+  },
+  "enwiki_newsletter.revision": {
+    "en": "Source revision",
+    "zh-hans": "翻译所据版本",
+    "zh-hant": "翻譯所據版本"
+  },
+  "enwiki_newsletter.index": {
+    "en": "English index",
+    "zh-hans": "英文目录",
+    "zh-hant": "英文目錄"
+  },
+  "enwiki_newsletter.back": {
+    "en": "All issues",
+    "zh-hans": "返回目录",
+    "zh-hant": "返回目錄"
+  },
+  "enwiki_newsletter.history": {
+    "en": "Page history",
+    "zh-hans": "修订历史",
+    "zh-hant": "修訂歷史"
+  },
+  "enwiki_newsletter.intro": {
+    "en": "Chinese translations of the English Wikipedia WikiProject Video games Newsletter. The dates and advice reflect the original issues.",
+    "zh-hans": "这里收录英语维基百科电子游戏专题简讯的中译文。文中的日期和编辑建议沿用原刊的说法。",
+    "zh-hant": "這裡收錄英語維基百科電子遊戲專題簡訊的中譯文。文中的日期和編輯建議沿用原刊的說法。"
+  },
+  "enwiki_newsletter.credit": {
+    "en": "{model} (AI) translated this issue into Chinese from the {original} by English Wikipedia contributors. Routine statistics and promotion lists are omitted. The original text and translation are available under {license}.",
+    "zh-hans": "本页由 {model}（AI 模型）翻译。{original}由英语维基百科编者撰写。译文省略了例行统计和评级变动清单。原文和译文均按 {license} 协议发布。",
+    "zh-hant": "本頁由 {model}（AI 模型）翻譯。{original}由英語維基百科編者撰寫。譯文省略了例行統計和評級變動清單。原文和譯文均按 {license} 協議發布。"
+  },
+  "enwiki_newsletter.original": {
+    "en": "original newsletter",
+    "zh-hans": "简讯原文",
+    "zh-hant": "簡訊原文"
+  },
+  "enwiki_newsletter.draft": {
+    "en": "Unpublished draft",
+    "zh-hans": "未发表的草稿",
+    "zh-hant": "未發表的草稿"
+  },
+  "enwiki_newsletter.unreleased": {
+    "en": "Not formally published",
+    "zh-hans": "未正式发行",
+    "zh-hant": "未正式發行"
+  },
+  "enwiki_newsletter.unavailable": {
+    "en": "The newsletter translations are temporarily unavailable. Please try again later.",
+    "zh-hans": "简讯译文暂时无法读取，请稍后再试。",
+    "zh-hant": "簡訊譯文暫時無法讀取，請稍後再試。"
+  },
   "nav.article_lists": {
     "en": "Article lists",
     "zh-hans": "条目列表",
