@@ -619,10 +619,20 @@
     "zh-hans": "被标记为小小作品",
     "zh-hant": "被標記為小小作品"
   },
+  "activity.action.substub_attributed": {
+    "en": "is tagged as a substub",
+    "zh-hans": "标记为小小作品",
+    "zh-hant": "標記為小小作品"
+  },
   "activity.action.llmprod": {
     "en": "is proposed for removal as suspected AI-generated content",
     "zh-hans": "因疑似由人工智能生成而被提议移除",
     "zh-hant": "因疑似由人工智能生成而被提議移除"
+  },
+  "activity.action.llmprod_attributed": {
+    "en": "is proposed for removal as suspected AI-generated content",
+    "zh-hans": "提出移除疑似人工智能生成内容",
+    "zh-hant": "提出移除疑似人工智能生成內容"
   },
   "activity.action.cfd": {
     "en": "is nominated for category discussion",

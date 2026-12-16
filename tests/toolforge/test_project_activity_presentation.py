@@ -241,6 +241,73 @@ class ProjectActivityPresentationTests(TestCase):
                 assert f"</small>{after_shortcuts}{reason}" in known
                 assert f"{unattributed}{reason}" in unknown
 
+    def test_substub_and_ai_removal_credit_the_editor_once(self) -> None:
+        """Keep the Chinese byline next to the action in every view."""
+        discussion = "https://zh.wikipedia.org/wiki/Talk:Games"
+        for kind, fields, simplified, traditional in (
+            (
+                "substub",
+                {"opening_kind": "tag"},
+                "标记为小小作品",
+                "標記為小小作品",
+            ),
+            (
+                "llmprod",
+                {
+                    "discussion_url": discussion,
+                    "discussion_kind": "discussion",
+                },
+                "提出移除疑似人工智能生成内容",
+                "提出移除疑似人工智能生成內容",
+            ),
+        ):
+            common = {**_ARTICLE, "kind": kind, **fields}
+            alerts = [
+                {
+                    **common,
+                    "page_id": 1,
+                    "nominator": "Editor",
+                    "started_at": "2026-10-17T10:00:00Z",
+                },
+                {**common, "page_id": 2, "started_at": "2026-10-16T10:00:00Z"},
+            ]
+            snapshot = {"project_alerts": {"items": alerts}}
+            for locale, action in (
+                ("zh-hans", simplified),
+                ("zh-hant", traditional),
+            ):
+                with self.subTest(kind=kind, locale=locale):
+                    native = _activity(
+                        render_dashboard(snapshot, None, None, locale, _NOW)
+                    )
+                    assert native == _activity(
+                        render_reader_observations("/", snapshot, locale, _NOW)
+                    )
+                    with browser_document("/?render=html", data_only=True):
+                        model = render_dashboard(
+                            snapshot, None, None, locale, _NOW
+                        )
+                    (group,) = json.loads(model)["context"][
+                        "project_activity"
+                    ]["groups"]
+                    known, unknown = (
+                        entry["sentence"] for entry in group["entries"]
+                    )
+                    assert known in native
+                    assert unknown in native
+                    assert known.count("由<a ") == 1
+                    assert "User_talk%3AEditor" in known
+                    assert "Special%3AContributions%2FEditor" in known
+                    assert f"</small>{action}" in known
+                    fallback = Interface(locale).text(
+                        f"activity.action.{kind}"
+                    )
+                    assert fallback not in known
+                    assert fallback in unknown
+                    assert "由<a " not in unknown
+                    if kind == "llmprod":
+                        assert discussion in known
+
     def test_participation_breakdowns_distinguish_zero_and_unknown(
         self,
     ) -> None:

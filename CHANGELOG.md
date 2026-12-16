@@ -1,5 +1,11 @@
 # Aranami changelog
 
+## 2026.1216.7 · 16 December 2026
+
+- Credit the editor directly in Chinese project activity entries for
+  substub tags and proposed removal of suspected AI-generated content.
+  Keep the original wording when no editor is known.
+
 ## 2026.1216.6 · 16 December 2026
 
 - Read the publication registry at its new title, `Module:PJ:VG/NL/data`.

@@ -1505,11 +1505,11 @@ class _Page:
             elif kind == "speedy" and item.get("opening_kind") == "tag":
                 key = "activity.speedy_tag_attributed"
                 action_key += "_attributed"
-            elif item.get("opening_kind") == "tag" and kind != "notability":
-                key = "activity.tag_attributed"
             elif (active := f"{action_key}_attributed") in catalog():
                 key = "activity.attributed"
                 action_key = active
+            elif item.get("opening_kind") == "tag":
+                key = "activity.tag_attributed"
             else:
                 key = "activity.alert_attributed"
         fields["action"] = escape(self.text(action_key))

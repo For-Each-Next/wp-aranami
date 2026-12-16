@@ -492,6 +492,14 @@ If a report is unavailable, keep the notice and show the row only when
 there are entries to display. Native pages, reader updates and Vue use
 the same saved groups and existing dashboard cache keys.
 
+In Chinese project activity entries, put the linked editor and shortcuts
+before the action when a substub tag or a proposed removal of suspected
+AI-generated content has a known initiator. Use 由…標記為小小作品 and
+由…提出移除疑似人工智能生成內容 with the corresponding simplified
+forms. Keep the date, article links and discussion link. When no editor
+is known, keep the unattributed action without a byline. Apply the same
+wording to the native dashboard, reader updates and Vue.
+
 **In the news candidates** (ITNC) follows DYKN and links to
 `#project-activity-itnc` when nominations are available. Use the saved
 project alerts for candidates still on the board. Show the nomination
