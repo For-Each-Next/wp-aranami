@@ -1,18 +1,18 @@
-.translation,
-.translation-index {
+.translation {
     max-inline-size: 48rem;
     overflow-wrap: anywhere;
     line-height: 1.8;
 }
 
 .translation-index,
-.translation-index ul,
 .translation :is(ol, ul) {
     padding-inline-start: var(--spacing-150);
 }
 
 .translation-index > li {
-    margin-block-end: var(--spacing-75);
+    margin-block-end: var(--spacing-25);
+    line-height: 1.75;
+    overflow-wrap: anywhere;
 }
 
 .translation-index > li > a:first-child {
@@ -20,7 +20,18 @@
 }
 
 .translation-index ul {
-    margin-block: var(--spacing-25);
+    display: inline;
+    margin: 0;
+    padding: 0;
+}
+
+.translation-index ul > li {
+    display: inline-block;
+    max-inline-size: 100%;
+}
+
+.translation-original {
+    white-space: nowrap;
 }
 
 .translation-source {

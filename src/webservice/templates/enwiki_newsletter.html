@@ -66,10 +66,11 @@
       <ul class="translation-index">
         {% for item in issues %}
           {% set url = '/newsletter-enwiki/' ~ item.date ~ '/' %}
-          <li id="issue-{{ item.date }}"><a href="{{ url }}">{{ issue_label(item.date) }}</a>（{{ original(item) }}）{{ status(item) }}
+          <li id="issue-{{ item.date }}"><a href="{{ url }}">{{ issue_label(item.date) }}</a><span class="translation-original">（{{ original(item) }}）</span>{{ status(item) }}
+            <span aria-hidden="true">—</span>
             <ul lang="{{ text_language }}">
               {% for section in item.sections %}
-                <li><a href="{{ url }}#{{ section.anchor }}">{{ line(section.title, false) }}</a>（<span lang="{{ language_tag }}">{{ original(item, section) }}</span>）</li>
+                <li><a href="{{ url }}#{{ section.anchor }}">{{ line(section.title, false) }}</a><span class="translation-original" lang="{{ language_tag }}">（{{ original(item, section) }}）</span></li>
               {% endfor %}
             </ul>
           </li>

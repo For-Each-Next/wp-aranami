@@ -107,7 +107,7 @@ and response formats.
 ## Read the English project newsletter
 
 Open [English Wikipedia newsletter](https://aranami.toolforge.org/newsletter-enwiki/) under **Tools**.
-Select a month to read the issue in Chinese or a title beneath it to go
+Select a month to read the issue in Chinese or a title on its row to go
 straight to that section. For example, [July 2008](https://aranami.toolforge.org/newsletter-enwiki/20080709/)
 includes [writing about reception](https://aranami.toolforge.org/newsletter-enwiki/20080709/#feature).
 The original links beside each title lead to English Wikipedia. The issue

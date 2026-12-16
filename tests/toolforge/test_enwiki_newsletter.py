@@ -95,6 +95,9 @@ class EnglishNewsletterTests(unittest.TestCase):
         assert f'href="{_ISSUE}">2012年3月刊</a>' in index.text
         assert f'href="{_ISSUE}#feature">專題：測試</a>' in index.text
         assert f'href="{_ISSUE}#interview">訪談：Reader</a>' in index.text
+        assert index.text.count('<span aria-hidden="true">—</span>') == 1
+        originals = index.text.count('class="translation-source"')
+        assert index.text.count('class="translation-original"') == originals
         assert f'href="{_SOURCE}{_KEY}#:~:text=Feature"' in index.text
         assert f'href="{_SOURCE}{_KEY}/Interview"' in index.text
         assert "未發表的草稿" in index.text

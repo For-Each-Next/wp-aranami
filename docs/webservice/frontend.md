@@ -616,12 +616,15 @@ read. Keep the last valid view while waiting for recovery.
 
 ## Read archived newsletters
 
-The Tools menu links to the chronological index. Issue titles open their
-own page. Each nested title goes to a stable section fragment on that page.
+The Tools menu links to the chronological index. Display each issue on
+one line when space permits. Separate the month from the inline section
+list with a dash. Allow long entries to wrap on small screens. Issue
+titles open their own page. Each section title goes to a stable fragment.
 Both levels also link to the English source. Credit English Wikipedia
 contributors, identify the translation model, link the license and retain
 original link destinations, including those in interviews. Preserve the
-index's publication notes. Leave out routine statistics and promotion lists.
+index's publication notes. Omit routine statistics, promotion lists and
+Main Page roundups. Skip empty sections and issues.
 
 Use the site's three interface languages. The translation is Chinese,
 with Traditional Chinese as the reading text in the English interface.

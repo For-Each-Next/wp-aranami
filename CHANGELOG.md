@@ -1,5 +1,10 @@
 # Aranami changelog
 
+## 2026.1216.9 · 16 December 2026
+
+- Browse each translated newsletter issue and its section links on a
+  single row. Long titles wrap to fit smaller screens.
+
 ## 2026.1216.8 · 16 December 2026
 
 - Read Chinese translations of the English Video games newsletter under
