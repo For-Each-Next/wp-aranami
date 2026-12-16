@@ -98,10 +98,15 @@ from interface messages, configuration and service status.
   Invalid requests commonly return 400, absent routes or resources 404.
   An invalid or repeated newsletter issue returns 400 with the
   `page.invalid_request` alert in the selected interface language.
-- Four buffered requests can occupy the ASGI delivery slots at once for
-  pages other than logs and for status, dashboard, repair and live JSON.
-  ASGI sends bodies in chunks of at most 64 KiB. Log downloads stream a
-  fixed length measured at open time.
+- ASGI admits up to four buffered requests at once for pages other than
+  logs and for status, dashboard, repair and live JSON. At most three
+  requests that cannot use a prepared view may occupy those slots. This
+  lets a default request such as `/newsletter/` proceed while custom
+  queries are busy. Eligibility follows the same route and controls as
+  prepared lookup. A miss still renders locally and all visibility
+  checks apply. After admission the server skips requests that have
+  already disconnected. ASGI sends bodies in chunks of at most 64 KiB.
+  Log downloads stream a fixed length measured at open time.
 - Dynamic responses default to `no-store`. The [HTTP policy](../../src/webservice/http.py)
   restricts scripts, styles, forms and page images to the same origin,
   prevents framing and permits the Toolforge status socket. Ordinary

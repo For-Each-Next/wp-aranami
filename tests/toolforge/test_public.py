@@ -29,6 +29,7 @@ from status_fixtures import executions, status_snapshot
 from uvicorn import Config, Server
 from websockets.sync.client import connect
 
+from data.caching.http_views import Document, PreparedViews
 from data.runtime.completion import new_pages_identity, record_completion
 from data.runtime.events import event_extra
 from data.runtime.status import (
@@ -51,6 +52,7 @@ from shared.toolforge.state import (
 )
 from webservice.http import accepts_gzip
 from webservice.pages import render_dashboard
+from webservice.prepared_pages import Variant
 from webservice.server import create_app, main
 
 if TYPE_CHECKING:
@@ -96,6 +98,7 @@ async def _exchange(
     *,
     on_send: Callable[[Message], None] | None = None,
     body: bytes = b"",
+    disconnected: asyncio.Event | None = None,
 ) -> list[Message]:
     """Observe messages that HTTP clients normalize or buffer.
 
@@ -114,6 +117,8 @@ async def _exchange(
         """
         nonlocal body_sent
         if body_sent:
+            if disconnected is not None and disconnected.is_set():
+                return {"type": "http.disconnect"}
             await asyncio.Future()
         body_sent = True
         return {"type": "http.request", "body": body, "more_body": False}
@@ -1129,12 +1134,19 @@ class PublicWebsiteTests(unittest.TestCase):  # ruff: ignore[too-many-public-met
         )
 
     def test_large_responses_share_slots_through_delivery(self) -> None:
-        """Queue status responses while assets remain responsive."""
+        """Keep prepared drafts available while status reads queue."""
+        key = Variant("/newsletter/", "en").key
+        PreparedViews(self.runtime).publish(
+            dt.datetime.now(dt.UTC),
+            lambda: {key: ("fixture",)},
+            lambda _: Document(b"saved draft"),
+        )
 
         async def exercise() -> None:
             """Hold responses while more requests arrive."""
             entered = asyncio.Event()
             release = asyncio.Event()
+            disconnected = asyncio.Event()
             pending = peak = 0
             original = self.app.http
 
@@ -1143,19 +1155,19 @@ class PublicWebsiteTests(unittest.TestCase):  # ruff: ignore[too-many-public-met
                 receive: Receive,
                 send: Send,
             ) -> None:
-                """Keep status responses in flight."""
+                """Hold buffered responses through the final send."""
                 nonlocal pending, peak
-                if scope["path"] != "/api/status":
+                if scope["path"] not in {"/api/status", "/newsletter/"}:
                     await original(scope, receive, send)
                     return
                 pending += 1
                 peak = max(peak, pending)
-                if pending == 4:
-                    entered.set()
 
                 async def hold_body(message: Message) -> None:
                     """Wait for the test to release the response."""
                     if message["type"] == "http.response.body":
+                        if scope["path"] == "/newsletter/":
+                            entered.set()
                         await release.wait()
                     await send(message)
 
@@ -1166,11 +1178,17 @@ class PublicWebsiteTests(unittest.TestCase):  # ruff: ignore[too-many-public-met
 
             with patch.object(self.app, "http", delayed):
                 requests = [
-                    asyncio.create_task(_exchange(self.app, "/api/status"))
-                    for _ in range(6)
+                    asyncio.create_task(_exchange(self.app, path))
+                    for path in ["/api/status"] * 6 + ["/newsletter/"] * 2
                 ]
+                abandoned = asyncio.create_task(
+                    _exchange(
+                        self.app, "/api/status", disconnected=disconnected
+                    )
+                )
                 try:
                     await asyncio.wait_for(entered.wait(), timeout=5)
+                    disconnected.set()
                     asset = await asyncio.wait_for(
                         _exchange(self.app, "/styles.css"),
                         timeout=5,
@@ -1180,10 +1198,16 @@ class PublicWebsiteTests(unittest.TestCase):  # ruff: ignore[too-many-public-met
                 finally:
                     release.set()
                     responses = await asyncio.gather(*requests)
+                    skipped = await abandoned
+            assert skipped == []
             assert peak == 4
             assert all(
                 result[0]["status"] == HTTPStatus.OK for result in responses
             )
+            for result in responses[-2:]:
+                headers = dict(result[0]["headers"])
+                assert headers[b"server-timing"].startswith(b"prepared;")
+                assert result[1]["body"] == b"saved draft"
 
         asyncio.run(exercise())
 

@@ -100,7 +100,12 @@ from webservice import (
     prepared_pages,
     reader_observations,
 )
-from webservice.asgi import LiveSocket, SocketDisconnectError, Website
+from webservice.asgi import (
+    Buffering,
+    LiveSocket,
+    SocketDisconnectError,
+    Website,
+)
 from webservice.assessment_history import chart_data
 from webservice.asset_cache import AssetCache
 from webservice.consistency import (
@@ -794,6 +799,23 @@ def _explicit_language(request: Request) -> str | None:
     )
 
 
+def _prepared_variant(
+    request: Request, locale: str = "en"
+) -> prepared_pages.Variant | None:
+    """Match the same controls for queue admission and prepared reads.
+
+    Returns:
+        The selected variant, or none for a custom or invalid request.
+    """
+    if (
+        request.scope["path"] != prepared_pages.DASHBOARD_API
+        and "lang" in request.query_params
+        and _explicit_language(request) is None
+    ):
+        return None
+    return prepared_pages.select(request, locale)
+
+
 def _browser_request(request: Request) -> tuple[Request, str | None]:
     """Select the document representation and normalize its route query.
 
@@ -1159,12 +1181,13 @@ class _PublicViews:
         Returns:
             Prepared bytes, or a local read for a custom or cold view.
         """
-        if "lang" not in request.query_params or _explicit_language(request):
-            saved = prepared_pages.lookup(
-                self.prepared, request, _request_locale(request)
-            )
-            if saved is not None:
-                return saved
+        saved = prepared_pages.lookup(
+            self.prepared,
+            request,
+            _prepared_variant(request, _request_locale(request)),
+        )
+        if saved is not None:
+            return saved
         return prepared_pages.render_current(
             self.prepared, request, lambda: self._render_page(request)
         )
@@ -2960,7 +2983,9 @@ class _PublicViews:
             )
         if kind == "consistency-repair":
             return self._consistency_repair_api(request)
-        saved = prepared_pages.lookup(self.prepared, request, "en")
+        saved = prepared_pages.lookup(
+            self.prepared, request, _prepared_variant(request)
+        )
         if saved is not None:
             return saved
         return prepared_pages.render_current(
@@ -4097,14 +4122,23 @@ def create_app(runtime: Path, assets: Path = _ASSETS) -> Website:
             response_class=Response,
             response_model=None,
         )
+    buffered = {*page_routes, *buffered_api, "/api/live"} - {"/logs/"}
+
+    def buffering(request: Request) -> Buffering:
+        """Select the delivery limit for a validated request.
+
+        Returns:
+            Which buffer limits apply before dispatch.
+        """
+        if request.scope["path"] not in buffered:
+            return Buffering.NONE
+        if _prepared_variant(request) is not None:
+            return Buffering.PREPARED
+        return Buffering.CUSTOM
+
     return Website(
         http,
-        buffered_paths=frozenset({
-            *page_routes,
-            *buffered_api,
-            "/api/live",
-        })
-        - {"/logs/"},
+        buffering=buffering,
         validate=_validate_request,
         policy=_response_policy,
         socket=views.live_socket,

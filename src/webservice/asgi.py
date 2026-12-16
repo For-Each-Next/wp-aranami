@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import json
-from contextlib import suppress
+from contextlib import nullcontext, suppress
+from enum import Enum, auto
 from http import HTTPStatus
 from typing import TYPE_CHECKING
 
@@ -88,6 +89,14 @@ class LiveSocket:
         self.connected = False
 
 
+class Buffering(Enum):
+    """Classify requests before reading any saved content."""
+
+    NONE = auto()
+    PREPARED = auto()
+    CUSTOM = auto()
+
+
 class Website:
     """Serve saved pages with isolated routing and explicit startup."""
 
@@ -95,7 +104,7 @@ class Website:
         self,
         http: FastAPI,
         *,
-        buffered_paths: frozenset[str],
+        buffering: Callable[[Request], Buffering],
         validate: Callable[[Request], Response | None],
         policy: Callable[[Request, Response], Response],
         socket: Callable[[LiveSocket], Awaitable[None]],
@@ -103,8 +112,11 @@ class Website:
         """Bind views, transport policy and service observers."""
         self.http = http
         self.state = http.state
-        self._buffered_paths = buffered_paths
+        self._buffering = buffering
         self._buffered_slots = asyncio.BoundedSemaphore(_MAX_BUFFERED_REQUESTS)
+        self._custom_slots = asyncio.BoundedSemaphore(
+            _MAX_BUFFERED_REQUESTS - 1
+        )
         self._validate = validate
         self._policy = policy
         self._socket = socket
@@ -171,8 +183,21 @@ class Website:
                     or message.get("more_body", False),
                 })
 
-        if scope["path"] in self._buffered_paths:
-            async with self._buffered_slots:
-                await self.http(scope, receive, send_chunks)
-        else:
-            await self.http(scope, receive, send_chunks)
+        await self._dispatch(request, receive, send_chunks)
+
+    async def _dispatch(
+        self, request: Request, receive: Receive, send: Send
+    ) -> None:
+        """Keep one delivery slot available for prepared views."""
+        mode = self._buffering(request)
+        if mode is Buffering.NONE:
+            await self.http(request.scope, receive, send)
+            return
+
+        # Wait for custom capacity before taking a shared delivery slot.
+        admission = (
+            self._custom_slots if mode is Buffering.CUSTOM else nullcontext()
+        )
+        async with admission, self._buffered_slots:
+            if not await request.is_disconnected():
+                await self.http(request.scope, receive, send)

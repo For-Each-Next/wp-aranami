@@ -116,8 +116,11 @@ def variants() -> Iterator[Variant]:
                 yield Variant(path, locale, "fragment")
 
 
-def _variant(request: Request, locale: str) -> Variant | None:
+def select(request: Request, locale: str) -> Variant | None:
     """Choose a cached variant only for identical validated controls.
+
+    Eligibility is independent of the negotiated page locale. Admission
+    can check the controls before the worker resolves the locale.
 
     Returns:
         A public key or none for request-specific selections.
@@ -211,14 +214,13 @@ def render_current(
 
 
 def lookup(
-    cache: PreparedViews, request: Request, locale: str
+    cache: PreparedViews, request: Request, variant: Variant | None
 ) -> Response | None:
     """Serve prepared bytes with the live route's negotiation policy.
 
     Returns:
         An immutable body, conditional response or cold cache miss.
     """
-    variant = _variant(request, locale)
     if variant is None:
         return None
     start = perf_counter()

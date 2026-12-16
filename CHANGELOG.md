@@ -1,5 +1,11 @@
 # Aranami changelog
 
+## 2026.1216.2 · 16 December 2026
+
+- Keep a request slot available for prepared pages such as the newsletter
+  when custom queries are busy. Skip queued requests if the reader has
+  already disconnected.
+
 ## 2026.1216.1 · 16 December 2026
 
 - Keep a submitted contribution period when sorting, paging or searching
