@@ -56,7 +56,7 @@ from webservice.quality_analysis import (
     contribution_weights,
     contributor_names,
     coverage_diagnostic_url,
-    prose_thousands,
+    prose_label,
     weighted_measurement,
     weighted_page_score,
 )
@@ -961,7 +961,10 @@ def _authors_page(
         incomplete |= missing
         if main:
             measurements = author_contribution_measurements(
-                contributions, ids, weights
+                contributions,
+                ids,
+                weights,
+                ten_thousands=interface.message_locale != "en",
             )
             authors.append(
                 _author_totals(author, len(main), measurements, interface)
@@ -1056,7 +1059,7 @@ def _author_page(
             )
         if contributions:
             article.update(
-                characters_label=prose_thousands(row["prose_characters"]),
+                characters_label=prose_label(row["prose_characters"]),
                 prose_characters=row["prose_characters"],
                 source_label=kilobyte_label(row["source_bytes"]),
                 source_bytes=row["source_bytes"],

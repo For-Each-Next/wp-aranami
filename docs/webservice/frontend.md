@@ -262,19 +262,31 @@ period. Reset the inputs after a successful clear if the reader has not
 edited them since. Below the date controls, announce a pending or failed
 change together with the period the table still shows, including all
 dates when the table has no date filter. Allow the reader to retry.
-With or without a date range, show prose in thousands of Chinese
-characters or English words to one decimal place. Round source bytes
-up to whole decimal kB. Sort by the underlying counts.
+In the contributor list the interface language sets the scale. The
+source wiki determines whether prose counts characters or words.
+Use the same units before and after filtering by article or date.
+
+| Interface | Chinese prose | English prose | Weighted contribution |
+| --- | --- | --- | --- |
+| Traditional Chinese | 45.28萬字 | 45.28萬詞 | 240.0萬 |
+| Simplified Chinese | 45.28万字 | 45.28万词 | 240.0万 |
+| English | 452.8k chars | 452.8k words | 2 400k |
+
+Keep the existing precision of 100 characters or words and 1,000
+points. Round source bytes up to whole decimal kB in every language.
+Sort by the underlying counts. Keep article and profile tables on their
+existing scales.
 
 The Chinese project directory adds **Weighted contribution** at
 `column=6` for `view=authors`. Keep the other contributor sort keys and
 the default prose ordering. Compute [weighted totals](quality-analysis.md#check-contributor-credit)
 from the same saved grades, author evidence and confirmed filters as the
 prose column. Use the exact integer or null in the prepared and dynamic
-models, including summary author totals. For display, divide the final
-sum by 1,000 and discard the fractional part. Group the digits with thin
-spaces in native and Vue views, including after local filtering. Explain
-the unit in the help text. The first click sorts by the full score in
+models, including summary author totals. Discard the remainder below
+1,000 points only after summing. Group the digits with thin spaces in
+native and Vue views, including after local filtering. Explain how credit
+is calculated and sorted in both help texts. Leave display conversions
+out of the descriptions. The first click sorts by the full score in
 descending order even after rearranging columns. Another click reverses
 the order. Missing values show a dash and sort last. The English project
 directory retains its own grade scale and rejects this contributor sort

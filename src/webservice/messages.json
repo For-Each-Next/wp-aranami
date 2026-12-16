@@ -4541,15 +4541,16 @@
     "zh-hans": "加权贡献",
     "zh-hant": "加權貢獻"
   },
+  "quality_authorship.weighted_unit": {"en": "k", "zh-hans": "万", "zh-hant": "萬"},
   "quality_authorship.article_weighted_hint": {
-    "en": "The editor’s surviving prose on this article multiplied by its current grade weight. The table shows whole thousands and sorts by the full score.",
-    "zh-hans": "将这名编者在本条目的贡献篇幅乘以当前品质权重。得分除以1,000后只显示整数部分，排序按原始得分。",
-    "zh-hant": "將這名編者在本條目的貢獻篇幅乘以目前品質權重。得分除以1,000後只顯示整數部分，排序按原始得分。"
+    "en": "The editor’s surviving prose on this article multiplied by its current grade weight. Sorting uses the full score.",
+    "zh-hans": "将这名编者在本条目的贡献篇幅乘以当前品质权重。按原始得分排序。",
+    "zh-hant": "將這名編者在本條目的貢獻篇幅乘以目前品質權重。按原始得分排序。"
   },
   "quality_authorship.weighted_hint": {
-    "en": "Multiply the editor’s prose on each page by its current grade weight and add the results. The table shows whole thousands and sorts by the full total. Unassessed, Stub and Start count 1, C 3, B 6, B+ 10, GA 15, A 21 and FA 28. Lists use the corresponding article weight.",
-    "zh-hans": "将编者在各条目的贡献篇幅乘以当前品质权重后相加。总分除以1,000后只显示整数部分，排序按原始总分。未评级、小、初为1，丙为3，乙为6，乙上为10，优良为15，甲为21，典范为28。列表采用对应条目的权重。",
-    "zh-hant": "將編者在各條目的貢獻篇幅乘以目前品質權重後相加。總分除以1,000後只顯示整數部分，排序按原始總分。未評級、小、初為1，丙為3，乙為6，乙上為10，優良為15，甲為21，典範為28。列表採用對應條目的權重。"
+    "en": "Multiply the editor’s prose on each page by its current grade weight and add the results. Sorting uses the full total. Unassessed, Stub and Start count 1, C 3, B 6, B+ 10, GA 15, A 21 and FA 28. Lists use the corresponding article weight.",
+    "zh-hans": "将编者在各条目的贡献篇幅乘以当前品质权重后相加。按原始总分排序。未评级、小、初为1，丙为3，乙为6，乙上为10，优良为15，甲为21，典范为28。列表采用对应条目的权重。",
+    "zh-hant": "將編者在各條目的貢獻篇幅乘以目前品質權重後相加。按原始總分排序。未評級、小、初為1，丙為3，乙為6，乙上為10，優良為15，甲為21，典範為28。列表採用對應條目的權重。"
   },
   "quality_authorship.period": {
     "en": "Contribution period",
@@ -4831,6 +4832,7 @@
     "zh-hant": "暫時無法取得英語維基百科的條目資料。請稍後再試。"
   },
   "enwiki_articles.words": {"en": "k words", "zh-hans": "千词", "zh-hant": "千詞"},
+  "enwiki_articles.contribution_unit": {"en": "k words", "zh-hans": "万词", "zh-hant": "萬詞"},
   "enwiki_articles.prose": {"en": "Prose length", "zh-hans": "篇幅", "zh-hant": "篇幅"},
   "enwiki_articles.prose_axis": {"en": "Word count", "zh-hans": "词数", "zh-hant": "詞數"},
   "enwiki_articles.prose_unit": {"en": "words", "zh-hans": "词", "zh-hant": "詞"},
@@ -5835,6 +5837,7 @@
     "zh-hans": "篇幅中位数",
     "zh-hant": "篇幅中位數"
   },
+  "quality_analysis.contribution_unit": {"en": "k chars", "zh-hans": "万字", "zh-hant": "萬字"},
   "quality_analysis.words": {
     "en": "k chars",
     "zh-hans": "千字",

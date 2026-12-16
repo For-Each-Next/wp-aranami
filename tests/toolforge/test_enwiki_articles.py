@@ -729,6 +729,10 @@ class EnglishProjectArticlesTests(TestCase):
         assert "contribution_days" not in result.text
         assert 'data-matrix-author="Threshold Editor"' in result.text
         assert 'data-contributed-prose data-sort="309"' in result.text
+        assert (
+            '>0.3<small class="analysis-unit" data-unit="k words">'
+            in result.text
+        )
         assert "data-weighted-contribution" not in result.text
         invalid = self.client.get(directory_url(path, {**dated, "column": 6}))
         assert invalid.status_code == HTTPStatus.BAD_REQUEST

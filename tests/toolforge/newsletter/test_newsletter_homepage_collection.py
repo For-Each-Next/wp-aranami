@@ -275,7 +275,7 @@ class NewsletterHomepageCollectionTests(TestCase):
         issue = render_issue(Issue.parse("2027-01"), facts)
         assert (
             issue["pages"][2]["text"].count(
-                "[[:Special:PermanentLink/100|12月16日最近逝世]]"
+                "[[:Special:PermanentLink/100|12月16日\uff0c「最近逝世」欄目]]"
             )
             == 2
         )

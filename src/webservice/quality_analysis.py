@@ -167,17 +167,18 @@ def _number(value: float | None) -> str:
     return "—" if value is None else grouped_number(value, decimals=0)
 
 
-def prose_thousands(value: int | None) -> str:
-    """Format a saved count in decimal thousands.
+def prose_label(value: int | None, *, ten_thousands: bool = False) -> str:
+    """Round a prose count to the nearest hundred before scaling.
 
     Returns:
-        A one-decimal measurement or an unknown value.
+        Thousands or ten thousands at the same precision, or a dash.
     """
-    return (
-        "—"
-        if value is None
-        else grouped_number((value + 50) // 100 / 10, decimals=1)
-    )
+    if value is None:
+        return "—"
+    hundreds = (value + 50) // 100
+    if ten_thousands:
+        return grouped_number(hundreds / 100, decimals=2)
+    return grouped_number(hundreds / 10, decimals=1)
 
 
 def _range(row: dict, prefix: str) -> str:
@@ -721,7 +722,7 @@ def article_rows(
             or importance_label(importance, interface),
             "importance_color": assessment_color(importance, "importance"),
             "importance_order": priorities.get(importance, ""),
-            "characters_label": prose_thousands(row.get("prose_characters")),
+            "characters_label": prose_label(row.get("prose_characters")),
             "contributors": contributors,
             "authorship_popup_id": f"quality-article-{page_id}-authorship",
             "authorship_popup_title": interface.text(
@@ -911,7 +912,7 @@ def _article_details(row: dict, saved: dict, interface: Interface) -> dict:
             "authorship",
         ),
         "length_status": saved.get("length_status"),
-        "characters_label": prose_thousands(row.get("prose_characters")),
+        "characters_label": prose_label(row.get("prose_characters")),
         "source_label": kilobyte_label(row.get("source_bytes")),
         "unknown": interface.text("data.unknown"),
     }
@@ -1042,7 +1043,7 @@ def _authorship_summary(source: dict, interface: Interface) -> list[dict]:
                 count=data["editors"],
             ),
             "prose_characters": data["prose_characters"],
-            "characters_label": prose_thousands(data["prose_characters"]),
+            "characters_label": prose_label(data["prose_characters"]),
             "raw_bytes": data["raw_bytes"],
             "bytes_label": kilobyte_label(data["raw_bytes"]),
             "share_label": f"{share * 100:.1f}%" if share is not None else "—",
@@ -1082,7 +1083,7 @@ def _editor(source: dict, interface: Interface) -> dict:
         "prose_characters": source.get("prose_characters"),
         "raw_bytes": raw_bytes,
         "share_label": f"{share * 100:.1f}%" if share is not None else "—",
-        "characters_label": prose_thousands(source.get("prose_characters")),
+        "characters_label": prose_label(source.get("prose_characters")),
         "bytes_label": kilobyte_label(raw_bytes),
         "bytes_title": _number(raw_bytes) if raw_bytes is not None else None,
     }
@@ -1351,16 +1352,21 @@ def weighted_page_score(row: dict, weights: dict[int, int]) -> int | None:
     return None if prose is None else prose * weights[row["page_id"]]
 
 
-def weighted_measurement(score: int | None) -> dict:
+def weighted_measurement(
+    score: int | None, *, ten_thousands: bool = False
+) -> dict:
     """Format a contributor's score for one page or a selection.
 
     Returns:
-        The exact ordering key and a label in whole thousands.
+        The exact ordering key and a label truncated to whole thousands.
     """
+    thousands = None if score is None else score // 1000
     return {
         "weighted_contribution": score,
-        "weighted_contribution_label": _number(
-            None if score is None else score // 1000
+        "weighted_contribution_label": (
+            grouped_number(thousands / 10, decimals=1)
+            if ten_thousands and thousands is not None
+            else _number(thousands)
         ),
     }
 
@@ -1369,6 +1375,8 @@ def author_contribution_measurements(
     contributions: list[tuple[int, int | None, int | None]],
     page_ids: set[int] | None,
     weights: dict[int, int] | None = None,
+    *,
+    ten_thousands: bool = False,
 ) -> dict[str, int | str | None]:
     """Measure a contributor's selected pages.
 
@@ -1378,12 +1386,18 @@ def author_contribution_measurements(
     totals = author_contribution_totals(contributions, page_ids, weights)
     measurements = {
         "contributed_prose": totals["prose"],
-        "contributed_prose_label": prose_thousands(totals["prose"]),
+        "contributed_prose_label": prose_label(
+            totals["prose"], ten_thousands=ten_thousands
+        ),
         "contributed_bytes": totals["bytes"],
         "contributed_bytes_label": kilobyte_label(totals["bytes"]),
     }
     if weights is not None:
-        measurements.update(weighted_measurement(totals["weighted"]))
+        measurements.update(
+            weighted_measurement(
+                totals["weighted"], ten_thousands=ten_thousands
+            )
+        )
     return measurements
 
 
@@ -1421,7 +1435,10 @@ def prepare_author_summaries(
                 name=name,
             ),
             **author_contribution_measurements(
-                author["contributions"], selected_ids, weights
+                author["contributions"],
+                selected_ids,
+                weights,
+                ten_thousands=interface.message_locale != "en",
             ),
         )
     authors.sort(
@@ -1496,7 +1513,7 @@ def prepare_author_articles(
                 **_author_article(catalog[page_id], significant_id),
                 "default_selected": True,
                 "prose_characters": prose,
-                "characters_label": prose_thousands(prose),
+                "characters_label": prose_label(prose),
                 "source_bytes": size,
                 "source_label": kilobyte_label(size),
             }
@@ -1736,6 +1753,7 @@ def quality_analysis_context(
                         "editor_bytes_hint",
                         "editor_characters_hint",
                         "words",
+                        "contribution_unit",
                         "authorship_details",
                         "article_details",
                         "created",
@@ -1769,6 +1787,9 @@ def quality_analysis_context(
                     )
                 },
                 "unknown": interface.text("data.unknown"),
+                "weighted_unit": interface.text(
+                    "quality_authorship.weighted_unit"
+                ),
                 "article": interface.text("quality_authorship.article"),
                 "talk": interface.text("activity.link.talk"),
                 "revision": interface.text("reports.source.revision"),

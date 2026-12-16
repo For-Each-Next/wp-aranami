@@ -130,13 +130,37 @@ test("the local contributor table weights only the selected measured prose", () 
     assert.equal(totals().weighted, null);
 });
 
-test("weighted totals display whole thousands while preserving the full sort value", () => {
-    const score = {dataset: {}};
-    const row = {querySelector: key => key === "[data-weighted-contribution]" ? score : {dataset: {}}};
-    for (const [weighted, label] of [[null, "—"], [0, "0"], [999, "0"], [1999, "1"], [3802467, "3\u2009802"]]) {
-        context.renderAuthorTotals(row, {prose: null, bytes: null, weighted});
-        assert.equal(score.textContent, label);
-        assert.equal(score.dataset.sort, weighted ?? "");
+test("local filters keep contributor units, raw ordering and kB in every language", () => {
+    function cell() {
+        return {dataset: {}, append(unit) { this.textContent += unit.textContent; }};
+    }
+    const prose = cell(), size = cell(), score = cell();
+    const cells = {"[data-contributed-prose]": prose, "[data-contributed-bytes]": size, "[data-weighted-contribution]": score};
+    const row = {querySelector: key => cells[key]};
+    for (const [lang, length, total] of [
+        ["zh-hant", "45.28萬字", "240.0萬"],
+        ["zh-hans", "45.28万字", "240.0万"],
+        ["en", "452.8k chars", "2\u2009400k"],
+    ]) {
+        const view = {document: {documentElement: {lang}, createElement: cell, querySelector: () => null}, initializeQualityChartControls() {}};
+        vm.runInNewContext(source, view);
+        const labels = {
+            contribution_unit: interfaceMessages["quality_analysis.contribution_unit"][lang],
+            weighted_unit: interfaceMessages["quality_authorship.weighted_unit"][lang],
+        };
+        const render = (prose, bytes, weighted) => view.renderAuthorTotals(row, {prose, bytes, weighted}, labels);
+        render(452750, 4100, 2400999);
+        assert.deepEqual([prose.textContent, size.textContent, score.textContent], [length, "5 kB", total]);
+        assert.deepEqual([prose.dataset.sort, size.dataset.sort, score.dataset.sort], [452750, 4100, 2400999]);
+        render(0, 0, 0);
+        assert.equal(prose.textContent, (lang === "en" ? "0.0" : "0.00") + labels.contribution_unit);
+        assert.equal(score.textContent, (lang === "en" ? "0" : "0.0") + labels.weighted_unit);
+        assert.equal(size.textContent, "0 kB");
+        render(null, null, null);
+        for (const item of [prose, size, score]) {
+            assert.equal(item.textContent, "—");
+            assert.equal(item.dataset.sort, "");
+        }
     }
 });
 

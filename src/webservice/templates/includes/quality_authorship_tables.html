@@ -93,8 +93,12 @@
 {% if id %} <a class="analysis-authorship-info" href="{{ url or ('#' ~ id) }}" aria-controls="{{ id }}" aria-haspopup="dialog" title="{{ title }}" aria-label="{{ title }}"{% if url %} data-quality-detail="{{ id }}"{% if significant %} data-significant-detail{% endif %} data-loading="{{ t.quality_analysis.loading_details }}" data-load-failed="{{ t.quality_analysis.details_failed }}"{% endif %}><svg{% if more %} class="analysis-more-authors"{% endif %} width="16" height="16" viewBox="0 0 20 20" aria-hidden="true" focusable="false"><use href="{{ asset_url('assets/icons/report-icons.svg') }}#circle-ellipsis"></use></svg></a>{% endif %}
 {%- endmacro %}
 
-{% macro measurement_unit(label) -%}
-<small class="analysis-unit" data-unit="{{ label | trim }}"> {{ label | trim }}</small>
+{% macro measurement_unit(label, joined=false) -%}
+<small class="analysis-unit" data-unit="{{ label | trim }}">{% if not joined %} {% endif %}{{ label | trim }}</small>
+{%- endmacro %}
+
+{% macro contribution_measurement(label, value, unit) -%}
+{{ label }}{% if value is not none and unit %}{{ measurement_unit(unit, joined=true) }}{% endif %}
 {%- endmacro %}
 
 {% macro prose_measurement(label, value) -%}
@@ -132,8 +136,8 @@
 {%- endif -%}
 {%- endmacro %}
 
-{% macro weighted_cell(row) -%}
-{% if row.weighted_contribution is defined %}<td data-weighted-contribution data-sort="{{ row.weighted_contribution if row.weighted_contribution is not none else '' }}" class="analysis-number">{{ row.weighted_contribution_label }}</td>{% endif %}
+{% macro weighted_cell(row, unit=none) -%}
+{% if row.weighted_contribution is defined %}<td data-weighted-contribution data-sort="{{ row.weighted_contribution if row.weighted_contribution is not none else '' }}" class="analysis-number">{{ contribution_measurement(row.weighted_contribution_label, row.weighted_contribution, unit) }}</td>{% endif %}
 {%- endmacro %}
 
 {% macro quality_article_cells(article, number, show_contributors=true, show_counterpart=false, show_daily_views=false) -%}
@@ -282,9 +286,9 @@
   <td class="analysis-number">{{ number if number is not none else author.number }}</td>
   <td data-sort="{{ author.name }}"><a href="{{ author.url }}">{{ author.name }}</a>{{ detail_info(author.significant_popup_id, author.info_title, author.significant_detail_url, significant=true) }}</td>
   <td data-sort="{{ author.credit }}" class="analysis-number"><a href="{{ author.detail_url or ('#' ~ author.popup_id) }}"{% if author.detail_url %} data-quality-detail="{{ author.popup_id }}" data-loading="{{ t.quality_analysis.loading_details }}" data-load-failed="{{ t.quality_analysis.details_failed }}"{% endif %} aria-controls="{{ author.popup_id }}" aria-haspopup="dialog">{{ article_count(author) }}</a></td>
-  <td data-contributed-prose data-sort="{{ author.contributed_prose if author.contributed_prose is not none else '' }}" class="analysis-number">{{ prose_measurement(author.contributed_prose_label, author.contributed_prose) }}</td>
+  <td data-contributed-prose data-sort="{{ author.contributed_prose if author.contributed_prose is not none else '' }}" class="analysis-number">{{ contribution_measurement(author.contributed_prose_label, author.contributed_prose, t.quality_analysis.contribution_unit) }}</td>
   <td data-contributed-bytes data-sort="{{ author.contributed_bytes if author.contributed_bytes is not none else '' }}" class="analysis-number">{{ size_measurement(author.contributed_bytes_label, author.contributed_bytes) }}</td>
   <td data-sort="{{ author.last_active.value if author.last_active else '' }}">{% if author.last_active %}<a href="{{ author.contributions_url }}"><time datetime="{{ author.last_active.value }}" title="{{ author.last_active.title }}">{{ author.last_active.label }}</time></a>{{ measurement_unit(author.last_active.age) }}{% else %}<span class="context">{{ t.data.unknown }}</span>{% endif %}</td>
-  {{ weighted_cell(author) }}
+  {{ weighted_cell(author, t.quality_authorship.weighted_unit) }}
 </tr>
 {% endmacro %}

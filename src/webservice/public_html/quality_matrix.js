@@ -266,31 +266,37 @@ export function selectedAuthorTotals(contributions, ids, weights) {
     return {prose, bytes, weighted};
 }
 
-function measurementUnit(label) {
+function measurementUnit(label, joined = false) {
     const unit = label.trim();
-    const small = node("small", " " + unit, "analysis-unit");
+    const small = node("small", joined ? unit : " " + unit, "analysis-unit");
     small.dataset.unit = unit;
     return small;
 }
 
 function displayProse(cell, count, unit) {
-    cell.textContent = count == null ? "—" : groupedNumber(count / 1000, true);
+    cell.textContent = count == null ? "—" : groupedNumber(count / 1000, 1);
     if (count != null) cell.append(measurementUnit(unit));
 }
 
-function renderAuthorTotals(row, {prose, bytes, weighted}, words) {
+function renderAuthorTotals(row, {prose, bytes, weighted}, labels) {
     const proseCell = row.querySelector("[data-contributed-prose]");
     const sizeCell = row.querySelector("[data-contributed-bytes]");
     if (!proseCell || !sizeCell) return;
-    proseCell.dataset.sort = prose ?? "";
-    displayProse(proseCell, prose, words);
+    const chinese = document.documentElement.lang.startsWith("zh");
+    const scale = chinese ? 10000 : 1000;
+    function contribution(cell, raw, value, decimals, unit) {
+        cell.dataset.sort = raw ?? "";
+        cell.textContent = raw == null ? "—" : groupedNumber(value / scale, decimals);
+        if (raw != null) cell.append(measurementUnit(unit, true));
+    }
+    contribution(proseCell, prose, prose, chinese ? 2 : 1, labels.contribution_unit);
     sizeCell.dataset.sort = bytes ?? "";
     sizeCell.textContent = kilobyteLabel(bytes);
     if (bytes !== null) sizeCell.append(measurementUnit("kB"));
     const weightedCell = row.querySelector("[data-weighted-contribution]");
     if (weightedCell) {
-        weightedCell.dataset.sort = weighted ?? "";
-        weightedCell.textContent = weighted == null ? "—" : groupedNumber(Math.floor(weighted / 1000));
+        const truncated = Math.floor(weighted / 1000) * 1000;
+        contribution(weightedCell, weighted, truncated, chinese ? 1 : 0, labels.weighted_unit);
     }
 }
 
@@ -414,7 +420,7 @@ function proseLengthLabel(value) {
 export function violinMarkerTitle(kind, value, labels) {
     const names = {minimum: "Shortest length", p25: "Lower quartile length", p50: "Median length", p75: "Upper quartile length", maximum: "Longest length", mean: "Average length"};
     const template = labels[`violin_${kind}`] || `${names[kind]} ({value} {unit})`;
-    return template.replaceAll("{value}", groupedNumber(value / 1000, true))
+    return template.replaceAll("{value}", groupedNumber(value / 1000, 1))
         .replaceAll("{unit}", labels.words || "thousand characters");
 }
 
@@ -1367,7 +1373,7 @@ export function initializeQualityMatrix() {
             const totals = summary
                 ? (Object.hasOwn(summary.author_totals || {}, name) ? summary.author_totals[name] : null)
                 : selectedAuthorTotals(contributions, ids, weights);
-            if (totals) renderAuthorTotals(row, totals, data.labels.words);
+            if (totals) renderAuthorTotals(row, totals, data.labels);
         }
         const totalNode = document.querySelector("[data-matrix-total]");
         if (totalNode) totalNode.textContent = format(total);

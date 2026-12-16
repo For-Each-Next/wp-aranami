@@ -70,9 +70,10 @@ available. Each link opens the latest available data for its issue.
 
 - Check the main page's issue number, navigation, dates and totals.
   Compare `/宣告` with the current announcements, homepage appearances,
-  new articles and awards. Check that each `最近逝世` link opens the
-  corresponding display revision. The draft uses `{{Badge}}` for
-  generated cutoff and coverage notices, including on dated previews.
+  new articles and awards. A link such as `12月16日，「最近逝世」欄目`
+  should open the matching display revision. Check for `* （暫無）` in
+  empty homepage lists. Cutoff and coverage badges precede the
+  introduction outside the columns, including on dated previews.
   Check `/特優內容` for dated additions and
   removals. The generator reuses parsed layouts and can preserve the
   current `公告` section. Compare all three pages with the latest wiki

@@ -204,15 +204,18 @@ def _quarter_as_of(
 
 
 def _homepage_history_as_of(issue: Issue, facts: Mapping) -> str:
-    """Date the anniversary list only when its source coverage is known.
+    """Prefix the anniversary introduction with its cutoff or notice.
 
     Returns:
-        An inline cutoff for an observed partial quarter, or no date.
+        The covered period, the draft cutoff for a pending list, or a
+        notice when only part of the history was available.
     """
     rows = (facts.get("homepage") or {}).get("history")
     source = (facts.get("homepage_sources") or {}).get("history") or {}
     if rows is None or not source.get("complete", True):
-        return ""
+        if not rows:
+            return _quarter_as_of(issue, facts)
+        return HOMEPAGE_UNAVAILABLE_BADGE + "  "
     period = source.get("period")
     if period is None:
         return _quarter_as_of(issue, facts)
@@ -560,11 +563,10 @@ def _source_homepage_rows(  # ruff: ignore[too-many-arguments]
         *(rows or []),
         *({**row, "_forecast": True} for row in forecasts or []),
     ]
-    unavailable = (
-        HOMEPAGE_UNAVAILABLE_BADGE if section == "history" else _UNAVAILABLE
-    )
     if not records:
-        return "* （無）" if observed else unavailable
+        return (
+            "* （暫無）" if observed or section == "history" else _UNAVAILABLE
+        )
     deaths = (
         recent_death_revisions(sources or []) if section == "news" else set()
     )
@@ -587,7 +589,7 @@ def _source_homepage_rows(  # ruff: ignore[too-many-arguments]
         )
         if target and (section != "dyk" or target not in linked):
             if row.get("source_revision") in deaths:
-                date += "最近逝世"
+                date += "，「最近逝世」欄目"
             date = _link(target, date)
             linked.add(target)
         lines.append(
@@ -597,7 +599,11 @@ def _source_homepage_rows(  # ruff: ignore[too-many-arguments]
             ),
         )
     body = "\n".join(lines)
-    return body if observed else body + "\n" + unavailable
+    return (
+        body
+        if observed or section == "history"
+        else body + "\n" + _UNAVAILABLE
+    )
 
 
 def _recognized_homepage_rows(

@@ -392,7 +392,7 @@ class NewsletterSubpageLayoutTests(unittest.TestCase):
             / "fixtures"
             / "newsletter-announcements-2026-10.wikitext"
         ).read_text(encoding="utf-8")
-        for placeholder in ("（無）", "* （無）"):
+        for placeholder in ("（無）", "* （無）", "* （暫無）"):
             empty_source = re.sub(
                 r"\{\{div col\|colwidth=27em\}\}.*?\{\{div col end\}\}",
                 "{{div col|colwidth=27em}}\n"
@@ -436,7 +436,8 @@ class NewsletterSubpageLayoutTests(unittest.TestCase):
             if observations:
                 assert (
                     pages[2]["text"].count(
-                        "{{div col|colwidth=27em}}\n* （無）\n{{div col end}}",
+                        "{{div col|colwidth=27em}}\n"
+                        "* （暫無）\n{{div col end}}",
                     )
                     == 4
                 )

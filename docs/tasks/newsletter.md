@@ -125,7 +125,7 @@ deaths** label only when that revision's saved source is
 `Template:Itn/Recentdeaths`. A confirmed appearance there also qualifies
 without a separate talk-page notice. List the article once per day.
 The date and label share one link, for example
-`* [[:麻枝准]]<small>（[[:Special:PermanentLink/12345|12月16日最近逝世]]）</small>`.
+`* [[:麻枝准]]<small>（[[:Special:PermanentLink/12345|12月16日，「最近逝世」欄目]]）</small>`.
 Keep ordinary news dates unchanged. When snapshots overlap, prefer a
 confirmed appearance over a display already in progress at the start
 of a window. Keep the date type, article link and revision together
@@ -144,9 +144,12 @@ date belongs only to the news introduction. During the next daily
 collection the completed UTC day becomes eligible for retained news.
 
 Quarterly and annual introductions use the same cutoff badge followed
-by two spaces. Use `{{Badge|來源資料暫未取得。}}` for unavailable
-anniversary coverage. A quarterly cutoff requires a known, incomplete
-period. When reusing an announcement layout, recognize generated
+by two spaces. A quarterly cutoff requires a known, incomplete period.
+For an empty homepage list, put only `* （暫無）` inside the columns.
+For an anniversary list with no entries yet, use the draft cutoff when
+the source has no covered period. If only some anniversary entries are
+available, put `{{Badge|來源資料暫未取得。}}` before the introduction.
+When reusing an announcement layout, recognize generated
 `{{Badge}}` and legacy `{{Memo|…|inline:info}}` notices in their
 managed positions. Keep editors' notices and comments intact.
 
@@ -180,16 +183,16 @@ each year's title immediately above its data, newest first.
 
 | Function | Input and result |
 | --- | --- |
-| `promotions` | `data` contains ordered `years` and equally long series for `featured` (FA and FL), `A` (A and AL), `GA` and `Bplus`. Use solid fills without outlines. Each stack has its annual total above it. Only active series appear in the horizontal legend below the plot. |
+| `promotions` | `data` contains ordered `years` and equally long series for `FA` (FA and FL), `A` (A and AL), `GA` and `Bplus`. Use solid fills without outlines. Each stack has its annual total above it. Only active series appear in the horizontal legend below the plot. |
 | `annual_trends` | `data` contains ordered `years`, `dyk` appearances and `articles` created. Two lines share year positions. Space labels evenly back from the last year, with at most six intervals. For 2003–2026 the four-year ticks include 2026, 2022, 2018 and 2014. The left axis counts appearances, with 100 aligned to 500 articles on the right. A missing point is `false` and breaks the line. The frame includes the caption. |
-| `class_count` | `data` maps assessment codes to counts, for example `{"FA":25,"GA":216}`. Use `title1`, `data1`, `title2` and `data2` for two wrapping charts. Each pie and its right legend share at most 400px. Size the pie close to the height of the annual legend. Keep one decimal place in the legend and tooltip. |
+| `class_count` | `data` maps grouped grades to counts, for example `{"FA":36,"GA":215}`. Use `title1`, `data1`, `title2` and `data2` for two wrapping charts. Each pie and its right legend share at most 400px. Size the pie close to the height of the legend. The right legend inherits the body font size and line spacing. |
 | `new_articles` | Use a single grade object for the quarterly pie. Its default legend shows the grade, number of articles and percentage. Round percentages to whole numbers throughout the chart, including the legend and tooltip. |
 
 Label slices of at least 8% with the same precision as their legend.
 Show one decimal place in the annual report and whole percentages
 in the quarterly announcement.
 The default legends put percentages in parentheses, as in
-`典範級 25 (0.2%)` and `初級 38篇 (45%)`.
+`典範 36 (0.3%)` and `初級 38篇 (45%)`.
 Set `legend=right` or `bottom` and optionally use
 `format=$label $value篇 <span style="font-size: 90%">($percent)</span>`.
 Counts have thousands separators. Use `<1%` or `<0.1%` for a positive
@@ -239,6 +242,14 @@ Use one module call per chart block, without image placeholders or
 external frame templates. Use one pie call for the two comparison
 years, newest first. Skip years without positive counts. The same
 renderer builds current and dated drafts from the saved observations.
+For each year, add the list grades to their article groups only when
+rendering the pie. Keep the separate observations for all other uses.
+Use `FA` for 典範 (FA and FL), `A` for 甲級 (A and AL), `GA` for 優良,
+`Bplus` for 乙上, `B` for 乙級 (B and BL), `C` for 丙級 (C and CL),
+`Start` for 初級 (Start and List), `Stub` for 小作品 (Stub and SL)
+and `Unassessed` for 未評級. Omit zero totals, including 甲級. Check
+that previously copied calls with separate lists give the same result.
+
 The daily job archives facts only. Chart images, plotting scripts and
 file descriptions are no longer generated or served.
 
@@ -248,7 +259,10 @@ Write each table header on its own line with `scope="col"` and start
 each data cell on a new line. Center rank numbers and share a rank cell
 across tied rows. Keep each editor's dated entries in a collapsible list.
 The annual promotion chart combines featured articles and featured
-lists under `典特級` in the module legend.
+lists under `典範` in the module legend. Emit only `FA` for that series.
+Check that older invocations still render. On the trend chart, the
+2026 points show `入選DYK 135次` and `新條目 698篇` for those sample
+values. Omit a missing measurement from the tooltip.
 Pair the Start and C shares and compare B counts using the saved
 distributions. Leave explanations of changes to the editors. Introduce
 monthly leaders and both annual top 25 lists separately. Use

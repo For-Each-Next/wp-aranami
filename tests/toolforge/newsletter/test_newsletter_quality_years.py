@@ -295,13 +295,13 @@ class NewsletterQualityYearTests(TestCase):
         assert str(chart) == (
             "{{#invoke:PJ:VG/NL/graph|promotions|600px|center\n"
             "| title = 历年新入选、晋级高品质条目\n"
-            '| data = {"years": [2025, 2026], "featured": [0, 3], '
+            '| data = {"years": [2025, 2026], "FA": [0, 3], '
             '"A": [0, 7], "GA": [0, 6], "Bplus": [0, 5]}\n'
             "}}"
         )
         assert json.loads(str(chart.get("data").value)) == {
             "years": [2025, 2026],
-            "featured": [0, 3],
+            "FA": [0, 3],
             "A": [0, 7],
             "GA": [0, 6],
             "Bplus": [0, 5],
@@ -349,7 +349,7 @@ class NewsletterQualityYearTests(TestCase):
         chart = _promotions(review)
         assert json.loads(str(chart.get("data").value)) == {
             "years": [2025],
-            "featured": [3],
+            "FA": [3],
             "GA": [6],
             "Bplus": [5],
         }

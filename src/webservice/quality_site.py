@@ -20,6 +20,7 @@ ENGLISH_MESSAGES = (
     "intro",
     "unavailable",
     "words",
+    "contribution_unit",
     "prose",
     "prose_axis",
     "prose_unit",

@@ -200,12 +200,16 @@ observed for that account anywhere on the source wiki.
 In the Chinese directory, **Weighted contribution** multiplies the
 editor's surviving prose on each selected article by its current
 [grade weight](../data/assessments.md#measure-surviving-contributions)
-and adds the results. The column displays whole thousands, dropping the
-remainder after summing. For example, a total of 3,802,467 appears as
-3 802. Select the heading to show the highest scores first. Select it
-again to reverse the order. Sorting uses the full totals across the
-selection before paging. The same article and contribution period filters
-apply as for prose. A dash means no measured prose was available.
+and adds the results. Select the heading to show the highest scores
+first. Select it again to reverse the order. Sorting uses the full
+totals across the selection before paging. The same article and
+contribution period filters apply as for prose. A dash means no
+measured prose was available.
+
+In the contributor list, the Chinese interfaces show prose and weighted
+totals in 萬 or 万, for example 45.28萬字 and 240.0萬. The English
+interface uses k. Source size always uses kB. The English project counts
+words and the Chinese project counts characters.
 
 Open the information button next to a contributor's name to see their
 project-wide profile. The Chinese project profile lists significant

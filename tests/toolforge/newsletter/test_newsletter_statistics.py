@@ -193,14 +193,14 @@ class NewsletterStatisticsTests(TestCase):
         ]
         assert promotion_counts(rows) == {
             "years": [2025, 2026],
-            "featured": [1, 0],
+            "FA": [1, 0],
             "GA": [2, 3],
             "Bplus": [0, 4],
         }
 
     @staticmethod
-    def test_pie_preserves_raw_counts_for_percentage_labels() -> None:
-        """Keep similar small shares distinct and skip zero grades."""
+    def test_pies_group_each_year_without_changing_the_evidence() -> None:
+        """Combine every list grade and omit empty groups by year."""
         review = {
             "observation_end": "2026-11-01",
             "quality_statistics": [
@@ -210,8 +210,19 @@ class NewsletterStatisticsTests(TestCase):
                         **dict.fromkeys(QUALITY_GRADES, 0),
                         "fa": 499,
                         "fl": 500,
-                        "a": 5150,
+                        "a": 5000 if year == 2026 else 0,
+                        "al": 150 if year == 2026 else 0,
                         "ga": 3851,
+                        "bplus": 2,
+                        "b": 3,
+                        "bl": 4,
+                        "c": 5,
+                        "cl": 6,
+                        "start": 7,
+                        "list": 8,
+                        "stub": 9,
+                        "sl": 10,
+                        "unassessed": 11,
                     },
                     "provisional": year == 2026,
                 }
@@ -220,13 +231,26 @@ class NewsletterStatisticsTests(TestCase):
         }
         text = render_annual_feature(Issue(2027, 1), review)
         chart = _chart(mwparserfromhell.parse(text), "class_count")
-        for key in ("data1", "data2"):
-            assert json.loads(str(chart.get(key).value)) == {
-                "FA": 499,
-                "FL": 500,
-                "A": 5150,
+        for key, row in zip(
+            ("data1", "data2"),
+            reversed(review["quality_statistics"]),
+            strict=True,
+        ):
+            counts = json.loads(str(chart.get(key).value))
+            expected = {
+                "FA": 999,
+                **({"A": 5150} if row["year"] == 2026 else {}),
                 "GA": 3851,
+                "Bplus": 2,
+                "B": 7,
+                "C": 11,
+                "Start": 15,
+                "Stub": 19,
+                "Unassessed": 11,
             }
+            assert list(counts.items()) == list(expected.items())
+            assert row["counts"]["fl"] == 500
+            assert sum(counts.values()) == sum(row["counts"].values())
 
     @staticmethod
     def test_one_positive_year_uses_unnumbered_pie_arguments() -> None:
@@ -411,6 +435,16 @@ class NewsletterStatisticsTests(TestCase):
         assert json.loads(str(chart.get("data1").value)) == {"FA": 25}
         previous = json.loads(str(chart.get("data2").value))
         assert sum(previous.values()) == 12497
+        assert previous == {
+            "FA": 34,
+            "GA": 208,
+            "Bplus": 6,
+            "B": 269,
+            "C": 1308,
+            "Start": 4801,
+            "Stub": 5867,
+            "Unassessed": 4,
+        }
         assert "2024年年终条目品质概况" not in text
         assert '<svg xmlns="http://www.w3.org/2000/svg"' not in text
         assert "歷年資料來源" not in text

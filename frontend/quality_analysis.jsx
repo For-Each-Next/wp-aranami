@@ -634,9 +634,13 @@ function DetailInfo(context, id, title, url, { more = false, significant = false
     );
 }
 
-function MeasurementUnit(label) {
+function MeasurementUnit(label, joined = false) {
     const unit = String(label ?? "").trim();
-    return <small class="analysis-unit" data-unit={unit}>{" " + unit}</small>;
+    return <small class="analysis-unit" data-unit={unit}>{joined ? unit : " " + unit}</small>;
+}
+
+function ContributionMeasurement(label, value, unit) {
+    return <>{display(label)}{value != null && unit ? MeasurementUnit(unit, true) : null}</>;
 }
 
 function ProseMeasurement(context, label, value) {
@@ -695,10 +699,10 @@ function AssessmentDate(context, article, date) {
     );
 }
 
-function WeightedCell(row) {
+function WeightedCell(row, unit) {
     if (row.weighted_contribution === undefined) return null;
     return <td data-weighted-contribution="" data-sort={attribute(row.weighted_contribution ?? "")} class="analysis-number">
-        {display(row.weighted_contribution_label)}
+        {ContributionMeasurement(row.weighted_contribution_label, row.weighted_contribution, unit)}
     </td>;
 }
 
@@ -1296,7 +1300,7 @@ function QualityContributors(context) {
                                                 </a>
                                             </td>
                                             <td data-contributed-prose="" data-sort={attribute(author.contributed_prose ?? "")} class="analysis-number">
-                                                {ProseMeasurement(context, author.contributed_prose_label, author.contributed_prose)}
+                                                {ContributionMeasurement(author.contributed_prose_label, author.contributed_prose, t.quality_analysis.contribution_unit)}
                                             </td>
                                             <td data-contributed-bytes="" data-sort={attribute(author.contributed_bytes ?? "")} class="analysis-number">
                                                 {SizeMeasurement(author.contributed_bytes_label, author.contributed_bytes)}
@@ -1330,7 +1334,7 @@ function QualityContributors(context) {
                                                     </span>
                                                 )}
                                             </td>
-                                            {WeightedCell(author)}
+                                            {WeightedCell(author, t.quality_authorship.weighted_unit)}
                                         </tr>
                                     ))}
                                 </tbody>

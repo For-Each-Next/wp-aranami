@@ -1837,8 +1837,8 @@ async function checkInterface(assetRoot) {
             await press('Enter', 13);
             await until(hasTotals(48, 400));
             assert.deepEqual(await evaluate(`[3, 4].map(index => ${author}.cells[index].textContent.trim())`),
-                [`0.0 ${interfaceMessages['enwiki_articles.words'][locale]}`, '1 kB'],
-                'filtered totals use one decimal for thousands of words and whole kB');
+                [`${locale === 'en' ? '0.0' : '0.00'}${interfaceMessages['enwiki_articles.contribution_unit'][locale]}`, '1 kB'],
+                'filtered totals use localized word units and whole kB');
             assert.ok(await evaluate(`document.querySelector('[data-contribution-applied]').innerText.includes('2026-11-17') &&
                 ${table}.tBodies[0].rows.length === 1 && ${row}.dataset.pageId === '1' &&
                 document.querySelector('[data-matrix-total]').textContent.trim() === '1'`),
@@ -4203,15 +4203,18 @@ async function checkInterface(assetRoot) {
                                 .filter(cell => cell.dataset.sort !== '');
                             const totals = scores.map(cell => Number(cell.dataset.sort));
                             const ordered = totals.every((n, i) => !i || (n - totals[i - 1]) * sign >= 0);
-                            const labels = scores.every((cell, i) =>
-                                cell.textContent.trim().replaceAll('\\u2009', '') === String(Math.floor(totals[i] / 1000)));
+                            const labels = scores.every((cell, i) => {
+                                const thousands = Math.floor(totals[i] / 1000);
+                                const number = ${locale === 'en'} ? String(thousands) : (thousands / 10).toFixed(1);
+                                return cell.textContent.trim().replaceAll('\\u2009', '') === number + '${interfaceMessages["quality_authorship.weighted_unit"][locale]}';
+                            });
                             directions.push([heading.getAttribute('aria-sort'), scores.length > 0 && ordered && labels]);
                         }
                         const prose = table.tHead.rows[0].cells[3];
                         prose.querySelector('button').click();
                         if (prose.getAttribute('aria-sort') !== 'descending') prose.querySelector('button').click();
                         return directions;
-                    })()`), [['descending', true], ['ascending', true]], 'weighted scores start highest first and show only whole thousands');
+                    })()`), [['descending', true], ['ascending', true]], 'weighted scores sort by raw totals and show localized units');
                     await checkDistributionLayout(locale);
                     await checkQualityDistributions('initial', renderVue ? 'browser' : 'prepared');
                     const chartControls = await evaluate(`(() => [...document.querySelectorAll('[data-quality-chart]')].map(host => {
@@ -5340,7 +5343,7 @@ async function checkInterface(assetRoot) {
                 })()`);
                 assert.deepEqual(period, {collapsed: true, labeled: true, fits: true, inline: true, custom: true, invalid: true,
                     editor: 'Paged Editor 01', totals: [2, 900, 2403],
-                    measurements: [`0.9 ${interfaceMessages['quality_analysis.words'][locale]}`, '3 kB'],
+                    measurements: [`${locale === 'en' ? '0.9' : '0.09'}${interfaceMessages['quality_analysis.contribution_unit'][locale]}`, '3 kB'],
                     unchanged: true, cleared: true});
                 const periodShot = await call('Page.captureScreenshot', {format: 'png', captureBeyondViewport: false}, sessionId);
                 fs.writeFileSync(path.join(outputRoot, `${locale}-contribution-period-${width}.png`), Buffer.from(periodShot.data, 'base64'));

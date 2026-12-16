@@ -148,7 +148,9 @@ class TestNewsletterForecasts(TestCase):
         assert output["data_through"] == "2026-11-13"
         assert output["updated_at"] == facts["updated_at"]
         text = output["pages"][2]["text"]
-        assert "Special:PermanentLink/77|11月14日最近逝世" in text
+        assert (
+            "Special:PermanentLink/77|11月14日\uff0c「最近逝世」欄目" in text
+        )
         assert "11月14日預定" not in text
         layout = prepare_subpage_layout(text, issue, "announcements")
         assert layout is not None

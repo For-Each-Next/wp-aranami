@@ -140,7 +140,7 @@ class NewsletterAnnouncementHintTests(unittest.TestCase):
         assert "編寫中，截至" not in text
         assert (
             hint + "以下條目曾登上首頁的「新條目推薦」區塊。\n"
-            "{{div col|colwidth=27em}}\n* （無）\n{{div col end}}"
+            "{{div col|colwidth=27em}}\n* （暫無）\n{{div col end}}"
         ) in text
         unavailable = text.partition("==== 新聞動態 ====")[2].partition(
             "==== 歷史上的今天 ====",
@@ -151,7 +151,7 @@ class NewsletterAnnouncementHintTests(unittest.TestCase):
 
     @staticmethod
     def test_announcement_hints_require_an_incomplete_known_cutoff() -> None:
-        """Mark unavailable anniversaries without dating them."""
+        """Do not invent a date for an empty anniversary list."""
         for cutoff in (
             {},
             {"observation_end": "2026-10-01"},
@@ -165,8 +165,25 @@ class NewsletterAnnouncementHintTests(unittest.TestCase):
                 "awards": [],
             })[2]["text"]
             assert "{{Badge|截至" not in text
-            assert "{{Badge|來源資料暫未取得。}}" in text
+            assert "{{Badge|來源資料暫未取得。}}" not in text
             assert "{{Memo|" not in text
+
+    @staticmethod
+    def test_empty_anniversaries_keep_cutoff_outside_columns() -> None:
+        """Date an empty anniversary list from the draft cutoff."""
+        for rows, complete in ((None, False), ([], False), ([], True)):
+            text = _render({
+                "observation_end": "2026-12-16",
+                "complete": False,
+                "homepage": {"history": rows},
+                "homepage_sources": {"history": {"complete": complete}},
+            })[2]["text"]
+            assert (
+                "==== 歷史上的今天 ====\n\n"
+                "{{Badge|截至2026年12月15日}}  "
+                "以下條目曾登上首頁的「歷史上的今天」區塊。\n"
+                "{{div col|colwidth=27em}}\n* （暫無）\n{{div col end}}"
+            ) in text
 
     @staticmethod
     def test_announcement_hints_refresh_with_reused_source() -> None:
@@ -564,7 +581,7 @@ class NewsletterObservedRenderingTests(unittest.TestCase):
         }
         empty["subpage_layouts"] = subpage_layouts()
         assert (
-            "{{div col|colwidth=27em}}\n* （無）\n{{div col end}}"
+            "{{div col|colwidth=27em}}\n* （暫無）\n{{div col end}}"
             in (render_issue(issue, empty)["pages"][2]["text"])
         )
         unavailable = {
@@ -577,7 +594,7 @@ class NewsletterObservedRenderingTests(unittest.TestCase):
             "==== 新條目推薦 ====",
         )[0]
         assert "來源資料暫未取得" in recognized
-        assert "* （無）" not in recognized
+        assert "* （暫無）" not in recognized
         partial = {
             **facts,
             "homepage": {**facts["homepage"], "featured": None},
@@ -588,7 +605,7 @@ class NewsletterObservedRenderingTests(unittest.TestCase):
         )[0]
         assert "[[:展示遊戲]]" in recognized
         assert "來源資料暫未取得" in recognized
-        assert "* （無）" not in recognized
+        assert "* （暫無）" not in recognized
 
     @staticmethod
     def test_new_news_and_history_sections_preserve_source_style() -> None:
@@ -1115,7 +1132,7 @@ class NewsletterHomepageDateLinkTests(unittest.TestCase):
         text = _render(facts)[2]["text"]
         assert (
             "* [[:麻枝准]]<small>（[[:Special:PermanentLink/12345|"
-            "12月16日最近逝世]]）</small>" in text
+            "12月16日，「最近逝世」欄目]]）</small>" in text
         )
         layout = prepare_subpage_layout(
             text, Issue.parse("2027-01"), "announcements"
@@ -1157,7 +1174,13 @@ class NewsletterHomepageDateLinkTests(unittest.TestCase):
         )[0]
         assert badge not in history
         assert "[[:歷史遊戲]]" in history
-        assert "{{Badge|來源資料暫未取得。}}" in history
+        assert "{{Badge|來源資料暫未取得。}}  以下條目" in history
+        assert "{{Badge|" not in history.partition("{{div col|")[2]
+        layout = prepare_subpage_layout(
+            partial, Issue.parse("2027-01"), "announcements"
+        )
+        assert layout is not None
+        assert "{{Badge|來源資料暫未取得。}}" not in layout["text"]
 
     @staticmethod
     def test_anniversary_dates_require_one_exact_saved_revision() -> None:

@@ -50,7 +50,7 @@ def promotion_counts(rows: list[dict]) -> dict[str, list[int]]:
         .unnest("grades")
         .select(
             years=pl.col("year"),
-            featured=pl.col("FA") + pl.col("FL"),
+            FA=pl.col("FA") + pl.col("FL"),
             A=pl.col("A") + pl.col("AL"),
             GA=pl.col("GA"),
             Bplus=pl.col("Bplus"),

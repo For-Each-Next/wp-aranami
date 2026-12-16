@@ -344,7 +344,7 @@ def _homepage_slots(
         bullet = re.search(
             r"^(\*\s*)(\[\[[^\r\n]+?\]\])(<small[^>]*>（)"
             r"(?:(?:預計)?\d{1,2}月\d{1,2}日(?:預定)?"
-            r"(?:典範條目|特色列表|優良條目|最近逝世)?"
+            r"(?:典範條目|特色列表|優良條目|最近逝世|，「最近逝世」欄目)?"
             r"|期初已在首頁，首次日期不詳)(）</small>)$",
             old_body,
             re.MULTILINE,
@@ -353,6 +353,7 @@ def _homepage_slots(
             "",
             "（無）",
             "* （無）",
+            "* （暫無）",
             "來源資料暫未取得。",
             HOMEPAGE_UNAVAILABLE_BADGE,
             "{{Memo|來源資料暫未取得。|inline:info}}",
@@ -421,14 +422,20 @@ def _without_intro_cutoffs(text: str) -> str:
         author notes and other badges remain unchanged.
     """
     replacements = []
-    for start, end, _name in introduction_ranges(text):
+    for start, end, name in introduction_ranges(text):
         prefix_end = start + introduction_start(text[start:end])
         prefix = text[start:prefix_end]
         trimmed = prefix.rstrip(" \t")
         if trimmed == prefix:
             continue
         nodes = mwparserfromhell.parse(trimmed).nodes
-        if nodes and not _without_cutoffs(str(nodes[-1])).strip():
+        if nodes and (
+            not _without_cutoffs(str(nodes[-1])).strip()
+            or (
+                name == "asof:homepage:history"
+                and str(nodes[-1]) == HOMEPAGE_UNAVAILABLE_BADGE
+            )
+        ):
             replacements.append((
                 start + len(trimmed) - len(str(nodes[-1])),
                 prefix_end,

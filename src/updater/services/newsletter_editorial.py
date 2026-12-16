@@ -26,7 +26,7 @@ from data.newsletter.figures import (
 )
 from data.newsletter.grades import (
     QUALITY_HISTORY_GRADES,
-    QUALITY_SERIES,
+    annual_pie_counts,
     annual_quality_rows,
 )
 from shared.newsletter import (
@@ -629,11 +629,7 @@ def _quality_charts(review: Mapping, year: int) -> str:
     params = {}
     for index, row in enumerate(records, start=1):
         title = f"{row['year']}年年终条目品质概况"
-        counts = {
-            code: count
-            for code in QUALITY_SERIES
-            if (count := row["counts"].get(code.lower(), 0)) > 0
-        }
+        counts = annual_pie_counts(row["counts"])
         suffix = str(index) if len(records) > 1 else ""
         params[f"title{suffix}"] = title
         params[f"data{suffix}"] = json.dumps(counts)

@@ -2602,6 +2602,27 @@ class QualityDirectoryStorageTests(unittest.TestCase):
         assert totals["weighted_contribution"] == 3_802_467
         assert totals["weighted_contribution_label"] == "3\N{THIN SPACE}802"
 
+    @staticmethod
+    def test_contributor_display_scale_keeps_the_same_totals() -> None:
+        """Keep the same totals in both display scales."""
+        contributions = [(1, 347_200, 4100), (2, 105_600, 0)]
+        weights = {1: 6, 2: 3}
+        for chinese, prose, score in (
+            (True, "45.28", "240.0"),
+            (False, "452.8", "2\N{THIN SPACE}400"),
+        ):
+            totals = author_contribution_measurements(
+                contributions, None, weights, ten_thousands=chinese
+            )
+            assert totals == {
+                "contributed_prose": 452_800,
+                "contributed_prose_label": prose,
+                "contributed_bytes": 4100,
+                "contributed_bytes_label": "5",
+                "weighted_contribution": 2_400_000,
+                "weighted_contribution_label": score,
+            }
+
     def _contributor_directory(
         self, data: dict
     ) -> tuple[TestClient, Callable[..., str]]:
@@ -2852,7 +2873,9 @@ class QualityDirectoryStorageTests(unittest.TestCase):
         assert "Weighted contribution" in result.text
         assert (
             'data-weighted-contribution data-sort="9500" '
-            'class="analysis-number">9</td>' in result.text
+            'class="analysis-number">9'
+            '<small class="analysis-unit" data-unit="k">k</small></td>'
+            in result.text
         )
         scores = ["25480", "16800", "5640"]
         for descending in (True, False):
@@ -3106,8 +3129,9 @@ class QualityDirectoryStorageTests(unittest.TestCase):
                 leader = authors[0]
                 assert leader["credit"] == 12
                 assert leader["contributed_prose"] == 7300
+                assert leader["contributed_prose_label"] == "0.73"
                 assert leader["weighted_contribution"] == 204_400
-                assert leader["weighted_contribution_label"] == "204"
+                assert leader["weighted_contribution_label"] == "20.4"
                 assert leader["contributed_bytes"] == 13_013
                 assert leader["contributed_bytes_label"] == "14"
                 native = client.get(
@@ -3117,6 +3141,14 @@ class QualityDirectoryStorageTests(unittest.TestCase):
                 assert "data-started-at=" in native.text
                 assert native.text.count("<tr data-matrix-author=") == 10
                 assert "加權貢獻" in native.text
+                assert (
+                    '>0.73<small class="analysis-unit" data-unit="萬字">'
+                    in native.text
+                )
+                assert (
+                    '>20.4<small class="analysis-unit" data-unit="萬">'
+                    in native.text
+                )
                 assert "尤其是新編者" in native.text
                 assert 'data-weighted-contribution data-sort="204400"' in (
                     native.text

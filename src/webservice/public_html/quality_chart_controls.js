@@ -55,7 +55,7 @@ function addLengthGuide(svg) {
             document.body.append(lengthLabel);
         }
         const title = mark?.dataset.markerLabel;
-        lengthLabel.textContent = title || groupedNumber(length / 1000, true);
+        lengthLabel.textContent = title || groupedNumber(length / 1000, 1);
         lengthLabel.dataset.unit = title ? "" : svg.dataset.lengthUnit;
         lengthLabel.hidden = false;
         const markerX = bounds.left + (x - view.x) / view.width * bounds.width;
