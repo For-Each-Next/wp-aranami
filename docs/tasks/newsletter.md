@@ -260,9 +260,10 @@ each data cell on a new line. Center rank numbers and share a rank cell
 across tied rows. Keep each editor's dated entries in a collapsible list.
 The annual promotion chart combines featured articles and featured
 lists under `典範` in the module legend. Emit only `FA` for that series.
-Check that older invocations still render. On the trend chart, the
-2026 points show `入選DYK 135次` and `新條目 698篇` for those sample
-values. Omit a missing measurement from the tooltip.
+Use the same key when copying the January feature to the wiki.
+On the trend chart, the 2026 points show `入選DYK 135次` and
+`新條目 698篇` for those sample values. Omit a missing measurement
+from the tooltip.
 Pair the Start and C shares and compare B counts using the saved
 distributions. Leave explanations of changes to the editors. Introduce
 monthly leaders and both annual top 25 lists separately. Use
