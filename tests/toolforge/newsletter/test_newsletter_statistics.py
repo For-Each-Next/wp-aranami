@@ -239,6 +239,7 @@ class NewsletterStatisticsTests(TestCase):
             render_annual_feature(Issue(2027, 1), review),
         )
         chart = _chart(code, "class_count")
+        assert chart.get("2").value.strip() == "400px"
         assert chart.get("title").value.strip() == "2025年年终条目品质概况"
         assert json.loads(str(chart.get("data").value)) == {
             "FA": 10,
@@ -482,7 +483,8 @@ class AnnualFigureIntroductionTests(TestCase):
         assert points["years"][-1] == 2026
         assert points["dyk"][-1] == 2
         assert points["articles"][-1] == 505
-        assert "{{Badge" not in str(chart.get("caption").value)
+        caption = chart.get("caption").value.strip()
+        assert caption == "各年新建條目和新條目推薦數推移"
 
     @staticmethod
     def test_first_appearances_cannot_supply_either_line() -> None:
@@ -508,7 +510,7 @@ class AnnualFigureIntroductionTests(TestCase):
         text = render_annual_feature(Issue(2027, 1), review)
         assert text.count("{{Badge|截至2026年10月30日}}") == 1
         assert text.count("{{Badge|截至") == 1
-        assert "2026年10月29日現存專題條目" in text
+        assert "建立年份]]（2026-10-29 UTC） -->" in text
         review["annual_popularity"].update(end="2026-12-31", provisional=False)
         text = render_annual_feature(Issue(2027, 1), review)
         assert "{{Badge|截至" not in text
@@ -548,7 +550,7 @@ class AnnualFigureIntroductionTests(TestCase):
         )
         chart = _chart(code, "class_count")
         assert str(chart) == (
-            "{{#invoke:PJ:VG/NL/graph|class_count|350px|center\n"
+            "{{#invoke:PJ:VG/NL/graph|class_count|400px|center\n"
             "| title1 = 2026年年终条目品质概况\n"
             '| data1 = {"FA": 10}\n'
             "| title2 = 2025年年终条目品质概况\n"
@@ -665,10 +667,12 @@ class AnnualFigureIntroductionTests(TestCase):
         assert "歷年新條目推薦累計數量如下：" not in text
         dyk_chart = _chart(dyk, "annual_trends")
         caption = (
-            "{{Badge|截至2026年10月31日}}  新條目推薦按入選次數計算，"
-            "同一條目可多次入選。新增篇數按2026年10月29日現存專題條目及列表的"
-            "[[toolforge:aranami/article-list/#analysis-years-heading|建立年份]]統計。"
+            "{{Badge|截至2026年10月31日}}  各年新建條目和新條目推薦數推移"
         )
+        assert (
+            "<!-- [[toolforge:aranami/article-list/#analysis-years-heading|"
+            "建立年份]]（2026-10-29 UTC） -->\n" + str(dyk_chart)
+        ) in str(dyk)
         assert str(dyk_chart) == (
             "{{#invoke:PJ:VG/NL/graph|annual_trends|400px|thumb|right\n"
             f"| caption = {caption}\n"

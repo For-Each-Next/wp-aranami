@@ -178,10 +178,10 @@ class NewsletterSourceLayoutTests(unittest.TestCase):
             .replace("</small>", "</span>")
         )
         updated = main_page_styles(source)
-        assert 'class="skin-invert"' not in updated
+        assert 'class="skin-invert"' in updated
+        assert "background-color: #ccf7e6;" in updated
         assert "skin-invert-image" in updated
         assert "width: 100%; max-width: 750px" in updated
-        assert 'color: inherit;">' in updated
         assert "padding: min(1em, 7%);" in updated
         assert main_page_styles(updated) == updated
         layout = prepare_main_layout(updated, _SOURCE_ISSUE)
@@ -190,6 +190,21 @@ class NewsletterSourceLayoutTests(unittest.TestCase):
         assert layout["delta_close"] == "</span>"
         assert _restore(layout) == updated
         assert not valid_main_layout({**layout, "delta_close": "</small>"})
+
+    @staticmethod
+    def test_restore_only_the_generated_translucent_masthead() -> None:
+        """Keep the old palette without replacing an editor's colors."""
+        expected = main_page_styles(_original())
+        start = expected.index('<div style="position: relative; overflow:')
+        end = expected.index("display: flex;", start)
+        previous = (
+            expected[:start]
+            + '<div style="background-color: rgba(60, 204, 162, 0.06); '
+            'color: inherit;">\n<div style="' + expected[end:]
+        )
+        assert main_page_styles(previous) == expected
+        custom = previous.replace("rgba(60, 204, 162, 0.06)", "#d4f0e2")
+        assert main_page_styles(custom) == custom
 
     @staticmethod
     def test_missing_authored_links_are_restored_in_contents() -> None:
@@ -356,7 +371,8 @@ class NewsletterSourceLayoutTests(unittest.TestCase):
         )
         assert "<small" not in overview
         assert "width: clamp" not in text
-        assert "#ccf7e6" not in text
+        assert text.count("background-color: #ccf7e6;") == 1
+        assert "rgba(60, 204, 162" not in text
 
     @staticmethod
     def test_older_layout_never_supplies_an_immediate_prior_count() -> None:

@@ -31,16 +31,22 @@ def main_page_styles(text: str) -> str:
     Returns:
         A fluid masthead with the skin's foreground and link colors.
     """
-    overlay = (
+    background = (
         '<div style="position: relative; overflow: hidden;">\n'
         '<div class="skin-invert" style="position: absolute; z-index: 0; '
         "top: 0; right: 0; bottom: 0; left: 0; background-color: #ccf7e6;"
         '" role="presentation" aria-hidden="true"></div>\n'
-        '<div style="position: relative; z-index: 1; display: flex; '
-        "flex-wrap: wrap; gap: 5px; align-items: center; "
-        "justify-content: center; padding: 1em; text-align: center; "
-        'word-break: keep-all;">'
     )
+    row = (
+        "display: flex; flex-wrap: wrap; gap: 5px; align-items: center; "
+        "justify-content: center; "
+    )
+    padding = "padding: 1em; text-align: center; word-break: keep-all;"
+    responsive = (
+        "padding: min(1em, 7%); text-align: center; "
+        "word-break: keep-all; overflow-wrap: anywhere;"
+    )
+    foreground = '<div style="position: relative; z-index: 1; ' + row
     return (
         text
         .replace(
@@ -49,15 +55,13 @@ def main_page_styles(text: str) -> str:
             1,
         )
         .replace(
-            overlay,
             '<div style="background-color: rgba(60, 204, 162, 0.06); '
             'color: inherit;">\n'
-            '<div style="display: flex; flex-wrap: wrap; gap: 5px; '
-            "align-items: center; justify-content: center; "
-            "padding: min(1em, 7%); text-align: center; "
-            'word-break: keep-all; overflow-wrap: anywhere;">',
+            f'<div style="{row}{responsive}">',
+            background + foreground + responsive + '">',
             1,
         )
+        .replace(foreground + padding, foreground + responsive, 1)
         .replace(
             "gap: 15px; box-sizing: border-box; padding: 2em;",
             "gap: 15px; padding: clamp(1em, 4vw, 2em);",

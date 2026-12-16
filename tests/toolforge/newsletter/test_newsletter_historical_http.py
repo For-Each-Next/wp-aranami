@@ -295,8 +295,8 @@ class HistoricalNewsletterRequests(TestCase):
             valid_newsletter,
         )
         for url, dyk, articles, observed in (
-            ("/newsletter/?issue=2027-01&lang=en", 35, 307, "2026年10月31日"),
-            (_URL, 31, 301, "2026年10月30日"),
+            ("/newsletter/?issue=2027-01&lang=en", 35, 307, "2026-10-31"),
+            (_URL, 31, 301, "2026-10-30"),
         ):
             with self.subTest(url=url):
                 status, text = self._get(url)
@@ -306,4 +306,5 @@ class HistoricalNewsletterRequests(TestCase):
                     "dyk": [36, dyk],
                     "articles": [290, articles],
                 }
-                assert f"新增篇數按{observed}" in text
+                assert f"{observed} UTC" in text
+                assert "各年新建條目和新條目推薦數推移" in text

@@ -85,11 +85,13 @@ available. Each link opens the latest available data for its issue.
   from the monthly figures and the pie together on the next daily capture.
 - Preview the [newsletter charts](../tasks/newsletter.md#draw-the-newsletter-charts)
   on Chinese Wikipedia with `Module:PJ:VG/NL/graph` installed. Check the
-  new article pie against the monthly counts, the totals above each
-  year's stack and the dates under the dual-axis DYK chart. Compare
-  appearances on the left with creations on the right. A repeated
-  appearance counts again. Check each pie's
-  legend against its own year. The code contains the chart data.
+  new article pie against the monthly counts and the totals above each
+  year's stack. Check the DYK cutoff in the caption and the Article List
+  date in the source comment. Compare appearances on the left with
+  creations on the right. A repeated appearance counts again. Check
+  each pie's legend against its own year. Hover and tab through the
+  marks in light and dark mode. Check axis contrast, tooltips and
+  wrapping on narrow screens. The code contains the chart data.
   No separate figure files or uploads are needed.
 
 **Get explicit maintainer authorization before any live change.** Use

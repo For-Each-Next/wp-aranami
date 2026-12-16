@@ -644,7 +644,7 @@ def _quality_charts(review: Mapping, year: int) -> str:
             partial=any(row["provisional"] for row in records),
         )
         + "\n"
-        + graph_call("class_count", "350px", "center", **params)
+        + graph_call("class_count", "400px", "center", **params)
     )
 
 
@@ -1044,19 +1044,16 @@ def _milestone_charts(review: Mapping, year: int) -> tuple[str, str]:
     observed = dt.datetime.fromisoformat(
         review["creation_observed_at"]
     ).astimezone(dt.UTC)
-    caption = _annual_intro(
-        review,
-        "新條目推薦按入選次數計算，同一條目可多次入選。"
-        f"新增篇數按{observed.year}年{observed.month}月{observed.day}日"
-        "現存專題條目及列表的"
-        "[[toolforge:aranami/article-list/#analysis-years-heading|建立年份]]統計。",
+    source = (
+        "<!-- [[toolforge:aranami/article-list/#analysis-years-heading|"
+        f"建立年份]]（{observed.date()} UTC） -->\n"
     )
-    return quality, graph_call(
+    return quality, source + graph_call(
         "annual_trends",
         "400px",
         "thumb",
         "right",
-        caption=caption,
+        caption=_annual_intro(review, "各年新建條目和新條目推薦數推移"),
         data=json.dumps(points),
     )
 

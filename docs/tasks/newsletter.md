@@ -110,8 +110,10 @@ Render signed overview changes in a `span` with relative font size,
 a skin-aware text color and a fallback. Read both legacy `small` and
 updated `span` delimiters, including on archived drafts. Keep unknown
 and unchanged comparisons blank. Use the available width up to 750px.
-Tint the masthead over the page background and let skin colors control
-text and links. Check the masthead, links, columns and deltas on Vector
+Keep the original `#ccf7e6` masthead on its own `skin-invert` layer.
+Restore that layer in drafts with the former generated translucent
+masthead. Leave custom colors alone. The skin controls the text and
+links. Check the masthead, links, columns and deltas on Vector
 2022, legacy Vector, Minerva, Timeless and MonoBook with light and dark
 backgrounds.
 
@@ -150,15 +152,22 @@ managed positions. Keep editors' notices and comments intact.
 
 ## Draw the newsletter charts
 
-Editors install [the Scribunto module](../../wiki/PJ-VG-NL/graph.lua)
-manually at `Module:PJ:VG/NL/graph` on Chinese Wikipedia. Preview the
-module and the [example calls](../../wiki/PJ-VG-NL/) together before
-using a draft. Aranami only prepares the wikitext. The module uses
+Editors maintain [the Scribunto module](https://zh.wikipedia.org/wiki/Module:PJ:VG/NL/graph)
+on Chinese Wikipedia. Preview it with the generated draft calls.
+Keep local module copies and draft calls in a temporary directory
+outside the checkout. Aranami only prepares the wikitext. The module uses
 `strict`, `Module:Arguments` and `mw.svg` without fetching any data.
+Load [Graph's TemplateStyles](https://zh.wikipedia.org/wiki/Module:Graph/style.css)
+once per invocation. Place axis numbers, years and stack totals over
+the image as HTML that inherits the page text color. Hover or focus a
+stack segment, line point or pie slice to highlight it and read its
+value. Match these targets to the drawing as it scales. Keep missing
+observations out of the targets and respect reduced motion on entry.
 
 Use a maximum pixel width per chart (`600px` or `600`), an optional
 `thumb`, `frame` or `frameless` and `left`, `right`, `center` or `none` in the positional arguments.
-The chart shrinks to the available width. Titles and the optional
+The chart shrinks to the available width. In very narrow columns the
+plot scrolls horizontally to keep year labels legible. Titles and the optional
 `caption` are wikitext. Supply JSON objects with nonnegative integer
 counts. The module checks the keys and series, assigns grade colors
 in project order and reports invalid data to the editor.
@@ -171,12 +180,25 @@ each year's title immediately above its data, newest first.
 
 | Function | Input and result |
 | --- | --- |
-| `promotions` | `data` contains ordered `years` and equally long series for `featured` (FA and FL), `A` (A and AL), `GA` and `Bplus`. Each stack has its annual total above it. Only active series appear in the horizontal legend below the plot. |
-| `annual_trends` | `data` contains ordered `years`, `dyk` appearances and `articles` created. Two lines share year positions. The left axis counts appearances, with 100 aligned to 500 articles on the right. A missing point is `false` and breaks the line. The frame includes the caption. |
-| `class_count` | `data` maps assessment codes to counts, for example `{"FA":25,"GA":216}`. Use `title1`, `data1`, `title2` and `data2` for two wrapping charts. Set `legend=right` or `bottom` and optionally use `format=$label $value篇 <span style="font-size: 90%">$percent</span>`. Counts have thousands separators. Slices below 8% keep their percentages in the default legend to prevent label overlap. |
-| `new_articles` | Use a single grade object for the quarterly pie. Its default legend shows the grade, number of articles and percentage. |
+| `promotions` | `data` contains ordered `years` and equally long series for `featured` (FA and FL), `A` (A and AL), `GA` and `Bplus`. Use solid fills without outlines. Each stack has its annual total above it. Only active series appear in the horizontal legend below the plot. |
+| `annual_trends` | `data` contains ordered `years`, `dyk` appearances and `articles` created. Two lines share year positions. Space labels evenly back from the last year, with at most six intervals. For 2003–2026 the four-year ticks include 2026, 2022, 2018 and 2014. The left axis counts appearances, with 100 aligned to 500 articles on the right. A missing point is `false` and breaks the line. The frame includes the caption. |
+| `class_count` | `data` maps assessment codes to counts, for example `{"FA":25,"GA":216}`. Use `title1`, `data1`, `title2` and `data2` for two wrapping charts. Each pie and its right legend share at most 400px. Size the pie close to the height of the annual legend. Keep one decimal place in the legend and tooltip. |
+| `new_articles` | Use a single grade object for the quarterly pie. Its default legend shows the grade, number of articles and percentage. Round percentages to whole numbers throughout the chart, including the legend and tooltip. |
 
-The drawing functions `stack`, `line` and `pie` are private.
+Label slices of at least 8% with the same precision as their legend.
+Show one decimal place in the annual report and whole percentages
+in the quarterly announcement.
+The default legends put percentages in parentheses, as in
+`典範級 25 (0.2%)` and `初級 38篇 (45%)`.
+Set `legend=right` or `bottom` and optionally use
+`format=$label $value篇 <span style="font-size: 90%">($percent)</span>`.
+Counts have thousands separators. Use `<1%` or `<0.1%` for a positive
+share that would round to zero.
+
+Check the chart colors against the Chinese project assessment profile.
+Annual and quarterly charts use the `newsletter_annual` and
+`newsletter_new_pages` variants respectively, falling back to the
+grade's standard color.
 
 For the right axis, use the Chinese [Article List](../webservice/quality-analysis.md)
 default creation-year counts across all grades. Each current article or
@@ -206,7 +228,9 @@ Each provisional lead or caption starts with an inline date such as
 `{{Badge|截至2026年12月14日}}`. The default is the last completed UTC
 day. Article growth uses the overview observation, DYK events use
 the annual cutoff and annual traffic uses its own inclusive end.
-Keep the plotted cutoff in the module caption. Use
+Keep the plotted cutoff in the module caption before
+`各年新建條目和新條目推薦數推移`. Put the Article List link and its
+UTC observation date in a source comment above the chart. Use
 `{{Badge|截止日期待補}}` for an unknown cutoff and omit the badge for
 final figures. Keep the individual listing dates in `<!-- MMDD -->`
 comments.

@@ -3,8 +3,6 @@
 # Inspect prepared renderer metadata without publishing a newsletter.
 # ruff: file-ignore[private-member-access]
 
-import re
-from pathlib import Path
 from unittest import TestCase
 
 import polars as pl
@@ -49,40 +47,26 @@ class AssessmentColorTests(TestCase):
 
     @staticmethod
     def test_named_variants_preserve_existing_chart_styles() -> None:
-        """Keep the Lua palette aligned with both profile variants."""
+        """Only the designated grades override their project colors."""
         profile = assessment_profile("zhwiki", "电子游戏")
-        module = (
-            Path(__file__).resolve().parents[2] / "wiki/PJ-VG-NL/graph.lua"
-        ).read_text(encoding="utf-8")
-        grades = module.split("local grades =", 1)[1].split("\n}", 1)[0]
-        palette = dict(
-            re.findall(
-                r'\{\s*"([A-Za-z]+)",\s*"[^"]+",\s*"(#[0-9A-F]{6})"\s*\}',
-                grades,
-            )
+        variants = (
+            ("newsletter_annual", QUALITY_SERIES, {"Unassessed": "#EEEEEE"}),
+            (
+                "newsletter_new_pages",
+                newsletter._NEW_PAGE_GRADES,
+                {
+                    "Unassessed": "#DCDCDC",
+                    "D": "#FFFFAA",
+                    "Substub": "#FF6666",
+                },
+            ),
         )
-        for code in QUALITY_SERIES:
-            assert palette[code] == profile.color(
-                code,
-                "class",
-                variant="newsletter_annual",
-            )
-        quarterly = palette | dict(
-            re.findall(
-                r'quarterly and key == "([A-Za-z]+)" then '
-                r'color = "(#[0-9A-F]{6})"',
-                module,
-            )
-        )
-        for code in newsletter._NEW_PAGE_GRADES:
-            assert quarterly[code] == profile.color(
-                code,
-                "class",
-                variant="newsletter_new_pages",
-            )
-        assert palette["Unassessed"] == "#EEEEEE"
-        assert quarterly["Unassessed"] == "#DCDCDC"
+        for variant, codes, overrides in variants:
+            for code in codes:
+                expected = overrides.get(code, profile.color(code, "class"))
+                assert expected is not None
+                assert (
+                    profile.color(code, "class", variant=variant) == expected
+                )
         assert profile.color("D", "class") == "#FFD466"
-        assert quarterly["D"] == "#FFFFAA"
         assert profile.color("Substub", "class") == "#FF9292"
-        assert quarterly["Substub"] == "#FF6666"
