@@ -1144,7 +1144,7 @@ for (const view of ["contributor directory", "standalone contributor article lis
     });
 }
 
-function contributionFixture() {
+function contributionFixture(total = 1) {
     const {context, Element} = attributionFixture();
     const host = new Element("div"), table = new Element("table"), body = new Element("tbody");
     const period = new Element("form"), start = new Element("input"), end = new Element("input");
@@ -1161,7 +1161,10 @@ function contributionFixture() {
     wrapper.hidden = true;
     wrapper.querySelector = selector => selector === "[data-contribution-applied]" ? applied : null;
     feedback.dataset.dateOrder = "Reversed";
-    period.dataset = {incomplete: "Incomplete", empty: "No dated rows", failed: "Failed to filter"};
+    period.dataset = {
+        incomplete: "Incomplete", empty: "No dated rows", failed: "Failed to filter",
+        loading: "Filtering", showing: "Showing {period}", allDates: "all dates",
+    };
     period.closest = selector => selector === "form" ? period : wrapper;
     period.querySelectorAll = () => [start, end];
     period.querySelector = selector => ({
@@ -1174,7 +1177,7 @@ function contributionFixture() {
     };
     host.closest = selector => selector === "section" ? {querySelector: () => period} : null;
     host.isConnected = true;
-    host.dataset = {authorTotal: "1", authorEmpty: "No rows"};
+    host.dataset = {authorTotal: String(total), authorEmpty: "No rows"};
     table.tBodies = [body];
     table.querySelectorAll = () => headings;
     const row = text => Object.assign(new Element("tr"), {textContent: text});
@@ -1187,15 +1190,18 @@ function contributionFixture() {
         }});
     });
     context.initializePagedAuthorship(host, table, null, form);
-    const filter = (from, to) => {
+    const draft = (from, to) => {
         start.value = from;
         end.value = to;
-        period.handlers.input[0]();
+        for (const handler of period.handlers.input) handler(new Event("input"));
+    };
+    const filter = (from, to) => {
+        draft(from, to);
         const event = new Event("submit", {cancelable: true});
         for (const handler of period.handlers.submit) handler(event);
         assert.ok(event.defaultPrevented);
     };
-    return {form, start, end, wrapper, applied, submit, clear, feedback, filter, requests, timers, size, buttons,
+    return {form, start, end, wrapper, applied, submit, clear, feedback, draft, filter, requests, timers, size, buttons,
         input, body, status: host.childNodes[1], document: context.document,
         sort: () => headings[1].childNodes[0].handlers.click[0]()};
 }
@@ -1256,10 +1262,10 @@ test("only the contributor pager resets and its prefetched pages remain scoped t
     assert.equal(requests[4].options.contribution_from, start.value);
     requests[4].finish("Dated batch", {total: 40});
     await new Promise(setImmediate);
-    const clearing = clear.handlers.click[0]();
+    clear.handlers.click[0]();
     assert.deepEqual({...requests[5].options}, {view: "authors", page: 1, size: 20, column: 1, descending: false});
     requests[5].finish("Restored");
-    await clearing;
+    await new Promise(setImmediate);
     assert.equal(start.value, "");
     assert.equal(applied.hidden, true);
     assert.equal(body.textContent, "Restored");
@@ -1267,32 +1273,105 @@ test("only the contributor pager resets and its prefetched pages remain scoped t
     assert.deepEqual(selection.filters, {search: "Saved"});
 });
 
-test("failed and superseded date reads keep the last successful period for new article searches", async () => {
-    const {filter, requests, form, body, start, end, clear, submit, applied, status} = contributionFixture();
+for (const action of ["sort", "page size", "page"]) {
+    test(`changing the contributor table's ${action} while filtering keeps the submitted dates`, async () => {
+        const {filter, draft, sort, size, buttons, requests, applied, body, start, end} = contributionFixture(40);
+        filter("2026-01-01", "2026-12-26");
+        draft("2025-01-01", "2025-12-31");
+        if (action === "sort") sort();
+        if (action === "page size") {
+            size.value = "20";
+            size.handlers.change[0]();
+        }
+        if (action === "page") buttons.next.handlers.click[0]();
+        assert.ok(requests[0].signal.aborted);
+        assert.deepEqual({...requests[1].options}, {
+            view: "authors", page: action === "page" ? 2 : 1, size: action === "page size" ? 20 : 10,
+            column: action === "sort" ? 1 : 3, descending: action !== "sort",
+            contribution_from: "2026-01-01", contribution_to: "2026-12-26",
+        });
+        assert.equal(applied.textContent, "Filtering Showing all dates");
+        assert.equal(body.textContent, "Initial");
+        requests[1].finish("Dated", {total: 30});
+        await new Promise(setImmediate);
+        requests[0].finish("Superseded");
+        await new Promise(setImmediate);
+        assert.equal(body.textContent, "Dated");
+        assert.equal(applied.textContent, "2026-01-01 to 2026-12-26 (UTC)");
+        assert.deepEqual([start.value, end.value], ["2025-01-01", "2025-12-31"]);
+    });
+}
+
+test("sorting while clearing dates resets the original fields and preserves newer drafts", async () => {
+    for (const edited of [false, true]) {
+        const {filter, draft, requests, clear, sort, start, end, applied, body} = contributionFixture();
+        filter("2026-01-01", "2026-12-26");
+        requests[0].finish("Dated");
+        await new Promise(setImmediate);
+        clear.handlers.click[0]();
+        sort();
+        assert.ok(requests[1].signal.aborted);
+        assert.ok(!Object.hasOwn(requests[2].options, "contribution_from"));
+        assert.ok(!Object.hasOwn(requests[2].options, "contribution_to"));
+        assert.equal(applied.textContent, "Filtering Showing 2026-01-01 to 2026-12-26 (UTC)");
+        if (edited) draft("", "2026-05-01");
+        requests[1].finish("Superseded");
+        await new Promise(setImmediate);
+        assert.equal(body.textContent, "Dated");
+        assert.equal(end.value, edited ? "2026-05-01" : "2026-12-26");
+        requests[2].finish("All dates");
+        await new Promise(setImmediate);
+        assert.equal(body.textContent, "All dates");
+        assert.ok(applied.hidden);
+        assert.deepEqual([start.value, end.value], ["", edited ? "2026-05-01" : ""]);
+    }
+});
+
+test("a failed replacement identifies the displayed totals and permits a period retry", async () => {
+    const {filter, sort, requests, applied, body, start, end} = contributionFixture();
+    filter("2026-01-01", "2026-12-26");
+    sort();
+    requests[1].reject(new Error("Busy"));
+    requests[0].finish("Superseded");
+    await new Promise(setImmediate);
+    assert.equal(body.textContent, "Initial");
+    assert.equal(applied.hidden, false);
+    assert.equal(applied.textContent, "Failed to filter Showing all dates");
+    assert.deepEqual([start.value, end.value], ["2026-01-01", "2026-12-26"]);
+    filter(start.value, end.value);
+    requests[2].finish("Dated");
+    await new Promise(setImmediate);
+    assert.equal(body.textContent, "Dated");
+    assert.equal(applied.textContent, "2026-01-01 to 2026-12-26 (UTC)");
+});
+
+test("new article searches take over submitted dates while retaining the last successful rows until commit", async () => {
+    const {filter, requests, form, body, start, end, clear, submit, applied} = contributionFixture();
     filter("2026-01-01", "");
     filter("2026-02-01", "");
     assert.ok(requests[0].signal.aborted);
-    requests[1].finish("Applied");
+    requests[1].finish("Applied", {period_incomplete: true});
     requests[0].finish("Superseded");
     await new Promise(setImmediate);
     filter("", "2026-02-28");
     requests[2].reject(new Error("Unavailable"));
     await new Promise(setImmediate);
-    assert.equal(status.textContent, "Failed to filter");
-    const clearing = clear.handlers.click[0]();
+    assert.equal(applied.textContent, "Failed to filter Showing 2026-02-01 to … (UTC) Incomplete");
+    clear.handlers.click[0]();
     requests[3].finish("", {query_error: true});
-    await clearing;
-    assert.equal(applied.textContent, "2026-02-01 to … (UTC)");
+    await new Promise(setImmediate);
+    assert.equal(applied.textContent, "Failed to filter Showing 2026-02-01 to … (UTC) Incomplete");
     assert.equal(body.textContent, "Applied");
     assert.equal(end.value, "2026-02-28");
     filter("2026-03-01", "");
     form.qualitySetAuthorsLoading(true);
     assert.ok(requests[4].signal.aborted && clear.disabled && submit.disabled);
     requests[4].finish("Superseded");
+    await new Promise(setImmediate);
     const selection = {filters: {search: "Next"}};
     const preparing = form.qualityPrepareAuthors(selection, new AbortController().signal);
     assert.equal(requests[5].selection, selection);
-    assert.equal(requests[5].options.contribution_from, "2026-02-01");
+    assert.equal(requests[5].options.contribution_from, "2026-03-01");
     assert.ok(!Object.hasOwn(requests[5].options, "contribution_to"));
     requests[5].finish("Next");
     const show = await preparing;
@@ -1301,8 +1380,40 @@ test("failed and superseded date reads keep the last successful period for new a
     form.qualitySetAuthorsLoading(false);
     assert.equal(body.textContent, "Next");
     assert.equal(start.value, "2026-03-01");
-    assert.equal(applied.textContent, "2026-02-01 to … (UTC)");
+    assert.equal(applied.textContent, "2026-03-01 to … (UTC)");
     assert.ok(!clear.disabled && !submit.disabled);
+});
+
+test("a cancelled article search leaves the displayed period intact and allows clearing again", async () => {
+    const {filter, requests, form, clear, applied, start, body} = contributionFixture();
+    filter("2026-01-01", "");
+    requests[0].finish("Dated");
+    await new Promise(setImmediate);
+    clear.handlers.click[0]();
+    form.qualitySetAuthorsLoading(true);
+    requests[1].finish("Superseded");
+    const cancelled = new AbortController();
+    const abandoned = form.qualityPrepareAuthors({filters: {search: "Abandoned"}}, cancelled.signal);
+    requests[2].finish("Abandoned");
+    const show = await abandoned;
+    cancelled.abort();
+    show();
+    form.qualitySetAuthorsLoading(false);
+    await new Promise(setImmediate);
+    assert.equal(body.textContent, "Dated");
+    assert.equal(start.value, "2026-01-01");
+    assert.equal(applied.textContent, "Failed to filter Showing 2026-01-01 to … (UTC)");
+    clear.handlers.click[0]();
+    form.qualitySetAuthorsLoading(true);
+    requests[3].finish("Superseded");
+    const preparing = form.qualityPrepareAuthors({filters: {search: "Next"}}, new AbortController().signal);
+    assert.ok(!Object.hasOwn(requests[4].options, "contribution_from"));
+    requests[4].finish("All dates");
+    (await preparing)();
+    form.qualitySetAuthorsLoading(false);
+    assert.equal(body.textContent, "All dates");
+    assert.equal(start.value, "");
+    assert.ok(applied.hidden);
 });
 
 test("unavailable attribution does not claim a saved empty contributor result", () => {

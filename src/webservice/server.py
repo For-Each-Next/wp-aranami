@@ -196,6 +196,8 @@ _MAX_BYTES = 8 * 1024 * 1024
 _MAX_QUERY_BYTES = 4096
 _MAX_DIRECTORY_QUERY_BYTES = 7600
 _DIRECTORY_PAGE_WAIT_SECONDS = 10
+_CONTRIBUTOR_WAIT_SECONDS = 3
+_CONTRIBUTOR_PREFERENCE = f"wait={_CONTRIBUTOR_WAIT_SECONDS}"
 _ARTICLE_QUERY_PATH = "/article-list/query/"
 _DIRECTORY_RESOURCE = re.compile(
     r"/article-list/resources/(en|zh-hans|zh-hant)/"
@@ -1118,6 +1120,7 @@ class _PublicViews:
             tuple[tuple, dict[int, tuple[int, bool | None]]] | None
         ) = None
         self.directory_lock = BoundedSemaphore(1)
+        self._directory_waiter = Lock()
         self._enwiki_catalog: tuple[tuple, dict | None] | None = None
         self._warm_english: (
             tuple[tuple, enwiki_articles.Catalog | None] | None
@@ -1817,6 +1820,24 @@ class _PublicViews:
         self._enwiki_catalog = key, record
         return record
 
+    def _acquire_directory(self, *, wait: bool = False) -> bool:
+        """Reserve the reader or one short wait in a request worker.
+
+        Returns:
+            Whether the caller owns the single directory reader.
+        """
+        # Prefetches and previews cannot pass a queued contributor.
+        if not self._directory_waiter.acquire(blocking=False):
+            return False
+        try:
+            if wait:
+                return self.directory_lock.acquire(
+                    timeout=_CONTRIBUTOR_WAIT_SECONDS
+                )
+            return self.directory_lock.acquire(blocking=False)
+        finally:
+            self._directory_waiter.release()
+
     def enwiki_directory(self, request: Request) -> Response:
         """Validate the English directory resource address.
 
@@ -1829,15 +1850,17 @@ class _PublicViews:
         query = request.query_params.getlist("q")
         if set(request.query_params) != {"q"} or len(query) != 1:
             return _error(HTTPStatus.BAD_REQUEST)
+        wait = request.headers.getlist("Prefer") == [_CONTRIBUTOR_PREFERENCE]
         return self._english_directory_response(
             match[0],
             match[1],
             query[0],
             html=request.headers.get("Accept", "").startswith("text/html"),
+            wait=wait,
         )
 
     def _english_directory_response(  # ruff: ignore[too-many-return-statements] - Distinct HTTP outcomes.
-        self, path: str, locale: str, encoded: str, *, html: bool
+        self, path: str, locale: str, encoded: str, *, html: bool, wait: bool
     ) -> Response:
         """Serve a selected English directory resource.
 
@@ -1848,10 +1871,12 @@ class _PublicViews:
             query = decode_query(encoded, counterpart=True)
         except ValueError:
             return _error(HTTPStatus.BAD_REQUEST)
-        if not self.directory_lock.acquire(blocking=False):
+        if not self._acquire_directory(
+            wait=wait and query["view"] == "authors"
+        ):
             return _error(HTTPStatus.TOO_MANY_REQUESTS)
-        interface = EnglishArticleInterface(locale)
         try:
+            interface = EnglishArticleInterface(locale)
             record = self._english_directory_record(
                 locale, dt.datetime.now(dt.UTC)
             )
@@ -3104,10 +3129,17 @@ class _PublicViews:
             return _error(HTTPStatus.NOT_FOUND)
         if set(request.query_params) != {"q"} or len(query) != 1:
             return _error(HTTPStatus.BAD_REQUEST)
+        wait = request.headers.getlist("Prefer") == [_CONTRIBUTOR_PREFERENCE]
+        if wait:
+            try:
+                wait = decode_query(query[0])["view"] == "authors"
+            except ValueError:
+                return _error(HTTPStatus.BAD_REQUEST)
         return self._quality_directory_response(
             match,
             query[0],
             html=request.headers.get("Accept", "").startswith("text/html"),
+            wait=wait,
         )
 
     def _quality_directory_response(
@@ -3116,6 +3148,7 @@ class _PublicViews:
         query: str,
         *,
         html: bool,
+        wait: bool = False,
     ) -> Response:
         """Read the requested view from a private saved directory.
 
@@ -3128,7 +3161,7 @@ class _PublicViews:
             locale,
             all_grades=cohort == "all",
         )
-        if not self.directory_lock.acquire(blocking=False):
+        if not self._acquire_directory(wait=wait):
             return _error(HTTPStatus.TOO_MANY_REQUESTS)
         try:
             result = read_directory(
@@ -3231,7 +3264,7 @@ class _PublicViews:
             redirects=parameters.get("redirects") != "0",
             variants=parameters.get("variants") != "0",
         )
-        if not self.directory_lock.acquire(blocking=False):
+        if not self._acquire_directory():
             return _error(HTTPStatus.TOO_MANY_REQUESTS)
         try:
             index = query_index.load(self.runtime, subject_site=subject)

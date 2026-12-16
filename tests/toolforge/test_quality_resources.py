@@ -2616,6 +2616,95 @@ class QualityDirectoryStorageTests(unittest.TestCase):
         assert 'data-contributed-prose data-sort="7300"' in cleared.text
         assert 'data-contributed-bytes data-sort="13013"' in cleared.text
 
+    def test_period_totals_exclude_earlier_work_on_the_same_article(
+        self,
+    ) -> None:
+        """Count only the work done in range on the selected article."""
+        data = _contributor_fixture()
+        days = data["analysis"]["article_metadata"]["1"]["contribution_days"]
+        days["Paged Editor 01"] = [
+            ["2025-12-31", 400, 600],
+            ["2026-01-01", 100, 200],
+            ["2026-06-01", 100, 201],
+        ]
+        client, url = self._contributor_directory(data)
+        selection = {"search": "article 1 long title"}
+        period = {
+            "contribution_from": "2026-01-01",
+            "contribution_to": "2026-12-26",
+        }
+        result = client.get(url(**selection, **period))
+        assert result.status_code == HTTPStatus.OK
+        assert findall(r'<tr data-matrix-author="([^"]+)"', result.text) == [
+            "Paged Editor 01"
+        ]
+        assert 'data-contributed-prose data-sort="200"' in result.text
+        assert 'data-contributed-bytes data-sort="401"' in result.text
+        assert 'class="analysis-number">0.2<small' in result.text
+        assert 'class="analysis-number">1<small' in result.text
+        [link] = findall(
+            r'href="([^"]+)" data-quality-detail="quality-author-user-1"',
+            result.text,
+        )
+        detail = client.get(unescape(link))
+        assert detail.status_code == HTTPStatus.OK
+        assert findall(r'<tr data-matrix-page="(\d+)"', detail.text) == ["1"]
+        assert "2026-01-01 to 2026-12-26 (UTC)" in detail.text
+        measurement = (
+            r'<td data-sort="(\d+)" class="analysis-number">([^<]+)<small'
+        )
+        assert findall(measurement, detail.text) == [
+            ("200", "0.2"),
+            ("401", "1"),
+        ]
+        # The article's own dialog keeps the full revision measurements.
+        assert "<dt>Prose length</dt><dd>1.0<small" in detail.text
+        assert "<dt>Size</dt><dd>13<small" in detail.text
+        [controls] = findall(r"data-controls='([^']+)'", detail.text)
+        applied = json.loads(unescape(controls))
+        for key, value in (selection | period).items():
+            assert applied[key] == value
+        cleared = client.get(url(**selection))
+        assert 'data-contributed-prose data-sort="600"' in cleared.text
+        assert 'data-contributed-bytes data-sort="1001"' in cleared.text
+        assert 'class="analysis-number">0.6<small' in cleared.text
+        assert 'class="analysis-number">2<small' in cleared.text
+        [link] = findall(
+            r'href="([^"]+)" data-quality-detail="quality-author-user-1"',
+            cleared.text,
+        )
+        restored = client.get(unescape(link))
+        assert "Contribution period" not in restored.text
+        assert findall(measurement, restored.text) == [
+            ("1000", "1.0"),
+            ("12345", "13"),
+        ]
+
+    def test_order_period_articles_by_exact_contribution(self) -> None:
+        """Order by unrounded period credit, even with equal labels."""
+        data = _contributor_fixture()
+        days = data["analysis"]["article_metadata"]["2"]["contribution_days"]
+        days["Paged Editor 01"] = [
+            ["2026-01-01", 399, 599],
+            ["2026-01-02", 201, 402],
+        ]
+        client, url = self._contributor_directory(data)
+        for column in (6, 7):
+            detail = client.get(
+                url(
+                    view="author",
+                    value="quality-author-user-1",
+                    contribution_from="2026-01-02",
+                    contribution_to="2026-01-02",
+                    column=column,
+                )
+            )
+            assert detail.status_code == HTTPStatus.OK
+            assert findall(r'<tr data-matrix-page="(\d+)"', detail.text) == [
+                "2",
+                "1",
+            ]
+
     def test_contribution_period_follows_article_search_and_order(
         self,
     ) -> None:
@@ -2631,8 +2720,16 @@ class QualityDirectoryStorageTests(unittest.TestCase):
             "Paged Editor 03",
             "Paged Editor 01",
         ]
-        prose = r'data-contributed-prose data-sort="(\d+)"'
-        assert findall(prose, result.text) == ["940", "910", "600"]
+        # Sort by the exact totals even when the first two labels match.
+        prose = (
+            r'data-contributed-prose data-sort="(\d+)" '
+            r'class="analysis-number">([^<]+)<small'
+        )
+        assert findall(prose, result.text) == [
+            ("940", "0.9"),
+            ("910", "0.9"),
+            ("600", "0.6"),
+        ]
         [detail] = findall(
             r'href="([^"]+)" data-quality-detail="quality-author-user-1"',
             result.text,
@@ -2687,8 +2784,8 @@ class QualityDirectoryStorageTests(unittest.TestCase):
         assert 'data-page="1" data-total="1"' in result.text
         assert 'data-contributed-prose data-sort="0"' in result.text
         assert 'data-contributed-bytes data-sort="1"' in result.text
-        assert 'class="analysis-number">0<small' in result.text
-        assert 'class="analysis-number">0.001<small' in result.text
+        assert 'class="analysis-number">0.0<small' in result.text
+        assert 'class="analysis-number">1<small' in result.text
 
     def test_invalid_contribution_periods_are_rejected(self) -> None:
         """Reject malformed bounds and selectors outside the list."""

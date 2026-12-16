@@ -335,7 +335,7 @@ export function updateQualitySort(headings, column, descending) {
     }
 }
 
-/** Keep editable bounds separate from the period of the last successful table. */
+/** Keep draft inputs, submitted dates and the visible table's period separate. */
 function initializeContributionPeriod(period, change) {
     const wrapper = period.closest(".contribution-filters");
     const applied = wrapper.querySelector("[data-contribution-applied]");
@@ -343,27 +343,61 @@ function initializeContributionPeriod(period, change) {
     const {start, end} = initializeDateRange(period);
     const submit = period.querySelector("button[type=submit]");
     const clear = period.querySelector("[data-contribution-clear]");
+    let submitted;
+    let range = "", notice = "", incomplete = false;
+
+    function announce() {
+        const showing = notice && period.dataset.showing
+            ? period.dataset.showing.replace("{period}", range || period.dataset.allDates)
+            : range;
+        applied.textContent = [notice, showing, incomplete && period.dataset.incomplete].filter(Boolean).join(" ");
+        applied.hidden = !applied.textContent;
+    }
+
+    function request(button, bounds) {
+        if (button.disabled) return;
+        submitted = {bounds, reset: button === clear, from: start.value, to: end.value};
+        notice = period.dataset.loading;
+        announce();
+        return change(button);
+    }
+
+    function failed() {
+        if (!submitted) return false;
+        submitted = undefined;
+        notice = period.dataset.failed;
+        announce();
+        return true;
+    }
+
     period.addEventListener("submit", event => {
         if (event.defaultPrevented) return;
         event.preventDefault();
         const bounds = {};
         if (start.value) bounds.contribution_from = start.value;
         if (end.value) bounds.contribution_to = end.value;
-        void change(submit, bounds);
+        void request(submit, bounds);
     });
-    clear.addEventListener("click", async () => {
-        const from = start.value, to = end.value;
-        if (await change(clear, {}) && from === start.value && to === end.value) period.reset();
-    });
+    clear.addEventListener("click", () => request(clear, {}));
     wrapper.hidden = false;
     return {
+        get requested() { return submitted?.bounds; },
+        failed,
         setLoading(loading) {
             submit.disabled = clear.disabled = loading;
+            // A replacement article search can fail before it reaches the contributor table.
+            if (!loading) failed();
         },
-        show({contribution_from: from, contribution_to: to}, incomplete) {
-            const range = from || to ? `${from || "…"} ${separator} ${to || "…"} (UTC)` : "";
-            applied.textContent = incomplete ? `${range} ${period.dataset.incomplete}` : range;
-            applied.hidden = !applied.textContent;
+        show(bounds, partial) {
+            if (submitted?.bounds === bounds) {
+                if (submitted.reset && submitted.from === start.value && submitted.to === end.value) period.reset();
+                submitted = undefined;
+                notice = "";
+            }
+            const {contribution_from: from, contribution_to: to} = bounds;
+            range = from || to ? `${from || "…"} ${separator} ${to || "…"} (UTC)` : "";
+            incomplete = partial;
+            announce();
         },
     };
 }
@@ -404,11 +438,11 @@ function initializePagedAuthorship(host, table, detail, form) {
         detail.querySelector("[data-quality-native-pager]").replaceWith(nav);
         host.prepend(status);
     } else host.prepend(nav, status);
-    const filters = period && initializeContributionPeriod(period, (button, bounds) => {
-        if (form.dataset.qualityChartsLoading) return;
+    const filters = period && initializeContributionPeriod(period, button => {
         page = 1;
-        return render(button, bounds);
+        return render(button);
     });
+    const requestedPeriod = () => filters?.requested ?? applied;
     showPage();
     remotePages.seed(requestOptions(), {
         rows: [...body.rows], dialogs: [...(detail?.querySelector("[data-quality-dialogs]")?.children || [])],
@@ -443,7 +477,9 @@ function initializePagedAuthorship(host, table, detail, form) {
         status.textContent = visible.status;
     }
 
-    async function render(button, bounds = applied) {
+    async function render(button) {
+        if (filters && form.dataset.qualityChartsLoading) return restore();
+        const bounds = requestedPeriod();
         pending?.abort();
         const request = new AbortController();
         pending = request;
@@ -460,7 +496,7 @@ function initializePagedAuthorship(host, table, detail, form) {
         } catch {
             if (!request.signal.aborted && host.isConnected) {
                 restore();
-                status.textContent = bounds !== applied ? period.dataset.failed : detail?.dataset.failed || form.dataset.pageFailed;
+                if (!filters?.failed()) status.textContent = detail?.dataset.failed || form.dataset.pageFailed;
             }
         } finally {
             if (pending === request) {
@@ -484,11 +520,12 @@ function initializePagedAuthorship(host, table, detail, form) {
         filters.setLoading(loading);
     };
     if (!detail) form.qualityPrepareAuthors = async (selection, signal) => {
-        const bounds = applied;
+        const bounds = requestedPeriod();
         const options = {...requestOptions(bounds), page: 1};
         const {response, shown} = await remotePages.load(options, signal, selection);
         if (response.regex_error || response.query_error) throw new Error("Invalid contributor filter");
         return () => {
+            if (signal.aborted || bounds !== requestedPeriod()) return;
             pending?.abort();
             column = columns.indexOf(options.column);
             descending = options.descending;

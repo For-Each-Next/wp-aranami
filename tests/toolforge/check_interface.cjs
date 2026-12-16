@@ -1710,8 +1710,8 @@ async function checkInterface(assetRoot) {
             await press('Enter', 13);
             await until(hasTotals(48, 400));
             assert.deepEqual(await evaluate(`[3, 4].map(index => ${author}.cells[index].textContent.trim())`),
-                [`0.048 ${interfaceMessages['enwiki_articles.words'][locale]}`, '0.4 kB'],
-                'small daily totals retain their precision and localized units');
+                [`0.0 ${interfaceMessages['enwiki_articles.words'][locale]}`, '1 kB'],
+                'filtered totals use one decimal for thousands of words and whole kB');
             assert.ok(await evaluate(`document.querySelector('[data-contribution-applied]').innerText.includes('2026-11-17') &&
                 ${table}.tBodies[0].rows.length === 1 && ${row}.dataset.pageId === '1' &&
                 document.querySelector('[data-matrix-total]').textContent.trim() === '1'`),
@@ -5049,16 +5049,19 @@ async function checkInterface(assetRoot) {
                     await waitRows(1);
                     const row = rows()[0];
                     const totals = [2, 3, 4].map(index => Number(row.cells[index].dataset.sort));
+                    const measurements = [3, 4].map(index => row.cells[index].textContent.trim());
                     const sameArticles = before === articles();
                     clear.click();
                     await waitRows(initial);
                     form.scrollIntoView({block: 'center'});
                     await frame();
-                    return {collapsed, labeled, fits, invalid, editor: row.dataset.matrixAuthor, totals,
+                    return {collapsed, labeled, fits, invalid, editor: row.dataset.matrixAuthor, totals, measurements,
                         unchanged: sameArticles && before === articles(), cleared: !from.value && !to.value};
                 })()`);
                 assert.deepEqual(period, {collapsed: true, labeled: true, fits: true, invalid: true,
-                    editor: 'Paged Editor 01', totals: [2, 900, 2403], unchanged: true, cleared: true});
+                    editor: 'Paged Editor 01', totals: [2, 900, 2403],
+                    measurements: [`0.9 ${interfaceMessages['quality_analysis.words'][locale]}`, '3 kB'],
+                    unchanged: true, cleared: true});
                 const periodShot = await call('Page.captureScreenshot', {format: 'png', captureBeyondViewport: false}, sessionId);
                 fs.writeFileSync(path.join(outputRoot, `${locale}-contribution-period-${width}.png`), Buffer.from(periodShot.data, 'base64'));
                 qualityPagingCaches++;

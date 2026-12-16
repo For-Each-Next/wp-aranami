@@ -233,7 +233,9 @@
 <div class="contribution-filters" hidden>
 {% call accordion(t.quality_analysis.filters, 'contribution-filter', 'h3', 'outline') %}
   <form action="{{ article_directory.route }}#quality-authors" method="get" class="form-layout" data-contribution-period
-    data-incomplete="{{ t.quality_authorship.period_incomplete }}" data-empty="{{ t.quality_authorship.period_empty }}" data-failed="{{ t.quality_authorship.period_failed }}">
+    data-incomplete="{{ t.quality_authorship.period_incomplete }}" data-empty="{{ t.quality_authorship.period_empty }}"
+    data-loading="{{ t.quality_authorship.period_loading }}" data-failed="{{ t.quality_authorship.period_failed }}"
+    data-showing="{{ t.quality_authorship.period_showing }}" data-all-dates="{{ t.quality_authorship.period_all_dates }}">
     <fieldset class="form-fieldset" aria-describedby="contribution-period-hint">
       <legend>{{ t.quality_authorship.period }}</legend>
       {{ dates('contribution_from', 'contribution_to', '', '', 'contribution-period-error') }}

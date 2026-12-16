@@ -203,9 +203,17 @@ paging contributors. Keep it on a new article search. Applying or clearing
 dates returns only the contributor table to page one and preserves its
 sort and page size. Keep invalid drafts and the last successful results.
 Show unavailable date coverage separately from an empty result.
-For an applied period, show exact contributor totals in the existing
-decimal thousands and kB units with up to three decimal places. Sort by
-the underlying counts. Clearing the dates restores the usual rounding.
+If a sort, page change, page size change or article search replaces a
+pending **Filter** or **Clear**, carry the submitted dates or the pending
+clear into the replacement request. Edits made after submission remain
+drafts. Only a successful response can replace the list and its applied
+period. Reset the inputs after a successful clear if the reader has not
+edited them since. Below the date controls, announce a pending or failed
+change together with the period the table still shows, including all
+dates when the table has no date filter. Allow the reader to retry.
+With or without a date range, show prose in thousands of Chinese
+characters or English words to one decimal place. Round source bytes
+up to whole decimal kB. Sort by the underlying counts.
 
 On the monitor, keep the visible execution history controls in place
 when changing pages or using Back and Forward. Check the entire pager
@@ -301,6 +309,12 @@ Report failed table loads near the actions, separately from field errors.
   Open an article or its contributors from that row immediately. Keep the
   native link for direct navigation and older documents. Foreground
   directory reads retry a busy response within the 15 second deadline.
+  Both directories share one reader. Interactive contributor list requests
+  (`view=authors`), including applying or clearing dates, send
+  `Prefer: wait=3`. Only this exact preference allows one request to
+  wait up to three seconds for the reader. Prefetches omit the preference.
+  Other directory requests and previews return 429 immediately if the
+  reader is busy or the waiting place is taken. A timeout also returns 429.
   An Accept header beginning with `text/html` requests a native detail
   or table where available. A bad regular expression can return 422 with
   `regex_error`. A busy directory or preview can return 429.

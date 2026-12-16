@@ -226,7 +226,12 @@ def _save_threshold_fixture(runtime: Path) -> ReportBundle:
     bundle = _save(
         runtime,
         [
-            _member(page, f"Threshold_{page}", talk_page_rev=3000 + page)
+            _member(
+                page,
+                f"Threshold_{page}",
+                talk_page_rev=3000 + page,
+                page_length=10_000,
+            )
             for page in range(1, 4)
         ],
     )
@@ -700,6 +705,7 @@ class EnglishProjectArticlesTests(TestCase):
     def test_contribution_period_uses_saved_english_words(self) -> None:
         """Apply dates after the English main and significant tests."""
         _save_threshold_fixture(self.runtime)
+        _checkpoint_facts(self.runtime, {"prose": [(1, 1001, False, 350)]})
         path = _ROUTE + "directory/en"
         selected = {"view": "authors", "cells": ["B:Low"]}
         day = _EDITED.date().isoformat()
@@ -724,14 +730,22 @@ class EnglishProjectArticlesTests(TestCase):
             "1"
         ]
         [controls] = re.findall(r"data-controls='([^']+)'", detail.text)
-        assert json.loads(unescape(controls))["contribution_from"] == day
-        narrowed = self.client.get(
-            directory_url(path, {**dated, "search": "Threshold 1"})
-        )
+        applied = json.loads(unescape(controls))
+        assert applied["contribution_from"] == day
+        assert applied["contribution_to"] == day
+        assert f"{day} to {day} (UTC)" in detail.text
+        # The previous day accounts for another 190 words on this page.
+        article = {"search": "Threshold 1"}
+        narrowed = self.client.get(directory_url(path, {**dated, **article}))
         assert 'data-contributed-prose data-sort="60"' in narrowed.text
         assert 'data-contributed-bytes data-sort="700"' in narrowed.text
-        assert 'class="analysis-number">0.06<small' in narrowed.text
-        assert 'class="analysis-number">0.7<small' in narrowed.text
+        assert 'class="analysis-number">0.1<small' in narrowed.text
+        assert 'class="analysis-number">1<small' in narrowed.text
+        full = self.client.get(directory_url(path, {**selected, **article}))
+        assert 'data-contributed-prose data-sort="250"' in full.text
+        assert 'data-contributed-bytes data-sort="3400"' in full.text
+        assert 'class="analysis-number">0.3<small' in full.text
+        assert 'class="analysis-number">4<small' in full.text
         significant_only = self.client.get(
             directory_url(path, {**dated, "search": "Threshold 2"})
         )
@@ -741,10 +755,33 @@ class EnglishProjectArticlesTests(TestCase):
         assert 'data-contributed-bytes data-sort="10100"' in cleared.text
         assert 'class="analysis-number">0.7<small' in cleared.text
         assert 'class="analysis-number">11<small' in cleared.text
+        self._check_main_article_measurements(detail.text, cleared.text)
         invalid = self.client.get(
             directory_url(path, {**dated, "contribution_to": "2026-11-31"})
         )
         assert invalid.status_code == HTTPStatus.BAD_REQUEST
+
+    def _check_main_article_measurements(
+        self, dated: str, cleared: str
+    ) -> None:
+        """Keep full article details when dates narrow table rows."""
+        [link] = re.findall(
+            r'<td data-sort="1" class="analysis-number"><a href="([^"]+)"',
+            cleared,
+        )
+        restored = self.client.get(unescape(link))
+        assert restored.status_code == HTTPStatus.OK
+        assert "Contribution period" not in restored.text
+        measurement = (
+            r'<td data-sort="(\d+)" class="analysis-number">([^<]+)<small'
+        )
+        for detail, expected in (
+            (dated, [("60", "0.1"), ("700", "1")]),
+            (restored.text, [("350", "0.4"), ("10000", "10")]),
+        ):
+            assert re.findall(measurement, detail) == expected
+            assert "<dt>Prose length</dt><dd>0.4<small" in detail
+            assert "<dt>Size</dt><dd>10<small" in detail
 
     def test_sort_native_bookmarks(self) -> None:
         """Sort by English grades and keep missing values last."""

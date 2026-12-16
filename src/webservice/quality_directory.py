@@ -35,7 +35,6 @@ from shared.support.dates import valid_iso_period
 from webservice.presentation import (
     Interface,
     display_title,
-    grouped_number,
     kilobyte_label,
     timestamp,
 )
@@ -858,18 +857,6 @@ def _author_totals(
     }
 
 
-def _exact_thousands(value: int | None) -> str:
-    """Display even a single unit in the period's thousands column.
-
-    Returns:
-        Exact decimal thousands or the unknown marker.
-    """
-    if value is None:
-        return "—"
-    whole, fraction = divmod(value, 1000)
-    return f"{grouped_number(whole)}.{fraction:03d}".rstrip("0").rstrip(".")
-
-
 def _authors_page(
     saved: dict,
     query: dict,
@@ -916,10 +903,6 @@ def _authors_page(
         ),
         query,
     )
-    if any(key in query for key in _PERIOD_FIELDS):
-        for row in result["rows"]:
-            for key in ("contributed_prose", "contributed_bytes"):
-                row[f"{key}_label"] = _exact_thousands(row[key])
     if incomplete:
         result["period_incomplete"] = True
     return result
@@ -948,10 +931,13 @@ def _author_page(
     main, measurements, _ = _selected_contributions(
         saved, author["name"], ids, query
     )
+    significant = query.get("significant")
     contributions = {}
-    if query.get("significant"):
+    if significant or any(field in query for field in _PERIOD_FIELDS):
         contributions = {
-            page_id: (prose, size) for page_id, prose, size in measurements
+            page_id: (prose, size)
+            for page_id, prose, size in measurements
+            if significant or page_id in main
         }
         measured = [
             {
@@ -965,8 +951,8 @@ def _author_page(
     else:
         measured = [row for row in cohort if row["page_id"] in main]
     result = _page(_sort_articles(measured, record, query, interface), query)
-    kind = "significant_" if query.get("significant") else ""
-    dialog = author[f"{kind}popup_id"]
+    dialog = author["significant_popup_id" if significant else "popup_id"]
+    # Build dialogs from the original rows before labeling the table.
     articles = article_rows(
         {
             "articles": [
@@ -983,7 +969,7 @@ def _author_page(
             article["article_popup_id"] = (
                 f"{dialog}-{article['article_popup_id']}"
             )
-        if kind:
+        if contributions:
             prose, size = contributions[article["page_id"]]
             article.update(
                 characters_label=prose_thousands(prose),

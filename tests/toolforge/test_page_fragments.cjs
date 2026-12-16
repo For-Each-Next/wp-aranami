@@ -213,7 +213,7 @@ test("both directories warm the batches covering 200 results on each side of the
     t.mock.method(global, "fetch", async (url, request) => {
         const query = JSON.parse(Buffer.from(url.searchParams.get("q"), "base64url"));
         const start = (query.page - 1) * query.size;
-        requests.push({path: url.pathname, query, priority: request.priority});
+        requests.push({path: url.pathname, query, priority: request.priority, prefer: request.headers.Prefer});
         return {
             ok: true,
             headers: {get: () => "application/json"},
@@ -234,7 +234,7 @@ test("both directories warm the batches covering 200 results on each side of the
         pager.seed(options, {page: 53, total: 1000, rows: []});
         for (let batch = 0; batch < 5; batch++) await advance();
         assert.deepEqual(requests.slice(firstRequest), [6, 7, 5, 8, 4].map(page => ({
-            path: form.dataset.directoryUrl, priority: "low",
+            path: form.dataset.directoryUrl, priority: "low", prefer: undefined,
             query: {cells: ["GA:High"], ...options, page, size: 100},
         })));
         for (const page of [33, 73]) {
@@ -251,4 +251,16 @@ test("both directories warm the batches covering 200 results on each side of the
     assert.equal(foreground.query.size, 20);
     assert.equal(foreground.query.column, 4);
     assert.equal(foreground.priority, "auto");
+    assert.equal(foreground.prefer, undefined);
+    for (const path of [form.dataset.directoryUrl, "/article-list-enwiki/directory/en"]) {
+        form.dataset.directoryUrl = path;
+        const authors = {...controls, view: "authors", page: 1};
+        const bounds = {contribution_from: "2026-01-01", contribution_to: "2026-12-26"};
+        await pager.load({...authors, ...bounds}, signal);
+        assert.equal(requests.at(-1).prefer, "wait=3");
+        assert.equal(requests.at(-1).query.contribution_from, bounds.contribution_from);
+        await pager.load(authors, signal);
+        assert.equal(requests.at(-1).prefer, "wait=3");
+        assert.equal(requests.at(-1).query.contribution_from, undefined);
+    }
 });

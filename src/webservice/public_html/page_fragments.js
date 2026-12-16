@@ -101,11 +101,13 @@ export function runQualityDirectoryRequest(read, signal) {
     return request;
 }
 
-function fetchPage(url, signal, speculative, accept = "text/html") {
+function fetchPage(url, signal, speculative, accept = "text/html", waitForReader = false) {
+    const headers = {Accept: accept};
+    if (waitForReader && !speculative) headers.Prefer = "wait=3";
     return fetch(url, {
         credentials: "same-origin", redirect: "error", signal,
         priority: speculative ? "low" : "auto",
-        headers: {Accept: accept},
+        headers,
     });
 }
 
@@ -125,12 +127,12 @@ function waitForDirectory(milliseconds, signal) {
 }
 
 /** Let a foreground read retry a busy directory within its request deadline. */
-export function fetchQualityDirectory(url, signal, speculative, accept) {
+export function fetchQualityDirectory(url, signal, speculative, accept, waitForReader = false) {
     const request = pageReadSignal(signal);
     return runQualityDirectoryRequest(async () => {
         let delay = 125;
         while (true) {
-            const response = await fetchPage(url, request, speculative, accept);
+            const response = await fetchPage(url, request, speculative, accept, waitForReader);
             if (speculative || response.status !== 429) return response;
             await response.body?.cancel();
             await waitForDirectory(delay, request);

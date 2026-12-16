@@ -4416,10 +4416,25 @@
     "zh-hans": "这段期间内没有符合条件的贡献。",
     "zh-hant": "這段期間內沒有符合條件的貢獻。"
   },
+  "quality_authorship.period_loading": {
+    "en": "Updating the contribution period…",
+    "zh-hans": "正在更新贡献期间…",
+    "zh-hant": "正在更新貢獻期間…"
+  },
   "quality_authorship.period_failed": {
-    "en": "The contributor list could not be updated. Please try again.",
-    "zh-hans": "无法更新贡献者清单，请重试。",
-    "zh-hant": "無法更新貢獻者清單，請重試。"
+    "en": "The contribution period was not updated. Please try again.",
+    "zh-hans": "未能更新贡献期间，请重试。",
+    "zh-hant": "未能更新貢獻期間，請重試。"
+  },
+  "quality_authorship.period_showing": {
+    "en": "The list still shows contributions for {period}.",
+    "zh-hans": "清单仍显示{period}的贡献。",
+    "zh-hant": "清單仍顯示{period}的貢獻。"
+  },
+  "quality_authorship.period_all_dates": {
+    "en": "all dates",
+    "zh-hans": "全部期间",
+    "zh-hant": "全部期間"
   },
   "quality_authorship.latest_active": {
     "en": "Latest active date",

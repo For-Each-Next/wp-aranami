@@ -86,7 +86,9 @@ function readQualityTable(document, view, size) {
 
 /** Read a bounded saved page or a summary of the selected cohort. */
 async function fetchQualityPage(url, options, html, signal, speculative = false) {
-    const response = await fetchQualityDirectory(url, signal, speculative, html ? "text/html" : "application/json");
+    const response = await fetchQualityDirectory(
+        url, signal, speculative, html ? "text/html" : "application/json", options.view === "authors",
+    );
     const type = response.headers.get("content-type");
     if (response.url) {
         const destination = new URL(response.url);

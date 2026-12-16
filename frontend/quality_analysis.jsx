@@ -1077,7 +1077,9 @@ function ContributionFilters({ t }) {
         <div class="contribution-filters" hidden>
             <Accordion label={t.quality_analysis.filters} headingLevel="h3" separation="outline">
                 <form action="/article-list/#quality-authors" method="get" class="form-layout" data-contribution-period=""
-                    data-incomplete={labels.period_incomplete} data-empty={labels.period_empty} data-failed={labels.period_failed}>
+                    data-incomplete={labels.period_incomplete} data-empty={labels.period_empty}
+                    data-loading={labels.period_loading} data-failed={labels.period_failed}
+                    data-showing={labels.period_showing} data-all-dates={labels.period_all_dates}>
                     <fieldset class="form-fieldset" aria-describedby="contribution-period-hint">
                         <legend>{labels.period}</legend>
                         <div class="quality-history-date-fields">

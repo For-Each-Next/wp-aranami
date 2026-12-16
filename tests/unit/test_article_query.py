@@ -12,7 +12,7 @@ from hashlib import sha256
 from http import HTTPStatus
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from threading import Event
+from threading import BoundedSemaphore, Event
 from typing import TYPE_CHECKING
 from unittest import TestCase
 from unittest.mock import patch
@@ -535,6 +535,7 @@ class TestSavedDirectoryQueries(TestCase):
                 for page_id in range(1, 17)
             ],
             "authors": {},
+            "author_profiles": {},
             "grades": ["Bplus", "Stub"],
             "importance": ["High"],
             "last_year": 2026,
@@ -797,3 +798,93 @@ class TestSavedDirectoryQueries(TestCase):
             finally:
                 release.set()
             assert pending.result().status_code == HTTPStatus.OK
+
+    def test_one_contributor_waiter_across_directories(self) -> None:
+        """Allow a foreground filter to wait while other reads yield."""
+        slot = BoundedSemaphore()
+        with patch("webservice.server.BoundedSemaphore", return_value=slot):
+            client = self.enterContext(TestClient(create_app(self.runtime)))
+        waiting = Event()
+        acquire = slot.acquire
+
+        def entering(
+            *, blocking: bool = True, timeout: int | None = None
+        ) -> bool:
+            if timeout == 3:
+                waiting.set()
+            return acquire(blocking=blocking, timeout=timeout)
+
+        english = "/article-list-enwiki/directory/en"
+        headers = {"Prefer": "wait=3"}
+        bounds = {
+            "contribution_from": "2026-01-01",
+            "contribution_to": "2026-12-26",
+        }
+        empty = {
+            "grades": [],
+            "importance": [],
+            "articles": [],
+            "author_profiles": {},
+        }
+        with (
+            patch(
+                "webservice.server._PublicViews._english_directory_record",
+                return_value={"data": empty},
+            ),
+            ThreadPoolExecutor(max_workers=1) as pool,
+        ):
+            for route, other, period in (
+                (self.url, english, bounds),
+                (english, self.url, {}),
+            ):
+                query = {"view": "authors", **period}
+                params = {"q": encode_directory_query(query)}
+                waiting.clear()
+                with slot, patch.object(slot, "acquire", side_effect=entering):
+                    pending = pool.submit(
+                        client.get, route, headers=headers, params=params
+                    )
+                    assert waiting.wait(timeout=2)
+                    assert client.get("/healthz").json() == {"ready": True}
+                    for preference in (headers, {}):
+                        response = client.get(
+                            other, params=params, headers=preference
+                        )
+                        assert (
+                            response.status_code
+                            == HTTPStatus.TOO_MANY_REQUESTS
+                        )
+                    assert not pending.done()
+                assert pending.result(timeout=4).status_code == HTTPStatus.OK
+
+    def test_contributor_wait_is_bounded_and_opt_in(self) -> None:
+        """Limit requested waits and release the place on timeout."""
+        slot = BoundedSemaphore()
+        with patch("webservice.server.BoundedSemaphore", return_value=slot):
+            client = self.enterContext(TestClient(create_app(self.runtime)))
+        params = {"q": encode_directory_query({"view": "authors"})}
+        headers = {"Prefer": "wait=3"}
+        with (
+            slot,
+            patch.object(slot, "acquire", wraps=slot.acquire) as acquire,
+        ):
+            for view, prefer in (
+                ("articles", "wait=3"),
+                ("authors", "wait=99"),
+            ):
+                response = client.get(
+                    self.url,
+                    params={"q": encode_directory_query({"view": view})},
+                    headers={"Prefer": prefer},
+                )
+                assert response.status_code == HTTPStatus.TOO_MANY_REQUESTS
+                acquire.assert_called_with(blocking=False)
+            with patch("webservice.server._CONTRIBUTOR_WAIT_SECONDS", 0):
+                response = client.get(self.url, params=params, headers=headers)
+                assert response.status_code == HTTPStatus.TOO_MANY_REQUESTS
+                acquire.assert_called_with(timeout=0)
+        with patch("webservice.server.read_directory", side_effect=OSError):
+            response = client.get(self.url, params=params, headers=headers)
+            assert response.status_code == HTTPStatus.SERVICE_UNAVAILABLE
+        response = client.get(self.url, params=params, headers=headers)
+        assert response.status_code == HTTPStatus.OK

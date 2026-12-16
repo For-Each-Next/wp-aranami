@@ -1,5 +1,17 @@
 # Aranami changelog
 
+## 2026.1216.1 · 16 December 2026
+
+- Keep a submitted contribution period when sorting, paging or searching
+  for articles while the list updates. Show which dates the numbers cover
+  while a change is pending or if it fails.
+- Open a contributor's filtered article count to see how much of their
+  work from that period remains in each article. The table shows prose
+  and source bytes.
+- Keep the same units and precision when filtering contributors by date.
+  Both directories show thousands of characters or words to one decimal
+  place and whole kilobytes. Sorting still uses the exact totals.
+
 ## 2026.1216.0 · 16 December 2026
 
 - Restore figure downloads for 41 saved dates in the January 2027

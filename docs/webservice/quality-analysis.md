@@ -171,10 +171,16 @@ The period refers to the edit that introduced content still present in
 the analyzed revision. Restored text keeps its original date. Main and
 significant contributor thresholds still use the whole revision. Each
 main article counts once if the contributor has surviving content from
-the period on that page. Open the count to see those pages. Prose and
-source totals include only content from those dates on selected pages
-where that editor made a significant contribution. The account profile
-and latest active date keep their wider scope.
+the period on that page. Open the count to see those pages. With a
+period applied, the table displays and sorts each page by the editor's
+surviving prose and source bytes from that period. Clearing the period
+restores whole-article measurements. **Article details** always shows
+the full article.
+
+The contributor list sums work from the selected dates across every
+selected page where the editor made a significant contribution. These
+totals can include work on pages outside the main article count. The
+account profile and latest active date keep their wider scope.
 
 Old observations without origin dates remain in the unrestricted list.
 When dates are applied, a notice identifies incomplete coverage while

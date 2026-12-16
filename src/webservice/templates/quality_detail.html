@@ -25,6 +25,13 @@
   <p><a href="{{ return_url }}#quality-authors">{{ t.quality_analysis.by_author }}</a></p>
   {% call popup(dialog_id, dialog_title, return_url ~ "#quality-authors", opened=true) %}
     {% if author_info %}{{ author_profile(author_info) }}{% endif %}
+    {% if controls is defined and (controls.contribution_from or controls.contribution_to) %}
+      <p class="context">
+        {{ t.quality_authorship.period }}
+        {{ controls.contribution_from or '…' }} {{ t.quality_history.date_separator }} {{ controls.contribution_to or '…' }} (UTC)
+        · {{ t.quality_authorship.period_hint }}
+      </p>
+    {% endif %}
     {% if controls is defined %}<div data-quality-page="author" data-page="{{ page }}" data-total="{{ total }}" data-size="{{ size }}" data-controls='{{ controls | tojson }}' data-path="{{ path }}" data-loading-page="{{ t.quality_analysis.loading_page }}" data-failed="{{ t.quality_analysis.page_failed }}">{{ native_quality_pager(dialog_title) }}{% endif %}
     {{ author_statistics(articles, dialog_title, dialog_id, unfiltered=author_info) }}
     {% if controls is defined %}</div>{% endif %}
