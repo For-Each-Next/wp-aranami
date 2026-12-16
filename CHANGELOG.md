@@ -1,5 +1,16 @@
 # Aranami changelog
 
+## 2026.1216.11 · 16 December 2026
+
+- Show contributor list totals in 萬 or 万 in Chinese and k in English.
+  Source sizes stay in kB. Shorten the score descriptions.
+- Link the date and 「最近逝世」欄目 together in newsletter announcements.
+  Show an empty homepage list as `* （暫無）` and put the date badge
+  before the introduction.
+- Combine articles and lists at each grade in both annual quality pies.
+  Label the combined featured category 典範 and use `FA` in the
+  promotion chart.
+
 ## 2026.1216.10 · 16 December 2026
 
 - Keep the original green masthead in the Chinese Video games newsletter
