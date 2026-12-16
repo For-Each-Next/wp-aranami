@@ -244,6 +244,30 @@
       <p id="contribution-period-error" role="status" class="table-filter-error" data-contribution-error data-date-order="{{ t.quality_history.date_order }}"></p>
       <p id="contribution-period-hint" class="context">{{ t.quality_authorship.period_hint }}</p>
     </fieldset>
+    {% set filters = t.quality_authorship %}
+    {% set before, after = filters.activity_days.split('{days}') %}
+    <fieldset class="form-fieldset" data-recent-activity data-days="{{ filters.activity_days }}" data-one="{{ filters.activity_one }}" aria-describedby="active-days-hint">
+      <legend>{{ filters.recent_activity }}</legend>
+      <div class="contribution-activity-options">
+      {% for value in ['any', '1', '7', '30', '90', '365', 'custom'] %}
+        {% set id = 'active-days-' ~ value %}
+        <div class="cdx-radio cdx-radio--inline analysis-contribution-radio">
+          <div class="cdx-radio__wrapper">
+            <input class="cdx-radio__input" type="radio" id="{{ id }}" name="activity" value="{{ value }}"{% if value == 'any' %} checked{% endif %}>
+            <span class="cdx-radio__icon" aria-hidden="true"></span>
+            {% if value == 'custom' %}
+            <label class="cdx-radio__label" for="{{ id }}"><span aria-hidden="true">{{ before }}</span><span class="visually-hidden">{{ filters.activity_custom }}</span></label>
+            <span class="cdx-text-input"><input class="cdx-text-input__input" name="active_days" type="number" min="0" step="1" inputmode="numeric" aria-label="{{ filters.activity_custom }}" aria-describedby="active-days-hint"></span>
+            <label for="{{ id }}" aria-hidden="true">{{ after }}</label>
+            {% else %}
+            <label class="cdx-radio__label" for="{{ id }}">{{ filters.activity_any if value == 'any' else filters.activity_one if value == '1' else filters.activity_days | replace('{days}', value) }}</label>
+            {% endif %}
+          </div>
+        </div>
+      {% endfor %}
+      </div>
+      <p id="active-days-hint" class="context">{{ filters.activity_hint }}</p>
+    </fieldset>
     <div class="form-actions">
       <button type="submit" class="cdx-button cdx-button--action-progressive">{{ t.quality_authorship.filter }}</button>
       <button type="button" class="cdx-button" data-contribution-clear>{{ t.quality_authorship['clear'] }}</button>

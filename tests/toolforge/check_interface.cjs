@@ -342,10 +342,10 @@ async function checkInterface(assetRoot) {
         let pagingView;
         if (directory) {
             try {
-                const {view, size, page, contribution_from: from, contribution_to: to} = JSON.parse(Buffer.from(requestURL.searchParams.get('q'), 'base64url'));
+                const {view, size, page, contribution_from: from, contribution_to: to, active_days: days} = JSON.parse(Buffer.from(requestURL.searchParams.get('q'), 'base64url'));
                 if (['articles', 'authors'].includes(view) && [10, 20, 100].includes(size) && [1, 2].includes(page)) {
                     const day = view === 'authors' && from === '2026-01-02' && to === from;
-                    if ((from || to) && !day) { response.writeHead(400).end(); return; }
+                    if (((from || to) && !day) || days !== (day ? 0 : undefined)) { response.writeHead(400).end(); return; }
                     const fragment = `/${directory[1]}/fragments/${directory[2]}/${view}-${size}-${page}${day ? "-day" : ""}.html`;
                     if (fs.existsSync(path.join(fixtureRoot, fragment))) {
                         pathname = fragment;
@@ -5286,10 +5286,22 @@ async function checkInterface(assetRoot) {
                     await frame();
                     const labels = [from, to].map(input => input.labels[0].textContent.trim());
                     const labeled = labels.every(Boolean) && labels[0] !== labels[1];
-                    const fits = [from, to, apply, clear].every(control => {
+                    const radios = [...form.querySelectorAll('input[name=activity]')];
+                    const days = form.elements.active_days;
+                    const inline = radios.map(radio => radio.value).join() === 'any,1,7,30,90,365,custom' &&
+                        radios[0].checked && radios.every(radio => radio.closest('.cdx-radio--inline')) &&
+                        radios[0].getBoundingClientRect().top === radios[1].getBoundingClientRect().top;
+                    const fits = [from, to, ...radios, days, apply, clear].every(control => {
                         const box = control.getBoundingClientRect();
                         return box.width > 0 && box.left >= -1 && box.right <= innerWidth + 1;
                     });
+                    const customDays = value => {
+                        days.value = value;
+                        days.dispatchEvent(new Event('input', {bubbles: true}));
+                        return days.validity.valid;
+                    };
+                    const custom = !customDays('-1') && !customDays('2.5') && !customDays('') &&
+                        customDays('0') && radios.at(-1).checked && days.required;
                     const articles = () => document.querySelector('[data-quality-analysis] table').innerText;
                     const before = articles();
                     const setDate = (input, value) => {
@@ -5321,10 +5333,11 @@ async function checkInterface(assetRoot) {
                     await waitRows(initial);
                     form.scrollIntoView({block: 'center'});
                     await frame();
-                    return {collapsed, labeled, fits, invalid, editor: row.dataset.matrixAuthor, totals, measurements,
-                        unchanged: sameArticles && before === articles(), cleared: !from.value && !to.value};
+                    return {collapsed, labeled, fits, inline, custom, invalid, editor: row.dataset.matrixAuthor, totals, measurements,
+                        unchanged: sameArticles && before === articles(),
+                        cleared: !from.value && !to.value && radios[0].checked && !days.value && !days.required};
                 })()`);
-                assert.deepEqual(period, {collapsed: true, labeled: true, fits: true, invalid: true,
+                assert.deepEqual(period, {collapsed: true, labeled: true, fits: true, inline: true, custom: true, invalid: true,
                     editor: 'Paged Editor 01', totals: [2, 900, 2403],
                     measurements: [`0.9 ${interfaceMessages['quality_analysis.words'][locale]}`, '3 kB'],
                     unchanged: true, cleared: true});
@@ -5432,11 +5445,19 @@ async function checkInterface(assetRoot) {
                     const form = document.querySelector('[data-quality-matrix]');
                     const selected = new Set(JSON.parse(form.dataset.selectedPageIds).map(String));
                     const dialog = document.getElementById(${JSON.stringify(earlyDetail)});
+                    // High-weight grades can fill the first page. Inspect the full 33-row profile.
+                    const size = dialog.querySelector('[data-quality-unfiltered] .ui-table-pager select');
+                    size.value = '50';
+                    size.dispatchEvent(new Event('change'));
                     const rows = [...dialog.querySelectorAll('[data-matrix-page]:not([hidden])')];
+                    const scores = rows.map(row => row.querySelector('[data-weighted-contribution]').dataset.sort)
+                        .map(value => value === '' ? -Infinity : Number(value));
                     return {fullProject: Boolean(dialog.querySelector('[data-quality-unfiltered]')),
+                        weighted: dialog.querySelector('th[data-first-sort]')?.getAttribute('aria-sort') === 'descending' &&
+                            scores.every((score, index) => !index || score <= scores[index - 1]),
                         outsideSelection: rows.some(row => !selected.has(row.dataset.matrixPage))};
                 })()`);
-                assert.deepEqual(earlyRows, {fullProject: true, outsideSelection: true}, 'contributor profiles must show project-wide rows even before the catalog arrives');
+                assert.deepEqual(earlyRows, {fullProject: true, weighted: true, outsideSelection: true}, 'contributor profiles rank the whole project by weighted contribution before the catalog arrives');
                 await checkQualityOrdinals();
                 await press('Escape', 27);
                 const pendingSelection = await evaluate(`(() => {

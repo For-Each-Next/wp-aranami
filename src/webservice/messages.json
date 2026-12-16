@@ -4462,14 +4462,19 @@
     "zh-hant": "作者"
   },
   "quality_authorship.description": {
-    "en": "Use this list to find active video game editors you can ask for help, especially if you’re new to editing. The figures do not rank editors by merit.",
-    "zh-hans": "本表方便编者（尤其是新编者）寻找活跃的电子游戏编者，向他们请教。表中数据仅供参考，不作荣誉排名。",
-    "zh-hant": "本表方便編者（尤其是新編者）尋找活躍的電子遊戲編者，向他們請教。表中數據僅供參考，不作榮譽排名。"
+    "en": "This table shows the contributions and activity of video game editors. It helps editors, especially newcomers, find someone to ask for help.",
+    "zh-hans": "本表列出电子游戏领域编者的贡献和活跃情况，方便编者（尤其是新编者）寻求协助。",
+    "zh-hant": "本表列出電子遊戲領域編者的貢獻和活躍情況，方便編者（尤其是新編者）尋求協助。"
   },
   "quality_authorship.weighted_contribution": {
     "en": "Weighted contribution",
     "zh-hans": "加权贡献",
     "zh-hant": "加權貢獻"
+  },
+  "quality_authorship.article_weighted_hint": {
+    "en": "The editor’s surviving prose on this article multiplied by its current grade weight. The table shows whole thousands and sorts by the full score.",
+    "zh-hans": "将这名编者在本条目的贡献篇幅乘以当前品质权重。得分除以1,000后只显示整数部分，排序按原始得分。",
+    "zh-hant": "將這名編者在本條目的貢獻篇幅乘以目前品質權重。得分除以1,000後只顯示整數部分，排序按原始得分。"
   },
   "quality_authorship.weighted_hint": {
     "en": "Multiply the editor’s prose on each page by its current grade weight and add the results. The table shows whole thousands and sorts by the full total. Unassessed, Stub and Start count 1, C 3, B 6, B+ 10, GA 15, A 21 and FA 28. Lists use the corresponding article weight.",
@@ -4480,6 +4485,36 @@
     "en": "Contribution period",
     "zh-hans": "贡献期间",
     "zh-hant": "貢獻期間"
+  },
+  "quality_authorship.recent_activity": {
+    "en": "Recent activity",
+    "zh-hans": "最近活跃",
+    "zh-hant": "最近活躍"
+  },
+  "quality_authorship.activity_any": {
+    "en": "Any time",
+    "zh-hans": "不限制",
+    "zh-hant": "不限制"
+  },
+  "quality_authorship.activity_one": {
+    "en": "Last day",
+    "zh-hans": "近1日",
+    "zh-hant": "近1日"
+  },
+  "quality_authorship.activity_days": {
+    "en": "Last {days} days",
+    "zh-hans": "近{days}日",
+    "zh-hant": "近{days}日"
+  },
+  "quality_authorship.activity_custom": {
+    "en": "Custom number of days",
+    "zh-hans": "自定义活跃天数",
+    "zh-hant": "自訂活躍天數"
+  },
+  "quality_authorship.activity_hint": {
+    "en": "Days since the last edit on this wiki. Enter 0 for today (UTC).",
+    "zh-hans": "按在本站最后编辑的日期计算，0 表示今天活跃（UTC）。",
+    "zh-hant": "按在本站最後編輯的日期計算，0 表示今天活躍（UTC）。"
   },
   "quality_authorship.filter": {
     "en": "Filter",
@@ -4502,19 +4537,19 @@
     "zh-hant": "部分貢獻尚無日期，結果只包含已確定日期的貢獻。"
   },
   "quality_authorship.period_empty": {
-    "en": "No matching contributions were found in this period.",
-    "zh-hans": "这段期间内没有符合条件的贡献。",
-    "zh-hant": "這段期間內沒有符合條件的貢獻。"
+    "en": "No contributors match these filters.",
+    "zh-hans": "没有符合条件的贡献者。",
+    "zh-hant": "沒有符合條件的貢獻者。"
   },
   "quality_authorship.period_loading": {
-    "en": "Updating the contribution period…",
-    "zh-hans": "正在更新贡献期间…",
-    "zh-hant": "正在更新貢獻期間…"
+    "en": "Filtering contributors…",
+    "zh-hans": "正在筛选贡献者…",
+    "zh-hant": "正在篩選貢獻者…"
   },
   "quality_authorship.period_failed": {
-    "en": "The contribution period was not updated. Please try again.",
-    "zh-hans": "未能更新贡献期间，请重试。",
-    "zh-hant": "未能更新貢獻期間，請重試。"
+    "en": "The contributor filters could not be applied. Please try again.",
+    "zh-hans": "未能筛选贡献者，请重试。",
+    "zh-hant": "未能篩選貢獻者，請重試。"
   },
   "quality_authorship.period_showing": {
     "en": "The list still shows contributions for {period}.",

@@ -239,7 +239,13 @@ code editor. Only a confirmed selection changes the directory form.
 
 Both article directories have a separate **Filters** accordion under
 the contributor heading. On enhanced paged directories it contains one
-date range with **Filter** and **Clear**. The native Chinese page and
+date range and a **Recent activity** radio group with **Filter** and
+**Clear**. Place the group below the date range. Show **Any time** first
+and selected initially, then 1, 7, 30, 90 and 365 days and a custom
+nonnegative whole number. Lay out options inline, wrapping between them.
+Apply the two filters together. Retain the most recent successful
+selection while a request is pending or fails. Clear restores any time.
+The native Chinese page and
 its Vue view share the same controls as the native English directory.
 Use localized labels and errors in all three interface languages. Apply
 the range to the last confirmed article selection before sorting or
@@ -272,6 +278,16 @@ descending order even after rearranging columns. Another click reverses
 the order. Missing values show a dash and sort last. The English project
 directory retains its own grade scale and rejects this contributor sort
 column.
+
+For the Chinese project contributor profile (`view=author` with
+`significant=true`), include each article's weighted contribution at
+`column=8`. Multiply the editor's surviving prose on that page by the
+current grade weight. Open the profile in descending order by that exact
+score, including before the first page is selected. Show whole thousands
+and put missing observations last. Preserve explicit sorting and the
+project-wide scope on subsequent pages. Keep the main article count
+link, chart tables and English project profiles on their existing
+columns and default order.
 
 On the monitor, keep the visible execution history controls in place
 when changing pages or using Back and Forward. Check the entire pager
@@ -403,6 +419,13 @@ Report failed table loads near the actions, separately from field errors.
   from saved evidence. An incomplete dated selection sets
   `period_incomplete` on the table response. A failed read preserves
   the applied range, table and controls for retry.
+- Only `view=authors` accepts `active_days`, a nonnegative integer in
+  either project directory. Compare the contributor's latest public
+  activity date on that wiki with today's UTC date before sorting and
+  pagination. Include differences of zero through the requested day
+  count, inclusive. Omit contributors with unknown activity while the
+  limit is set. An absent limit includes them. Keep article results,
+  measurements and profile links independent of the activity filter.
 - `/article-list/assessment-history/{locale}/{page_id}.json` takes a
   positive signed 64-bit subject ID and no query. It returns grade
   `spans`, `colors`, `labels` and available edit and prose trends.

@@ -171,9 +171,8 @@ work can fill gaps later.
 
 ## Check contributor credit
 
-Use the contributor list to find active video game editors who may be
-able to answer questions, especially if you are new to editing. The
-figures describe the selected articles and do not rank editors by merit.
+The table shows the contributions and activity of video game editors.
+It helps editors, especially newcomers, find someone to ask for help.
 
 The analyzed revision is the saved current article revision. Read the
 [measurement and replay rules](../data/assessments.md#measure-surviving-contributions)
@@ -208,6 +207,12 @@ again to reverse the order. Sorting uses the full totals across the
 selection before paging. The same article and contribution period filters
 apply as for prose. A dash means no measured prose was available.
 
+Open the information button next to a contributor's name to see their
+project-wide profile. The Chinese project profile lists significant
+contributions in descending order of weighted contribution per article.
+It uses only that editor's surviving prose on each article. The main
+article count opens a separate list for the current selection.
+
 ### Filter contributions by date
 
 In either project directory, apply the article search first. Under
@@ -235,6 +240,15 @@ account profile and latest active date keep their wider scope.
 Old observations without origin dates remain in the unrestricted list.
 When dates are applied, a notice identifies incomplete coverage while
 the regular analysis fills in the missing evidence.
+
+### Filter by recent activity
+
+Under **Contribution period**, choose **Recent activity** and select
+**Filter**. **Any time** includes contributors without a known latest
+edit. Choose 1, 7, 30, 90 or 365 days, or enter a nonnegative whole
+number. Zero means today in UTC. One includes today and yesterday.
+The limit uses the editor's last public edit anywhere on that wiki.
+You can combine it with a contribution period. **Clear** resets both.
 
 ## Trace recognition history
 

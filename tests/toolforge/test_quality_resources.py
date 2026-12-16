@@ -569,8 +569,10 @@ class QualityResourcePresentationTests(unittest.TestCase):
         assert "按品质和评级时间筛选条目" not in output
         assert "article-list-guide" not in output
         assert '<h2 id="quality-authors">贡献者清单</h2>' in output
-        assert '<p class="section-description">本表方便编者' in output
-        assert "不作荣誉排名" in output
+        assert (
+            '<p class="section-description">本表列出电子游戏领域编者' in output
+        )
+        assert "寻求协助。" in output
         assert "加权贡献" in output
         assert "人工核查名单见" not in output
         assert "小提琴图的高度按" not in output
@@ -2687,6 +2689,46 @@ class QualityDirectoryStorageTests(unittest.TestCase):
         assert client.get(old).status_code == HTTPStatus.NOT_FOUND
         assert client.get(new).status_code == HTTPStatus.NOT_FOUND
 
+    def test_recent_activity_uses_inclusive_utc_dates(self) -> None:
+        """Filter contributors by last activity before pagination."""
+        data = _contributor_fixture()
+        profiles = data["analysis"]["selection"]["authors"]
+        profiles[0]["last_active"] = "2026-11-14T00:00:00Z"
+        profiles[1]["last_active"] = "2026-11-13T23:59:59Z"
+        profiles[-1]["last_active"] = "2026-11-08T00:05:00+08:00"
+        client, url = self._contributor_directory(data)
+        with patch("webservice.quality_directory.dt") as clock:
+            clock.datetime.now.return_value = _NOW
+            for limit, expected in (
+                (0, [1]),
+                (1, [1, 2]),
+                (6, [1, 2]),
+                (7, [1, 2, 12]),
+            ):
+                html = client.get(
+                    url(active_days=limit, column=1, descending=False)
+                )
+                assert html.status_code == HTTPStatus.OK
+                assert findall(
+                    r'<tr data-matrix-author="Paged Editor (\d+)"', html.text
+                ) == [f"{number:02}" for number in expected]
+            combined = client.get(
+                url(active_days=1, contribution_to="2026-01-02")
+            )
+            assert findall(
+                r'<tr data-matrix-author="([^"]+)"', combined.text
+            ) == ["Paged Editor 01"]
+            assert 'data-total="12"' in client.get(url()).text
+        for bad in (-1, True, "1", 1.5, None):
+            assert (
+                client.get(url(active_days=bad)).status_code
+                == HTTPStatus.BAD_REQUEST
+            )
+        assert (
+            client.get(url(view="articles", active_days=0)).status_code
+            == HTTPStatus.BAD_REQUEST
+        )
+
     def test_contribution_period_counts_and_main_article_links(self) -> None:
         """Sum surviving text by day but keep whole-revision roles."""
         client, url = self._contributor_directory(_contributor_fixture())
@@ -2827,6 +2869,49 @@ class QualityDirectoryStorageTests(unittest.TestCase):
                 r'data-weighted-contribution data-sort="(\d+)"', page.text
             ) == (scores if descending else scores[::-1])
         assert client.get(url(column=7)).status_code == HTTPStatus.BAD_REQUEST
+
+    def test_profile_opens_with_highest_weighted_articles(self) -> None:
+        """Rank the full profile before paging or formatting scores."""
+        data = _contributor_fixture()
+        articles = data["analysis"]["selection"]["articles"]
+        articles[0]["grade"] = "B"
+        for index, prose in ((1, 604), (11, 606)):
+            articles[index]["authorship_editors"][0]["prose_characters"] = (
+                prose
+            )
+        client, url = self._contributor_directory(data)
+        profile = {
+            "view": "author",
+            "significant": True,
+            "value": "quality-author-user-1",
+        }
+        first = client.get(url(**profile))
+        assert first.status_code == HTTPStatus.OK
+        assert 'data-default-sort="column7"' in first.text
+        assert findall(r'<tr data-matrix-page="(\d+)"', first.text)[:2] == [
+            "12",
+            "2",
+        ]
+        scores = (
+            r'data-weighted-contribution data-sort="(\d+)" '
+            r'class="analysis-number">(\d+)</td>'
+        )
+        assert findall(scores, first.text)[:2] == [
+            ("16968", "16"),
+            ("16912", "16"),
+        ]
+        last = client.get(url(**profile, page=2))
+        assert findall(scores, last.text)[-2:] == [
+            ("3600", "3"),
+            ("2800", "2"),
+        ]
+        reverse = client.get(url(**profile, column=8, descending=False))
+        assert findall(scores, reverse.text)[:2] == [
+            ("2800", "2"),
+            ("3600", "3"),
+        ]
+        main = client.get(url(view="author", value=profile["value"], column=8))
+        assert main.status_code == HTTPStatus.BAD_REQUEST
 
     def test_order_period_articles_by_exact_contribution(self) -> None:
         """Order by unrounded period credit, even with equal labels."""

@@ -340,12 +340,47 @@ export function updateQualitySort(headings, column, descending) {
     }
 }
 
-/** Keep draft inputs, submitted dates and the visible table's period separate. */
+/** The selected preset and the custom field represent a single UTC day limit. */
+function initializeRecentActivity(group) {
+    if (!group) return;
+    const input = group.querySelector('[name="active_days"]');
+    const custom = group.querySelector('[value="custom"]');
+    const selected = () => group.querySelector('[name="activity"]:checked').value;
+    function update() {
+        input.required = custom.checked;
+        if (!custom.checked && !input.validity.valid) input.value = "";
+    }
+    input.addEventListener("input", () => {
+        custom.checked = true;
+        update();
+    });
+    group.addEventListener("change", update);
+    update();
+    return {
+        draft: () => [selected(), input.value].join("/"),
+        days() {
+            const value = selected();
+            if (value === "any") return;
+            return value === "custom" ? input.valueAsNumber : Number(value);
+        },
+        label(days) {
+            return days === 1 ? group.dataset.one : group.dataset.days.replace("{days}", days);
+        },
+        reset() {
+            group.querySelector('[value="any"]').checked = true;
+            input.value = "";
+            update();
+        },
+    };
+}
+
+/** Keep draft inputs, submitted filters and the visible table's filters separate. */
 function initializeContributionPeriod(period, change) {
     const wrapper = period.closest(".contribution-filters");
     const applied = wrapper.querySelector("[data-contribution-applied]");
     const separator = period.querySelector(".quality-history-date-fields > span").textContent;
     const {start, end} = initializeDateRange(period);
+    const activity = initializeRecentActivity(period.querySelector("[data-recent-activity]"));
     const submit = period.querySelector("button[type=submit]");
     const clear = period.querySelector("[data-contribution-clear]");
     let submitted;
@@ -361,7 +396,7 @@ function initializeContributionPeriod(period, change) {
 
     function request(button, bounds) {
         if (button.disabled) return;
-        submitted = {bounds, reset: button === clear, from: start.value, to: end.value};
+        submitted = {bounds, reset: button === clear, from: start.value, to: end.value, activity: activity?.draft()};
         notice = period.dataset.loading;
         announce();
         return change(button);
@@ -381,6 +416,8 @@ function initializeContributionPeriod(period, change) {
         const bounds = {};
         if (start.value) bounds.contribution_from = start.value;
         if (end.value) bounds.contribution_to = end.value;
+        const days = activity?.days();
+        if (days !== undefined) bounds.active_days = days;
         void request(submit, bounds);
     });
     clear.addEventListener("click", () => request(clear, {}));
@@ -395,12 +432,17 @@ function initializeContributionPeriod(period, change) {
         },
         show(bounds, partial) {
             if (submitted?.bounds === bounds) {
-                if (submitted.reset && submitted.from === start.value && submitted.to === end.value) period.reset();
+                if (submitted.reset && submitted.from === start.value && submitted.to === end.value &&
+                        submitted.activity === activity?.draft()) {
+                    period.reset();
+                    activity?.reset();
+                }
                 submitted = undefined;
                 notice = "";
             }
             const {contribution_from: from, contribution_to: to} = bounds;
             range = from || to ? `${from || "…"} ${separator} ${to || "…"} (UTC)` : "";
+            if (bounds.active_days !== undefined) range = [range, activity.label(bounds.active_days)].filter(Boolean).join(" · ");
             incomplete = partial;
             announce();
         },
@@ -411,7 +453,8 @@ function initializeContributionPeriod(period, change) {
 function initializePagedAuthorship(host, table, detail, form) {
     const body = table.tBodies[0];
     const headings = [...table.querySelectorAll("thead th")];
-    const columns = detail ? [0, 1, 2, 3, 4, 6, 7] : headings.map((_, index) => index);
+    // Article detail tables omit the main contributors field (query column 5).
+    const columns = headings.map((_, index) => detail && index >= 5 ? index + 1 : index);
     const controls = detail ? JSON.parse(detail.dataset.controls) : {};
     const dialog = detail && host.closest("dialog");
     const period = detail ? null : host.closest("section")?.querySelector("[data-contribution-period]");
@@ -419,7 +462,7 @@ function initializePagedAuthorship(host, table, detail, form) {
     const remotePages = createQualityPager(form, {
         detail, controls, available: () => host.isConnected && (!dialog || dialog.open),
     });
-    let column = columns.indexOf(controls.column ?? (detail ? 4 : 3));
+    let column = controls.column == null ? defaultAuthorSort(host, detail ? 4 : 3) : columns.indexOf(controls.column);
     let descending = controls.descending ?? true;
     let page = Number(detail?.dataset.page ?? 1);
     let total = Number(detail?.dataset.total ?? host.dataset.authorTotal);
@@ -458,7 +501,7 @@ function initializePagedAuthorship(host, table, detail, form) {
         const range = pageWindow(page, Number(pager.size.value), total);
         page = range.page;
         filters?.show(applied, incomplete);
-        const empty = applied.contribution_from || applied.contribution_to ? period.dataset.empty : host.dataset.authorEmpty;
+        const empty = Object.keys(applied).length ? period.dataset.empty : host.dataset.authorEmpty;
         status.textContent = total || incomplete ? "" : empty || "";
         visible = {column, descending, page, size: pager.size.value, status: status.textContent};
         pager.show(range, body.rows.length, total);
@@ -547,6 +590,10 @@ function initializePagedAuthorship(host, table, detail, form) {
     });
 }
 
+function defaultAuthorSort(host, fallback = 3) {
+    return host.dataset.defaultSort ? Number(host.dataset.defaultSort.replace("column", "")) : fallback;
+}
+
 /** Add accessible sorting and pagination to each server-rendered directory. */
 export function initializeQualityAuthorship(root = document) {
     initializeQualityDetails();
@@ -567,8 +614,10 @@ export function initializeQualityAuthorship(root = document) {
         if (paged && !form?.qualitySelection) continue;
         host.setAttribute("data-table-enhanced", "");
         function columns() {
-            if (dialog) initializeDetailColumns(table, "author-articles", detail || host);
-            else initializeTableColumns(document.querySelector('[data-column-settings="contributors"]'), table);
+            if (dialog) {
+                const key = host.hasAttribute("data-quality-unfiltered") ? "author-profile" : "author-articles";
+                initializeDetailColumns(table, key, detail || host);
+            } else initializeTableColumns(document.querySelector('[data-column-settings="contributors"]'), table);
         }
         if (detail || paged) {
             initializePagedAuthorship(host, table, detail, form);
@@ -579,9 +628,7 @@ export function initializeQualityAuthorship(root = document) {
         const headings = [...table.querySelectorAll("thead th")];
         const originalRows = [...tbody.rows];
         const locale = document.documentElement.lang;
-        const defaultColumn = Number(
-            (host.dataset.defaultSort || "column3").replace("column", ""),
-        );
+        const defaultColumn = defaultAuthorSort(host);
         let column = defaultColumn;
         let descending = true;
         let page = 1;

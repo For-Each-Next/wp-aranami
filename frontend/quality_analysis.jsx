@@ -550,7 +550,7 @@ function ArticleFilterFields(context) {
     );
 }
 
-function ArticleHeaders(context, title, showContributors = true, showDailyViews = false) {
+function ArticleHeaders(context, title, showContributors = true, showDailyViews = false, showWeighted = false) {
     const { t } = context;
     return (
         <>
@@ -564,6 +564,7 @@ function ArticleHeaders(context, title, showContributors = true, showDailyViews 
                 {showContributors ? <col class="quality-column-authors" /> : null}
                 <col class="quality-column-prose" />
                 <col class="quality-column-size" />
+                {showWeighted ? <col class="quality-column-weighted" /> : null}
                 {showDailyViews ? <col class="quality-column-views" /> : null}
                 {showContributors ? <>
                     <col class="quality-column-created" />
@@ -588,6 +589,9 @@ function ArticleHeaders(context, title, showContributors = true, showDailyViews 
                     <th scope="col" data-sort-type="number">
                         {display(t.quality_analysis.source_size)}
                     </th>
+                    {showWeighted ? <th scope="col" data-sort-type="number" data-first-sort="descending" title={attribute(t.quality_authorship.article_weighted_hint)}>
+                        {display(t.quality_authorship.weighted_contribution)}
+                    </th> : null}
                     {showDailyViews ? <th scope="col" data-sort-type="number" title={attribute(t.quality_analysis.daily_views_help)}>
                         {display(t.quality_analysis.daily_views)}
                     </th> : null}
@@ -691,6 +695,13 @@ function AssessmentDate(context, article, date) {
     );
 }
 
+function WeightedCell(row) {
+    if (row.weighted_contribution === undefined) return null;
+    return <td data-weighted-contribution="" data-sort={attribute(row.weighted_contribution ?? "")} class="analysis-number">
+        {display(row.weighted_contribution_label)}
+    </td>;
+}
+
 function ArticleCells(context, article, number, showContributors = true, showDailyViews = false) {
     const { t } = context;
     const { authorship, contributors, prose_characters, source_bytes, daily_views } = article;
@@ -743,6 +754,7 @@ function ArticleCells(context, article, number, showContributors = true, showDai
             <td data-sort={attribute(source_bytes ?? "")} class="analysis-number">
                 {SizeMeasurement(article.source_label, source_bytes)}
             </td>
+            {WeightedCell(article)}
             {showDailyViews ? <td data-sort={attribute(daily_views ?? "")} class="analysis-number">
                 {display(article.daily_views_label ?? "—")}
                 {daily_views == null ? null : MeasurementUnit(daily_views === 1
@@ -918,15 +930,16 @@ function AuthorProfile(context, author) {
 }
 
 function AuthorStatistics(context, articles, id, title, author) {
+    const weighted = articles[0]?.weighted_contribution !== undefined;
     return popup(
         context,
         <>
             {author ? AuthorProfile(context, author) : null}
-            <div class="quality-authorship-table" {...table_labels(context)} data-default-sort="column4" data-quality-unfiltered={author?.project_totals ? "" : undefined}>
+            <div class="quality-authorship-table" {...table_labels(context)} data-default-sort={weighted ? "column7" : "column4"} data-quality-unfiltered={author?.project_totals ? "" : undefined}>
                 <div class="ui-table">
                     <div class="ui-table__table-wrapper table-scroll" tabindex="0" role="region" aria-label={attribute(title)}>
                         <table class="ui-table__table quality-data-table quality-article-directory quality-author-article-directory">
-                            {ArticleHeaders(context, author ? context.t.quality_authorship.significant_article_list : title, false)}
+                            {ArticleHeaders(context, author ? context.t.quality_authorship.significant_article_list : title, false, false, weighted)}
                             <tbody>
                                 {articles.map((article, index) => (
                                     <tr
@@ -1090,6 +1103,38 @@ function ArticleDirectory(context) {
     );
 }
 
+function RecentActivity({labels}) {
+    const [before, after] = labels.activity_days.split("{days}");
+    return (
+        <fieldset class="form-fieldset" data-recent-activity="" data-days={labels.activity_days}
+            data-one={labels.activity_one} aria-describedby="active-days-hint">
+            <legend>{labels.recent_activity}</legend>
+            <div class="contribution-activity-options">
+                {["any", "1", "7", "30", "90", "365", "custom"].map(value => {
+                    const id = "active-days-" + value;
+                    return <div class="cdx-radio cdx-radio--inline analysis-contribution-radio" key={value}>
+                        <div class="cdx-radio__wrapper">
+                            <input class="cdx-radio__input" type="radio" id={id} name="activity" value={value} checked={value === "any"} />
+                            <span class="cdx-radio__icon" aria-hidden="true"></span>
+                            {value === "custom" ? <>
+                                <label class="cdx-radio__label" for={id}><span aria-hidden="true">{before}</span>
+                                    <span class="visually-hidden">{labels.activity_custom}</span></label>
+                                <span class="cdx-text-input"><input class="cdx-text-input__input" name="active_days"
+                                    type="number" min="0" step="1" inputmode="numeric" aria-label={labels.activity_custom}
+                                    aria-describedby="active-days-hint" /></span>
+                                <label for={id} aria-hidden="true">{after}</label>
+                            </> : <label class="cdx-radio__label" for={id}>
+                                {value === "any" ? labels.activity_any : value === "1" ? labels.activity_one : labels.activity_days.replace("{days}", value)}
+                            </label>}
+                        </div>
+                    </div>;
+                })}
+            </div>
+            <p id="active-days-hint" class="context">{labels.activity_hint}</p>
+        </fieldset>
+    );
+}
+
 function ContributionFilters({ t }) {
     const labels = t.quality_authorship;
     const dates = t.quality_history;
@@ -1118,6 +1163,7 @@ function ContributionFilters({ t }) {
                         <p id="contribution-period-error" role="status" class="table-filter-error" data-contribution-error="" data-date-order={dates.date_order}></p>
                         <p id="contribution-period-hint" class="context">{labels.period_hint}</p>
                     </fieldset>
+                    {RecentActivity({labels})}
                     <div class="form-actions">
                         <button type="submit" class="cdx-button cdx-button--action-progressive">{labels.filter}</button>
                         <button type="button" class="cdx-button" data-contribution-clear="">{labels.clear}</button>
@@ -1284,9 +1330,7 @@ function QualityContributors(context) {
                                                     </span>
                                                 )}
                                             </td>
-                                            <td data-weighted-contribution="" data-sort={attribute(author.weighted_contribution ?? "")} class="analysis-number">
-                                                {display(author.weighted_contribution_label)}
-                                            </td>
+                                            {WeightedCell(author)}
                                         </tr>
                                     ))}
                                 </tbody>

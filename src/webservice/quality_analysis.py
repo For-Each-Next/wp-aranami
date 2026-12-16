@@ -1341,6 +1341,30 @@ def author_contribution_totals(
     return totals
 
 
+def weighted_page_score(row: dict, weights: dict[int, int]) -> int | None:
+    """Score a single article using the editor's surviving prose.
+
+    Returns:
+        Exact weighted contribution or an unknown observation.
+    """
+    prose = row["prose_characters"]
+    return None if prose is None else prose * weights[row["page_id"]]
+
+
+def weighted_measurement(score: int | None) -> dict:
+    """Format a contributor's score for one page or a selection.
+
+    Returns:
+        The exact ordering key and a label in whole thousands.
+    """
+    return {
+        "weighted_contribution": score,
+        "weighted_contribution_label": _number(
+            None if score is None else score // 1000
+        ),
+    }
+
+
 def author_contribution_measurements(
     contributions: list[tuple[int, int | None, int | None]],
     page_ids: set[int] | None,
@@ -1359,13 +1383,7 @@ def author_contribution_measurements(
         "contributed_bytes_label": kilobyte_label(totals["bytes"]),
     }
     if weights is not None:
-        score = totals["weighted"]
-        measurements.update(
-            weighted_contribution=score,
-            weighted_contribution_label=_number(
-                None if score is None else score // 1000
-            ),
-        )
+        measurements.update(weighted_measurement(totals["weighted"]))
     return measurements
 
 
@@ -1422,7 +1440,7 @@ def prepare_author_articles(
     analysis: dict,
     interface: Interface,
 ) -> None:
-    """Attach localized article rows and sort by attributed prose."""
+    """Order Chinese profile articles by weighted credit."""
     page_ids = {
         page_id
         for author in authors
@@ -1441,12 +1459,8 @@ def prepare_author_articles(
         if selection
         else None
     )
-    prepare_author_summaries(
-        authors,
-        selected_ids,
-        interface,
-        contribution_weights(analysis["articles"], interface),
-    )
+    weights = contribution_weights(analysis["articles"], interface)
+    prepare_author_summaries(authors, selected_ids, interface, weights)
     rows = article_rows(
         {
             **analysis,
@@ -1488,6 +1502,18 @@ def prepare_author_articles(
             }
             for page_id, prose, size in author["contributions"]
         ]
+        if weights is not None:
+            for row in author["significant_articles"]:
+                row.update(
+                    weighted_measurement(weighted_page_score(row, weights))
+                )
+            author["significant_articles"].sort(
+                key=lambda row: (
+                    row["weighted_contribution"] is not None,
+                    row["weighted_contribution"],
+                ),
+                reverse=True,
+            )
 
 
 def _coverage_cards(data: dict, interface: Interface) -> list[dict]:

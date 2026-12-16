@@ -49,7 +49,7 @@
 {% if milestone %}<span class="analysis-date-source" role="img" tabindex="0" aria-label="{{ t.quality_analysis.milestone_date_source.format(date=milestone) }}"><svg width="16" height="16" viewBox="0 0 20 20" aria-hidden="true" focusable="false"><use href="{{ asset_url('assets/icons/report-icons.svg') }}#message-notice"></use></svg></span>{% endif -%}
 {%- endmacro %}
 
-{% macro quality_article_header(title, show_contributors=true, show_counterpart=false, show_daily_views=false) %}
+{% macro quality_article_header(title, show_contributors=true, show_counterpart=false, show_daily_views=false, show_weighted=false) %}
 <caption class="visually-hidden">{{ title }}</caption>
 <colgroup>
   <col class="quality-column-ordinal">
@@ -60,6 +60,7 @@
   {% if show_contributors %}<col class="quality-column-authors">{% endif %}
   <col class="quality-column-prose">
   <col class="quality-column-size">
+  {% if show_weighted %}<col class="quality-column-weighted">{% endif %}
   {% if show_counterpart %}<col class="quality-column-counterpart">{% elif show_daily_views %}<col class="quality-column-views">{% endif %}
   {% if show_contributors %}
   <col class="quality-column-created">
@@ -77,6 +78,7 @@
   {% if show_contributors %}<th scope="col" title="{{ t.quality_analysis.contribution_main_help }}">{{ t.quality_analysis.contributors }}</th>{% endif %}
   <th scope="col" data-sort-type="number">{{ t.quality_analysis.prose }}</th>
   <th scope="col" data-sort-type="number">{{ t.quality_analysis.source_size }}</th>
+  {% if show_weighted %}<th scope="col" data-sort-type="number" data-first-sort="descending" title="{{ t.quality_authorship.article_weighted_hint }}">{{ t.quality_authorship.weighted_contribution }}</th>{% endif %}
   {% if show_counterpart %}<th scope="col" class="enwiki-counterpart">{{ t.enwiki_articles.zh_article }}</th>{% elif show_daily_views %}<th scope="col" data-sort-type="number" title="{{ t.quality_analysis.daily_views_help }}">{{ t.quality_analysis.daily_views }}</th>{% endif %}
   {% if show_contributors %}
   <th scope="col" data-sort-type="date">{{ t.quality_analysis.created }}</th>
@@ -130,6 +132,10 @@
 {%- endif -%}
 {%- endmacro %}
 
+{% macro weighted_cell(row) -%}
+{% if row.weighted_contribution is defined %}<td data-weighted-contribution data-sort="{{ row.weighted_contribution if row.weighted_contribution is not none else '' }}" class="analysis-number">{{ row.weighted_contribution_label }}</td>{% endif %}
+{%- endmacro %}
+
 {% macro quality_article_cells(article, number, show_contributors=true, show_counterpart=false, show_daily_views=false) -%}
 <td class="analysis-number">{{ number }}</td>
 <td data-sort="{{ article.title_label }}">{{ quality_article_link(article) }}{{ detail_info(article.article_popup_id, article.article_popup_title, article.article_detail_url) }}{% if article.counterpart_url %}<a href="{{ article.counterpart_url }}" class="article-query-counterpart" lang="en">{{ article.counterpart_label }}</a>{% endif %}</td>
@@ -147,6 +153,7 @@
 {% endif %}
 <td data-sort="{{ article.prose_characters if article.prose_characters is not none else '' }}" class="analysis-number">{{ prose_measurement(article.characters_label, article.prose_characters) }}</td>
 <td data-sort="{{ article.source_bytes if article.source_bytes is not none else '' }}" class="analysis-number">{{ size_measurement(article.source_label, article.source_bytes) }}</td>
+{{ weighted_cell(article) }}
 {% if show_counterpart %}
 <td class="enwiki-counterpart" data-sort="{{ article.zh_title or '' }}">{{ chinese_article_link(article) }}</td>
 {% elif show_daily_views %}
@@ -252,10 +259,11 @@
 {% endmacro %}
 
 {% macro author_statistics(articles, title, dialog_id, unfiltered=false) %}
-<div class="quality-authorship-table" {{ table_labels() }} data-default-sort="column4"{% if unfiltered %} data-quality-unfiltered{% endif %}>
+{% set weighted = articles and articles[0].weighted_contribution is defined %}
+<div class="quality-authorship-table" {{ table_labels() }} data-default-sort="{{ 'column7' if weighted else 'column4' }}"{% if unfiltered %} data-quality-unfiltered{% endif %}>
   <div class="ui-table"><div class="ui-table__table-wrapper table-scroll" tabindex="0" role="region" aria-label="{{ title }}">
     <table class="ui-table__table quality-data-table quality-article-directory quality-author-article-directory">
-      {{ quality_article_header(title, false) }}
+      {{ quality_article_header(title, false, show_weighted=weighted) }}
       <tbody>
       {% for article in articles %}
         <tr data-matrix-page="{{ article.page_id }}" data-matrix-grade="{{ article.grade }}" data-matrix-importance="{{ article.importance }}"{% if not article.default_selected %} hidden data-cohort="0"{% endif %}>{{ quality_article_cells(article, article.display_number | default(loop.index), false) }}</tr>
@@ -277,6 +285,6 @@
   <td data-contributed-prose data-sort="{{ author.contributed_prose if author.contributed_prose is not none else '' }}" class="analysis-number">{{ prose_measurement(author.contributed_prose_label, author.contributed_prose) }}</td>
   <td data-contributed-bytes data-sort="{{ author.contributed_bytes if author.contributed_bytes is not none else '' }}" class="analysis-number">{{ size_measurement(author.contributed_bytes_label, author.contributed_bytes) }}</td>
   <td data-sort="{{ author.last_active.value if author.last_active else '' }}">{% if author.last_active %}<a href="{{ author.contributions_url }}"><time datetime="{{ author.last_active.value }}" title="{{ author.last_active.title }}">{{ author.last_active.label }}</time></a>{{ measurement_unit(author.last_active.age) }}{% else %}<span class="context">{{ t.data.unknown }}</span>{% endif %}</td>
-  {% if author.weighted_contribution is defined %}<td data-weighted-contribution data-sort="{{ author.weighted_contribution if author.weighted_contribution is not none else '' }}" class="analysis-number">{{ author.weighted_contribution_label }}</td>{% endif %}
+  {{ weighted_cell(author) }}
 </tr>
 {% endmacro %}

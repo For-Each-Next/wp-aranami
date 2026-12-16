@@ -207,6 +207,23 @@
     margin-block: var(--spacing-50) 0;
 }
 
+.contribution-activity-options {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--spacing-50) var(--spacing-100);
+}
+
+.contribution-activity-options .cdx-radio__wrapper {
+    white-space: nowrap;
+}
+
+.contribution-activity-options .cdx-text-input {
+    inline-size: 5.5rem;
+    min-inline-size: 0;
+    margin-inline: var(--spacing-25);
+}
+
 [data-column-settings] {
     container-type: inline-size;
     min-inline-size: 0;

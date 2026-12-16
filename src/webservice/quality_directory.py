@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import datetime as dt
 import json
 import unicodedata
 from base64 import b64decode, urlsafe_b64encode
@@ -56,6 +57,8 @@ from webservice.quality_analysis import (
     contributor_names,
     coverage_diagnostic_url,
     prose_thousands,
+    weighted_measurement,
+    weighted_page_score,
 )
 from webservice.quality_authorship import article_count_label
 from webservice.quality_site import article_title, source_wiki
@@ -117,6 +120,7 @@ _FIELD_TYPES = {
             "page",
             "size",
             "column",
+            "active_days",
             "year",
             "page_id",
             "revision_id",
@@ -146,6 +150,7 @@ _AUTHOR_COLUMNS = (
     "last_active",
 )
 _CHINESE_AUTHOR_COLUMNS = (*_AUTHOR_COLUMNS, "weighted_contribution")
+_CHINESE_PROFILE_COLUMNS = (*_COLUMNS, "weighted_contribution")
 _CONTRIBUTORS_COLUMN = _COLUMNS.index("authors")
 _EDIT_COLUMNS = ("created", "last_edit", "creator", "last_editor")
 ENGLISH_ARTICLE_COLUMNS = (*_COLUMNS, "zh_title", *_EDIT_COLUMNS)
@@ -334,6 +339,26 @@ def decode_query(encoded: str, *, counterpart: bool = False) -> dict:
     return _validate_query(value, counterpart=counterpart)
 
 
+def _directory_columns(query: dict, *, counterpart: bool) -> tuple[str, ...]:
+    """Select available ordering keys by table and source wiki.
+
+    Returns:
+        Column names in the original directory request order.
+    """
+    view = query.get("view", "articles")
+    if view == "authors":
+        return _AUTHOR_COLUMNS if counterpart else _CHINESE_AUTHOR_COLUMNS
+    if view == "author" and query.get("significant") and not counterpart:
+        return _CHINESE_PROFILE_COLUMNS
+    if view == "articles":
+        return (
+            ENGLISH_ARTICLE_COLUMNS
+            if counterpart
+            else _CHINESE_ARTICLE_COLUMNS
+        )
+    return _COLUMNS
+
+
 def _validate_query(value: object, *, counterpart: bool = False) -> dict:
     """Check query types and limits before reading a saved directory.
 
@@ -358,6 +383,11 @@ def _validate_query(value: object, *, counterpart: bool = False) -> dict:
     ):
         message = "Invalid directory search controls."
         raise ValueError(message)
+    if "active_days" in value and (
+        value["view"] != "authors" or value["active_days"] < 0
+    ):
+        message = "Invalid recent activity filter."
+        raise ValueError(message)
     if any(key in value for key in _PERIOD_FIELDS) and (
         value["view"] not in {"authors", "author"}
         or value.get("significant")
@@ -381,15 +411,7 @@ def _validate_query(value: object, *, counterpart: bool = False) -> dict:
         raise ValueError(message)
     view = value["view"]
     first_column = 0 if view == "articles" else 1
-    columns = _COLUMNS
-    if view == "authors":
-        columns = _AUTHOR_COLUMNS if counterpart else _CHINESE_AUTHOR_COLUMNS
-    if view == "articles":
-        columns = (
-            ENGLISH_ARTICLE_COLUMNS
-            if counterpart
-            else _CHINESE_ARTICLE_COLUMNS
-        )
+    columns = _directory_columns(value, counterpart=counterpart)
     if (
         not 1 <= value.get("page", 1) <= _MAX_PAGE
         or value.get("size", ARTICLE_PAGE_SIZE) not in ARTICLE_PAGE_SIZES
@@ -685,11 +707,12 @@ def _sort_articles(
     Returns:
         The requested article order before pagination.
     """
-    default_column = 4 if query.get("view") in {"chart", "author"} else 0
-    column = query.get("column", default_column)
     english = source_wiki(interface) == "enwiki"
-    columns = ENGLISH_ARTICLE_COLUMNS if english else _CHINESE_ARTICLE_COLUMNS
-    key = columns[column]
+    columns = _directory_columns(query, counterpart=english)
+    default_column = 4 if query.get("view") in {"chart", "author"} else 0
+    if "weighted_contribution" in columns:
+        default_column = columns.index("weighted_contribution")
+    key = columns[query.get("column", default_column)]
     saved = record["data"]
     metadata = saved.get("article_metadata", {})
     grade_order = assessment_ranks(saved.get("grades", ()))
@@ -884,6 +907,31 @@ def _author_totals(
     }
 
 
+def _active_contributors(profiles: dict, days: int | None) -> list[dict]:
+    """Select contributors by their latest edit on the source wiki.
+
+    Returns:
+        Saved profile order, restricted to the requested UTC dates.
+    """
+    authors = profiles.values()
+    if days is None:
+        return sorted(authors, key=itemgetter("number"))
+    today = dt.datetime.now(dt.UTC).date()
+    return sorted(
+        (
+            author
+            for author in authors
+            if (
+                active := timestamp(
+                    (author.get("last_active") or {}).get("value")
+                )
+            )
+            and 0 <= (today - active.date()).days <= days
+        ),
+        key=itemgetter("number"),
+    )
+
+
 def _authors_page(
     saved: dict,
     query: dict,
@@ -906,7 +954,7 @@ def _authors_page(
     weights = contribution_weights(cohort, interface)
     authors = []
     incomplete = False
-    for author in sorted(summaries.values(), key=itemgetter("number")):
+    for author in _active_contributors(summaries, query.get("active_days")):
         main, contributions, missing = _selected_contributions(
             saved, author["name"], ids, query
         )
@@ -963,6 +1011,7 @@ def _author_page(
         saved, author["name"], ids, query
     )
     significant = query.get("significant")
+    weights = contribution_weights(cohort, interface)
     contributions = {}
     if significant or any(field in query for field in _PERIOD_FIELDS):
         contributions = {
@@ -981,6 +1030,9 @@ def _author_page(
         ]
     else:
         measured = [row for row in cohort if row["page_id"] in main]
+    if significant and weights is not None:
+        for row in measured:
+            row["weighted_contribution"] = weighted_page_score(row, weights)
     result = _page(_sort_articles(measured, record, query, interface), query)
     dialog = author["significant_popup_id" if significant else "popup_id"]
     # Build dialogs from the original rows before labeling the table.
@@ -994,19 +1046,20 @@ def _author_page(
         },
         interface,
     )
-    for article in articles:
+    for article, row in zip(articles, result["rows"], strict=True):
         article["default_selected"] = True
+        if "weighted_contribution" in row:
+            article.update(weighted_measurement(row["weighted_contribution"]))
         if source_wiki(interface) == "zhwiki":
             article["article_popup_id"] = (
                 f"{dialog}-{article['article_popup_id']}"
             )
         if contributions:
-            prose, size = contributions[article["page_id"]]
             article.update(
-                characters_label=prose_thousands(prose),
-                prose_characters=prose,
-                source_label=kilobyte_label(size),
-                source_bytes=size,
+                characters_label=prose_thousands(row["prose_characters"]),
+                prose_characters=row["prose_characters"],
+                source_label=kilobyte_label(row["source_bytes"]),
+                source_bytes=row["source_bytes"],
             )
     return {
         **result,
@@ -1014,9 +1067,7 @@ def _author_page(
         "author": _author_totals(
             author,
             len(main),
-            author_contribution_measurements(
-                measurements, ids, contribution_weights(cohort, interface)
-            ),
+            author_contribution_measurements(measurements, ids, weights),
             interface,
         ),
     }
