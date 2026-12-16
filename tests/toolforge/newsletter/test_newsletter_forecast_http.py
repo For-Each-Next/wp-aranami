@@ -1,7 +1,7 @@
 """Verify current newsletter requests reuse saved homepage forecasts."""
 
 # Private fixture helpers and exact HTTP values are protocol assertions.
-# ruff: file-ignore[private-member-access,magic-value-comparison]
+# ruff: file-ignore[private-member-access,magic-value-comparison,ambiguous-unicode-character-string]
 
 from __future__ import annotations
 
@@ -43,6 +43,68 @@ class _Clock(dt.datetime):
 
 class TestNewsletterForecastRequests(TestCase):
     """Reuse current forecasts without changing saved facts."""
+
+    @staticmethod
+    def test_undated_preview_shows_only_confirmed_recent_deaths() -> None:
+        """Keep today's exact source separate from past data dates."""
+        with TemporaryDirectory() as directory:
+            runtime = Path(directory)
+            data = {"issues": {"2027-01": _facts()}}
+            save_observation(
+                runtime / OBSERVATIONS_PATH, data, valid_newsletter
+            )
+            NewsletterDraftArchive(runtime / DEFAULT_PATH).save(
+                data, generated_at=_NOW
+            )
+            dashboard = collect_dashboard(
+                _NOW.date(), days=1, now=_NOW, only_reports=frozenset()
+            )
+            report = dashboard["reports"]["news_history"]
+            report.update(
+                last_success_at=_NOW.isoformat(),
+                last_attempt_at=_NOW.isoformat(),
+                source_config_id=report["config_id"],
+                period=dashboard["period"],
+            )
+            row = {
+                "title": "Person",
+                "url": "https://zh.wikipedia.org/wiki/Person",
+                "date": "2026-11-14",
+                "date_kind": "appearance",
+                "appeared_at": "2026-11-14T09:30:00Z",
+                "source_title": "Template:Itn/Recentdeaths",
+                "source_revision": 12345,
+            }
+            dashboard["homepage"].update(news=[row], history=[])
+            assert validate_dashboard_snapshot(dashboard)
+            path = runtime / "data/parsed/dashboard.json"
+            save_snapshot(path, dashboard)
+            with (
+                TestClient(server.create_app(runtime)) as client,
+                patch.object(server.dt, "datetime", _Clock),
+                patch("pywikibot.Site", side_effect=AssertionError("source")),
+            ):
+                before = _files(runtime)
+                url = "/newsletter/?issue=2027-01&lang=zh-hant"
+                preview = client.get(url)
+                assert preview.status_code == 200
+                text = unescape(preview.text)
+                assert (
+                    "* [[:Person]]<small>（[[:Special:PermanentLink/12345|"
+                    "11月14日最近逝世]]）</small>" in text
+                )
+                assert (
+                    "{{Badge|截至2026年11月13日，另含11月14日最近逝世}}"
+                    in text
+                )
+                assert "{{Badge|截至2026年11月13日}}" in text
+                archived = client.get(url + "&date=2026-11-13")
+                assert archived.status_code == 200
+                assert "最近逝世" not in archived.text
+                assert _files(runtime) == before
+                dashboard["homepage"]["news"] = []
+                save_snapshot(path, dashboard)
+                assert "最近逝世" not in client.get(url).text
 
     @staticmethod
     def test_preview_and_dashboard_use_one_published_forecast() -> None:

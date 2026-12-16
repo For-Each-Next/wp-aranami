@@ -2,10 +2,10 @@
 
 const root = document.querySelector(".reader-layout .page-content");
 
-/** Leave comment links to the browser's ordinary link behavior. */
+/** Keep labels, punctuation and comment links outside the time control. */
 function tooltipOwner(target) {
-    if (!(target instanceof Element) || target.closest("a")) return null;
-    return target.closest(".project-activity-tooltip, [data-review-event]");
+    if (!(target instanceof Element)) return null;
+    return target.closest("button[popovertarget], [popover]")?.closest(".project-activity-tooltip, [data-review-event]");
 }
 
 /** Open the same popover used for native activation on hover or keyboard focus. */
@@ -26,8 +26,8 @@ function hideActivityTooltip(event) {
     if (event.type === "pointerout" && event.pointerType !== "mouse") return;
     const tooltip = tooltipOwner(event.target);
     if (!tooltip || tooltip === tooltipOwner(event.relatedTarget)) return;
-    if (event.type === "pointerout" && tooltip.querySelector(":focus-visible")) return;
-    if (event.type === "focusout" && tooltip.matches(":hover")) return;
+    if (event.type === "pointerout" && tooltip.querySelector("button:focus-visible")) return;
+    if (event.type === "focusout" && tooltip.querySelector("button:hover, [popover]:hover")) return;
     const popup = tooltip.lastElementChild;
     if (popup.hidePopover && popup.matches(":popover-open")) popup.hidePopover();
 }

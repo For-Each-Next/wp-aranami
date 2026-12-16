@@ -15,6 +15,9 @@ import polars as pl
 if TYPE_CHECKING:
     import datetime as dt
 
+RECENT_DEATHS = "Template:Itn/Recentdeaths"
+NEWS_SOURCES = ("Template:Itn", "Template:Itn/Ongoing", RECENT_DEATHS)
+
 SCHEMA = {
     "wiki": pl.String,
     "page_id": pl.Int64,

@@ -12,13 +12,79 @@ from unittest.mock import patch
 import polars as pl
 import test_section_cache
 
+from data import revision_invalidations
 from data.articles import milestone_store as article_milestones
+from data.newsletter.observations import OBSERVATIONS_PATH
+from data.newsletter.schema import read_newsletter_data
+from data.revisions import RevisionStore
 from data.website import dashboard_forecasts, validate_dashboard_snapshot
+from newsletter.test_newsletter_data import Reader
 from shared.assessment_profiles import assessment_profile
+from tasks.zhwiki.newsletter.collection import collect_source_facts
 
 
 class TestNewsletterCollection(test_section_cache.DashboardFixture):
     """Exercise newsletter persistence with shared offline sources."""
+
+    def test_daily_news_rechecks_saved_bulletin_visibility(self) -> None:
+        """Drop a withdrawn proof from the cache and the prior issue."""
+        self.collectors["news"].return_value = [
+            {
+                "title": "Game",
+                "date": "2026-10-18",
+                "url": "https://zh.wikipedia.org/wiki/Game",
+                "date_kind": "appearance",
+                "source_title": "Template:Itn/Recentdeaths",
+                "source_revision": 103,
+            },
+        ]
+        self._collect(only_reports=frozenset({"news_history"}))
+        path = self.cache / OBSERVATIONS_PATH
+
+        def capture(_reader: object, **inputs: object) -> dict:
+            """Run the daily projection with synthetic wiki inputs.
+
+            Returns:
+                The prepared issues from the shared dashboard cache.
+            """
+            return collect_source_facts(
+                Reader(),
+                now=inputs["now"],
+                members=inputs["members"],
+                article_history=inputs["article_history"],
+                shared_homepage=inputs["shared_homepage"],
+                prior_facts=inputs["prior_facts"],
+                withheld_news=inputs["withheld_news"],
+            )
+
+        self.newsletter.side_effect = capture
+        options = {
+            "only_reports": frozenset({"newsletter"}),
+            "observations_path": path,
+        }
+        self._collect(dt.timedelta(days=1), **options)
+        first = read_newsletter_data(path)["issues"]["2027-01"]
+        assert first["homepage"]["news"][0]["source_revision"] == 103
+
+        RevisionStore.local(self.cache, "zhwiki").unavailable(103, queue=False)
+        revision_invalidations.notify(self.cache)
+        daily = self._collect(dt.timedelta(days=2), **options)
+        assert not daily["reports"]["newsletter"]["failed"]
+        latest = read_newsletter_data(path)["issues"]["2027-01"]
+        assert latest["homepage"]["news"] == []
+        assert latest["homepage_sources"]["news"]["sources"] == []
+        self.collectors["news"].assert_called_once()
+
+        with (
+            patch(
+                "tasks.zhwiki.newsletter.refresh.settled_epoch",
+                side_effect=[(1,), (2,)],
+            ),
+            self.assertLogs("tasks.website.collect", level="ERROR"),
+        ):
+            failed = self._collect(dt.timedelta(days=3), **options)
+        assert failed["reports"]["newsletter"]["failed"]
+        assert read_newsletter_data(path)["issues"]["2027-01"] == latest
 
     def test_newsletter_reads_saved_all_year_credits_without_acquisition(
         self,

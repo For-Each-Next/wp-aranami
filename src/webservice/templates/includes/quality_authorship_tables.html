@@ -50,7 +50,41 @@
 {%- endmacro %}
 
 {% macro quality_article_header(title, show_contributors=true, show_counterpart=false, show_daily_views=false) %}
-<caption class="visually-hidden">{{ title }}</caption><colgroup><col class="quality-column-ordinal"><col class="quality-column-title"><col class="quality-column-grade"><col class="quality-column-importance"><col class="quality-column-listed">{% if show_contributors %}<col class="quality-column-authors">{% endif %}<col class="quality-column-prose"><col class="quality-column-size">{% if show_counterpart %}<col class="quality-column-counterpart">{% elif show_daily_views %}<col class="quality-column-views">{% endif %}</colgroup><thead><tr><th scope="col">#</th><th scope="col">{{ t.quality_authorship.article }}</th><th scope="col" data-sort-type="number">{{ t.quality_authorship.grade }}</th><th scope="col" data-sort-type="number">{{ t.quality_analysis.importance }}</th><th scope="col" data-sort-type="date">{{ t.quality_authorship.listed }}</th>{% if show_contributors %}<th scope="col">{{ t.quality_analysis.contributors }}</th>{% endif %}<th scope="col" data-sort-type="number">{{ t.quality_analysis.prose }}</th><th scope="col" data-sort-type="number">{{ t.quality_analysis.source_size }}</th>{% if show_counterpart %}<th scope="col" class="enwiki-counterpart">{{ t.enwiki_articles.zh_article }}</th>{% elif show_daily_views %}<th scope="col" data-sort-type="number">{{ t.quality_analysis.daily_views }}</th>{% endif %}</tr></thead>
+<caption class="visually-hidden">{{ title }}</caption>
+<colgroup>
+  <col class="quality-column-ordinal">
+  <col class="quality-column-title">
+  <col class="quality-column-grade">
+  <col class="quality-column-importance">
+  <col class="quality-column-listed">
+  {% if show_contributors %}<col class="quality-column-authors">{% endif %}
+  <col class="quality-column-prose">
+  <col class="quality-column-size">
+  {% if show_counterpart %}<col class="quality-column-counterpart">{% elif show_daily_views %}<col class="quality-column-views">{% endif %}
+  {% if show_contributors %}
+  <col class="quality-column-created">
+  <col class="quality-column-latest">
+  <col class="quality-column-creator">
+  <col class="quality-column-last-editor">
+  {% endif %}
+</colgroup>
+<thead><tr>
+  <th scope="col">#</th>
+  <th scope="col">{{ t.quality_analysis.article_name if show_contributors else t.quality_authorship.article }}</th>
+  <th scope="col" data-sort-type="number">{{ t.quality_authorship.grade }}</th>
+  <th scope="col" data-sort-type="number">{{ t.quality_analysis.importance }}</th>
+  <th scope="col" data-sort-type="date">{{ t.quality_authorship.listed }}</th>
+  {% if show_contributors %}<th scope="col">{{ t.quality_analysis.contributors }}</th>{% endif %}
+  <th scope="col" data-sort-type="number">{{ t.quality_analysis.prose }}</th>
+  <th scope="col" data-sort-type="number">{{ t.quality_analysis.source_size }}</th>
+  {% if show_counterpart %}<th scope="col" class="enwiki-counterpart">{{ t.enwiki_articles.zh_article }}</th>{% elif show_daily_views %}<th scope="col" data-sort-type="number">{{ t.quality_analysis.daily_views }}</th>{% endif %}
+  {% if show_contributors %}
+  <th scope="col" data-sort-type="date">{{ t.quality_analysis.created }}</th>
+  <th scope="col" data-sort-type="date">{{ t.quality_analysis.last_edited }}</th>
+  <th scope="col">{{ t.quality_analysis.creator }}</th>
+  <th scope="col">{{ t.quality_analysis.last_editor }}</th>
+  {% endif %}
+</tr></thead>
 {% endmacro %}
 
 {% macro detail_info(id, title, url=none, more=false, significant=false) -%}
@@ -118,6 +152,15 @@
 {% elif show_daily_views %}
 {% set views = article.daily_views | default(none) %}
 <td data-sort="{{ views if views is not none else '' }}" class="analysis-number">{{ article.daily_views_label | default('—') }}{% if views is not none %}{{ measurement_unit(t.quality_analysis.daily_views_unit_one if views == 1 else t.quality_analysis.daily_views_unit) }}{% endif %}</td>
+{% endif %}
+{% if show_contributors %}
+{% set details = article.details or article.popup or {} %}
+{% for date in (details.created, details.latest) %}
+<td data-sort="{{ date.sort | default(date.value) if date else '' }}">{% if date %}<time datetime="{{ date.value }}">{{ date.label }}</time>{% else %}—{% endif %}</td>
+{% endfor %}
+{% for editor in (article.creator, article.last_editor) %}
+<td data-sort="{{ editor.label if editor else '' }}">{% if editor and editor.url %}<a href="{{ editor.url }}">{{ editor.label }}</a>{% else %}{{ editor.label if editor else '—' }}{% endif %}</td>
+{% endfor %}
 {% endif %}
 {%- endmacro %}
 
@@ -234,5 +277,6 @@
   <td data-contributed-prose data-sort="{{ author.contributed_prose if author.contributed_prose is not none else '' }}" class="analysis-number">{{ prose_measurement(author.contributed_prose_label, author.contributed_prose) }}</td>
   <td data-contributed-bytes data-sort="{{ author.contributed_bytes if author.contributed_bytes is not none else '' }}" class="analysis-number">{{ size_measurement(author.contributed_bytes_label, author.contributed_bytes) }}</td>
   <td data-sort="{{ author.last_active.value if author.last_active else '' }}">{% if author.last_active %}<a href="{{ author.contributions_url }}"><time datetime="{{ author.last_active.value }}" title="{{ author.last_active.title }}">{{ author.last_active.label }}</time></a>{{ measurement_unit(author.last_active.age) }}{% else %}<span class="context">{{ t.data.unknown }}</span>{% endif %}</td>
+  {% if author.weighted_contribution is defined %}<td data-weighted-contribution data-sort="{{ author.weighted_contribution if author.weighted_contribution is not none else '' }}" class="analysis-number">{{ author.weighted_contribution_label }}</td>{% endif %}
 </tr>
 {% endmacro %}

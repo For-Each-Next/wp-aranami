@@ -277,6 +277,18 @@ def _empty_history(title: str, start: dt.date, _end: dt.date) -> list[dict]:
     ]
 
 
+def _recent_death(title: str, start: dt.date, end: dt.date) -> list[dict]:
+    """Return a single dated display from the recent deaths template."""
+    revisions = _empty_history(title, start, end)
+    if title == "Template:Itn/Recentdeaths":
+        revisions.append({
+            "text": "{{Separated entries|[[Game]]}}",
+            "timestamp": dt.datetime(2026, 11, 24, 11, tzinfo=dt.UTC),
+            "revision": _NEWS_REVISION,
+        })
+    return revisions
+
+
 class TestHomepageConsistency(TestCase):
     """Retain source and talk facts before preparing suggestions."""
 
@@ -633,6 +645,62 @@ class TestHomepageConsistency(TestCase):
         assert retained.select("title", "date", "source_revision").rows() == [
             (_NEWS_ARTICLE, _NEWS_DAY, _NEWS_REVISION),
         ]
+
+    def test_recent_deaths_are_retained_without_history_findings(self) -> None:
+        """Keep newsletter proof through a failed bulletin reread."""
+        self.reader.history.side_effect = _recent_death
+        first = self._collect("")
+        self.reader.history.side_effect = OSError("display source unavailable")
+        with self.assertLogs(consistency.__name__, level="WARNING"):
+            failed = self._collect("")
+        for result in (first, failed):
+            assert not result["items"]
+            assert not result["repair_inputs"]
+            assert not result["sources"]
+            checks = {item["check_id"]: item for item in result["checks"]}
+            assert checks["homepage_news"]["checked_count"] == 0
+            assert checks["homepage_parameters"]["checked_count"] == 0
+        assert history_store.read_homepage(self.path).select(
+            "source_title", "date", "source_revision"
+        ).rows() == [("Template:Itn/Recentdeaths", _NEWS_DAY, _NEWS_REVISION)]
+
+    def test_mixed_appearances_protect_recent_death_notices(self) -> None:
+        """Preserve a manual notice while repairing other dates."""
+        day = dt.date(2019, 2, 4)
+        history_store.merge_homepage(
+            self.path,
+            pl.concat([
+                _news(day, 104),
+                _news(day, 105).with_columns(
+                    pl.lit("Template:Itn/Recentdeaths").alias("source_title")
+                ),
+            ]),
+        )
+        self.reader.history.side_effect = _recent_death
+        legacy = "{{ITNtalk|date=2026-11-24}}"
+        original = "{{Article history|itn1date=2026-11-24}}\n" + legacy
+        result = self._collect(
+            original, appearances=[self._expected("2026-10-12")]
+        )
+        assert {item["check_id"] for item in result["items"]} == {
+            "homepage_good",
+            "homepage_news",
+        }
+        (repair,) = result["repair_inputs"].values()
+        assert repair["parameters"] == {
+            "maindateGA": "2026-10-12",
+            "itn2date": "2019-02-04",
+            "itn2link": "Special:PermanentLink/104",
+        }
+        assert "legacy_itn_templates" not in repair
+        changed = render_section0_repair(repair)
+        assert legacy in changed
+        assert "itn1date=2026-11-24" in changed.replace(" ", "")
+        for item in result["items"]:
+            assert item["source_title"] != "Template:Itn/Recentdeaths"
+            for row in item.get("appearance_history", []):
+                assert row["date"] != "2026-11-24"
+                assert row["source_title"] != "Template:Itn/Recentdeaths"
 
     def test_failed_news_read_preserves_retained_evidence(self) -> None:
         """Keep the retained ITN evidence when a source fails."""

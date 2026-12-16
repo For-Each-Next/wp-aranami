@@ -1008,6 +1008,7 @@ class QualityHistoryDirectoryTests(TestCase):
             assert re.findall(r"<dd>(\d+)</dd>", overview) == ["0"] * 4
             articles = _section(response.text, _ARTICLE_ANCHOR)
             assert 'class="quality-history-article-empty"' in articles
+            assert 'data-column-settings="history-articles-en"' in articles
 
     @staticmethod
     def test_chinese_annotations_use_the_cohort_sql_clock() -> None:
@@ -1132,7 +1133,9 @@ class QualityHistoryDirectoryTests(TestCase):
             assert 'class="quality-history-article-unavailable"' in articles
             assert 'class="quality-history-article-empty"' not in articles
             assert "<form " not in articles
+            assert "data-column-settings" not in articles
             assert 'id="quality-history-events"' in response.text
+            assert 'data-column-settings="history-events"' in response.text
 
     @staticmethod
     def test_directory_controls_preserve_the_event_selection() -> None:

@@ -460,6 +460,47 @@ def _revision_timestamp(value: dt.datetime) -> pywikibot.Timestamp:
     )
 
 
+@dataclass(frozen=True, slots=True)
+class _ApiText:
+    """Bind Pywikibot text to the available revision evidence."""
+
+    text: str
+    revision_id: int
+    page_id: int | None
+    timestamp: dt.datetime | None
+
+
+def _api_text(
+    page: pywikibot.Page,
+    text: str,
+    identifier: int,
+    revision: pywikibot.page.Revision | None,
+) -> _ApiText:
+    """Match the edit time to the API revision without a new query.
+
+    Returns:
+        The selected text with the edit time when verified.
+    """
+    stamp = getattr(revision, "timestamp", None)
+    if (
+        not isinstance(stamp, dt.datetime)
+        or getattr(revision, "revid", None) != identifier
+        or getattr(revision, "text", None) != text
+    ):
+        stamp = None
+    elif stamp.utcoffset() is None:
+        stamp = stamp.replace(tzinfo=dt.UTC)
+    else:
+        stamp = stamp.astimezone(dt.UTC)
+    page_id = getattr(page, "pageid", None)
+    return _ApiText(
+        text,
+        identifier,
+        page_id if type(page_id) is int and page_id > 0 else None,
+        stamp,
+    )
+
+
 class WikiReader:
     """Read current and historical texts with source revision links."""
 
@@ -474,11 +515,10 @@ class WikiReader:
         self.should_yield: Callable[[], bool] = lambda: False
         self.sources: dict[str, dict[str, str]] = {}
         self.source_page_ids: dict[str, int | None] = {}
-        self._texts: dict[tuple[str, dt.datetime | None], str] = {}
-        self._text_revisions: dict[tuple[str, dt.datetime | None], int] = {}
-        self._text_page_ids: dict[
-            tuple[str, dt.datetime | None],
-            int | None,
+        self.source_timestamps: dict[str, dt.datetime | None] = {}
+        self.source_redirects: set[str] = set()
+        self._texts: dict[
+            tuple[str, dt.datetime | None], _ApiText | RevisionContent
         ] = {}
         self._resolved: dict[str, str] = {}
         self._resolved_page_ids: dict[str, int | None] = {}
@@ -486,13 +526,23 @@ class WikiReader:
         self._redirects: set[str] = set()
         self._observed: dict[str, int] = {}
 
-    def _remember(self, title: str, revision: int) -> None:
-        """Keep one audited revision link per source page."""
+    def _remember(
+        self, title: str, content: _ApiText | RevisionContent
+    ) -> str:
+        """Restore the source evidence belonging to the selected body.
+
+        Returns:
+            Wikitext from that revision.
+        """
+        revision = content.revision_id
         self._observed[title] = revision
+        self.source_page_ids[title] = content.page_id
+        self.source_timestamps[title] = content.timestamp
         self.sources[title] = {
             "label": title,
             "url": f"https://zh.wikipedia.org/w/index.php?oldid={revision}",
         }
+        return content.text
 
     def revision_id(self, title: str) -> int | None:
         """Return the most recently read revision for a source title."""
@@ -556,14 +606,13 @@ class WikiReader:
                 row is None
                 or content is None
                 or content.page_id != row["page_id"]
+                or content.revision_id != row["revision_id"]
             ):
                 self._unavailable.add(key)
             elif key[1] is None and row.get("redirect"):
                 self._redirects.add(key[0])
             else:
-                self._texts[key] = content.text
-                self._text_revisions[key] = content.revision_id
-                self._text_page_ids[key] = content.page_id
+                self._texts[key] = content
 
     @staticmethod
     def summary(
@@ -679,6 +728,7 @@ class WikiReader:
             message = "The title-resolution query returned no valid result."
             raise ValueError(message)
         links = self._resolution_links(query)
+        redirects = {row["from"]: row for row in query.get("redirects", [])}
         pages = query.get("pages")
         if not isinstance(pages, list) or not all(
             isinstance(page, dict) and isinstance(page.get("title"), str)
@@ -689,14 +739,15 @@ class WikiReader:
         known = {page["title"]: page for page in pages}
         resolved = {}
         page_ids = {}
+        redirect_aliases = set()
         for title in titles:
             current = title
-            seen = set()
+            seen = {}
             while current in links:
                 if current in seen:
                     message = f"Circular redirect while resolving {title}."
                     raise ValueError(message)
-                seen.add(current)
+                seen[current] = links[current]
                 current = links[current]
             if current not in known:
                 message = "The title-resolution query omitted a target."
@@ -709,8 +760,34 @@ class WikiReader:
                 page_ids.update(dict.fromkeys(aliases))
             elif type(identifier) is int and identifier > 0:
                 page_ids.update(dict.fromkeys(aliases, identifier))
+                if not page.get("redirect"):
+                    redirect_aliases.update(
+                        self._redirect_aliases(seen, redirects)
+                    )
         self._resolved.update(resolved)
         self._resolved_page_ids.update(page_ids)
+        self.source_redirects.difference_update(resolved)
+        self.source_redirects.update(redirect_aliases)
+
+    @staticmethod
+    def _redirect_aliases(
+        path: dict[str, str], redirects: dict[str, dict]
+    ) -> Iterable[str]:
+        """Inspect each cached alias's path back from a known page.
+
+        Yields:
+            Aliases crossing a redirect without dropping a fragment.
+        """
+        redirected = False
+        for title, target in reversed(path.items()):
+            if "#" in title or "#" in target:
+                break
+            if title in redirects:
+                if "tofragment" in redirects[title]:
+                    break
+                redirected = True
+            if redirected:
+                yield title
 
     @staticmethod
     def _resolution_links(query: dict[str, object]) -> dict[str, str]:
@@ -772,16 +849,14 @@ class WikiReader:
                 references=(("page", title),),
             )
             page = pywikibot.Page(self.site, title)
-            self._texts[key] = page.get()
-            self._text_revisions[key] = page.latest_revision_id
-            self._text_page_ids[key] = (
-                page.pageid
-                if type(page.pageid) is int and page.pageid > 0
-                else None
+            text = page.get()
+            self._texts[key] = _api_text(
+                page,
+                text,
+                page.latest_revision_id,
+                getattr(page, "latest_revision", None),
             )
-        self._remember(title, self._text_revisions[key])
-        self.source_page_ids[title] = self._text_page_ids[key]
-        return self._texts[key]
+        return self._remember(title, self._texts[key])
 
     def _replica_text(self, title: str, cutoff: dt.datetime | None) -> None:
         """Select source metadata with SQL and reuse immutable text.
@@ -807,14 +882,15 @@ class WikiReader:
             metadata={revision: metadata},
             require_availability=True,
         )[revision]
-        if content is None or content.page_id != metadata["page_id"]:
+        if (
+            content is None
+            or content.page_id != metadata["page_id"]
+            or content.revision_id != revision
+        ):
             raise pywikibot.exceptions.NoPageError(page)
         if cutoff is None and self.redirect_target(content.text) is not None:
             raise pywikibot.exceptions.IsRedirectPageError(page)
-        key = (title, cutoff)
-        self._texts[key] = content.text
-        self._text_revisions[key] = revision
-        self._text_page_ids[key] = content.page_id
+        self._texts[title, cutoff] = content
 
     def at(self, title: str, before: dt.datetime) -> str:
         """Read the source revision before an exclusive boundary.
@@ -864,16 +940,8 @@ class WikiReader:
             text = revision.text
             if text is None:
                 raise pywikibot.exceptions.NoPageError(page)
-            self._texts[key] = text
-            self._text_revisions[key] = revision.revid
-            self._text_page_ids[key] = (
-                page.pageid
-                if type(page.pageid) is int and page.pageid > 0
-                else None
-            )
-        self._remember(title, self._text_revisions[key])
-        self.source_page_ids[title] = self._text_page_ids[key]
-        return self._texts[key]
+            self._texts[key] = _api_text(page, text, revision.revid, revision)
+        return self._remember(title, self._texts[key])
 
     def redirect_target(self, text: str) -> str | None:
         """Read a local redirect target from supplied historical text.
@@ -953,13 +1021,16 @@ class WikiReader:
             if revision.text is None:
                 message = f"A display revision is unavailable for {title}."
                 raise ValueError(message)
-            stamp = revision.timestamp.replace(tzinfo=dt.UTC)
+            content = _api_text(page, revision.text, revision.revid, revision)
+            if content.timestamp is None:
+                message = f"A display revision has no timestamp for {title}."
+                raise ValueError(message)
             rows.append({
                 "text": revision.text,
-                "timestamp": stamp,
+                "timestamp": content.timestamp,
                 "revision": revision.revid,
             })
-            self._remember(title, revision.revid)
+            self._remember(title, content)
         return rows
 
     def _replica_history(
@@ -990,6 +1061,7 @@ class WikiReader:
                 row is None
                 or content is None
                 or content.page_id != row["page_id"]
+                or content.revision_id != row["revision_id"]
             ):
                 message = f"A display revision is unavailable for {title}."
                 raise ValueError(message)
@@ -998,5 +1070,5 @@ class WikiReader:
                 "timestamp": content.timestamp,
                 "revision": content.revision_id,
             })
-            self._remember(title, content.revision_id)
+            self._remember(title, content)
         return rows

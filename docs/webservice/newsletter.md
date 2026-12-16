@@ -43,8 +43,14 @@ for January issues.
 
 For an open, incomplete issue, the undated preview may add scheduled or
 estimated main-page items for the next two UTC dates. Check entries
-marked `預計` before publication.
-Dated views keep the saved evidence without today's forecasts.
+marked `預計` before publication. It can also show today's confirmed
+**Recent deaths** from the same visible dashboard. The news badge
+separates these appearances from the last completed UTC day, for example
+`截至2026年12月15日，另含12月16日最近逝世`. A current entry needs a
+display date within the issue and a permanent revision link. The
+preview keeps the daily data date, statistics and archive unchanged.
+Dated, published, cancelled and completed drafts use only saved issue
+evidence.
 
 ## Review each destination
 
@@ -59,7 +65,10 @@ available. Each link opens the latest available data for its issue.
 
 - Check the main page's issue number, navigation, dates and totals.
   Compare `/宣告` with the current announcements, homepage appearances,
-  new articles and awards. Check `/特優內容` for dated additions and
+  new articles and awards. Check that each `最近逝世` link opens the
+  corresponding display revision. The draft uses `{{Badge}}` for
+  generated cutoff and coverage notices, including on dated previews.
+  Check `/特優內容` for dated additions and
   removals. The generator reuses parsed layouts and can preserve the
   current `公告` section. Compare all three pages with the latest wiki
   text to protect newer edits.

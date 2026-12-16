@@ -7,6 +7,7 @@ const vm = require("node:vm");
 const root = path.join(__dirname, "../../src/webservice/public_html");
 const interfaceMessages = JSON.parse(fs.readFileSync(path.join(root, "../messages.json"), "utf8"));
 const dates = fs.readFileSync(path.join(root, "quality_dates.js"), "utf8").replaceAll("export function", "function");
+const tableColumnsSource = fs.readFileSync(path.join(root, "table_columns.js"), "utf8").replaceAll("export function", "function");
 const shared = fs.readFileSync(path.join(root, "quality_authorship.js"), "utf8")
     .replace(/^import .*;$/gm, "")
     .replaceAll("export function", "function");
@@ -28,17 +29,55 @@ const pagination = fs.readFileSync(path.join(root, "table_pager.js"), "utf8")
     .replace(/^import .*;$/gm, "").replaceAll("export function", "function");
 const fragments = fs.readFileSync(path.join(root, "page_fragments.js"), "utf8")
     .replaceAll("export function", "function").replaceAll("export async function", "async function");
-const source = [numbers, activity, fragments, pagination, dates, shared, matrix, characters, analysis].join("\n");
+const source = [numbers, activity, fragments, pagination, dates, tableColumnsSource, shared, matrix, characters, analysis].join("\n");
 vm.runInNewContext(source, context);
 const compare = context.compareAnalysisRows;
 const row = (column, value) => ({
-    cells: Array.from({ length: 9 }, (_, index) => ({ dataset: index === column ? { sort: value } : {} })),
+    cells: Array.from({ length: 13 }, (_, index) => ({ dataset: index === column ? { sort: value } : {} })),
+});
+
+test("tab column settings accept only a nonempty, distinct subset of the table's fields", () => {
+    const fields = [1, 2, 3], defaults = [1, 3];
+    try {
+        for (const saved of ["", "null", "[]", "[1,1]", "[0,2]", "[4]", '["1"]', "{}"]) {
+            context.sessionStorage = {getItem: () => saved};
+            assert.equal(context.readColumns("articles", fields, defaults), defaults);
+        }
+        context.sessionStorage = {getItem: () => {throw new Error("Unavailable");}};
+        assert.equal(context.readColumns("articles", fields, defaults), defaults);
+        context.sessionStorage = {getItem: () => "[3,2]"};
+        assert.deepEqual(Array.from(context.readColumns("articles", fields, defaults)), [3, 2]);
+    } finally {
+        delete context.sessionStorage;
+    }
+});
+
+test("cloned rows retain original fields and an empty result spans the restored columns", () => {
+    const cells = [2, 0, 1].map(index => ({dataset: {columnIndex: String(index)}}));
+    assert.deepEqual(Array.from(context.originalCells({cells})), [cells[1], cells[2], cells[0]]);
+    const message = {hasAttribute: name => name === "colspan", colSpan: 3};
+    const table = {tHead: {rows: [{children: cells}]}, querySelector: () => null, tBodies: [{rows: [{cells: [message]}]}]};
+    context.displayColumns(table, cells, [0], false);
+    assert.equal(message.colSpan, 1);
+    context.displayColumns(table, cells, [0, 1, 2], false);
+    assert.equal(message.colSpan, 3);
 });
 
 test("source sizes round up to whole kB while preserving zero and unknown", () => {
     for (const [bytes, expected] of [[null, "—"], [0, "0"], [1, "1"], [1000, "1"], [1001, "2"], [999001, "1\u2009000"]]) {
         assert.equal(context.kilobyteLabel(bytes), expected);
     }
+});
+
+test("the local contributor table weights only the selected measured prose", () => {
+    const contributions = [[1, 500, 800], [2, 100, 300], [3, 0, 1], [4, null, 33]];
+    const weights = new Map([["1", 6], ["2", 15], ["3", 28], ["4", 3]]);
+    const totals = (...ids) => context.selectedAuthorTotals(contributions, new Set(ids), weights);
+    assert.deepEqual({...totals("1", "2", "4")}, {prose: 600, bytes: 1133, weighted: 4500});
+    assert.equal(totals("2").weighted, 1500);
+    assert.equal(totals("3").weighted, 0);
+    assert.equal(totals("4").weighted, null);
+    assert.equal(totals().weighted, null);
 });
 
 test("filter instructions name the matching control in each language", () => {
@@ -980,9 +1019,9 @@ test("the remote article directory starts from its prepared page and tracks the 
     form.dataset = {directoryUrl: "/directory", loadingPage, pageFailed: "Failed"};
     form.qualityMetadata = {total: 1};
     const host = new Element("div"), body = new Element("tbody"), table = new Element("table");
-    const headings = Array.from({length: 9}, () => new Element("th"));
+    const headings = Array.from({length: 13}, () => new Element("th"));
     for (const column of [2, 3, 6, 7, 8]) headings[column].dataset.sortType = "number";
-    headings[4].dataset.sortType = "date";
+    for (const column of [4, 9, 10]) headings[column].dataset.sortType = "date";
     const row = new Element("tr");
     for (const label of ["1", "Prepared article"]) {
         const cell = new Element("td");
@@ -1052,7 +1091,8 @@ test("the remote article directory starts from its prepared page and tracks the 
     await new Promise(setImmediate);
     assert.equal(size.value, "10");
     assert.match(body.textContent, /Prepared article/);
-    for (const [index, descending] of [[6, false], [2, true], [3, true], [4, true], [5, false], [7, true], [8, true]]) {
+    for (const [index, descending] of [[6, false], [2, true], [3, true], [4, true], [5, false], [7, true], [8, true],
+        [9, true], [10, true], [11, false], [12, false]]) {
         click(index);
         const request = requests.at(-1);
         assert.equal(request.options.column, index);
@@ -1586,12 +1626,41 @@ test("directory daily views keep measured zero distinct from missing coverage", 
     const observed = [...values];
     observed[21] = 0;
     const [zero, missing] = view.context.directoryRows(metadata, [observed, values])
-        .map(record => view.context.articleElement(record).cells.at(-1));
+        .map(record => view.context.articleElement(record).cells[8]);
     assert.equal(zero.dataset.sort, "0");
     assert.equal(zero.textContent, "0 次");
     assert.equal(zero.childNodes[0].className, "analysis-unit");
     assert.equal(missing.dataset.sort, "");
     assert.equal(missing.textContent, "—");
+});
+
+test("article catalog rows show UTC edit times and public names with missing values last", () => {
+    const view = attributionFixture();
+    const metadata = {
+        grades: [{value: "B"}], importance: [{value: "High"}],
+        labels: {...view.labels, words: "千字", daily_views_unit: "次"},
+    };
+    const values = [12, "Game", "B", "High", null, null, null, null,
+        [], "Game", null, null, null, []];
+    const details = {
+        created: {value: "2001-01-01T11:02:00+01:00", label: "2001-01-01 10:02", sort: "2001-01-01T10:02:00+00:00"},
+        latest: {value: "2026-10-11T09:32:15Z", label: "2026-10-11 09:32"},
+        creator: {label: "Editor", url: "https://zh.wikipedia.org/wiki/User%3AEditor"},
+        last_editor: {label: "Anonymous", url: null},
+    };
+    const [known, missing] = view.context.directoryRows(metadata, [[...values, details], values]);
+    const cells = view.context.articleElement(known).cells;
+    assert.equal(cells[9].childNodes[0].dateTime, details.created.value);
+    assert.equal(cells[9].dataset.sort, details.created.sort);
+    assert.equal(cells[10].textContent, details.latest.label);
+    assert.equal(cells[11].childNodes[0].href, details.creator.url);
+    assert.equal(cells[12].textContent, "Anonymous");
+    assert.equal(cells[12].childNodes.length, 0);
+    for (const index of [9, 10, 11, 12]) {
+        assert.equal(view.context.articleElement(missing).cells[index].textContent, "—");
+        assert.ok(compare(known, missing, index, false, "en") < 0);
+        assert.ok(compare(known, missing, index, true, "en") < 0);
+    }
 });
 
 test("contribution types match only explicit main or proven significant names, never arbitrary editors", async () => {

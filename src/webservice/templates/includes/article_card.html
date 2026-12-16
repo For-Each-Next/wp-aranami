@@ -10,10 +10,9 @@
       {% with size_class="review-section-size" %}{% include "includes/review_indicators.html" %}{% endwith %}
     </ul>
     {% endif %}
-  {% elif card.pageviews_url %}
+  {% elif card.rankings %}
     <ul class="reader-metadata" role="list">
-      <li><a href="{{ card.pageviews_url }}" class="pageviews-number">{{ card.views }}</a></li>
-      {% if card.site_rank %}<li><a class="site-rank" href="{{ card.site_rank_url }}">{{ card.site_rank }}</a></li>{% endif %}
+      {% for ranking in card.rankings %}<li>{{ ranking }}</li>{% endfor %}
     </ul>
   {% elif card.showcase_type or card.kind or card.date %}
     <ul class="reader-metadata" role="list">

@@ -1,18 +1,14 @@
 {% if card.review_link %}<li class="review-source">{{ card.review_link }}</li>{% endif %}
 {% for date in card.review_dates %}
-{% set phrase = date.prefix ~ date.elapsed ~ date.suffix %}
 {% set hint = 'article-' ~ section.key ~ '-' ~ card_index ~ '-' ~ date.event %}
 <li data-review-event="{{ date.event }}"><time class="review-date" datetime="{{ date.value }}">
   {%- if date.url -%}
-    {%- set comment_link -%}
-      <a href="{{ date.url }}" class="review-timestamp" aria-describedby="{{ hint }}">{{ date.event_label }}</a>
-    {%- endset -%}
-    {%- if date.prefix %}{{ comment_link }}{{ date.prefix.removeprefix(date.event_label) }}{% endif -%}
-  {%- endif -%}
-  <button type="button" popovertarget="{{ hint }}" popovertargetaction="show" aria-describedby="{{ hint }}"{% if date.url %} aria-label="{{ phrase }}"{% endif %}>{{ date.elapsed if date.url else phrase }}</button>
-  {%- if date.url and date.suffix %}{{ date.suffix.removesuffix(date.event_label) }}{{ comment_link }}{% endif -%}
-</time><span id="{{ hint }}" popover="auto" role="tooltip">{{ date.label }}</span></li>
+    <a href="{{ date.url }}" class="review-timestamp">{{ date.event_label }}</a>
+  {%- else -%}
+    {{ date.event_label }}
+  {%- endif -%}{{ date.separator -}}
+  <button type="button" popovertarget="{{ hint }}" popovertargetaction="show" aria-describedby="{{ hint }}">{{ date.elapsed }}</button></time><span id="{{ hint }}" popover="auto" role="tooltip">{{ date.label }}</span></li>
 {% endfor %}
 {% if card.review_counts.participants %}<li class="review-participants">{{ card.review_counts.participants }}</li>{% endif %}
 {% if card.review_counts.comments %}<li class="review-comments">{{ card.review_counts.comments }}</li>{% endif %}
-{% if card.review_section_size %}<li class="{{ size_class }}">{{ card.review_section_size.label }}</li>{% endif %}
+{% if card.review_section_size %}<li class="{{ size_class }}">{{ card.review_section_size }}</li>{% endif %}

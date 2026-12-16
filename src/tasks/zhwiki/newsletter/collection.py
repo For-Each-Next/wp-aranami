@@ -38,7 +38,10 @@ from tasks.zhwiki.newsletter.annual import (
     prepare_year_dyk_quarters,
     prepare_year_history,
 )
-from tasks.zhwiki.newsletter.homepage import collect_newsletter_homepage
+from tasks.zhwiki.newsletter.homepage import (
+    collect_newsletter_homepage,
+    newsletter_news,
+)
 from tasks.zhwiki.newsletter.layout import prepare_main_layout
 from tasks.zhwiki.newsletter.newpages import collect_new_pages, register_titles
 from tasks.zhwiki.newsletter.publication import (
@@ -371,22 +374,13 @@ def _apply_article_history(  # ruff: ignore[too-many-arguments]
             "url": revision_url,
         }
     if "homepage" in facts:
-        revisions = {
-            (row["title"], row["date"]): row["source_revision"]
-            for row in facts["homepage"]["news"] or []
-            if row.get("source_revision")
-        }
         news = prepared_news(
             events,
             issue.start,
             through,
             url=url,
         )
-        for row in news:
-            revision = revisions.get((row["title"], row["date"]))
-            if revision is not None:
-                row["source_revision"] = revision
-        facts["homepage"]["news"] = news
+        facts["homepage"]["news"] = newsletter_news(facts, news)
         facts["homepage_sources"]["news"]["complete"] = True
     facts["available"] = True
 
@@ -650,6 +644,7 @@ def _issue_facts(  # ruff: ignore[complex-structure, too-many-arguments, too-man
     homepage_anniversaries: pl.DataFrame | None,
     shared_homepage: Mapping | None,
     homepage_list_titles: set[str] | None,
+    withheld_news: Callable[[set[int]], set[int]] | None,
     overview_at: (
         Callable[[dt.date], tuple[Mapping[str, int | None], str] | None] | None
     ),
@@ -863,6 +858,7 @@ def _issue_facts(  # ruff: ignore[complex-structure, too-many-arguments, too-man
                 saved_homepage=shared_homepage,
                 prior=prior,
                 list_titles=homepage_list_titles,
+                withheld_news=withheld_news,
             ),
         )
         facts["available"] |= any(
@@ -962,6 +958,7 @@ def collect_source_facts(  # ruff: ignore[too-many-arguments]
     homepage_anniversaries: pl.DataFrame | None = None,
     shared_homepage: Mapping | None = None,
     homepage_list_titles: set[str] | None = None,
+    withheld_news: Callable[[set[int]], set[int]] | None = None,
     overview_at: (
         Callable[[dt.date], tuple[Mapping[str, int | None], str] | None] | None
     ) = None,
@@ -995,6 +992,7 @@ def collect_source_facts(  # ruff: ignore[too-many-arguments]
         homepage_anniversaries: Saved daily anniversary subjects.
         shared_homepage: Current saved homepage snapshot, without reads.
         homepage_list_titles: Known current list identities.
+        withheld_news: Check visibility of saved news revisions.
         overview_at: Read retained database counts for an exclusive UTC
             date boundary with their actual observation timestamp.
             Missing snapshots leave their counts unknown.
@@ -1079,6 +1077,7 @@ def collect_source_facts(  # ruff: ignore[too-many-arguments]
             homepage_anniversaries=homepage_anniversaries,
             shared_homepage=shared_homepage,
             homepage_list_titles=homepage_list_titles,
+            withheld_news=withheld_news,
             overview_at=overview_at,
             current_assessments=current_assessments,
             dyk_projects=dyk_projects,

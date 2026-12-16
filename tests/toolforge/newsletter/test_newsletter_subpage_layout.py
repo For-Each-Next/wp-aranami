@@ -715,8 +715,15 @@ class NewsletterSubpageLayoutTests(unittest.TestCase):
                 "subpage_layouts": subpage_layouts(),
             },
         )["pages"][2]["text"]
+        source = source.replace(
+            "{{Badge|截至2026年10月31日}}  ",
+            "{{Memo|截至2026年10月31日|inline:info}} ",
+        )
         authored = "{{Memo|截至2020年1月2日|inline:info}}"
-        custom = "{{Memo|保留作者提供的說明。|inline:info}}"
+        custom = (
+            "{{Memo|保留作者提供的說明。|inline:info}}\n"
+            "{{Badge|截至2020年1月2日|good}}"
+        )
         source = authored + "\n" + source
         for heading in (
             "== 宣告 ==",
@@ -755,7 +762,7 @@ class NewsletterSubpageLayoutTests(unittest.TestCase):
         assert following.count(authored) == source.count(authored)
         assert custom in following
         assert "截至2026年10月31日" not in following
-        assert following.count("{{Memo|截至2027年1月31日|inline:info}}") == 6
+        assert following.count("{{Badge|截至2027年1月31日}}  ") == 6
         assert "{{Memo|編寫中，截至" not in following
 
     def test_linked_homepage_dates_remain_reusable(self) -> None:

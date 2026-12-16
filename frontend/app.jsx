@@ -9,7 +9,7 @@ import { Dataset, DatasetContents } from "./dataset.jsx";
 import { Discussions, DiscussionsContents } from "./discussions.jsx";
 import { Error as ErrorPage } from "./error.jsx";
 import { Logs, LogsContents } from "./logs.jsx";
-import { Maintenance } from "./maintenance.jsx";
+import { Maintenance, MaintenanceContents } from "./maintenance.jsx";
 import { Monitor, MonitorContents } from "./monitor.jsx";
 import { Newsletter, NewsletterContents } from "./newsletter.jsx";
 import { QualityAnalysis, QualityAnalysisContents } from "./quality_analysis.jsx";
@@ -24,7 +24,7 @@ const pages = {
     discussions: [Discussions, DiscussionsContents],
     error: [ErrorPage],
     logs: [Logs, LogsContents],
-    maintenance: [Maintenance],
+    maintenance: [Maintenance, MaintenanceContents],
     monitor: [Monitor, MonitorContents],
     newsletter: [Newsletter, NewsletterContents],
     quality_analysis: [QualityAnalysis, QualityAnalysisContents],

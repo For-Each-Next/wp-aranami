@@ -364,6 +364,9 @@ export function copyPageFragment(element) {
     const copy = document.importNode(element, true);
     for (const form of copy.querySelectorAll(".page-size[data-auto-submit]"))
         form.removeAttribute("data-auto-submit");
+    // A cloned open dialog loses its modal state. Restore it from the URL.
+    for (const dialog of copy.querySelectorAll("dialog.consistency-detail[open]"))
+        dialog.removeAttribute("open");
     return copy;
 }
 

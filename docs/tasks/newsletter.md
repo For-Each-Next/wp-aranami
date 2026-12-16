@@ -71,7 +71,7 @@ missing evidence.
   Closed counts require the exact saved boundary. The Did You Know
   (DYK) register and topic page supply separate totals. Talk records
   date promotions, removals, DYK and news. Saved main-page appearances
-  supply display history.
+  supply display history and evidence for recent deaths.
 - **New articles.** The
   [register reader](../../src/tasks/zhwiki/newsletter/newpages.py)
   reconciles `WikiProject:电子游戏/新进条目` with the annual archive
@@ -91,6 +91,39 @@ missing evidence.
   consults older HOT reports for gaps. Check provisional dates before
   quoting a full-year total.
 
+## Check the announcements
+
+For each dated news entry, match the title and UTC display date to
+the earliest saved display revision on that day. Use the **Recent
+deaths** label only when that revision's saved source is
+`Template:Itn/Recentdeaths`. A confirmed appearance there also qualifies
+without a separate talk-page notice. List the article once per day.
+The date and label share one link, for example
+`* [[:麻枝准]]<small>（[[:Special:PermanentLink/12345|12月16日最近逝世]]）</small>`.
+Keep ordinary news dates unchanged. When snapshots overlap, prefer a
+confirmed appearance over a display already in progress at the start
+of a window. Keep the date type, article link and revision together
+from the same record. A carry-in alone cannot establish a first date
+or add a permanent link to a talk-page notice.
+
+Before selecting the first display, check each bulletin revision
+from the dashboard cache, the homepage ledger and earlier drafts.
+Exclude withdrawn revisions and their source links from the new draft.
+A surviving talk-page notice can still supply an unlinked date.
+Keep the original dated captures unchanged.
+
+The [open preview](../webservice/newsletter.md) may supplement the
+daily draft with today's confirmed recent deaths. Its supplemental
+date belongs only to the news introduction. During the next daily
+collection the completed UTC day becomes eligible for retained news.
+
+Quarterly and annual introductions use the same cutoff badge followed
+by two spaces. Use `{{Badge|來源資料暫未取得。}}` for unavailable
+anniversary coverage. A quarterly cutoff requires a known, incomplete
+period. When reusing an announcement layout, recognize generated
+`{{Badge}}` and legacy `{{Memo|…|inline:info}}` notices in their
+managed positions. Keep editors' notices and comments intact.
+
 ## Edit the January feature
 
 The [annual renderer](../../src/updater/services/newsletter_editorial.py)
@@ -105,7 +138,7 @@ its last plotted point and annual traffic uses its own inclusive end.
 Keep the same cutoff in both versions of a caption. Use
 `{{Badge|截止日期待補}}` for an unknown cutoff and omit the badge for
 final figures. Keep the individual listing dates in `<!-- MMDD -->`
-comments. Quarterly notices retain their own format.
+comments.
 
 Give each replaceable chart two adjacent lines. The first contains
 only `<!-- {{File2|…}} -->`. The second holds the entire chart, including

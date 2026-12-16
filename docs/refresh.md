@@ -72,6 +72,13 @@ current heads. Keep its date, traffic source and successful observation
 together if it still qualifies. Otherwise leave the ranking unavailable
 and publish the other sections. Retry missing text on the next live pass.
 Confirmed restrictions and redirects allow metrics only.
+On a nonempty daily download the traffic worker also requests the
+previous calendar month and year, relative to the UTC collection date
+even when the daily list falls back to an earlier day. Use one
+[site list per period](development.md#pageviews-reference-cases).
+Unavailable comparison periods do not delay the daily result. Recheck
+them on the next traffic download. The quarter-hour dashboard pass
+uses only saved traffic and revision timelines.
 Badges join fresh assessments to the available Wikidata coverage and can
 defer a new external title until a later base query. A successful worker
 can therefore leave a prior observation selected.

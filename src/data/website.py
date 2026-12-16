@@ -14,10 +14,16 @@ from typing import TYPE_CHECKING, Literal, NotRequired, TypedDict
 from urllib.parse import urlsplit
 
 from data import consistency as consistency_records
+from data.articles.homepage_data import NEWS_SOURCES
 from data.caching import consistency as consistency_cache
 from data.caching.extracts import MAX_EXTRACT_BYTES
 from data.newsletter import schema as newsletter
 from shared.config import HOMEPAGE_FORECAST_DAYS
+from shared.pageview_sources import (
+    CHINESE_PROJECT,
+    comparison_periods,
+    top_list_url,
+)
 from shared.review_sources import (
     DISCUSSION_TEXT_LIMIT,
     DISCUSSION_VARIANTS,
@@ -278,6 +284,68 @@ def _cache_article(value: object) -> bool:
     )
 
 
+def ranking_sources(ranking: dict) -> dict[str, str]:
+    """Return source URLs and labels for the selected traffic rows."""
+    sources = {ranking["source_url"]: "Wikimedia daily top pageviews"}
+    if "previous_month" in ranking:
+        month = dt.date.fromisoformat(f"{ranking['previous_month']}-01")
+        for field, _, period in comparison_periods(month):
+            if any(field in row for row in ranking["items"]):
+                sources[top_list_url(CHINESE_PROJECT, period)] = (
+                    "Wikimedia monthly top pageviews"
+                    if field == "monthly"
+                    else "Topviews annual pageviews"
+                )
+    return sources
+
+
+def _valid_comparisons(row: dict, previous: dt.date | None) -> bool:
+    """Check period identities, site ranks and optional creation month.
+
+    Returns:
+        Whether each supplied value belongs to the expected period.
+    """
+    if previous is None:
+        return not {"monthly", "yearly", "creation_month"}.intersection(row)
+    for key, period, _ in comparison_periods(previous):
+        if key not in row:
+            continue
+        entry = row[key]
+        if (
+            not isinstance(entry, dict)
+            or set(entry) != {"date", "views", "site_rank"}
+            or entry["date"] != period
+        ):
+            return False
+        if (
+            type(entry["views"]) is not int
+            or not 0 <= entry["views"] < 2**64
+            or type(entry["site_rank"]) is not int
+            or not 1 <= entry["site_rank"] <= _PAGEVIEWS_SITE_LIMIT
+        ):
+            return False
+    if "creation_month" in row:
+        created = dt.date.fromisoformat(f"{row['creation_month']}-01")
+        return (
+            "yearly" in row
+            and created.strftime("%Y-%m") == row["creation_month"]
+            and created.year <= int(row["yearly"]["date"])
+        )
+    return True
+
+
+def _valid_ranking_dates(data: dict, observed: dt.datetime) -> bool:
+    """Return whether the periods match the successful UTC read."""
+    today = observed.date()
+    previous = today.replace(day=1) - dt.timedelta(days=1)
+    return today - dt.timedelta(days=7) <= dt.date.fromisoformat(
+        data["date"]
+    ) < today and (
+        "previous_month" not in data
+        or data["previous_month"] == previous.strftime("%Y-%m")
+    )
+
+
 def _valid_popularity_cache(
     value: dict[str, object],
 ) -> bool:
@@ -287,15 +355,19 @@ def _valid_popularity_cache(
         Whether ranks, source identity, and measured counts are valid.
     """
     day = dt.date.fromisoformat(value["date"])
+    month = None
+    if "previous_month" in value:
+        month = dt.date.fromisoformat(f"{value['previous_month']}-01")
+        if month.strftime("%Y-%m") != value["previous_month"]:
+            return False
     if (
         day.isoformat() != value["date"]  # ruff: ignore[too-many-boolean-expressions]
         or type(value["limit"]) is not int
         or value["limit"] not in {10, _PAGEVIEWS_LIMIT}
         or value["scope"] != "site_top_1000"
         or value["source_url"]
-        != (
-            "https://wikimedia.org/api/rest_v1/metrics/pageviews/top/"
-            f"zh.wikipedia.org/all-access/{day:%Y/%m/%d}"
+        != top_list_url(
+            CHINESE_PROJECT, (f"{day:%Y}", f"{day:%m}", f"{day:%d}")
         )
         or not isinstance(value["items"], list)
         or len(value["items"]) > value["limit"]
@@ -306,6 +378,7 @@ def _valid_popularity_cache(
     for index, row in enumerate(value["items"], start=1):
         if (
             not _cache_article(row)  # ruff: ignore[too-many-boolean-expressions]
+            or not _valid_comparisons(row, month)
             or row["title"] in titles
             or type(row.get("views")) is not int
             or not 0 <= row["views"] <= previous
@@ -357,6 +430,23 @@ def _valid_bulletin_display(
     Returns:
         Whether the recorded clocks agree with their dates and source.
     """
+    if "source_title" in row or "source_revision" in row:
+        kind = row.get("date_kind")
+        if not (
+            section == "news"
+            and day is not None
+            and day < end
+            and row.get("source_title") in NEWS_SOURCES
+            and kind in {"appearance", "window_start", "observed"}
+        ):
+            return False
+        revision = row.get("source_revision")
+        if revision is not None and not (
+            kind == "appearance"
+            and type(revision) is int
+            and 0 < revision < 2**63
+        ):
+            return False
     if "displayed_on" in row and not (
         section == "news"
         and day is not None
@@ -1162,11 +1252,10 @@ def _valid_dashboard_report(  # ruff: ignore[too-many-return-statements]
         return True
     if name == "pageviews":
         success = read_timestamp(metadata["last_success_at"])
-        day = dt.date.fromisoformat(data["date"])
         return (
             valid_report_data(name, data, 1)
             and success is not None
-            and (success.date() - dt.timedelta(days=7) <= day < success.date())
+            and _valid_ranking_dates(data, success)
         )
     return valid_report_data(name, data, 1)
 
@@ -1250,7 +1339,7 @@ def validate_dashboard_snapshot(value: object) -> bool:
         ) and _valid_dashboard_forecasts(value)
         sources, errors = value["sources"], value["errors"]
         popular = value.get("pageviews")
-        popularity_url = popular["source_url"] if popular else None
+        traffic = ranking_sources(popular) if popular and reports_valid else {}
         sources_valid = (
             isinstance(sources, list)
             and len(sources) <= _SECTION_RECORD_LIMIT
@@ -1259,10 +1348,7 @@ def validate_dashboard_snapshot(value: object) -> bool:
                 and isinstance(source.get("label"), str)
                 and (
                     _cache_wiki_url(source.get("url"))
-                    or (
-                        popularity_url is not None
-                        and source.get("url") == popularity_url
-                    )
+                    or source.get("url") in traffic
                 )
                 for source in sources
             )
@@ -1374,6 +1460,10 @@ def read_report_cache(
                     or observed > attempted
                     or not window
                     or not valid_report_data(name, data, window)
+                    or (
+                        name == "pageviews"
+                        and not _valid_ranking_dates(data, observed)
+                    )
                 )
             )
         ):

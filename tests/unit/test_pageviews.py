@@ -643,6 +643,80 @@ class TestTopPageviewFrames(TestCase):
             )
 
 
+class TestAnnualTopviews(TestCase):
+    """Keep yearly Topviews datasets separate from daily API data."""
+
+    _URL = (
+        "https://gitlab.wikimedia.org/api/v4/projects/"
+        "repos%2Fdata-engineering%2Fpageviews/repository/files/"
+        "data%2Ftopviews%2Fzh.wikipedia%2F2025.json/raw?ref=HEAD"
+    )
+    _PERIOD = ("2025", "all-months", "all-days")
+
+    def test_annual_dataset_identity_and_rank(self) -> None:
+        """Read the 2025 title with synthetic preceding ranks."""
+        title = "英雄联盟2025赛季全球总决赛"
+        entries = [
+            {"article": f"Game {i}", "rank": i, "views": 900_000 - i}
+            for i in range(1, 99)
+        ]
+        entries.append({"article": title, "rank": 99, "views": 683_228})
+        response = addinfourl(
+            BytesIO(json.dumps(entries).encode()), Message(), self._URL
+        )
+        with patch(
+            "shared.sources.pageviews.urllib.request.urlopen",
+            return_value=response,
+        ) as opened:
+            result = pageviews.fetch_top_observation(
+                "zh.wikipedia.org", self._PERIOD
+            )
+        assert result is not None
+        assert result.articles.tail(1).to_dicts() == [
+            {"title": title, "source_rank": 99, "views": 683_228}
+        ]
+        request = opened.call_args.args[0]
+        assert request.full_url == self._URL
+        assert request.get_header("User-agent") == USER_AGENT
+        opened.assert_called_once_with(request, timeout=10)
+        assert response.closed
+
+    def test_reject_wrong_or_oversized_dataset(self) -> None:
+        """Reject responses for another year or beyond the byte cap."""
+        for url, body in (
+            (self._URL.replace("2025", "2024"), b"[]"),
+            (self._URL, b"[]" + b" " * (1024 * 1024)),
+        ):
+            response = addinfourl(BytesIO(body), Message(), url)
+            with (
+                self.subTest(url=url),
+                patch(
+                    "shared.sources.pageviews.urllib.request.urlopen",
+                    return_value=response,
+                ),
+                self.assertRaisesRegex(ValueError, "URL|byte limit"),
+            ):
+                pageviews.fetch_top_observation(
+                    "zh.wikipedia.org", self._PERIOD
+                )
+            assert response.closed
+        for host, year in (
+            ("en.wikipedia.org", "2025"),
+            ("zh.wikipedia.org", "25"),
+        ):
+            with (
+                self.subTest(host=host, year=year),
+                patch(
+                    "shared.sources.pageviews.urllib.request.urlopen"
+                ) as opened,
+                self.assertRaisesRegex(ValueError, "annual dataset"),
+            ):
+                pageviews.fetch_top_observation(
+                    host, (year, *self._PERIOD[1:])
+                )
+            opened.assert_not_called()
+
+
 class TestPageviewFrames(TestCase):
     """Test one-page and multi-page Polars results."""
 

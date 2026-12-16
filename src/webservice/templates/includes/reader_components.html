@@ -5,6 +5,10 @@
 </details>
 {%- endmacro %}
 
+{% macro table_settings(key, defaults='') -%}
+<div data-column-settings="{{ key }}" data-column-defaults="{{ defaults }}" data-column-labels='{{ t.table_settings | tojson }}' hidden></div>
+{%- endmacro %}
+
 {% macro date_input(name, value, label, error_id=none) -%}
 <label><span class="visually-hidden">{{ label }}</span>
   <span class="cdx-text-input"><input class="cdx-text-input__input" type="date" name="{{ name }}" value="{{ value }}" max="9999-12-31"{% if error_id %} aria-describedby="{{ error_id }}"{% endif %}></span>

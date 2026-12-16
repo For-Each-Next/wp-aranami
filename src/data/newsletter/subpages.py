@@ -28,7 +28,7 @@ HOMEPAGE_KINDS = {
     "新聞動態": "news",
     "歷史上的今天": "history",
 }
-HOMEPAGE_UNAVAILABLE_MEMO = "{{Memo|來源資料暫未取得。|inline:info}}"
+HOMEPAGE_UNAVAILABLE_BADGE = "{{Badge|來源資料暫未取得。}}"
 
 _HOMEPAGE_SECTIONS = (
     ("recognized", "典優內容", "「典範條目（特色列表）」和「優良條目」"),
@@ -219,7 +219,7 @@ def introduction_start(text: str) -> int:
     for node in mwparserfromhell.parse(text).nodes:
         value = str(node)
         note = isinstance(node, Comment) or (
-            isinstance(node, Template) and node.name.matches("Memo")
+            isinstance(node, Template) and node.name.matches(("Badge", "Memo"))
         )
         toolbox = (
             isinstance(node, Tag)

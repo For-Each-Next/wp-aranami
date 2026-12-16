@@ -81,6 +81,26 @@ late. Traffic has its own daily data date.
   if its text remains verifiable. Otherwise leave the panel unavailable
   and continue updating the other sections. An edit can change a summary
   without changing the traffic date, ranks or counts.
+  For those same titles, show the preceding complete UTC month and year
+  independently when they appear in the respective site lists. Match
+  the exact normalized title without combining redirects. Use each
+  list's measured views and renumber its eligible articles before
+  selecting project pages. A missing list or unmatched title establishes
+  neither a rank nor a zero. The annual chart starts in the creation
+  month recorded for that article in its saved edit timeline.
+- **In the news** identifies a recent death only when the appearance
+  began in `Template:Itn/Recentdeaths`. The [display collector](../../src/tasks/zhwiki/homepage.py)
+  follows the headline, ongoing and recent-deaths templates by revision
+  in UTC. Resolve redirects before merging overlapping displays. A move
+  between slots during one continuous appearance keeps its first source
+  and date. For simultaneous starts prefer headlines, then ongoing news,
+  then recent deaths, matching the retained appearance evidence.
+  If a subject disappears and reappears on the same UTC day, use the
+  first verified start for the dashboard. Prefer an actual appearance
+  to an undated carry-in. Retain independent starts in different news
+  slots for talk-page checks and newsletter evidence.
+  Keep recent deaths in the dashboard and newsletter evidence. They
+  do not require an `Article history` entry on the talk page.
 - Article cards use the [saved introductions](../data/caching.md#dashboard-and-parser-checkpoints)
   for the selected Chinese variant. The dashboard switches the update time
   and the verified introductions together. When a script is missing, the page
@@ -89,6 +109,31 @@ late. Traffic has its own daily data date.
   while a later collection fills the gap. Restricted introductions
   remain hidden in every section. The website never requests text during
   a page view.
+
+## Check project lists
+
+The [list collector](../../src/tasks/zhwiki/consistency_lists.py)
+compares current FA and FL, A and AL, GA and Bplus entries with the
+latest project grades by article ID. Exclude nominations and former
+entries. A missing source, duplicate identity or unsupported row cannot
+establish an empty list. Check the other lists independently.
+
+Offer [a proposed change](../data/storage.md#project-list-proposals)
+only for an identified list revision with its actual timestamp.
+Missing members can be added in the appropriate current section.
+Use the recorded promotion date only when the visible current talk
+revision contains unambiguous matching evidence. Otherwise leave the
+date for the editor. Extra rows can be removed. When an entry still
+belongs on the list but reaches the article through a verified redirect
+without a fragment, propose replacing the link target. Spelling and
+variant normalization alone do not establish a redirect. The editor
+reviews the change in Wikipedia's diff before deciding whether to save.
+
+After checking all four lists, keep the existing findings in order
+and append redirect proposals in collection order. This preserves the
+first finding used by the [checks overview](../webservice/maintenance.md#find-a-worklist)
+for each article's detail link and keeps the same first ten articles
+when redirect proposals are the only new findings.
 
 ## Locate an automatic report
 

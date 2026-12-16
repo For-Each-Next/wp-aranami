@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% from "includes/popup_dialog.html" import popup with context %}
 {% from "includes/quality_authorship_tables.html" import assessment_swatch %}
-{% from "includes/reader_components.html" import accordion %}
+{% from "includes/reader_components.html" import accordion, table_settings with context %}
 {% macro choices(name, heading, options, selected, titles={}) -%}
   <fieldset class="form-fieldset">
     <legend>{{ heading }}</legend>
@@ -58,6 +58,7 @@
     <div class="cdx-progress-bar" role="progressbar" aria-label="{{ t.quality_analysis.loading_page }}" data-paged-search-progress hidden><div class="cdx-progress-bar__bar"></div></div>
   </div>
   <div data-paged-table="page" data-total="{{ badges.paging.total }}" data-generation="{{ badges.observed_at }}">
+  {{ table_settings('badges', '1 3 4') }}
   <div data-paged-results{% if not badges.paging.total %} hidden{% endif %}>
   {{ pager(badges.paging, badges.url, badges.fields, t.article_badges.topics) }}
   <div class="ui-table__table-wrapper" tabindex="0" role="region" aria-labelledby="badge-results">
@@ -66,7 +67,7 @@
       <thead><tr>
         <th scope="col" class="row-number">#</th>
         <th scope="col">{{ t.article_badges.subject }}</th>
-        <th scope="col">QID</th>
+        <th scope="col" class="badge-qid">QID</th>
         <th scope="col" class="ui-table__table__cell--align-number">{{ t.article_badges.edition_count }}</th>
         <th scope="col" title="{{ t.article_badges.ordering }}">{{ t.article_badges.foreign_articles }}</th>
       </tr></thead>
@@ -86,7 +87,7 @@
             <a href="{{ row.subject.url }}" lang="{{ row.subject.lang }}" dir="auto" title="{{ row.subject.label }}">{{ row.subject.title }}</a>
           {% endif %}
         </th>
-        <td><a href="https://www.wikidata.org/wiki/{{ row.qid }}">{{ row.qid }}</a></td>
+        <td class="badge-qid"><a href="https://www.wikidata.org/wiki/{{ row.qid }}">{{ row.qid }}</a></td>
         <td class="ui-table__table__cell--align-number">{{ row.edition_count | grouped_number }}</td>
         <td>{% for link in row.foreign %}<a href="{{ link.url }}" hreflang="{{ link.lang }}" title="{{ link.label }}"><bdi>{{ link.edition }}</bdi></a>{% if not loop.last %}, {% endif %}{% else %}—{% endfor %}</td>
       </tr>

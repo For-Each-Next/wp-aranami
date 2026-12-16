@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% from "includes/popup_dialog.html" import popup with context %}
-{% from "includes/reader_components.html" import accordion, dates with context %}
+{% from "includes/reader_components.html" import accordion, dates, table_settings with context %}
 {% from "includes/table_pager.html" import local_pager with context %}
 {% from "includes/quality_authorship_tables.html" import table_labels, quality_article_header, quality_article_cells, article_details_dialog, article_authorship_dialog, author_statistics, author_profile, detail_info, quality_author_row, contribution_scope, checkbox, assessment_swatch, assessment_label with context %}
 {% set article_link = '#' ~ article_directory.anchor %}
@@ -197,6 +197,7 @@
 {% endif %}</section>
 <section id="{{ article_directory.anchor }}" aria-labelledby="analysis-articles-heading"><h2 id="analysis-articles-heading">{{ t.quality_analysis.articles }}</h2>
 {% if quality_analysis.available %}
+{{ table_settings('articles', '1 2 3 5 6 8') }}
 <div class="analysis-directory" data-quality-analysis data-sort-caption="{{ t.quality_authorship.sort_caption }}">
 <p class="quality-page-status" role="status" data-analysis-page-status></p>
 {{ local_pager('articles', t.quality_analysis.articles, quality_analysis.page_sizes, t.quality_analysis.all_rows if not quality_analysis.directory_url else none, hidden=true) }}
@@ -229,6 +230,7 @@
 {% else %}<p class="notice">{{ t.quality_analysis.unavailable }}</p>{% endif %}</section>
 <section aria-labelledby="quality-authors">
 <h2 id="quality-authors">{{ t.quality_analysis.by_author }}</h2>
+{% if not article_directory.counterpart %}<p class="section-description">{{ t.quality_authorship.description }}</p>{% endif %}
 {% if quality_authorship.available and quality_authorship.total is defined %}
 <div class="contribution-filters" hidden>
 {% call accordion(t.quality_analysis.filters, 'contribution-filter', 'h3', 'outline') %}
@@ -254,10 +256,12 @@
 {% if not quality_authorship.available %}<p class="context">{{ t.quality_authorship.unavailable }}</p>
 {% elif not quality_authorship.authors and quality_authorship.total is undefined %}<p class="context">{{ t.quality_authorship.empty }}</p>
 {% else %}
+{{ table_settings('contributors', '1 2 3 5' if article_directory.counterpart else '1 2 3 5 6') }}
 <div class="quality-authorship-table" {{ table_labels() }} data-default-sort="column3"{% if quality_authorship.total is defined %} data-author-total="{{ quality_authorship.total }}" data-author-empty="{{ t.quality_authorship.empty }}"{% endif %}>
 <div class="ui-table"><div class="ui-table__table-wrapper table-scroll" tabindex="0" role="region" aria-label="{{ t.quality_authorship.authors }}">
-<table class="ui-table__table quality-data-table quality-author-directory"><caption class="visually-hidden">{{ t.quality_authorship.authors }}</caption><colgroup><col class="quality-column-ordinal"><col class="quality-column-title"><col class="quality-column-count"><col class="quality-column-prose"><col class="quality-column-size"><col class="quality-column-active"></colgroup>
-<thead><tr><th scope="col" class="ui-table__table__cell--align-number">#</th><th scope="col">{{ t.quality_analysis.author_filter }}</th><th scope="col" data-sort-type="number">{{ t.quality_authorship.main_article_count }}</th><th scope="col" data-sort-type="number" aria-sort="descending">{{ t.quality_analysis.prose }}</th><th scope="col" data-sort-type="number">{{ t.quality_analysis.source_size }}</th><th scope="col" data-sort-type="date">{{ t.quality_authorship.latest_active }}</th></tr></thead>
+<table class="ui-table__table quality-data-table quality-author-directory"><caption class="visually-hidden">{{ t.quality_authorship.authors }}</caption><colgroup><col class="quality-column-ordinal"><col class="quality-column-title"><col class="quality-column-count"><col class="quality-column-prose"><col class="quality-column-size"><col class="quality-column-active">{% if not article_directory.counterpart %}<col class="quality-column-weighted">{% endif %}</colgroup>
+<thead><tr><th scope="col" class="ui-table__table__cell--align-number">#</th><th scope="col">{{ t.quality_analysis.author_filter }}</th><th scope="col" data-sort-type="number">{{ t.quality_authorship.main_article_count }}</th><th scope="col" data-sort-type="number" aria-sort="descending">{{ t.quality_analysis.prose }}</th><th scope="col" data-sort-type="number">{{ t.quality_analysis.source_size }}</th><th scope="col" data-sort-type="date">{{ t.quality_authorship.latest_active }}</th>
+{% if not article_directory.counterpart %}<th scope="col" data-sort-type="number" title="{{ t.quality_authorship.weighted_hint }}">{{ t.quality_authorship.weighted_contribution }}</th>{% endif %}</tr></thead>
 <tbody>{% for author in quality_authorship.authors %}
 {{ quality_author_row(author) }}{% endfor %}</tbody>
 </table></div></div></div>

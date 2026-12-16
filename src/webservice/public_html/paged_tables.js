@@ -4,6 +4,7 @@ import {
     loadFragmentPage, pageReadSignal, showPageFailure, tablePageWindow,
 } from "./page_fragments.js";
 import {groupedNumber} from "./number_format.js";
+import {initializeTableColumns} from "./table_columns.js";
 import {formatPageRange, pageWindow} from "./table_pager.js";
 
 const sortFields = ["sort", "order"];
@@ -311,10 +312,14 @@ function initializeChoiceActions() {
 /** Apply the requested result and carry its selection to the other controls on the route. */
 export function initializePagedTables() {
     initializeChoiceActions();
-    if (!canLoadPageFragments()) return;
     const roots = [...document.querySelectorAll("[data-paged-table]")].filter(root => root.querySelector(".ui-table-pager"));
-    if (!roots.length) return;
-    const tables = roots.map(pagedTable);
+    // Capture canonical rows and sort links before applying the reader's column order.
+    const tables = canLoadPageFragments() ? roots.map(pagedTable) : [];
+    for (const root of roots) {
+        const settings = root.querySelector("[data-column-settings]");
+        if (settings) initializeTableColumns(settings, root.querySelector("table"));
+    }
+    if (!tables.length) return;
     const searches = tables.flatMap(table => {
         const attribute = table.field === "article_page" ? "data-paged-article-search" : "data-paged-search";
         const selector = `form[${attribute}]`;

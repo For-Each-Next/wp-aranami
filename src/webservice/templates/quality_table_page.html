@@ -1,5 +1,6 @@
 {% from "includes/quality_authorship_tables.html" import article_details_dialog, quality_article_cells, quality_author_row with context %}
 {% from "includes/quality_page_controls.html" import native_quality_pager with context %}
+{% from "includes/reader_components.html" import table_settings with context %}
 {% if view == 'authors' %}
 <!doctype html>
 <html lang="{{ language_tag }}">
@@ -14,14 +15,17 @@
 </head>
 <body><main class="shell">
   <h1>{{ t.quality_authorship.authors }}</h1>
+  {% if not english_directory %}<p class="section-description">{{ t.quality_authorship.description }}</p>{% endif %}
   <p><a href="{{ return_url }}#quality-authors">{{ t.quality_analysis.heading }}</a></p>
+  {{ table_settings('contributors', '1 2 3 5' if english_directory else '1 2 3 5 6') }}
 {% endif %}
 <div data-quality-page="{{ view }}" data-page="{{ page }}" data-total="{{ total }}" data-size="{{ size }}"{% if view == 'authors' %} data-standalone-authors data-controls='{{ controls | tojson }}' tabindex="-1"{% endif %}{% if details is defined %} data-details='{{ details | tojson }}'{% endif %}>
 {% if view == 'authors' %}{{ native_quality_pager(t.quality_authorship.authors) }}{% endif %}
 <div{% if view == 'authors' %} class="table-scroll" tabindex="0" role="region" aria-label="{{ t.quality_authorship.authors }}"{% endif %}>
 <table{% if view == 'authors' %} class="ui-table__table quality-data-table quality-author-directory"{% endif %}>
 {% if view == 'authors' %}
-<thead><tr><th scope="col">#</th><th scope="col">{{ t.quality_analysis.author_filter }}</th><th scope="col">{{ t.quality_authorship.main_article_count }}</th><th scope="col">{{ t.quality_analysis.prose }}</th><th scope="col">{{ t.quality_analysis.source_size }}</th><th scope="col">{{ t.quality_authorship.latest_active }}</th></tr></thead>
+<thead><tr><th scope="col">#</th><th scope="col">{{ t.quality_analysis.author_filter }}</th><th scope="col">{{ t.quality_authorship.main_article_count }}</th><th scope="col">{{ t.quality_analysis.prose }}</th><th scope="col">{{ t.quality_analysis.source_size }}</th><th scope="col">{{ t.quality_authorship.latest_active }}</th>
+{% if not english_directory %}<th scope="col" title="{{ t.quality_authorship.weighted_hint }}">{{ t.quality_authorship.weighted_contribution }}</th>{% endif %}</tr></thead>
 {% endif %}
 <tbody>
 {% if view == 'authors' %}

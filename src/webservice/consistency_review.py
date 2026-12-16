@@ -166,18 +166,74 @@ def repair_link(repair: dict | None, interface: Interface) -> dict | None:
     """
     if repair is None:
         return None
+    return _editor_link(
+        repair_payload(repair),
+        interface.text("consistency.review_diff"),
+    )
+
+
+def _project_list_summary(finding: dict, plan: dict) -> str:
+    """Name the operation and keep whole title links within the budget.
+
+    Returns:
+        An attributed summary using a stable page link for long titles.
+    """
+    article = finding["title"]
+    listed = plan["listed_title"]
+    verb, links = {
+        "add": ("新增清單項目", f"[[{article}]]"),
+        "remove": ("移除清單項目", f"[[{listed}]]"),
+        "redirect": ("修正重定向", f"[[{listed}]] → [[{article}]]"),
+    }[plan["operation"]]
+    body = f"{verb} {links}"
+    summary = EditSummary.with_attribution(body)
+    if summary.startswith(body):
+        return summary
+    return EditSummary.with_attribution(
+        f"{verb} [[Special:Redirect/page/{finding['page_id']}]]"
+    )
+
+
+def project_list_link(finding: dict, interface: Interface) -> dict:
+    """Prepare one validated list-row change for the full editor.
+
+    Returns:
+        The editor action and its attributed summary for the dialog.
+    """
+    plan = finding["list_repair"]
+    action = {
+        **plan,
+        "type": "edit_project_list",
+        "id": finding["id"],
+        "title": finding["checked_title"],
+        "revision_id": finding["checked_revision"],
+        "article": finding["title"],
+        "edit_summary": _project_list_summary(finding, plan),
+    }
+    return {
+        **_editor_link(
+            {"schema": 2, "action": action},
+            interface.text(f"consistency.repair.list_{plan['operation']}"),
+        ),
+        "edit_summary": action["edit_summary"],
+    }
+
+
+def _editor_link(packet: dict, label: str) -> dict:
+    """Return the editor URL and compressed action for one button."""
+    action = packet["action"]
     return {
         "url": "https://zh.wikipedia.org/w/index.php?"
         + urlencode({
-            "title": repair["title"].replace(" ", "_"),
-            "aranami-action-id": repair["id"],
+            "title": action["title"].replace(" ", "_"),
+            "aranami-action-id": action["id"],
             "useskin": "monobook",
             "safemode": "1",
             "action": "edit",
-            "section": 0,
+            **({"section": 0} if action["type"] == "edit_section" else {}),
         }),
-        "label": interface.text("consistency.review_diff"),
+        "label": label,
         "packet": b64encode(
-            compress(encode_json(repair_payload(repair)), compresslevel=1),
+            compress(encode_json(packet), compresslevel=1),
         ).decode("ascii"),
     }

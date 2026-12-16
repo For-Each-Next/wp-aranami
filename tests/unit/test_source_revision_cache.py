@@ -181,9 +181,11 @@ class RevisionCacheTests(TestCase):
             read = wiki.WikiReader(site)
             read.now = _NOW + dt.timedelta(days=1)
             assert read("Talk:Game") == "body"
+            assert read.source_timestamps["Talk:Game"] == _NOW
             assert read("Talk:Game") == "body"
             cutoff = _NOW + dt.timedelta(hours=1)
             assert read.at("Talk:Game", cutoff) == "body"
+            assert read.source_timestamps["Talk:Game"] == _NOW
         assert contents.call_count == 2
         assert query.call_args.kwargs["at"] == cutoff - dt.timedelta(seconds=1)
         assert read.sources["Talk:Game"]["url"].endswith("oldid=1")

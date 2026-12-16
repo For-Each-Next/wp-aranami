@@ -342,7 +342,7 @@ thead th a:any-link {
     min-inline-size: calc(6ch + .8rem);
 }
 
-.article-badges-table :is(th, td):nth-child(3),
+.article-badges-table .badge-qid,
 .article-badges-table td.ui-table__table__cell--align-number {
     white-space: nowrap;
 }
@@ -1094,6 +1094,11 @@ main {
     margin-block-end: var(--spacing-75);
 }
 
+.project-activity-links > abbr {
+    color: var(--color-subtle);
+    text-decoration: none;
+}
+
 .project-activity > h3 {
     margin-block: 0 var(--spacing-25);
     font-size: inherit;
@@ -1240,12 +1245,9 @@ main {
     list-style: none;
 }
 
-.ranking-date, .section-updated {
+.section-updated {
     color: var(--color-subtle);
     font-size: var(--font-size-small);
-}
-
-.section-updated {
     margin-inline-start: auto;
     text-align: end;
 }
@@ -1323,19 +1325,17 @@ main {
     font-variant-numeric: tabular-nums;
 }
 
+.ranking-list .reader-metadata {
+    display: grid;
+}
+
+.ranking-list .reader-metadata a {
+    white-space: nowrap;
+}
+
 .reader-empty {
     margin-block: var(--spacing-75) 0;
     color: var(--color-subtle);
-}
-
-.reader-metadata .review-date {
-    text-decoration: underline dotted;
-    text-underline-offset: .15em;
-}
-
-time.review-date > .review-timestamp {
-    cursor: pointer;
-    text-decoration: none;
 }
 
 :where(button, input, select) {
@@ -1588,6 +1588,10 @@ caption {
     inline-size: 8rem;
 }
 
+.consistency-table:lang(en) thead th:last-child {
+    inline-size: 10.5rem;
+}
+
 .consistency-table th[scope="row"] {
     text-align: start;
 }
@@ -1596,13 +1600,40 @@ caption {
     text-align: center;
 }
 
-.consistency-action-cell > button {
+.consistency-action-cell .cdx-button {
     max-inline-size: 100%;
+    white-space: normal;
+    block-size: auto;
+    max-block-size: none;
+    overflow-wrap: anywhere;
 }
 
 @media (max-width: 30rem) {
     .consistency-table thead th:last-child {
         inline-size: 5rem;
+    }
+
+    .consistency-table:lang(en) :is(th, td) {
+        padding-inline: var(--spacing-25);
+    }
+
+    .consistency-table:lang(en) thead th:nth-child(2) {
+        inline-size: 24%;
+    }
+
+    .consistency-table:lang(en) thead th:last-child {
+        inline-size: 5.5rem;
+    }
+
+    .consistency-action-cell .cdx-button {
+        padding-inline: var(--spacing-25);
+        gap: var(--spacing-25);
+        font-size: var(--font-size-small);
+    }
+
+    .consistency-action-cell .consistency-manual-link:lang(en) {
+        flex-direction: column;
+        gap: 0;
     }
 }
 
@@ -1659,9 +1690,19 @@ caption {
     margin-block: var(--spacing-75) var(--spacing-25);
 }
 
+.consistency-manual-link.cdx-button {
+    white-space: normal;
+    block-size: auto;
+    max-block-size: none;
+}
+
+.consistency-manual-link.cdx-button:not(:hover, :active) {
+    background-color: var(--background-color-base);
+    color: var(--color-base);
+}
+
 .consistency-manual-link svg {
-    margin-inline-start: var(--spacing-25);
-    vertical-align: text-bottom;
+    flex-shrink: 0;
 }
 
 .consistency-repair-note {
@@ -2099,6 +2140,10 @@ footer nav {
     .page-updates .ui-dialog__header,
     .page-updates .ui-dialog__body {
         padding-inline: 1rem;
+    }
+
+    .consistency-detail .ui-dialog__header {
+        padding-inline-start: 1.5rem;
     }
 }
 

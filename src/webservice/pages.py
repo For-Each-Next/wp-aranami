@@ -23,6 +23,7 @@ import polars as pl
 from jinja2 import Environment, FileSystemLoader
 from markupsafe import Markup, escape
 
+from data.articles.homepage_data import RECENT_DEATHS
 from data.articles.quality_pages import metadata_shards
 from data.parquet_preview import PAGE_SIZE, PAGE_SIZES
 from data.website import (
@@ -67,7 +68,7 @@ from webservice.presentation import (
     maintenance_page,
     maintenance_selection,
     observed_time,
-    pageviews_url,
+    pageview_periods,
     readable_size,
     relative_date,
     relative_time,
@@ -79,6 +80,7 @@ from webservice.presentation import (
 )
 from webservice.quality_analysis import (
     ARTICLE_PAGE_SIZE,
+    contribution_weights,
     main_author_directory,
     prepare_author_articles,
     prepare_author_summaries,
@@ -544,17 +546,19 @@ def _english_ordinal(value: int) -> str:
 
 _DISCUSSION_HOT_PARTICIPANTS = 3
 _DISCUSSION_HOT_COMMENTS = 10
+_BYTES_PER_KILOBYTE = 1000
 
 
-def _section_size(value: object) -> Record | None:
+def _section_size(value: object, interface: Interface) -> str | None:
     """Format observed topic bytes as a decimal-kilobyte label.
 
     Returns:
-        The SI size label, if known.
+        The localized size, using a half-kilobyte label below one kB.
     """
     if type(value) is not int or value <= 0:
         return None
-    return {"label": f"{kilobyte_label(value)}\u00a0kB"}
+    size = "0.5" if value < _BYTES_PER_KILOBYTE else kilobyte_label(value)
+    return interface.text("reviews.section_size", size=f"{size}\u00a0kB")
 
 
 def _discussion_subject(item: Record) -> tuple[str | None, str | None]:
@@ -947,6 +951,59 @@ class _Page:
         )
         return card
 
+    def _rankings(
+        self, item: Record, pageviews: Record, reference_year: int
+    ) -> Iterator[Markup]:
+        """Describe each period with separate count and rank links.
+
+        Yields:
+            Escaped, localized metadata in period order.
+        """
+        for date, observation, url in pageview_periods(item, pageviews):
+            label = (
+                self.text("pageviews.year", year=date)
+                if date.isdigit()
+                else self.interface.date(
+                    date,
+                    month_only=date.count("-") == 1,
+                    compact=True,
+                    reference_year=reference_year,
+                )
+            )
+            views = self.text("pageviews.views", count=observation["views"])
+            if url:
+                views = Markup(
+                    '<a href="{}" class="pageviews-number">{}</a>'
+                ).format(url, views)
+            period = escape(self.text("pageviews.period")).format(
+                date=Markup('<time datetime="{}">{}</time>').format(
+                    date, label
+                ),
+                views=views,
+            )
+            rank = observation.get("site_rank")
+            if rank is None:
+                yield period
+                continue
+            target = local_url(
+                "https://pageviews.wmcloud.org/topviews/",
+                project="zh.wikipedia.org",
+                date=date,
+                search=item["title"],
+            ).replace("+", "%20")
+            site_rank = self.text(
+                "pageviews.site_rank",
+                rank=_english_ordinal(rank)
+                if self.interface.locale == "en"
+                else grouped_number(rank),
+            )
+            yield escape(self.text("pageviews.ranked")).format(
+                period=period,
+                rank=Markup('<a class="site-rank" href="{}">{}</a>').format(
+                    target, site_rank
+                ),
+            )
+
     def article_card(
         self,
         item: Record,
@@ -975,7 +1032,10 @@ class _Page:
             {
                 "code": source_type,
                 "description": self.text(
-                    f"homepage.type.{source_type.lower()}",
+                    "homepage.type.itn_recent_deaths"
+                    if source_type == "ITN"
+                    and item.get("source_title") == RECENT_DEATHS
+                    else f"homepage.type.{source_type.lower()}",
                 ),
             }
             if source_type
@@ -988,27 +1048,7 @@ class _Page:
         if pageviews:
             card.update(
                 rank=item["rank"],
-                pageviews_url=pageviews_url(item, pageviews["date"]),
-                views=self.text(
-                    "pageviews.views_one"
-                    if self.interface.locale == "en" and item["views"] == 1
-                    else "pageviews.views",
-                    count=grouped_number(item["views"]),
-                ),
-                site_rank=self.text(
-                    "pageviews.site_rank",
-                    rank=_english_ordinal(item["site_rank"])
-                    if self.interface.locale == "en"
-                    else grouped_number(item["site_rank"]),
-                )
-                if item.get("site_rank") is not None
-                else None,
-                site_rank_url=local_url(
-                    "https://pageviews.wmcloud.org/topviews/",
-                    project="zh.wikipedia.org",
-                    date=pageviews["date"],
-                    search=item["title"],
-                ).replace("+", "%20"),
+                rankings=list(self._rankings(item, pageviews, now.year)),
             )
             return card
         date = item.get("date")
@@ -1076,50 +1116,26 @@ class _Page:
         )
         return self.source_updated(latest[1]) if latest else None
 
-    def _review_counts(
-        self, item: Record, *, discussion: bool
-    ) -> Record | None:
+    def _review_counts(self, item: Record) -> Record | None:
         """Describe known participant and comment totals.
 
         Args:
             item: Saved counts, with unknown observations left unset.
-            discussion: Select discussion-specific wording.
 
         Returns:
             Known counts, even without a latest-comment timestamp.
         """
-        participants = (
-            grouped_number(item["participant_count"])
-            if item.get("participant_count") is not None
-            else None
-        )
-        comments = (
-            grouped_number(item["comment_count"])
-            if item.get("comment_count") is not None
-            else None
-        )
+        participants = item.get("participant_count")
+        comments = item.get("comment_count")
         if participants is None and comments is None:
             return None
-        participant_label = (
-            "reviews.discussion_participant_count"
-            if discussion
-            else "reviews.participant_count"
-        )
-        if item.get("participant_count") == 1:
-            participant_label += "_one"
         return {
             "participants": self.text(
-                participant_label,
-                count=participants,
+                "reviews.participant_count", count=participants
             )
             if participants is not None
             else None,
-            "comments": self.text(
-                "reviews.comments_one"
-                if item["comment_count"] == 1
-                else "reviews.comments",
-                count=comments,
-            )
+            "comments": self.text("reviews.comments", count=comments)
             if comments is not None
             else None,
         }
@@ -1177,17 +1193,12 @@ class _Page:
                 user=byline,
                 action=self.text(f"reviews.{event}_action"),
             )
-            prefix, _, suffix = self.text(
-                f"reviews.{event}_age", age="{age}"
-            ).partition("{age}")
             dates.append({
                 "value": value,
                 "label": label,
                 "event": event,
-                # The comment link uses the action without its age.
-                "event_label": (prefix + suffix).strip(),
-                "prefix": prefix,
-                "suffix": suffix,
+                "event_label": self.text(f"reviews.{event}_label"),
+                "separator": self.text("reviews.time_separator"),
                 "url": item.get(f"{latest}_url")
                 if event == "replied"
                 else None,
@@ -1288,8 +1299,10 @@ class _Page:
                     now,
                     discussion=discussion,
                 ),
-                review_counts=self._review_counts(item, discussion=discussion),
-                review_section_size=_section_size(item.get("section_bytes")),
+                review_counts=self._review_counts(item),
+                review_section_size=_section_size(
+                    item.get("section_bytes"), self.interface
+                ),
             )
             cards.append(card)
         section = {
@@ -1822,21 +1835,27 @@ class _Page:
             if alerts is None
             else None
         )
-        return {
-            "groups": [
-                {
-                    "key": kind,
-                    "anchor": f"project-activity-{kind.replace('_', '-')}",
-                    "abbreviation": abbreviation,
-                    "title": self.text(
-                        f"reviews.{kind}"
-                        if kind in REVIEW_TYPES
-                        else f"activity.{kind}",
-                    ),
-                    "entries": groups[kind],
-                }
-                for kind, abbreviation in _PROJECT_ACTIVITY_GROUPS.items()
+        shortcuts = [
+            {
+                "key": kind,
+                "anchor": f"project-activity-{kind.replace('_', '-')}"
                 if kind in groups
+                else None,
+                "abbreviation": abbreviation,
+                "title": self.text(
+                    f"reviews.{kind}"
+                    if kind in REVIEW_TYPES
+                    else f"activity.{kind}",
+                ),
+            }
+            for kind, abbreviation in _PROJECT_ACTIVITY_GROUPS.items()
+        ]
+        return {
+            "shortcuts": shortcuts if groups or not missing else [],
+            "groups": [
+                {**item, "entries": groups[item["key"]]}
+                for item in shortcuts
+                if item["anchor"]
             ],
             "empty": None
             if groups
@@ -1867,7 +1886,6 @@ class _Page:
         for section in homepage_sections(snapshot, now, forecasts=forecasts):
             key = section["key"]
             views = snapshot.get("pageviews") if key == "pageviews" else None
-            day = views.get("date") if views is not None else None
             sections.append({
                 "key": key,
                 "title": self.text(
@@ -1878,12 +1896,6 @@ class _Page:
                 "description": self.text(f"homepage.{key}_description")
                 if key not in {"pageviews", "recognized", "dyk"}
                 else None,
-                "period": {
-                    "value": day,
-                    "label": self.interface.date(day, compact=True),
-                }
-                if day
-                else None,
                 "empty": self.text("pageviews.unavailable")
                 if key == "pageviews" and views is None
                 else self.text("empty.section")
@@ -1891,6 +1903,10 @@ class _Page:
                 else self.text("empty.period")
                 if not section["items"]
                 else None,
+                "identities": [
+                    (item.get("page_id"), item["title"].replace("_", " "))
+                    for item in section["items"] or []
+                ],
                 "cards": [
                     self.article_card(item, views, key, now)
                     for item in section["items"] or []
@@ -2025,13 +2041,11 @@ def _dashboard_card_height(card: Record, columns: int) -> int:
     metadata = (
         card.get("review_link"),
         *(
-            date["prefix"] + date["elapsed"] + date["suffix"]
+            date["event_label"] + date["separator"] + date["elapsed"]
             for date in card.get("review_dates", ())
         ),
         *(card.get("review_counts") or {}).values(),
-        (card.get("review_section_size") or {}).get("label"),
-        card.get("views"),
-        card.get("site_rank"),
+        card.get("review_section_size"),
         (card.get("showcase_type") or {}).get("description")
         or card.get("kind"),
         (card.get("date") or {}).get("label"),
@@ -2043,6 +2057,12 @@ def _dashboard_card_height(card: Record, columns: int) -> int:
     small_text_columns = columns * 8 // 7
     excerpt_width = _dashboard_text_width(card.get("extract") or "")
     height = 24 * max(1, ceil(heading / columns))
+    if rankings := card.get("rankings"):
+        lines = sum(
+            ceil(_dashboard_text_width(row) / small_text_columns)
+            for row in rankings
+        )
+        height += 8 + 22 * lines + 4 * (len(rankings) - 1)
     if metadata_width:
         height += 8 + 22 * ceil(metadata_width / small_text_columns)
     if excerpt_width:
@@ -2069,12 +2089,50 @@ def _dashboard_section_heights(section: Record) -> list[int]:
     return heights
 
 
+def _visible_highlights(
+    highlights: list[Record], counts: tuple[int, ...]
+) -> Iterator[Record]:
+    """Fill the ranking from articles outside the visible showcase.
+
+    Yields:
+        Selected sections in display order, preserving the original
+        ranks and unavailable notices. Only the rendered cards count.
+    """
+    displayed = []
+    for section, count in zip(highlights, counts, strict=True):
+        identities = section.pop("identities")
+        cards = section["cards"]
+        if section["key"] == "recognized":
+            displayed = identities[:count]
+        elif section["key"] == "pageviews" and cards and displayed:
+            cards = [
+                card
+                for card, (page_id, title) in zip(
+                    cards, identities, strict=True
+                )
+                if not any(
+                    page_id == other_id
+                    if page_id and other_id
+                    else title == name
+                    for other_id, name in displayed
+                )
+            ]
+            if not cards:
+                continue
+        section["cards"] = cards[:count]
+        yield section
+
+
 def _fit_dashboard(
     reviews: Record | None,
     discussions: Record,
     highlights: list[Record],
-) -> None:
-    """Keep mandatory rows and add entries to the shorter column."""
+) -> list[Record]:
+    """Keep mandatory rows and add entries to the shorter column.
+
+    Returns:
+        Visible highlights after fitting the discussion list.
+    """
     topics = discussions.pop("dashboard_minimum", 0)
     counts = tuple(
         min(_DASHBOARD_HIGHLIGHT_MINIMUM, len(section["cards"]))
@@ -2128,8 +2186,7 @@ def _fit_dashboard(
                 key=distance,
             )
     discussions["cards"] = discussions["cards"][:topics]
-    for section, count in zip(highlights, counts, strict=True):
-        section["cards"] = section["cards"][:count]
+    return list(_visible_highlights(highlights, counts))
 
 
 def _dashboard_content(
@@ -2165,8 +2222,9 @@ def _dashboard_content(
     discussions = page.reviews(
         saved, now, discussion=True, dashboard=True
     ) or {"cards": [], "empty": page.text("empty.period")}
-    sections = page.highlights(saved, now, forecasts)
-    _fit_dashboard(reviews, discussions, sections)
+    sections = _fit_dashboard(
+        reviews, discussions, page.highlights(saved, now, forecasts)
+    )
     if not discussions["cards"] and not discussions["empty"]:
         discussions["empty"] = page.text("empty.period")
     return {
@@ -2666,6 +2724,7 @@ def _quality_analysis_view(  # ruff: ignore[too-many-arguments]
             authors,
             set(context["quality_analysis"]["selected_page_ids"]),
             page.interface,
+            contribution_weights(analysis["articles"], page.interface),
         )
     else:
         prepare_author_articles(

@@ -4,6 +4,7 @@ import { groupedNumber } from "./number_format.js";
 import { applyPageAtCurrentScroll } from "./page_fragments.js";
 import { compareValues, initializeQualityAuthorship, initializeQualitySort, updateQualitySort } from "./quality_authorship.js";
 import { initializeLocalPager, pageWindow } from "./table_pager.js";
+import { initializeDetailColumns, initializeTableColumns, originalCells, refreshTableColumns } from "./table_columns.js";
 import { initializeQualityCoverage } from "./quality_coverage.js";
 import { initializeQualityChartControls } from "./quality_chart_controls.js";
 import { traditional } from "./quality_search_characters.js";
@@ -42,7 +43,14 @@ function initializeQualityResults(form) {
         initializeQualityFigures(overview, figures, figures.labels);
     }
     initializeQualityChartControls();
-    if (document.querySelector("[data-quality-results]")) initializeQualityAuthorship();
+    if (document.querySelector("[data-quality-results]")) {
+        for (const figure of document.querySelectorAll(".analysis-pie-panel")) {
+            const table = figure.querySelector(".analysis-pie-key");
+            const chart = figure.querySelector("[data-quality-chart]");
+            initializeDetailColumns(table, chart.dataset.qualityChart, table.closest(".table-scroll"));
+        }
+        initializeQualityAuthorship();
+    }
     const complete = rows => {
         // Server-paged tables need the initial selection; inline selection needs the full catalog.
         if (remote) initializeQualityMatrix();
@@ -90,14 +98,14 @@ function initializeQualityResults(form) {
     else requestAnimationFrame(() => requestAnimationFrame(() => void load()));
 }
 
-const articleSortTypes = {2: "number", 3: "number", 4: "date", 6: "number", 7: "number", 8: "number"};
+const articleSortTypes = {2: "number", 3: "number", 4: "date", 6: "number", 7: "number", 8: "number", 9: "date", 10: "date"};
 
 /** Compare article and chart rows using their full source values. */
 export function compareAnalysisRows(left, right, column, descending, locale) {
     if (column === 0) return compareValues(left.dataset.pageId, right.dataset.pageId, descending, locale, "number");
     return compareValues(
-        left.cells[column].dataset.sort,
-        right.cells[column].dataset.sort,
+        originalCells(left)[column].dataset.sort,
+        originalCells(right)[column].dataset.sort,
         descending,
         locale,
         articleSortTypes[column],
@@ -269,7 +277,7 @@ export function initializeQualityAnalysis(extraRows = []) {
                 const checksHistory = options.role === "all" && !options.creator_only;
                 return row => {
                     const title = row.dataset.title || "";
-                    const displayTitle = options.script_sensitive ? title.replaceAll("_", " ") : row.cells[1].dataset.sort || "";
+                    const displayTitle = options.script_sensitive ? title.replaceAll("_", " ") : originalCells(row)[1].dataset.sort || "";
                     if (!titleMatches(title) && !titleMatches(displayTitle)) return false;
                     const roles = contributors.get(row);
                     if (!matchAuthor || contributorsForRole(roles, options.role, options.creator_only, locale).some(authorMatches)) return true;
@@ -315,6 +323,7 @@ export function initializeQualityAnalysis(extraRows = []) {
                 row.cells[0].textContent = String(range.start + index + 1);
                 return row;
             }));
+            refreshTableColumns(table);
             if (status) status.textContent = "";
             empty.hidden = count !== 0;
             nav.hidden = false;
@@ -402,6 +411,7 @@ export function initializeQualityAnalysis(extraRows = []) {
             page, total, html: true,
         });
     } else render();
+    initializeTableColumns(document.querySelector('[data-column-settings="articles"]'), table);
 }
 
 /** Select a chart mark within the applied article cohort. */
@@ -454,14 +464,17 @@ function initializeChartArticles(rows, form) {
                 if (html) return source;
                 const row = document.createElement("tr");
                 row.dataset.chartArticle = source.dataset.title;
-                const cells = [...articleElement(source, true).cells];
+                const cells = [...originalCells(articleElement(source, true))];
                 for (const column of chartArticleColumns) {
                     const cell = cells[column];
+                    delete cell.dataset.columnIndex;
+                    cell.hidden = false;
                     if (!column) cell.textContent = String(range.start + index + 1);
                     row.append(cell);
                 }
                 return row;
             }));
+            refreshTableColumns(table);
             pager.show(range, ordered.length, total);
             updateQualitySort(headings, column, descending);
             showCount();
@@ -529,6 +542,7 @@ function initializeChartArticles(rows, form) {
         page = 1;
         void render(button);
     });
+    initializeDetailColumns(table, "chart-articles", nav);
     const openChart = event => {
         if (!dialog.isConnected) {
             document.removeEventListener("click", openChart);

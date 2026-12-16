@@ -41,6 +41,7 @@ from data.website import (
     SNAPSHOT_SCHEMA,
     homepage_observations,
     is_homepage_appearance,
+    ranking_sources,
     read_report_cache,
     read_timestamp,
     save_report_cache,
@@ -87,9 +88,10 @@ _REPORT_LABELS = {
 }
 LIVE_REPORTS = frozenset(REPORT_KEYS) - {"newsletter", "pageviews"}
 _BOLD_SUBJECT_CONTRACT = "displayed-bold-subjects:1"
+_PRIOR_NEWS_CONTRACTS = (_BOLD_SUBJECT_CONTRACT, "displayed-bold-news:2")
 _SUBJECT_CONTRACTS = {
     "dyk": _BOLD_SUBJECT_CONTRACT,
-    "news_history": "displayed-bold-news:2",
+    "news_history": "displayed-bold-news:3",
 }
 
 
@@ -303,15 +305,18 @@ def _report_plan(  # ruff: ignore[too-many-arguments]
             else (
                 "zhwiki-video-games-consistency:article-history-projection:"
                 "numbered-notices:archive-hooks:quality-history-actions:3:"
-                "section0-repairs:7:banner-order:3:reconciled-itn:"
-                "nomination-workflows:1"
+                "section0-repairs:7:banner-order:3:reconciled-itn:2:"
+                "nomination-workflows:1:project-list-repairs:1"
             )
             if name == "consistency"
-            else "zh:all-access:user:top1000:limit12:lookback7:script-extracts"
+            else (
+                "zh:all-access:user:top1000:limit12:lookback7:script-extracts:"
+                "monthly-and-yearly:1"
+            )
             if name == "pageviews"
             else (
                 "quarterly-newsletter:current-new-article-observation:"
-                "shared-homepage:2:exact-project-spellings:2:"
+                "shared-homepage:3:exact-project-spellings:2:"
                 "annual-revision-timeline:game-releases:1"
             )
             if name == "newsletter"
@@ -371,17 +376,28 @@ def _report_plan(  # ruff: ignore[too-many-arguments]
             or (clock - attempted).total_seconds() >= REFRESH_SECONDS
         )
         if name == "pageviews":
-            expired = _pageviews_due(
-                record["data"] if record else None, attempted, clock
-            ) or (
-                expired
-                and clock.hour >= PAGEVIEWS_START_HOUR
-                and (
-                    record is None
-                    or successful is None
-                    or successful.date() < clock.date()
-                    or record["failed"]
-                    or record["config_id"] != identity
+            upgrade = (
+                record is not None
+                and record["data"] is not None
+                and bool(record["data"].get("items"))
+                and "previous_month" not in record["data"]
+                and record["config_id"] != identity
+            )
+            expired = (
+                _pageviews_due(
+                    record["data"] if record else None, attempted, clock
+                )
+                or upgrade
+                or (
+                    expired
+                    and clock.hour >= PAGEVIEWS_START_HOUR
+                    and (
+                        record is None
+                        or successful is None
+                        or successful.date() < clock.date()
+                        or record["failed"]
+                        or record["config_id"] != identity
+                    )
                 )
             )
         if expired and retry_ready:
@@ -434,10 +450,10 @@ def _dashboard_snapshot(
                 current_consistency = data
             elif name == "pageviews":
                 popular = data
-                sources.append({
-                    "label": "Wikimedia daily top pageviews",
-                    "url": data["source_url"],
-                })
+                sources.extend(
+                    {"label": label, "url": url}
+                    for url, label in ranking_sources(data).items()
+                )
             else:
                 displays.update(homepage_observations(data["homepage"]))
                 forecasts.update(data.get("homepage_forecasts", {}))
@@ -544,6 +560,7 @@ def _retain_appearances(
     start: dt.date,
     *,
     continuing: bool,
+    news: bool,
 ) -> list[dict]:
     """Carry confirmed displays across overlapping source refreshes.
 
@@ -552,6 +569,7 @@ def _retain_appearances(
         previous: Last successful results for the same source.
         start: Start of the complete history window.
         continuing: The source window overlaps a previous collection.
+        news: Prefer the earliest verified news start on each UTC day.
 
     Returns:
         Complete window rows and older showcase candidates.
@@ -577,7 +595,7 @@ def _retain_appearances(
                     row["date"],
                     row.get("kind"),
                     is_homepage_appearance(row),
-                    (row.get("appeared_at") or "")[11:19],
+                    (row.get("appeared_at") or "")[11:19] or None,
                 )
                 for row in rows
             ],
@@ -592,16 +610,19 @@ def _retain_appearances(
         )
         .with_row_index("position")
         .sort(
+            "time", descending=not news, nulls_last=True, maintain_order=True
+        )
+        .unique(
+            subset=["title", "date", "kind", "actual"],
+            keep="first",
+            maintain_order=True,
+        )
+        .sort(
             "date",
             "time",
             "title",
             descending=[True, True, False],
             nulls_last=True,
-            maintain_order=True,
-        )
-        .unique(
-            subset=["title", "date", "kind", "actual"],
-            keep="first",
             maintain_order=True,
         )
     )
@@ -746,7 +767,7 @@ def _previous_report(name: str, data: dict | None) -> dict | None:
     ):
         if (
             name == "news_history"
-            and data.get("subject_contract") == _BOLD_SUBJECT_CONTRACT
+            and data.get("subject_contract") in _PRIOR_NEWS_CONTRACTS
         ):
             return {
                 **data,
@@ -924,6 +945,7 @@ def _collect_report(  # ruff: ignore[complex-structure,too-many-arguments]
                 previous_rows or [],
                 start,
                 continuing=continuing and previous_rows is not None,
+                news=section == "news",
             )
             displays[section] = (
                 enrich_project_assessments(rows, membership)

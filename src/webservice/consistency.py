@@ -23,7 +23,7 @@ from data.consistency import (
     review_repair,
 )
 from shared.support.files import encode_json
-from webservice.consistency_preview import repair_preview
+from webservice.consistency_preview import project_list_preview, repair_preview
 from webservice.consistency_review import (
     repair_is_retired,
     repair_source_unavailable,
@@ -589,6 +589,10 @@ def finding_details(item: Record, interface: Interface) -> list[Record]:
             continue
         detail = _finding_detail(finding, interface)
         detail["evidence"] = [detail.copy()]
+        if finding["kind"] in {"project_list_missing", "project_list_extra"}:
+            detail["repair_preview"] = project_list_preview(
+                finding, detail, interface
+            )
         if finding["kind"] == "banner_parameters":
             banner = detail
             banner_source = finding
@@ -637,6 +641,18 @@ def _finding_detail(finding: Record, interface: Interface) -> Record:
         field = field.replace(", ", "、")
     if key == "history" and not finding.get("expected_field"):
         key = "history_template"
+    plan = finding.get("list_repair") or {}
+    if plan.get("operation") == "redirect":
+        key = "project_list_redirect"
+    event = "consistency.event_date"
+    list_name = ""
+    if key.startswith("project_list_"):
+        event = "consistency.source"
+        list_name = display_title(
+            finding["checked_title"].rpartition("/")[2], interface.locale
+        )
+    elif key == "quarterly":
+        event = "consistency.quarter_end"
     title = display_title(finding["title"], interface.locale)
     return {
         "article": wiki_link(finding["url"], title),
@@ -653,6 +669,9 @@ def _finding_detail(finding: Record, interface: Interface) -> Record:
             f"consistency.finding.{key}",
             template=finding["expected_template"],
             field=field,
+            listed=plan.get("listed_title"),
+            article=finding["title"],
+            list_name=list_name,
         ),
         "source": wiki_link(
             finding["source_url"],
@@ -662,11 +681,7 @@ def _finding_detail(finding: Record, interface: Interface) -> Record:
         "checked": _checked_version(finding, interface),
         "event_date": finding.get("event_date"),
         "expected_field": finding.get("expected_field"),
-        "event_label": interface.text(
-            "consistency.quarter_end"
-            if key == "quarterly"
-            else "consistency.event_date",
-        ),
+        "event_label": interface.text(event),
         "suggestions": [
             {
                 "label": interface.text(f"consistency.metrics.{metric}"),

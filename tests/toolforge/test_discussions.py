@@ -201,8 +201,8 @@ class DiscussionParserTests(TestCase):
         assert 'id="discussions"' in output
         assert "由MintCandy發起" in output
         assert "由Liminalto最後留言" in output
-        assert '<li class="review-participants">2人參與</li>' in output
-        assert '<li class="review-comments">2條留言</li>' in output
+        assert '<li class="review-participants">參與者：2人</li>' in output
+        assert '<li class="review-comments">留言數：2條</li>' in output
         section = output.split('id="discussions"', 1)[1].split(
             "</section>",
             1,
@@ -234,7 +234,7 @@ class DiscussionParserTests(TestCase):
         assert 'data-assessment="class"' not in section
         assert 'data-assessment="importance"' not in section
         assert "討論區" not in section
-        assert "最後留言</a></time>" in section
+        assert "最後留言</a>：<button " in section
 
     @staticmethod
     def test_images_are_removed_but_full_utf8_size_is_retained() -> None:
@@ -280,10 +280,11 @@ class DiscussionParserTests(TestCase):
         assert section.count("<time ") == 2
         assert not re.search(r"<a [^>]*><time ", section)
         assert section.count('datetime="' + row["started_at"] + '"') == 2
-        assert '<li class="review-participants">1人參與</li>' in section
-        assert '<li class="review-comments">1條留言</li>' in section
-        assert 'class="discussion-size"' in section
-        assert "\u00a0kB" in section
+        assert '<li class="review-participants">參與者：1人</li>' in section
+        assert '<li class="review-comments">留言數：1條</li>' in section
+        assert (
+            '<li class="discussion-size">討論大小：0.5\u00a0kB</li>' in section
+        )
 
     @staticmethod
     def test_old_topics_resolve_subject_but_keep_unknown_size() -> None:

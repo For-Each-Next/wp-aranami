@@ -19,6 +19,7 @@ from data.articles import (
     enwiki_assessment_dates,
     enwiki_directory,
     enwiki_listing_dates,
+    quality_details,
     revision_timeline,
 )
 from data.articles.authorship_store import (
@@ -44,7 +45,7 @@ from webservice.quality_authorship import (
     quality_authorship_context,
 )
 from webservice.quality_directory import (
-    COUNTERPART_COLUMN,
+    ENGLISH_ARTICLE_COLUMNS,
     catalog_cells,
     directory_record,
     directory_url,
@@ -98,7 +99,11 @@ _SORTS = {
     "author": (5, False),
     "prose": (6, True),
     "bytes": (7, True),
-    "zh_title": (COUNTERPART_COLUMN, False),
+    "zh_title": (ENGLISH_ARTICLE_COLUMNS.index("zh_title"), False),
+    "created": (ENGLISH_ARTICLE_COLUMNS.index("created"), True),
+    "last_edit": (ENGLISH_ARTICLE_COLUMNS.index("last_edit"), True),
+    "creator": (ENGLISH_ARTICLE_COLUMNS.index("creator"), False),
+    "last_editor": (ENGLISH_ARTICLE_COLUMNS.index("last_editor"), False),
 }
 _CHECKBOXES = ("case_sensitive", "script_sensitive", "regex", "creator_only")
 _TEXT = r"[^\x00-\x1f\x7f-\x9f]{0,200}"
@@ -243,7 +248,10 @@ def _members(members: pl.DataFrame) -> pl.DataFrame:
             "rev_id",
             "talk_page_id",
             "talk_page_rev",
-            "page_rev_timestamp",
+            pl.when(pl.col("rev_id").is_not_null()).then(
+                pl.col("page_rev_timestamp")
+            ),
+            quality_details.last_editor(members),
             "public_actor",
             "pa_class",
             "pa_importance",
@@ -445,6 +453,7 @@ def _entries(
             ),
             "date_failure_revision": row.get("date_failure_revision"),
             "creator": row.get("creator"),
+            "last_editor": row["last_editor"],
             "public_editors": row.get("public_editors"),
         }
     return articles, metadata

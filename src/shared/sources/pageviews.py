@@ -15,6 +15,8 @@ Unavailable supported lists raise an error so callers can defer updates;
 unsupported intervals have no ranks.
 Use :func:`article_rank_filter` to apply the same Topviews article
 classification to another title column without fetching page contents.
+The dashboard also reads the annual files published by Topviews.
+Their years are independent of the Analytics API's supported periods.
 """
 
 from __future__ import annotations
@@ -46,6 +48,7 @@ import polars as pl
 import pywikibot
 
 from shared.identity import USER_AGENT
+from shared.pageview_sources import ANNUAL_SELECTORS, top_list_url
 from shared.sources import pageviews_rate
 from shared.sources.cycle import read_top_pageviews
 from shared.support.activity import report_activity
@@ -68,6 +71,7 @@ _TOP_FRAME_SCHEMA: Final[pl.Schema] = pl.Schema(
 )
 # Topviews' config/topviews_excludes.yaml was verified on 2026-10-18.
 _TOP_LIMIT = 1000
+_TOP_BYTES = 1024 * 1024
 _MAX_VIEWS = 2**64 - 1
 _TOPVIEWS_EXCLUDED_TITLES: Final[frozenset[str]] = frozenset({"XHamster"})
 
@@ -91,7 +95,8 @@ class TopPageviews:
 
     Attributes:
         project: Wikimedia hostname requested from the API.
-        period: Exact year, month, and day or all-days selectors.
+        period: Year, month and day selectors. Use all-days for a month
+            and all-months with all-days for a Topviews annual file.
         articles: Normalized titles, source ranks, and observed views.
     """
 
@@ -318,16 +323,6 @@ def fetch_top_observation(
     )
 
 
-def top_list_url(project: str, period: tuple[str, str, str]) -> str:
-    """Address the all-access top list for one exact site and period.
-
-    Returns:
-        The official analytics endpoint used to read the observation.
-    """
-    root = "https://wikimedia.org/api/rest_v1/metrics/pageviews/top/"
-    return root + "/".join((project, "all-access", *period))
-
-
 def _request_top_payload(
     project: str,
     period: tuple[str, str, str],
@@ -336,13 +331,14 @@ def _request_top_payload(
 
     Args:
         project: Normalized Wikimedia project hostname.
-        period: Exact API year, month, and day or all-days selectors.
+        period: Exact date, month or annual dataset selectors.
 
     Returns:
         The decoded API payload for consumer-specific validation.
 
     Raises:
         urllib.error.HTTPError: The requested top list is unavailable.
+        ValueError: The response is too large or from another dataset.
     """
     report_activity(
         "pageviews",
@@ -355,15 +351,25 @@ def _request_top_payload(
         top_list_url(project, period),
         headers={"Accept": "application/json", "User-Agent": USER_AGENT},
     )
+    pageviews_rate.wait_for_pageviews_request()
     try:
-        pageviews_rate.wait_for_pageviews_request()
         # ruff: ignore[suspicious-url-open-usage]
-        with urllib.request.urlopen(request) as response:
-            payload = json.load(response)
+        stream = urllib.request.urlopen(request, timeout=10)
     except urllib.error.HTTPError as error:
         error.close()
         raise
-    return payload
+    with stream as response:
+        if (
+            period[1:] == ANNUAL_SELECTORS
+            and response.geturl() != request.full_url
+        ):
+            message = "Unexpected Topviews annual dataset URL."
+            raise ValueError(message)
+        body = response.read(_TOP_BYTES + 1)
+    if len(body) > _TOP_BYTES:
+        message = "The top-pageviews response exceeds its byte limit."
+        raise ValueError(message)
+    return json.loads(body)
 
 
 def article_rank_filter(
@@ -462,7 +468,7 @@ def parse_top_observation(
     Args:
         payload: Decoded source JSON, or none for an HTTP 404.
         project: Normalized hostname identifying the requested site.
-        period: Expected year, month, and day or all-days selectors.
+        period: Expected date, month or annual dataset selectors.
 
     Returns:
         Typed source ranks, titles, and view counts, or none for an
@@ -474,6 +480,16 @@ def parse_top_observation(
     """
     if payload is None:
         return None
+    if period[1:] == ANNUAL_SELECTORS:
+        # The Topviews importer writes one array per project and year.
+        # Its file URL carries the identity and ranks are sequential.
+        articles = _top_articles(payload)
+        if articles["source_rank"].to_list() != list(
+            range(1, articles.height + 1)
+        ):
+            message = "Unexpected Topviews annual ranking order."
+            raise ValueError(message)
+        return TopPageviews(project, period, articles)
     if not isinstance(payload, dict) or not isinstance(
         payload.get("items"),
         list,

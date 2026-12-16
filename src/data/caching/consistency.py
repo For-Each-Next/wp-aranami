@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING
 
 import polars as pl
 
-from data.consistency import valid_result
+from data.consistency import current_history_checks, valid_result
 from shared.support.cache import ParquetCache
 
 if TYPE_CHECKING:
@@ -238,6 +238,7 @@ def _read(path: Path) -> dict[str, object]:
         if not valid_result(data):
             message = "Invalid consistency projection findings."
             raise ValueError(message)
+        data = current_history_checks(data)
     elif frame.height:
         message = "An empty consistency projection cannot contain records."
         raise ValueError(message)

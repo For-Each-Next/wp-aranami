@@ -343,8 +343,8 @@ def _block_history(template: Template) -> str:
 
     Named values discard only surrounding formatting whitespace, which
     MediaWiki already trims. Nested markup, comments and internal line
-    breaks retain their source. Positional whitespace cannot be changed
-    safely when making its key explicit.
+    breaks retain their source. Skip empty positional arguments when
+    rendering so later arguments keep their original numbers.
 
     Args:
         template: Detached literal call with prepared parameter changes.
@@ -358,10 +358,14 @@ def _block_history(template: Template) -> str:
     parameters = []
     for parameter in template.params:
         value = str(parameter.value)
-        if not parameter.showkey and value != value.strip():
-            message = "Cannot reformat significant positional whitespace."
-            raise ValueError(message)
-        parameters.append((str(parameter.name).strip(), value.strip()))
+        stripped = value.strip()
+        if not parameter.showkey:
+            if not stripped:
+                continue
+            if value != stripped:
+                message = "Cannot reformat significant positional whitespace."
+                raise ValueError(message)
+        parameters.append((str(parameter.name).strip(), stripped))
     width = max((len(name) for name, _value in parameters), default=0)
     return "\n".join([
         "{{" + str(template.name).strip(),

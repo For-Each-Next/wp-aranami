@@ -148,6 +148,7 @@ class HomepageSuggestions:
         removable_itn_template_count: Standalone ITN notices fully
             represented by the resulting Article history.
         copied_parameters: Numbered fields carrying existing old values.
+        protected_itn_dates: Recent-death dates whose notices stay put.
     """
 
     parameters: dict[str, str]
@@ -162,6 +163,7 @@ class HomepageSuggestions:
     obsolete_parameters: tuple[str, ...] = ()
     removable_itn_template_count: int = 0
     copied_parameters: tuple[str, ...] = ()
+    protected_itn_dates: frozenset[dt.date] = frozenset()
 
 
 def _active_code(text: str) -> Wikicode:
@@ -650,6 +652,7 @@ def prepare_history_suggestions(  # ruff: ignore[too-many-arguments]
     site: BaseSite,
     legacy_dyk_aliases: Iterable[str] = (),
     legacy_itn_aliases: Iterable[str] = (),
+    protected_itn_dates: frozenset[dt.date] = frozenset(),
     article_title: str | None = None,
     dyk_archive_aliases: Iterable[str] = (),
 ) -> HomepageSuggestions:
@@ -662,6 +665,7 @@ def prepare_history_suggestions(  # ruff: ignore[too-many-arguments]
         site: Existing Chinese wiki title rules.
         legacy_dyk_aliases: Verified standalone DYKtalk aliases.
         legacy_itn_aliases: Verified standalone ITNtalk aliases.
+        protected_itn_dates: Dates supported only by recent deaths.
         article_title: Current subject title for an inline DYK archive.
         dyk_archive_aliases: Source-verified DYKEntry/archive names.
 
@@ -749,9 +753,11 @@ def prepare_history_suggestions(  # ruff: ignore[too-many-arguments]
                 {**existing, **changes},
                 legacy_itn_aliases,
                 site,
+                protected_itn_dates,
             ),
         ),
         copied,
+        protected_itn_dates,
     )
 
 
@@ -779,6 +785,7 @@ def _converted_itn_templates(
     parameters: dict[str, str],
     aliases: Iterable[str],
     site: BaseSite,
+    protected_dates: frozenset[dt.date],
 ) -> list[Template]:
     """Select lead notices whose dates and oldids survive in history.
 
@@ -796,13 +803,14 @@ def _converted_itn_templates(
         for node in lead.nodes
         if isinstance(node, Template)
         and id(node) in active
-        and _itn_notice_preserved(node, slots)
+        and _itn_notice_preserved(node, slots, protected_dates)
     ]
 
 
 def _itn_notice_preserved(
     template: Template,
     slots: dict[str, dict[str, str]],
+    protected_dates: frozenset[dt.date],
 ) -> bool:
     """Check that the resulting history preserves a complete notice.
 
@@ -841,6 +849,7 @@ def _itn_notice_preserved(
         return False
     return bool(events) and all(
         event["date"] is not None
+        and event["date"] not in protected_dates
         and any(
             _date(slot.get("date")) == event["date"]
             and (
@@ -907,6 +916,7 @@ def prepare_section0_repair(  # ruff: ignore[too-many-arguments]
         },
         legacy_itn_aliases,
         site,
+        suggestions.protected_itn_dates,
     )
     if (
         len(histories) != int(suggestions.article_history_present)

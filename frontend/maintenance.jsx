@@ -4,6 +4,10 @@ import { Fragment } from "@vue/runtime-dom";
 import { MaintenancePagination } from "./checks.jsx";
 import { HiddenFields } from "./shared.jsx";
 
+export function MaintenanceContents(context) {
+    return <li><a href="#maintenance-consistency">{display(context.category_heading)}</a></li>;
+}
+
 export function Maintenance(context) {
     const { clear_url, selection, t, task_choices, worklist_path } = context;
     return (

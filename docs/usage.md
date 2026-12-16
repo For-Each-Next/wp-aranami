@@ -23,9 +23,12 @@ before making any live changes.
    opens the comment itself.
    “New” means opened within 48 hours. An active topic has a comment in the
    past seven days, at least three participants and at least ten comments.
-4. Check the dates on Main Page appearances and the period shown above
-   pageview rankings. Follow the view count or site rank to inspect its
-   source. **Project activity** links to relevant discussions and events.
+4. Check the dates in **Main-page highlights**. **Popular articles**
+   below it skips articles already shown there and lists daily results
+   alongside any rankings for the previous month and year. Select a
+   view count to explore traffic over time or a site rank
+   to open the ranking for that period. **Project activity** links to
+   relevant discussions and events.
    See [project activity and on-wiki reports](tasks/project-activity.md)
    for the contributing sources and destinations.
 

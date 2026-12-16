@@ -579,6 +579,7 @@ class NewsletterDraftCollectionTests(test_section_cache.DashboardFixture):
     def test_unchanged_dashboard_does_not_seed_daily_archives(self) -> None:
         """Leave daily archive acquisition to its explicit owner."""
         self.clock = dt.datetime(2026, 10, 31, tzinfo=dt.UTC)
+        self.popularity.return_value = self._pageviews()
         self.newsletter.return_value = _data(self.clock)
         self._collect(draft_archive_path=None)
         self.site.reset_mock()

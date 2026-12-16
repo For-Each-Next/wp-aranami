@@ -160,20 +160,37 @@ class TestRevisionTextCache(TestCase):
                 "shared.sources.wiki.source_revisions_at",
                 return_value=metadata,
             ) as query,
+            patch(
+                "shared.sources.wiki.current_title_revisions",
+                return_value={"Game": metadata["Game", _NOW]},
+            ) as current,
             patch("shared.sources.wiki.source_revision") as single,
             patch("shared.sources.revisions._download") as download,
         ):
             reader.prime_history(windows)
             reader.prime_history(windows)
+            reader.prime(["Game"])
+            assert reader("Game") == "new"
+            assert reader.source_timestamps["Game"] == _NOW - dt.timedelta(
+                hours=1
+            )
             assert reader.at("Game", earlier) == "old"
             assert reader.revision_id("Game") == 1
+            assert reader.source_timestamps["Game"] == earlier - dt.timedelta(
+                hours=1
+            )
             assert reader.at("Game", _NOW) == "new"
             assert reader.revision_id("Game") == 2
+            assert reader.source_timestamps["Game"] == _NOW - dt.timedelta(
+                hours=1
+            )
             for title in ("Missing", "Hidden"):
                 with self.assertRaises(NoPageError):
                     reader.at(title, _NOW)
+                assert title not in reader.source_timestamps
         assert cache.get(3, _sha("restricted")) is None
         query.assert_called_once()
+        current.assert_called_once()
         single.assert_not_called()
         download.assert_not_called()
         assert reader.sources["Game"]["url"].endswith("oldid=2")

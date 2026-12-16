@@ -220,7 +220,7 @@ def _article_list_messages(messages: dict, *, directory: bool) -> dict:
         for name, keys in _ARTICLE_LIST_MESSAGES.items()
         if (group := messages.get(name)) is not None
     }
-    for name in ("quality_analysis", "quality_authorship"):
+    for name in ("quality_analysis", "quality_authorship", "table_settings"):
         if name in messages:
             selected[name] = messages[name]
     if directory and "article_query" in messages:

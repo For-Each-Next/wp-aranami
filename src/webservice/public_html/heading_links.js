@@ -1,5 +1,9 @@
-const stableFragment = /^[a-z][a-z0-9-]*$/;
-const eligibleHeading = "main .page-heading h1, main h2[id], main h3[id][data-heading-link]";
+const stableFragment = /^[a-z][a-z0-9_-]*$/;
+const detailHeading = "dialog.consistency-detail[open] > .ui-dialog__header > h3[id]";
+const eligibleHeading = `main .page-heading h1, main h2[id], main h3[id][data-heading-link], main ${detailHeading}`;
+function headingFragment(heading) {
+    return heading.matches(detailHeading) ? heading.closest("dialog").id : heading.id;
+}
 function pathSegment(segment) {
     let decoded = segment;
     try {
@@ -117,8 +121,8 @@ function initializeHeadingLinks() {
             if (
                 !heading.matches(eligibleHeading) ||
                 (heading.tagName !== "H1" &&
-                    !stableFragment.test(heading.id)) ||
-                heading.closest("dialog, .ui-card, .article-card")
+                    !stableFragment.test(headingFragment(heading))) ||
+                (heading.closest("dialog, .ui-card, .article-card") && !heading.matches(detailHeading))
             )
                 continue;
             const existing = heading.querySelector(":scope > a.heading-copy");
@@ -134,7 +138,7 @@ function initializeHeadingLinks() {
             control.className = "heading-copy";
             control.href = page
                 ? localRoute(window.location.pathname, window.location.search)
-                : `#${heading.id}`;
+                : `#${headingFragment(heading)}`;
             if (control.dataset.heading !== label) {
                 if (control === copiedControl) clearFeedback();
                 control.textContent = "#";
@@ -151,6 +155,10 @@ function initializeHeadingLinks() {
     enhance(document);
     const changes = new MutationObserver((records) => {
         for (const record of records) {
+            if (record.type === "attributes") {
+                if (record.target.matches("dialog.consistency-detail[open]")) enhance(record.target);
+                continue;
+            }
             if (record.target instanceof Element) {
                 const heading = record.target.closest(eligibleHeading);
                 if (heading) enhance(heading);
@@ -159,7 +167,7 @@ function initializeHeadingLinks() {
                 if (node instanceof Element) enhance(node);
         }
     });
-    changes.observe(document.body, { childList: true, subtree: true });
+    changes.observe(document.body, { childList: true, subtree: true, attributeFilter: ["open"] });
     const refreshPageTarget = (event) => {
         if (!(event.target instanceof Element)) return;
         const control = event.target.closest(
@@ -205,7 +213,7 @@ function initializeHeadingLinks() {
               )
             : headingWikilink(
                   window.location.pathname,
-                  heading.id,
+                  headingFragment(heading),
                   label,
                   window.location.search,
               );

@@ -39,7 +39,7 @@ _TOPIC = "讨论游戏里面的开发者"
 _URL = title_url(_TITLE)
 _DISCUSSION_URL = title_url(f"Talk:{_TITLE}") + "#" + quote(_TOPIC)
 _REVIEW_URL = title_url("Wikipedia:典范条目评选") + "#" + quote(_TITLE)
-_CARD_COUNT = 4
+_CARD_COUNT = 3
 
 
 def _snapshot(title: str = _TITLE) -> dict:
@@ -118,7 +118,6 @@ class TitleDisplayTests(TestCase):
                 for section in (
                     "reviews",
                     "discussions",
-                    "homepage-pageviews",
                     "homepage-recognized",
                 ):
                     body = output.split(f'id="{section}"', 1)[1].split(
@@ -126,6 +125,15 @@ class TitleDisplayTests(TestCase):
                         1,
                     )[0]
                     assert article_link in body
+                assert "homepage-pageviews" not in output
+                ranked = render_dashboard(
+                    {"pageviews": snapshot["pageviews"]},
+                    {},
+                    {},
+                    locale,
+                    _NOW,
+                )
+                assert article_link in ranked
                 topic_link = (
                     f'href="{_DISCUSSION_URL}" title="{topic}" '
                     f'aria-label="{topic}">{topic}</a>'

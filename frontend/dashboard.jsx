@@ -26,20 +26,24 @@ export function DashboardContents(context) {
 }
 
 function ProjectActivity({ activity, title, labels, updatedLabel }) {
+    const Shortcuts = activity.empty ? "div" : "nav";
+    const shortcuts = activity.shortcuts ?? activity.groups;
     return (
         <section class="reader-section reader-panel project-activity" id="project-activity" aria-labelledby="project-activity-heading">
             <header class="reader-section-header">
                 <h2 id="project-activity-heading">{title}</h2>
                 <SectionUpdated updated={activity.updated} label={updatedLabel} />
             </header>
-            {!activity.empty ? (
-                <nav class="project-activity-links" aria-labelledby="project-activity-quick-links">
+            {shortcuts.length ? (
+                <Shortcuts class="project-activity-links" role={activity.empty ? "group" : undefined} aria-labelledby="project-activity-quick-links">
                     <span id="project-activity-quick-links">{labels.quick_links}</span>
-                    {activity.groups.map((group) => (
+                    {shortcuts.map((group) => group.anchor ? (
                         <a key={group.key} href={"#" + group.anchor} title={group.title}
                             aria-label={group.abbreviation + " · " + group.title}>{group.abbreviation}</a>
+                    ) : (
+                        <abbr key={group.key} title={group.title}>{group.abbreviation}</abbr>
                     ))}
-                </nav>
+                </Shortcuts>
             ) : null}
             {activity.empty || activity.notice ? (
                 <p class="reader-empty">{display(activity.empty || activity.notice)}</p>

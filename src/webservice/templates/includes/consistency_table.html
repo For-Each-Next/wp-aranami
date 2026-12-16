@@ -14,9 +14,11 @@
       <th scope="row"><bdi lang="zh">{{ finding.article }}</bdi></th>
       <td><a href="#{{ dialog_id }}" data-consistency-detail aria-haspopup="dialog" aria-controls="{{ dialog_id }}">{{ preview.summary if preview else finding.description }}{% for related in finding.related %} · {{ related.description }}{% endfor %}</a></td>
       <td class="consistency-action-cell">
-      {% if preview and preview.action %}
-        {{ repair_button(preview.action) }}
-        {% if preview.manual_url %}<noscript><a href="{{ preview.manual_url }}">{{ t.consistency.repair.edit_manually }}</a></noscript>{% endif %}
+      {% if preview and preview.list_plan is defined and (finding.related or preview.needs_date or preview.list_plan.sections) %}
+        <a class="cdx-button cdx-button--fake-button cdx-button--fake-button--enabled cdx-button--action-progressive" href="#{{ dialog_id }}" data-consistency-detail aria-haspopup="dialog" aria-controls="{{ dialog_id }}">{{ t.consistency.repair.list_choose if finding.related else preview.action.label }}</a>
+      {% elif preview and preview.action %}
+        {% if preview.list_plan %}<span data-project-list-repair>{{ repair_button(preview.action) }}</span>{% else %}{{ repair_button(preview.action) }}{% endif %}
+        {% if preview.manual_url %}<noscript>{{ manual_edit_link(preview.manual_url) }}</noscript>{% endif %}
       {% elif preview and preview.manual_url %}
         {{ manual_edit_link(preview.manual_url) }}
       {% else %}<span aria-hidden="true">—</span>{% endif %}

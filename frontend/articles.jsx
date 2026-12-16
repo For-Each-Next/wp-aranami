@@ -38,19 +38,12 @@ function ReviewMetadata({ card, heading, sizeClass }) {
             {card.review_link ? <li class="review-source">{display(card.review_link)}</li> : null}
             {dates.map((date) => {
                 const hint = heading + "-" + date.event;
-                const phrase = date.prefix + date.elapsed + date.suffix;
-                const commentLink = date.url ? (
-                    <a href={attribute(date.url)} class="review-timestamp" aria-describedby={hint}>{date.event_label}</a>
-                ) : null;
                 return (
                     <li key={date.event} data-review-event={date.event}>
                         <time class="review-date" datetime={attribute(date.value)}>
-                            {commentLink && date.prefix ? commentLink : null}
-                            {commentLink ? date.prefix.replace(date.event_label, "") : null}
-                            <button type="button" popovertarget={hint} popovertargetaction="show" aria-describedby={hint}
-                                aria-label={commentLink ? phrase : undefined}>{commentLink ? date.elapsed : phrase}</button>
-                            {commentLink ? date.suffix.replace(date.event_label, "") : null}
-                            {commentLink && date.suffix ? commentLink : null}
+                            {date.url ? <a href={attribute(date.url)} class="review-timestamp">{date.event_label}</a> : date.event_label}
+                            {date.separator}
+                            <button type="button" popovertarget={hint} popovertargetaction="show" aria-describedby={hint}>{date.elapsed}</button>
                         </time>
                         <span id={hint} popover="auto" role="tooltip">{display(date.label)}</span>
                     </li>
@@ -58,7 +51,7 @@ function ReviewMetadata({ card, heading, sizeClass }) {
             })}
             {counts?.participants ? <li class="review-participants">{display(counts.participants)}</li> : null}
             {counts?.comments ? <li class="review-comments">{display(counts.comments)}</li> : null}
-            {size ? <li class={sizeClass}>{display(size.label)}</li> : null}
+            {size ? <li class={sizeClass}>{display(size)}</li> : null}
         </ul>
     );
 }
@@ -73,11 +66,10 @@ function ArticleExtract({ card, discussion }) {
 }
 
 function HighlightMetadata({ card }) {
-    if (card.pageviews_url) {
+    if (card.rankings) {
         return (
             <ul class="reader-metadata" role="list">
-                <li><a href={attribute(card.pageviews_url)} class="pageviews-number">{display(card.views)}</a></li>
-                {card.site_rank ? <li><a class="site-rank" href={attribute(card.site_rank_url)}>{display(card.site_rank)}</a></li> : null}
+                {card.rankings.map((ranking) => <li>{display(ranking)}</li>)}
             </ul>
         );
     }
@@ -152,10 +144,7 @@ export function Highlights(context) {
                 <section key={section.key} class="reader-section" aria-labelledby={"homepage-" + section.key}>
                     <header class="reader-section-header">
                         <h2 id={"homepage-" + section.key}>{display(section.title)}</h2>
-                        {section.period ? (
-                            <time class="ranking-date" datetime={attribute(section.period.value)} title={attribute(section.period.value)}>{display(section.period.label)}</time>
-                        ) : null}
-                        {section.key === "recognized" ? <SectionUpdated updated={section.updated} label={t.page.updated} /> : null}
+                        <SectionUpdated updated={section.updated} label={t.page.updated} />
                     </header>
                     {section.description ? <p class="reader-section-intro">{display(section.description)}</p> : null}
                     <ArticleEntries section={section} />

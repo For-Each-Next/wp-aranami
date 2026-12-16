@@ -302,6 +302,48 @@ class ArticleRevisionSelectionTests(_TimelineFixture):
             (42, 30, None),
         ]
 
+    def test_last_editor_requires_public_matching_project_head(self) -> None:
+        """Match the observation, page and revision before use."""
+        now = dt.datetime(2026, 9, 4, tzinfo=dt.UTC)
+        members = pl.DataFrame({
+            "page_id": [7, 8, 9, 10, 11, 12],
+            "page_revision": [15, 16, 17, 18, 19, 20],
+            "page_user": [
+                "Visible",
+                "Stale",
+                "Hidden",
+                "",
+                "Private",
+                "Unverified",
+            ],
+            "page_deleted": [0, 0, 4, 0, 1, None],
+            "page_rev_timestamp": [now] * 6,
+        })
+        articles = pl.DataFrame({
+            "page_id": [7, 8, 9, 10, 11, 12],
+            "article_revision_id": [15, 17, 17, 18, 19, 20],
+        })
+        with patch.object(
+            quality_details.project_base,
+            "project_members",
+            return_value=(now, members),
+        ):
+            details, years = quality_details.presentation(
+                self.runtime, articles, observed_at=now
+            )
+            stale, _ = quality_details.presentation(
+                self.runtime,
+                articles,
+                observed_at=now + dt.timedelta(seconds=1),
+            )
+        assert years.is_empty()
+        assert not stale
+        assert details == {
+            "7": {"latest_at": now.isoformat(), "last_editor": "Visible"},
+            "9": {"latest_at": now.isoformat()},
+            "10": {"latest_at": now.isoformat()},
+        }
+
 
 class ArticleRevisionTimelineTests(_TimelineFixture):
     """Exercise daily and annual counts and exact-head persistence."""

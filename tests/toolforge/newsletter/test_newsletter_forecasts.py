@@ -6,12 +6,17 @@ import datetime as dt
 from copy import deepcopy
 from unittest import TestCase
 
-from data.newsletter.schema import valid_newsletter, with_homepage_forecasts
+from data.newsletter.schema import (
+    preview_recent_deaths,
+    valid_newsletter,
+    with_homepage_forecasts,
+)
 from newsletter.test_newsletter_data import Reader
 from newsletter.test_newsletter_render import _render
 from shared.newsletter import Issue
 from tasks.zhwiki.newsletter.collection import collect_source_facts
 from tasks.zhwiki.newsletter.subpages import prepare_subpage_layout
+from updater.services.newsletter import render_issue
 
 _NOW = dt.datetime(2026, 11, 14, 12, tzinfo=dt.UTC)
 
@@ -101,6 +106,61 @@ def _facts() -> dict:
 
 class TestNewsletterForecasts(TestCase):
     """Keep future forecasts separate from actual observations."""
+
+    @staticmethod
+    def test_recent_deaths_are_current_day_only_and_read_only() -> None:
+        """Keep today's verified display separate from daily facts."""
+        facts = _facts()
+        row = _row(
+            "Person",
+            "2026-11-14",
+            source_title="Template:Itn/Recentdeaths",
+            source_revision=77,
+            date_kind="appearance",
+        )
+        dashboard = {
+            "homepage": {
+                "news": [
+                    {**row, "source_revision": 78},
+                    row,
+                    {**row, "title": "Yesterday", "date": "2026-11-13"},
+                    {**row, "title": "Tomorrow", "date": "2026-11-15"},
+                    {**row, "title": "Carried", "date_kind": "window_start"},
+                    {**row, "title": "Unconfirmed", "source_revision": None},
+                    {
+                        **row,
+                        "title": "Ordinary",
+                        "source_title": "Template:Itn",
+                    },
+                    {
+                        **row,
+                        "title": "Future",
+                        "appeared_at": "2026-11-14T14:00:00Z",
+                    },
+                ]
+            }
+        }
+        original, saved = deepcopy(facts), deepcopy(dashboard)
+        preview = preview_recent_deaths(facts, dashboard, now=_NOW)
+        assert [item["title"] for item in preview] == ["Person"]
+        issue = Issue.parse("2027-01")
+        output = render_issue(issue, facts, recent_deaths=preview)
+        assert output["data_through"] == "2026-11-13"
+        assert output["updated_at"] == facts["updated_at"]
+        text = output["pages"][2]["text"]
+        assert "Special:PermanentLink/77|11月14日最近逝世" in text
+        assert "預計11月14日" not in text
+        layout = prepare_subpage_layout(text, issue, "announcements")
+        assert layout is not None
+        assert "最近逝世" not in layout["text"]
+        assert facts == original
+        assert dashboard == saved
+        assert not preview_recent_deaths(
+            {**facts, "complete": True}, dashboard, now=_NOW
+        )
+        assert not preview_recent_deaths(
+            {**facts, "issue": "2027-04"}, dashboard, now=_NOW
+        )
 
     @staticmethod
     def test_two_day_forecasts_preserve_actual_facts() -> None:

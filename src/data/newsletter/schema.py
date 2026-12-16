@@ -12,6 +12,7 @@ from itertools import starmap
 from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
 
+from data.articles.homepage_data import RECENT_DEATHS
 from data.newsletter.grades import QUALITY_GRADES, QUALITY_HISTORY_GRADES
 from data.newsletter.layout import valid_main_layout
 from data.newsletter.observations import OBSERVATIONS_PATH, load_observation
@@ -32,7 +33,7 @@ from shared.newsletter import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Iterable
     from pathlib import Path
 
 STAT_KEYS = ("total", "fa", "fl", "ga", "dyk", "bplus", "topics")
@@ -225,6 +226,95 @@ def _homepage_row(
             else row.get("date_kind") is None
         )
     )
+
+
+def news_source(row: dict) -> dict[str, str]:
+    """Record the exact bulletin revision for a dashboard appearance.
+
+    Returns:
+        A newsletter source for a previously verified news row.
+    """
+    return {
+        "label": row["source_title"],
+        "url": f"https://zh.wikipedia.org/w/index.php?oldid={row['source_revision']}",
+    }
+
+
+def news_source_revision(source: dict) -> int | None:
+    """Return the revision from an exact retained news source URL."""
+    match = re.fullmatch(
+        r"https://zh\.wikipedia\.org/w/index\.php\?oldid=([1-9][0-9]{0,18})",
+        source["url"],
+    )
+    return int(match[1]) if match else None
+
+
+def recent_death_revisions(sources: Iterable[dict]) -> set[int]:
+    """Identify confirmed recent deaths from retained news evidence.
+
+    Returns:
+        Exact revisions with one unambiguous bulletin title. Older
+        drafts already preserve this information in their source lists.
+    """
+    deaths, others = set(), set()
+    for source in sources:
+        if revision := news_source_revision(source):
+            group = deaths if source["label"] == RECENT_DEATHS else others
+            group.add(revision)
+    return deaths - others
+
+
+def preview_recent_deaths(
+    facts: dict, dashboard: dict | None, *, now: dt.datetime
+) -> list[dict]:
+    """Select today's verified appearances for an open issue preview.
+
+    Args:
+        facts: Saved quarterly facts without the current UTC day.
+        dashboard: Visible, validated snapshot used for forecasts.
+        now: Aware preview clock.
+
+    Returns:
+        At most one dated, source-backed appearance per title. The
+        saved observations and their coverage remain unchanged.
+    """
+    issue = Issue.parse(facts["issue"])
+    today = now.astimezone(dt.UTC).date()
+    if facts.get("complete") or not issue.start <= today < issue.end:
+        return []
+    saved = (facts.get("homepage") or {}).get("news") or []
+    seen = {row["title"] for row in saved if row["date"] == str(today)}
+    current = ((dashboard or {}).get("homepage") or {}).get("news") or []
+    selected = {}
+    for row in current:
+        revision = row.get("source_revision")
+        if type(revision) is not int or revision <= 0:
+            continue
+        if (
+            row.get("source_title") != RECENT_DEATHS
+            or row.get("date_kind") != "appearance"
+            or row.get("date") != str(today)
+            or row["title"] in seen
+        ):
+            continue
+        if (
+            row.get("appeared_at")
+            and dt.datetime.fromisoformat(row["appeared_at"]) > now
+        ):
+            continue
+        previous = selected.get(row["title"])
+        if previous is None or revision < previous["source_revision"]:
+            selected[row["title"]] = {
+                key: row[key]
+                for key in (
+                    "title",
+                    "date",
+                    "date_kind",
+                    "source_title",
+                    "source_revision",
+                )
+            }
+    return list(selected.values())
 
 
 def _homepage_facts(  # ruff: ignore[too-many-return-statements]

@@ -1175,24 +1175,14 @@
     "zh-hant": "{count}討論者"
   },
   "reviews.participant_count": {
-    "en": "{count} people",
-    "zh-hans": "{count}人讨论",
-    "zh-hant": "{count}人討論"
+    "en": "Participants: {count}",
+    "zh-hans": "参与者：{count}人",
+    "zh-hant": "參與者：{count}人"
   },
-  "reviews.participant_count_one": {
-    "en": "{count} person",
-    "zh-hans": "{count}人讨论",
-    "zh-hant": "{count}人討論"
-  },
-  "reviews.discussion_participant_count": {
-    "en": "{count} people",
-    "zh-hans": "{count}人参与",
-    "zh-hant": "{count}人參與"
-  },
-  "reviews.discussion_participant_count_one": {
-    "en": "{count} person",
-    "zh-hans": "{count}人参与",
-    "zh-hant": "{count}人參與"
+  "reviews.section_size": {
+    "en": "Discussion size: {size}",
+    "zh-hans": "讨论大小：{size}",
+    "zh-hant": "討論大小：{size}"
   },
   "reviews.fac": {
     "en": "Featured article nomination",
@@ -1244,15 +1234,30 @@
     "zh-hans": "热门条目",
     "zh-hant": "熱門條目"
   },
+  "pageviews.period": {
+    "en": "{date}: {views}",
+    "zh-hans": "{date}浏览量：{views}",
+    "zh-hant": "{date}瀏覽量：{views}"
+  },
+  "pageviews.ranked": {
+    "en": "{period} ({rank})",
+    "zh-hans": "{period}（{rank}）",
+    "zh-hant": "{period}（{rank}）"
+  },
+  "pageviews.year": {
+    "en": "{year}",
+    "zh-hans": "{year}年",
+    "zh-hant": "{year}年"
+  },
   "pageviews.views": {
     "en": "{count} views",
-    "zh-hans": "{count}次浏览",
-    "zh-hant": "{count}次瀏覽"
+    "zh-hans": "{count}次",
+    "zh-hant": "{count}次"
   },
   "pageviews.views_one": {
     "en": "{count} view",
-    "zh-hans": "{count}次浏览",
-    "zh-hant": "{count}次瀏覽"
+    "zh-hans": "{count}次",
+    "zh-hant": "{count}次"
   },
   "extracts.attribution": {
     "en": "Dashboard excerpts come from the corresponding Wikipedia pages under {license}.",
@@ -2930,14 +2935,19 @@
     "zh-hant": "更正專題橫幅模板名稱（{field}）。"
   },
   "consistency.finding.project_list_missing": {
-    "en": "Article matches the grade and is missing from the project list.",
-    "zh-hans": "条目符合评级，但未收录于专题列表。",
-    "zh-hant": "條目符合評級，但未收錄於專題清單。"
+    "en": "The article qualifies for the “{list_name}” list but is missing from it.",
+    "zh-hans": "条目符合评级，但未收录于“{list_name}”列表。",
+    "zh-hant": "條目符合評級，但未收錄於「{list_name}」清單。"
   },
   "consistency.finding.project_list_extra": {
-    "en": "Project list includes an article that does not match the grade.",
-    "zh-hans": "专题列表收录了不符评级的条目。",
-    "zh-hant": "專題清單收錄了不符評級的條目。"
+    "en": "The article appears on the “{list_name}” list but does not match the grade.",
+    "zh-hans": "“{list_name}”列表收录了不符评级的条目。",
+    "zh-hant": "「{list_name}」清單收錄了不符評級的條目。"
+  },
+  "consistency.finding.project_list_redirect": {
+    "en": "On the “{list_name}” list, “{listed}” redirects to “{article}”.",
+    "zh-hans": "“{list_name}”列表中的“{listed}”重定向至“{article}”。",
+    "zh-hant": "「{list_name}」清單中的「{listed}」重新導向至「{article}」。"
   },
   "consistency.talk": {
     "en": "Talk page",
@@ -4116,15 +4126,20 @@
     "zh-hans": "最后留言",
     "zh-hant": "最後留言"
   },
-  "reviews.started_age": {
-    "en": "Started {age}",
-    "zh-hans": "{age}发起",
-    "zh-hant": "{age}發起"
+  "reviews.started_label": {
+    "en": "Started",
+    "zh-hans": "发起",
+    "zh-hant": "發起"
   },
-  "reviews.replied_age": {
-    "en": "Last comment {age}",
-    "zh-hans": "{age}最后留言",
-    "zh-hant": "{age}最後留言"
+  "reviews.replied_label": {
+    "en": "Last comment",
+    "zh-hans": "最后留言",
+    "zh-hant": "最後留言"
+  },
+  "reviews.time_separator": {
+    "en": ": ",
+    "zh-hans": "：",
+    "zh-hant": "："
   },
   "reviews.started_time": {
     "en": "Started at {time} {event}",
@@ -4142,14 +4157,9 @@
     "zh-hant": "{count}人參與討論，{comments}條留言"
   },
   "reviews.comments": {
-    "en": "{count} comments",
-    "zh-hans": "{count}条留言",
-    "zh-hant": "{count}條留言"
-  },
-  "reviews.comments_one": {
-    "en": "{count} comment",
-    "zh-hans": "{count}条留言",
-    "zh-hant": "{count}條留言"
+    "en": "Comments: {count}",
+    "zh-hans": "留言数：{count}条",
+    "zh-hant": "留言數：{count}條"
   },
   "reports.failed_task": {
     "en": "Failed to update the {task} report",
@@ -4250,6 +4260,11 @@
     "en": "In the news",
     "zh-hans": "新闻动态",
     "zh-hant": "新聞動態"
+  },
+  "homepage.type.itn_recent_deaths": {
+    "en": "In the news (recent deaths)",
+    "zh-hans": "新闻动态（最近逝世）",
+    "zh-hant": "新聞動態（最近逝世）"
   },
   "homepage.type.otd": {
     "en": "On this day",
@@ -4381,10 +4396,70 @@
     "zh-hans": "其他",
     "zh-hant": "其他"
   },
+  "table_settings.title": {
+    "en": "Table settings",
+    "zh-hans": "表格设置",
+    "zh-hant": "表格設定"
+  },
+  "table_settings.visible": {
+    "en": "Visible columns",
+    "zh-hans": "显示字段",
+    "zh-hant": "顯示欄位"
+  },
+  "table_settings.available": {
+    "en": "Other columns",
+    "zh-hans": "其他字段",
+    "zh-hant": "其他欄位"
+  },
+  "table_settings.up": {
+    "en": "Move {column} up",
+    "zh-hans": "上移“{column}”",
+    "zh-hant": "上移「{column}」"
+  },
+  "table_settings.down": {
+    "en": "Move {column} down",
+    "zh-hans": "下移“{column}”",
+    "zh-hant": "下移「{column}」"
+  },
+  "table_settings.position": {
+    "en": "{column} is now column {position} of {total}.",
+    "zh-hans": "“{column}”已移至第{position}列，共{total}列。",
+    "zh-hant": "「{column}」已移至第{position}欄，共{total}欄。"
+  },
+  "table_settings.removed": {
+    "en": "{column} hidden.",
+    "zh-hans": "已隐藏“{column}”。",
+    "zh-hant": "已隱藏「{column}」。"
+  },
+  "table_settings.reset": {
+    "en": "Restore defaults",
+    "zh-hans": "恢复默认设置",
+    "zh-hant": "還原預設值"
+  },
+  "table_settings.restored": {
+    "en": "Default columns and order restored.",
+    "zh-hans": "已恢复默认字段和顺序。",
+    "zh-hant": "已還原預設欄位及順序。"
+  },
   "quality_authorship.authors": {
     "en": "Authors",
     "zh-hans": "作者",
     "zh-hant": "作者"
+  },
+  "quality_authorship.description": {
+    "en": "Use this list to find active video game editors you can ask for help, especially if you’re new to editing. The figures do not rank editors by merit.",
+    "zh-hans": "本表方便编者（尤其是新编者）寻找活跃的电子游戏编者，向他们请教。表中数据仅供参考，不作荣誉排名。",
+    "zh-hant": "本表方便編者（尤其是新編者）尋找活躍的電子遊戲編者，向他們請教。表中數據僅供參考，不作榮譽排名。"
+  },
+  "quality_authorship.weighted_contribution": {
+    "en": "Weighted contribution",
+    "zh-hans": "加权贡献",
+    "zh-hant": "加權貢獻"
+  },
+  "quality_authorship.weighted_hint": {
+    "en": "Each editor’s prose on each page is multiplied by the current grade weight, then summed. Unassessed, Stub and Start count 1, C 3, B 6, B+ 10, GA 15, A 21 and FA 28. Lists use the corresponding article weight.",
+    "zh-hans": "将编者在各条目的贡献篇幅乘以当前品质权重后相加。未评级、小、初为1，丙为3，乙为6，乙上为10，优良为15，甲为21，典范为28。列表采用对应条目的权重。",
+    "zh-hant": "將編者在各條目的貢獻篇幅乘以目前品質權重後相加。未評級、小、初為1，丙為3，乙為6，乙上為10，優良為15，甲為21，典範為28。列表採用對應條目的權重。"
   },
   "quality_authorship.period": {
     "en": "Contribution period",
@@ -5823,6 +5898,51 @@
     "zh-hans": "操作",
     "zh-hant": "操作"
   },
+  "consistency.repair.list_add": {
+    "en": "Add entry",
+    "zh-hans": "添加项目",
+    "zh-hant": "新增項目"
+  },
+  "consistency.repair.list_remove": {
+    "en": "Remove entry",
+    "zh-hans": "删除项目",
+    "zh-hant": "刪除項目"
+  },
+  "consistency.repair.list_redirect": {
+    "en": "Fix redirect",
+    "zh-hans": "修复重定向",
+    "zh-hant": "修復重新導向"
+  },
+  "consistency.repair.list_choose": {
+    "en": "Choose list",
+    "zh-hans": "选择列表",
+    "zh-hant": "選擇清單"
+  },
+  "consistency.repair.list_description": {
+    "en": "Review the change to {title} in the Wikipedia editor.",
+    "zh-hans": "请在维基百科编辑器中核对“{title}”的修改。",
+    "zh-hant": "請在維基百科編輯器中核對「{title}」的修改。"
+  },
+  "consistency.repair.list_date": {
+    "en": "Listing date",
+    "zh-hans": "入选日期",
+    "zh-hant": "入選日期"
+  },
+  "consistency.repair.list_section": {
+    "en": "List subsection",
+    "zh-hans": "列表小节",
+    "zh-hant": "清單小節"
+  },
+  "consistency.repair.choose_section": {
+    "en": "Choose a subsection",
+    "zh-hans": "请选择小节",
+    "zh-hant": "請選擇小節"
+  },
+  "consistency.repair.edit_summary": {
+    "en": "Edit summary",
+    "zh-hans": "编辑摘要",
+    "zh-hant": "編輯摘要"
+  },
   "consistency.repair.migrate_summary": {
     "en": "Move {source} into {target}",
     "zh-hans": "将 {source} 纳入 {target}",
@@ -6014,9 +6134,9 @@
     "zh-hant": "手動編輯"
   },
   "consistency.userscript_note": {
-    "en": "To use Repair, install or update the Aranami script in Tampermonkey and reload this page. Repair opens the proposed edit in a new Wikipedia tab. Review the changes before publishing.",
-    "zh-hans": "要使用「修复」，请在 Tampermonkey 中安装或更新 Aranami 脚本，然后刷新本页。选择「修复」会在新标签页打开维基百科编辑器。请核对预填的修改后再发布。",
-    "zh-hant": "要使用「修復」，請在 Tampermonkey 中安裝或更新 Aranami 指令碼，然後重新整理本頁。選取「修復」會在新分頁開啟維基百科編輯器。請核對預填的修改後再發佈。"
+    "en": "To preview talk-page repairs and project list edits, install or update the Aranami script in Tampermonkey and reload this page. Review the proposed changes in the new Wikipedia tab before publishing.",
+    "zh-hans": "要预览讨论页和专题列表的修复建议，请在 Tampermonkey 中安装或更新 Aranami 脚本，然后刷新本页。请在新标签页的维基百科编辑器中核对预填的修改后再发布。",
+    "zh-hant": "要預覽討論頁和專題清單的修復建議，請在 Tampermonkey 中安裝或更新 Aranami 指令碼，然後重新整理本頁。請在新分頁的維基百科編輯器中核對預填的修改後再發佈。"
   },
   "consistency.userscript_install": {
     "en": "Get the Aranami script",
@@ -6033,15 +6153,30 @@
     "zh-hans": "{title}的资料",
     "zh-hant": "{title}的資料"
   },
+  "quality_analysis.article_name": {
+    "en": "Article title",
+    "zh-hans": "条目名",
+    "zh-hant": "條目名"
+  },
   "quality_analysis.created": {
     "en": "Created",
     "zh-hans": "创建时间",
-    "zh-hant": "建立時間"
+    "zh-hant": "創建時間"
   },
   "quality_analysis.last_edited": {
     "en": "Last edited",
-    "zh-hans": "最近编辑时间",
-    "zh-hant": "最近編輯時間"
+    "zh-hans": "修订时间",
+    "zh-hant": "修訂時間"
+  },
+  "quality_analysis.creator": {
+    "en": "Creator",
+    "zh-hans": "创建者",
+    "zh-hant": "創建者"
+  },
+  "quality_analysis.last_editor": {
+    "en": "Last editor",
+    "zh-hans": "最后修订者",
+    "zh-hant": "最後修訂者"
   },
   "quality_analysis.edit_history": {
     "en": "Edit count",

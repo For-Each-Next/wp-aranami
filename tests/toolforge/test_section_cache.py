@@ -739,11 +739,27 @@ class TestDashboardReportCache(DashboardFixture):
                 **article,
                 "date_kind": "appearance",
                 "appeared_at": "2026-10-18T03:00:00Z",
+                "source_title": "Template:Itn/Recentdeaths",
+                "source_revision": 123,
             },
         ]
         self.collectors["history"].return_value = [article]
         reports = frozenset({"news_history"})
         first = self._collect(days=1, only_reports=reports)
+        (display,) = first["homepage"]["news"]
+        assert display["source_title"] == "Template:Itn/Recentdeaths"
+        assert display["source_revision"] == 123
+        self.collectors["news"].return_value = [
+            {
+                **display,
+                "appeared_at": "2026-10-18T05:00:00Z",
+                "source_revision": 125,
+            }
+        ]
+        repeated = self._collect(
+            dt.timedelta(minutes=15), days=1, only_reports=reports
+        )
+        assert repeated["homepage"]["news"] == [display]
         self.collectors["news"].return_value = []
         self.collectors["history"].return_value = []
         later = dt.timedelta(days=2)
@@ -780,22 +796,29 @@ class TestDashboardReportCache(DashboardFixture):
         record = read_snapshot(path)
         old_id = hashlib.sha256(b"prior news and history contract").hexdigest()
         record.update(config_id=old_id, attempt_config_id=old_id)
-        record["data"]["subject_contract"] = "displayed-bold-subjects:1"
-        save_snapshot(path, record)
-
         self.collectors["history"].return_value = []
         self.collectors["news"].return_value = []
-        refreshed = self._collect(
-            dt.timedelta(days=2),
-            days=1,
-            only_reports=reports,
-        )
-        assert refreshed["homepage"]["history"] == first["homepage"]["history"]
-        assert refreshed["homepage"]["news"] == []
         history_start = day + dt.timedelta(days=1)
         news_start = day + dt.timedelta(days=2)
-        assert self.collectors["history"].call_args.args[0] == history_start
-        assert self.collectors["news"].call_args.args[0] == news_start
+        for contract in ("displayed-bold-subjects:1", "displayed-bold-news:2"):
+            with self.subTest(contract=contract):
+                record["data"]["subject_contract"] = contract
+                save_snapshot(path, record)
+                refreshed = self._collect(
+                    dt.timedelta(days=2),
+                    days=1,
+                    only_reports=reports,
+                )
+                assert (
+                    refreshed["homepage"]["history"]
+                    == first["homepage"]["history"]
+                )
+                assert refreshed["homepage"]["news"] == []
+                assert (
+                    self.collectors["history"].call_args.args[0]
+                    == history_start
+                )
+                assert self.collectors["news"].call_args.args[0] == news_start
 
     def test_restart_reuses_every_report_without_constructing_clients(
         self,
@@ -906,6 +929,59 @@ class TestDashboardCapture(DashboardFixture):
         assert first["pageviews"]["items"][0]["extract"] == "旧介绍。"
         self.reader.summary.reset_mock()
         return first
+
+    def test_upgrade_daily_ranking_on_next_hourly_run(self) -> None:
+        """Honor daily eligibility across a comparison upgrade."""
+        first = self._game_ranking()
+        path = self.cache / "pageviews.json"
+        record = read_snapshot(path)
+        record.update(config_id="0" * 64, attempt_config_id="0" * 64)
+        save_snapshot(path, record)
+        self.popularity.return_value["previous_month"] = "2026-09"
+        self.popularity.return_value["items"][0].update(
+            monthly={"date": "2026-09", "views": 3333, "site_rank": 333},
+            yearly={"date": "2025", "views": 9999, "site_rank": 222},
+        )
+        reports = frozenset({"pageviews"})
+        updated = self._collect(dt.timedelta(hours=7), only_reports=reports)
+        assert updated["pageviews"]["date"] == first["pageviews"]["date"]
+        assert self.popularity.call_args.kwargs["latest"] == dt.date(
+            2026, 10, 17
+        )
+        assert validate_dashboard_snapshot(updated)
+        assert len(updated["sources"]) == 3
+        saved = self._collect(dt.timedelta(hours=8), only_reports=reports)
+        assert saved["pageviews"] == updated["pageviews"]
+        assert saved["reports"]["pageviews"] == updated["reports"]["pageviews"]
+        assert self.popularity.call_count == 2
+        saved["pageviews"]["previous_month"] = "2026-08"
+        saved["pageviews"]["items"][0]["monthly"]["date"] = "2026-08"
+        assert not validate_dashboard_snapshot(saved)
+
+    def test_midnight_keeps_current_empty_or_migrated_rankings(self) -> None:
+        """Keep the traffic clock when the project boundary advances."""
+        self.clock = dt.datetime(2026, 11, 29, 19, 5, tzinfo=dt.UTC)
+        reports = frozenset({"pageviews"})
+        cache = self.cache
+        for migrated in (False, True):
+            with self.subTest(migrated=migrated):
+                self.cache = cache / str(migrated)
+                self.popularity.return_value = self._pageviews()
+                if migrated:
+                    self.popularity.return_value["previous_month"] = "2026-10"
+                    first = self._game_ranking()
+                else:
+                    first = self._collect(only_reports=reports)
+                self.popularity.reset_mock()
+                current = self._collect(
+                    dt.timedelta(hours=5), only_reports=reports
+                )
+                self.popularity.assert_not_called()
+                assert current["pageviews"] == first["pageviews"]
+                before = first["reports"]["pageviews"]
+                after = current["reports"]["pageviews"]
+                assert after["config_id"] != before["config_id"]
+                assert after["last_success_at"] == before["last_success_at"]
 
     def test_current_ranking_refreshes_introductions_after_edits(self) -> None:
         """Keep daily counts and retry only unverified variants."""

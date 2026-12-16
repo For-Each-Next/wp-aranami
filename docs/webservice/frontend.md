@@ -152,6 +152,12 @@ cache key. Missing variants use saved Chinese or legacy text. Links keep
 the original wiki page, section and comment targets. Rendering a page
 or updating its content makes no request to Wikipedia.
 
+On `/`, the native and Vue main-page cards label a saved recent-deaths
+appearance **In the news (recent deaths)**, **新闻动态（最近逝世）** or
+**新聞動態（最近逝世）**. Headline, ongoing and unclassified appearances
+keep the usual news label. Use the same [bulletin source](../data/storage.md#news-appearance-evidence)
+in prepared pages, live updates and the `/api/dashboard` news rows.
+
 [Page routes](../../src/webservice/page_routes.json) distinguish pages
 with optional Vue views, native history pages and credits. The English
 article list and badges are also native. Use `render=html` to request
@@ -181,7 +187,7 @@ Retry with `render=html` to inspect the server response.
 | `/quality-history/`, `/quality-history-enwiki/` | Current counts by grade and independent event and article tables. Events use `grade`, `view` (added or removed), `date_from`, `date_to`, `article`, `year`, `sort`, `order`, `page` and `size`. The current list uses `title`, `case_sensitive`, `script_sensitive` (Chinese articles only), `regex`, `article_grade`, `workgroup`, `listed_from`, `listed_to`, `article_page` and `article_size`. |
 | `/badges/` | Repeat `badge` with [badge QIDs](../../src/shared/wiki_badges.py), `edition` with language codes and `zh_status` with project grades, `Other`, `NoBanner` or `Missing`. Each group defaults to all. A lone `none` value clears that group. When checked values accompany the native form's `none` marker, only the checked values count. |
 | `/checks/` | [Maintenance filters, worklists, comparison and repair responses](maintenance.md). |
-| `/newsletter/` | [Newsletter drafts](newsletter.md) by `issue=YYYY-MM` and optional `date=YYYY-MM-DD`. The alternative `feature_date` applies to January issues. Out-of-period selections return 400 and retired issues return 404. |
+| `/newsletter/` | [Newsletter drafts](newsletter.md) by `issue=YYYY-MM` and optional `date=YYYY-MM-DD`. Undated open drafts can include today's confirmed recent deaths and forecasts from the visible dashboard, keyed by the UTC day, dashboard and visibility state. The alternative `feature_date` applies to January issues. Out-of-period selections return 400 and retired issues return 404. |
 | `/newsletter/charts/{generation}/{name}`, `/newsletter/charts/{name}` | Follow generated links. The [chart registry](../../src/webservice/newsletter_charts.py) limits names to published chart images, plotting source, file-page text, legacy files and specific fonts or notices. |
 | `/monitor/` | UTC report history, `page` starting at 1 and `size` of 10, 20 or 50. Select one configured `report` or one 32-digit lowercase hexadecimal `run_id` for details. Invalid combinations return 400 and missing details return 404. |
 | `/logs/`, `/data/` | Activity and saved Parquet previews described below. |
@@ -190,6 +196,30 @@ Retry with `render=html` to inspect the server response.
 Article, history, badge and dataset pagers offer 10, 20, 50 or 100 rows
 and default to ten. See [article analysis](quality-analysis.md) for the
 meaning of each measure and the search controls.
+
+### Choose table columns
+
+The two article directories, both history pages and the badges page
+enhance their result tables with a localized **Table settings** accordion.
+Include the article and contributor detail tables, chart results,
+coverage details and distribution keys. The assessment grid remains a
+search control. The native and Vue views use the same column controls.
+Each table keeps its own order and at least one data column. The row
+number stays first on numbered tables. Use checkboxes to show or hide
+columns, buttons to move a visible column up or down and **Restore
+defaults** to recover that table's initial selection and order.
+
+Apply display changes immediately to the heading and every row, including
+rows loaded after a search, sort or page change. Keep the underlying sort
+keys, selection, page number and requests unchanged. Remember preferences
+for this browser tab by page and table. Accept only a nonempty list of
+distinct available column numbers. Use the defaults if stored preferences
+are invalid and keep controls usable in memory when storage is unavailable.
+No preference changes the URL, server cache key or public response. With
+scripts disabled the native result keeps every column. Unavailable tables
+do not offer settings.
+
+### Filter and navigate results
 
 Both article directories use the same advanced query dialog. Its numbered
 Codex accordions collect alternatives (OR) made of required or excluded
@@ -220,6 +250,16 @@ With or without a date range, show prose in thousands of Chinese
 characters or English words to one decimal place. Round source bytes
 up to whole decimal kB. Sort by the underlying counts.
 
+The Chinese project directory adds **Weighted contribution** at
+`column=6` for `view=authors`. Keep the other contributor sort keys and
+the default prose ordering. Compute [weighted totals](quality-analysis.md#check-contributor-credit)
+from the same saved grades, author evidence and confirmed filters as the
+prose column. Use the exact integer or null in the prepared and dynamic
+models, including summary author totals. Display a localized heading, a
+grouped number or a dash in native and Vue views. Missing values sort
+last. The English project directory retains its own grade scale and
+rejects this contributor sort column.
+
 On the monitor, keep the visible execution history controls in place
 when changing pages or using Back and Forward. Check the entire pager
 in the viewport at narrow and wide widths after any scroll from a
@@ -247,6 +287,14 @@ The English directory also accepts `sort=page_id`. The ordinal header
 stays outside the sort controls and the first click on any data heading
 starts that column's own order.
 
+In both directories the main article table keeps its original sort keys
+1 through 8. Keys 9 through 12 select creation time, latest edit time,
+creator and last editor respectively. English native requests accept the
+equivalent `sort=created`, `sort=last_edit`, `sort=creator` and
+`sort=last_editor`. Time columns default to newest first and names to
+alphabetical order. Missing evidence sorts last in either direction.
+Article and chart dialogs keep their existing set of sort keys.
+
 In both article directories, each grade or importance table reserves more
 than half its width for the prose length distribution. In narrow panels
 the share appears below the count. This layout applies to prepared and
@@ -262,6 +310,12 @@ catalog and cache identity as the current article list. Count all rows
 before filtering or paging. Show zero for empty grades, including when the
 whole catalog is empty. Omit the cards when the catalog is unavailable.
 A separate notice identifies unavailable historical charts and event records.
+Bind the history article, event and badge column settings to their own
+tables outside the filter forms. Keep source rows and sort links in their
+original order in the pager cache. Apply settings to each displayed page,
+including results restored from the cache or after an empty search.
+An unavailable table has no settings. The native GET parameters and
+cache keys are unchanged. Without scripting, all columns remain readable.
 Each article filter has a label above its controls. Title matching options
 follow the input and wrap as needed. At widths below 480 pixels, put both
 date range labels above their controls. Keep each pair of dates on one
@@ -376,13 +430,45 @@ Omit `file` for selection help.
 
 ## Keep a page current
 
-On the dashboard, **Quick links** at the top of **Project activity** jump
-to the visible workflow headings in their display order. Use the same
-abbreviations and fragment IDs for all languages, including AfD for
-articles and XfD for the combined page deletion group. Each link also
-names its destination in the interface language. Links wrap at narrow
-widths. An empty section has no quick links. The native document, reader
-updates and Vue view use the same saved groups.
+On `/`, **Main-page highlights** precedes **Popular articles** in the
+dashboard and both contents menus. Once the visible highlights have
+been selected, including forecasts, skip those articles when filling
+the popular list. Compare saved Chinese Wikipedia page IDs where both
+are available. Otherwise compare the original titles with spaces and
+underscores treated alike. Keep the remaining articles in their original
+rank order, including articles whose appearances were outside the
+displayed selection. If all ranked articles are already visible, omit the
+popular section and its contents links. Missing data keeps its notice.
+This display rule leaves the saved rankings and API response unchanged.
+
+**Popular articles** uses the last successful daily ranking
+refresh for its **Updated** time. A newer dashboard observation or
+refreshed introduction leaves that time unchanged. Omit the timestamp if
+it is unknown. In native HTML, conditional updates and Vue, keep the
+daily article order and show one line per measured period. The day
+comes first. Add the previous complete month and year independently
+when the article appeared in those rankings. Omit the current year from
+day and month labels. Keep each period's full ISO value in the markup.
+
+The localized period label and colon precede the linked count, followed
+by the linked site rank in parentheses when known. Each rank opens
+Topviews for the same period and original title. Daily counts open the
+30 days ending on the ranked day. Monthly counts open the 12 months
+ending on the ranked month. Annual counts open the article's creation
+month through the last complete month. Keep the annual count as text
+when either bound is missing. These links use only saved ranking data,
+with the existing dashboard locale and generation cache key.
+
+On the dashboard, **Quick links** at the top of **Project activity** list
+all workflows in display order. Keep the abbreviations and fragment IDs
+the same in all languages, including AfD for articles and XfD for the
+combined page deletion group. Give each abbreviation its localized
+title. Link only to headings with entries. Show the remaining abbreviations
+as plain gray text outside the keyboard tab order. The row wraps at narrow
+widths and remains visible when both reports confirm an empty period.
+If a report is unavailable, keep the notice and show the row only when
+there are entries to display. Native pages, reader updates and Vue use
+the same saved groups and existing dashboard cache keys.
 
 Closed cases keep their original opening date in red alongside a written
 outcome. Keep the unknown-date message when there is no opening date.
@@ -401,12 +487,19 @@ keep their existing fragment IDs. Topic titles are fourth-level headings.
 Spacing separates the groups without panel borders or tinted backgrounds.
 An empty group keeps its heading and a missing archive shows a single notice.
 
-On both the dashboard and the archive, a dotted underline spans each
-localized review or discussion time. The time button opens the same kind
-of popover as project activity with the precise time, elapsed time and
-available author. It works with a click, tap or keyboard and also on hover
-or focus with scripts. A linked last-comment label remains a separate
-link to the saved comment with its ordinary wiki title.
+On the dashboard and discussion archive, show the review link when
+applicable, then the opening time, last comment time, participant count,
+comment count and discussion size, in that order. In English and both
+Chinese scripts, put each value after its label and a colon. Omit missing
+facts independently. Show positive sections below 1,000 bytes as 0.5 kB
+and round larger sections up to whole decimal kilobytes.
+
+Only the elapsed time after the colon has a dotted underline and opens
+the popover with the precise time, elapsed time and available author.
+It works with a click, tap or keyboard and also on hover or focus with
+scripts. When a comment target is known, the **Last comment** label links
+to it separately and keeps its ordinary wiki title. Native pages, reader
+updates and Vue use the same observations and localized labels.
 
 [Reader updates](../../src/webservice/public_html/observations.js) request
 `/` or `/discussions/` with exactly one `locale` from `en`, `zh`,
@@ -452,8 +545,15 @@ same placeholders and meaning across languages.
 Follow the [Codex guidance on links and buttons](https://doc.wikimedia.org/codex/latest/style-guide/using-links-and-buttons.html)
 and its [design principles](https://doc.wikimedia.org/codex/latest/style-guide/design-principles-overview.html).
 Keep destinations as links with visible hover and keyboard feedback.
-In Checks, the manual edit link identifies that it opens a new tab with
-an external link icon and a localized hint for screen readers.
+In Checks, the manual edit link uses a neutral, white Codex button
+with an external link icon and a localized hint that it opens a new
+tab. A prepared repair retains its progressive action.
+
+Project list repairs use the same server-rendered table and details
+in native and Vue views. Keep the date and subsection controls next
+to their own action in the details. These values stay local to the
+dialog until the reader requests a preview. Do not add them to the
+page URL or hand them to another row's action.
 
 In the Article List overview, show the four named coverage buttons once
 their dialog is ready. Enter and Space open the selected details. Closing
@@ -478,6 +578,16 @@ Toolforge wikilink. The page title copies a link to the current page.
 Both omit the language choice from the copied link. Show brief feedback
 after copying and offer selected text if the clipboard is unavailable.
 Keep modified clicks and the link's context menu native.
+
+On Checks, both contents menus follow the displayed check headings,
+including the selected category on a full worklist and the talk-page
+title on a complete comparison. Keep the existing
+underscores in section IDs such as `consistency_history`. The menus
+identify the targeted section even when the link opens a finding inside
+it. The link beside a finding's title targets its details dialog. Keep
+the current filters and page in copied links after in-place navigation.
+Changing languages preserves a valid Checks fragment. No new request
+fields or cache keys are required.
 
 ## Check accessibility after changes
 

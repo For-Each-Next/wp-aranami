@@ -7,15 +7,21 @@ facts. It never requests daily wiki pages or estimates another schedule.
 from __future__ import annotations
 
 import datetime as dt
+from operator import itemgetter
 from typing import TYPE_CHECKING
 from urllib.parse import quote
 
 import polars as pl
 
 from data.articles import homepage_data
+from data.newsletter.schema import (
+    news_source,
+    news_source_revision,
+    recent_death_revisions,
+)
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Callable, Mapping
 
     from shared.newsletter import Issue
 
@@ -74,7 +80,91 @@ def _prior_section(
     )
 
 
-def collect_newsletter_homepage(  # ruff: ignore[too-many-arguments,too-many-statements,too-many-branches,complex-structure]
+def _visible_news(
+    rows: list[dict],
+    sources: list[dict],
+    withheld: Callable[[set[int]], set[int]],
+) -> tuple[list[dict], list[dict]]:
+    """Recheck the quarter's bulletins together before date selection.
+
+    Returns:
+        Visible candidates and their remaining source references.
+    """
+    proofs = [(source, news_source_revision(source)) for source in sources]
+    needed = {
+        row["source_revision"] for row in rows if row.get("source_revision")
+    }
+    needed.update(revision for _, revision in proofs if revision is not None)
+    blocked = withheld(needed)
+    return (
+        [row for row in rows if row.get("source_revision") not in blocked],
+        [source for source, revision in proofs if revision not in blocked],
+    )
+
+
+def _section_rows(section: str, rows: list[dict]) -> list[dict]:
+    """Select a single observed row for each title and UTC day.
+
+    Returns:
+        The earliest proven news start with its exact revision, or
+        the latest retained row for other homepage sections.
+
+    Raises:
+        ValueError: The section exceeds its retained row limit.
+    """
+    schema = dict.fromkeys(("title", "date", "url"), pl.String)
+    if section in {"featured", "good"}:
+        schema["kind"] = pl.String
+    elif section == "news":
+        schema["date_kind"] = pl.String
+        schema["source_revision"] = pl.Int64
+    candidates = pl.from_dicts(rows, schema=schema)
+    if section == "news":
+        candidates = candidates.filter(
+            pl.col("date_kind").is_in(["appearance", "window_start"]),
+        ).sort(
+            pl.col("date_kind") != "appearance",
+            "source_revision",
+            nulls_last=True,
+            maintain_order=True,
+        )
+    selected = candidates.unique(
+        subset=["title", "date"],
+        keep="first" if section == "news" else "last",
+    ).sort("date", "title", descending=[True, False])
+    if selected.height > _MAX_ROWS:
+        message = "Newsletter homepage appearances exceed their limit."
+        raise ValueError(message)
+    return selected.to_dicts()
+
+
+def newsletter_news(facts: dict, notices: list[dict]) -> list[dict]:
+    """Join talk dates to display revisions and add recent deaths.
+
+    Args:
+        facts: Quarterly homepage evidence for the selected project.
+        notices: Recorded news notices for this reporting period.
+
+    Returns:
+        News by descending display date, with one row per article and
+        date even when both the talk page and bulletin attest to it.
+    """
+    sources = facts["homepage_sources"]["news"]["sources"]
+    deaths = recent_death_revisions(sources)
+    rows = {(row["title"], row["date"]): row for row in notices}
+    for row in facts["homepage"]["news"] or []:
+        revision = row.get("source_revision")
+        if not revision or row.get("date_kind") != "appearance":
+            continue
+        key = row["title"], row["date"]
+        if key in rows:
+            rows[key] = {**rows[key], "source_revision": revision}
+        elif revision in deaths:
+            rows[key] = row
+    return sorted(rows.values(), key=itemgetter("date"), reverse=True)
+
+
+def collect_newsletter_homepage(  # ruff: ignore[too-many-arguments,too-many-branches,complex-structure]
     issue: Issue,
     *,
     through: dt.date,
@@ -87,6 +177,7 @@ def collect_newsletter_homepage(  # ruff: ignore[too-many-arguments,too-many-sta
     saved_homepage: Mapping | None = None,
     prior: Mapping | None = None,
     list_titles: set[str] | None = None,
+    withheld_news: Callable[[set[int]], set[int]] | None = None,
 ) -> dict:
     """Project the issue quarter from shared saved homepage evidence.
 
@@ -102,6 +193,7 @@ def collect_newsletter_homepage(  # ruff: ignore[too-many-arguments,too-many-sta
         saved_homepage: Existing dashboard snapshot with typed slots.
         prior: Previously prepared facts for the same quarter.
         list_titles: Known current article-list titles for FA/FL labels.
+        withheld_news: Visibility check for retained bulletin revisions.
 
     Returns:
         Actual quarterly lists and their retained evidence. Missing
@@ -168,6 +260,13 @@ def collect_newsletter_homepage(  # ruff: ignore[too-many-arguments,too-many-sta
                 }:
                     copied["date_kind"] = row["date_kind"]
                     copied["source_revision"] = row.get("source_revision")
+                    if (
+                        row["date_kind"] == "appearance"
+                        and row.get("source_title")
+                        in homepage_data.NEWS_SOURCES
+                        and row.get("source_revision")
+                    ):
+                        sources.append(news_source(row))
                 rows.append(copied)
                 known_kinds[row["title"], row["date"]] = copied.get("kind")
         selected = retained.filter(
@@ -240,34 +339,9 @@ def collect_newsletter_homepage(  # ruff: ignore[too-many-arguments,too-many-sta
                 }
                 for row in daily.iter_rows(named=True)
             )
-        # News also receives retained talk-event observations afterward.
-        if section == "news":
-            rows = [
-                row
-                for row in rows
-                if row.get("date_kind") in {"appearance", "window_start"}
-            ]
-        row_schema = dict.fromkeys(("title", "date", "url"), pl.String)
-        if section in {"featured", "good"}:
-            row_schema["kind"] = pl.String
-        elif section == "news":
-            row_schema["date_kind"] = pl.String
-            row_schema["source_revision"] = pl.Int64
-        rows = (
-            pl
-            .from_dicts(rows, schema=row_schema)
-            .with_columns(
-                pl.col("source_revision").min().over("title", "date")
-                if section == "news"
-                else (),
-            )
-            .unique(subset=["title", "date"], keep="last", maintain_order=True)
-            .sort("date", "title", descending=[True, False])
-            .to_dicts()
-        )
-        if len(rows) > _MAX_ROWS:
-            message = "Newsletter homepage appearances exceed their limit."
-            raise ValueError(message)
+        if section == "news" and withheld_news is not None:
+            rows, sources = _visible_news(rows, sources, withheld_news)
+        rows = _section_rows(section, rows)
         displays[section] = rows if rows or complete else None
         observations[section] = {
             "period": {"start": str(issue.start), "end": str(through)},

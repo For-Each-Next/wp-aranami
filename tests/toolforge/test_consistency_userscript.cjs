@@ -2,6 +2,7 @@
 "use strict";
 
 const assert = require("node:assert/strict");
+const { createHash } = require("node:crypto");
 const fs = require("node:fs");
 const path = require("node:path");
 const test = require("node:test");
@@ -28,7 +29,9 @@ const payload = (changes = {}) => ({schema: 2, action: {
     text: fixed, edit_summary: "Update recorded homepage appearances. [[toolforge:aranami|🌊]]", ...changes,
 }});
 
-async function openFromChecks({url = editorURL(), packet = payload(), trusted = true, fail = false} = {}) {
+async function openFromChecks({
+    url = editorURL(), packet = payload(), expected = packet, trusted = true, fail = false, choices = {},
+} = {}) {
     const expired = "repair:1000000000000-" + uuid;
     const store = new Map([[expired, {}]]);
     const calls = {prevented: false, tabs: []};
@@ -36,7 +39,9 @@ async function openFromChecks({url = editorURL(), packet = payload(), trusted = 
     const button = {dataset: {
         consistencyOpen: url,
         consistencyPacket: gzipSync(JSON.stringify(packet)).toString("base64"),
-    }, nextElementSibling: feedback};
+    }, nextElementSibling: feedback, closest: selector => selector === "[data-project-list-repair]" ? {
+        querySelector: field => ({value: choices[field], reportValidity: () => Boolean(choices[field])}),
+    } : null};
     let click;
     vm.runInNewContext(source, {
         location: {href: checks},
@@ -52,7 +57,7 @@ async function openFromChecks({url = editorURL(), packet = payload(), trusted = 
             if (fail) throw new Error("Tab unavailable");
             const opened = new URL(target);
             const stored = store.get("repair:" + opened.hash.split("=")[1]);
-            assert.deepEqual(JSON.parse(JSON.stringify(stored)), packet);
+            assert.deepEqual(JSON.parse(JSON.stringify(stored)), expected);
             calls.tabs.push({target, active: options.active});
             return {};
         },
@@ -79,6 +84,7 @@ async function run(options = {}) {
         wpPreview: {form, click: () => {calls.preview++;}},
         wpSave: {form, click: () => {calls.save++;}},
     };
+    controls.wpTextbox1.defaultValue = options.defaultText ?? controls.wpTextbox1.value;
     Object.assign(fields, options.fields);
     if (options.formAction) form.action = options.formAction;
     if (options.wrongForm) controls.wpTextbox1.form = {};
@@ -93,6 +99,11 @@ async function run(options = {}) {
     const store = options.store ?? new Map([[key, options.packet !== undefined ? options.packet : payload()]]);
     const context = {
         URL, TextEncoder, Event, location, window: {},
+        crypto: {subtle: {digest: async (algorithm, bytes) => {
+            assert.equal(algorithm, "SHA-256");
+            options.duringHash?.(controls, fields, config);
+            return createHash("sha256").update(bytes).digest();
+        }}},
         navigator: {language: options.navigatorLanguage ?? "en"},
         document: {
             documentElement: {dataset: {}, lang: options.documentLanguage ?? "en"},
@@ -247,6 +258,151 @@ test("a delayed source editor still opens the diff using the same local packet",
     assert.deepEqual(calls.reads, [key]);
     assert.equal(controls.wpTextbox1.value, fixed);
     assert.equal(calls.diff, 1);
+});
+
+const fixture = name => fs.readFileSync(path.join(__dirname, "../fixtures/consistency", name + ".wikitext"), "utf8");
+const project = "WikiProject:电子游戏/";
+const listURL = title => editorURL(title).replace("&section=0", "");
+const listPacket = (text, changes = {}) => ({schema: 2, action: {
+    id, type: "edit_project_list", operation: "add", title: project + "甲级内容", grade: "A",
+    revision_id: 201, page_id: 2, timestamp: "2026-11-02T14:00:00+00:00",
+    article: "Game", listed_title: null, date: "2026-05-10", sections: [],
+    sha256: createHash("sha256").update(text.replaceAll("\r\n", "\n")).digest("hex"),
+    edit_summary: "添加 [[:Game]]。[[toolforge:aranami|🌊]]", ...changes,
+}});
+
+function listEditor(text, changes, options = {}) {
+    const packet = listPacket(text, changes);
+    const {title} = packet.action;
+    return run({
+        packet, initialText: text, url: listURL(title) + "#aranami-repair=" + ticket,
+        formAction: wiki + "?" + new URLSearchParams({title, action: "submit"}),
+        ...options,
+        config: {wgNamespaceNumber: 102, wgPageName: title, ...options.config},
+        fields: {wpSection: undefined, ...options.fields},
+    });
+}
+
+test("a list ticket carries the editor's date and subsection into one full-page diff", async () => {
+    const text = fixture("ga-94409217");
+    const plan = {title: project + "优良条目", grade: "GA", sections: ["2020年代", "其他"]};
+    const url = listURL(plan.title);
+    const packet = listPacket(text, {...plan, date: null});
+    const expected = listPacket(text, {...plan, subsection: "2020年代"});
+    const choices = {"[data-project-list-date]": "2026-05-10", "[data-project-list-section]": "2020年代"};
+    const {calls: opened, store} = await openFromChecks({packet, expected, choices, url});
+    assert.equal(opened.tabs.length, 1);
+    const {target} = opened.tabs[0];
+    assert.equal(new URL(target).searchParams.has("section"), false);
+    const {calls, controls} = await listEditor(text, plan, {
+        url: target, store, textSelection: true, initialText: text.replaceAll("\n", "\r\n"),
+    });
+    assert.equal(calls.diff, 1);
+    assert.equal(calls.preview + calls.save + store.size, 0);
+    const next = "# {{icon|GA}} [[:模擬美景攝影]]";
+    assert.equal(controls.wpTextbox1.value, text.replace(next, "# {{icon|GA}} [[:Game]]<small>（2026-05-10）</small>\n" + next));
+    assert.equal(controls.wpSummary.value, expected.action.edit_summary);
+    assert.equal(new URL(controls.editform.action).searchParams.has("section"), false);
+    for (const invalid of [{}, {...choices, "[data-project-list-date]": "2026-02-29"},
+        {...choices, "[data-project-list-section]": "撤销内容"}]) {
+        const result = await openFromChecks({url, packet, choices: invalid});
+        assert.equal(result.store.size + result.calls.tabs.length, 0);
+        assert.ok(result.feedback.textContent);
+    }
+});
+
+test("redirect and removal preserve other entries, variant labels and dates", async () => {
+    const fa = fixture("fa-92059899");
+    const old = "BanG Dream! 少女樂團派對";
+    const redirected = await listEditor(fa, {
+        title: project + "典范内容", grade: "FA", operation: "redirect", listed_title: old, date: "2025-05-13",
+        edit_summary: "修復重定向 [[:" + old + "]] → [[:Game]]。[[toolforge:aranami|🌊]]",
+    });
+    assert.equal(redirected.calls.diff, 1);
+    assert.equal(redirected.controls.wpTextbox1.value, fa.replace("[[:" + old + "|", "[[:Game|"));
+    assert.match(redirected.controls.wpSummary.value, /修復重定向/);
+    const bp = fixture("bpca-91951615");
+    const removed = await listEditor(bp, {
+        title: project + "乙上级条目", grade: "Bplus", operation: "remove",
+        article: "哥倫比婭", listed_title: "哥倫比婭", date: "2026-03-13",
+        edit_summary: "移除 [[:哥倫比婭]]。[[toolforge:aranami|🌊]]",
+    });
+    assert.equal(removed.calls.diff, 1);
+    assert.equal(removed.controls.wpTextbox1.value, bp.replace("# {{class/icon|bplus}} [[:哥倫比婭]]<small>（2026-03-13）</small>\n", ""));
+    assert.match(removed.controls.wpSummary.value, /移除/);
+    assert.equal(redirected.calls.save + removed.calls.save, 0);
+});
+
+test("an empty grade marker is replaced on addition and restored on last removal", async () => {
+    const text = fixture("acc-91872763");
+    for (const grade of ["A", "AL"]) {
+        const prefix = "# {{class/icon|" + grade.toLowerCase() + "}} ";
+        const filled = text.replace(prefix + "（無）", prefix + "[[:Game]]<small>（2026-05-10）</small>");
+        const added = await listEditor(text, {grade}, {fields: {wpSection: {value: ""}}});
+        assert.equal(added.controls.wpTextbox1.value, filled);
+        const removed = await listEditor(filled, {grade, operation: "remove", listed_title: "Game"});
+        assert.equal(removed.controls.wpTextbox1.value, text);
+        assert.equal(added.calls.diff + removed.calls.diff, 2);
+    }
+});
+
+test("only an untouched native textarea can account for one extra trailing LF on a list", async () => {
+    const text = fixture("acc-91872763");
+    const filled = text.replace("（無）", "[[:Game]]<small>（2026-05-10）</small>");
+    for (const ending of ["", "\n"]) {
+        const {calls, controls} = await listEditor(text + ending, {}, {initialText: text + ending + "\n"});
+        assert.equal(calls.diff, 1);
+        assert.equal(controls.wpTextbox1.value, filled + ending);
+    }
+    for (const options of [
+        {initialText: text + "\n", defaultText: text}, {initialText: text + "\n\n"},
+        {initialText: text + " \n"}, {initialText: "\n" + text},
+    ]) {
+        const {calls, controls} = await listEditor(text, {}, options);
+        assert.equal(calls.changes.length + calls.diff + calls.save, 0);
+        assert.equal(controls.wpTextbox1.value, options.initialText);
+    }
+});
+
+test("full-page edits require the exact checked list and unchanged native fields through hashing", async () => {
+    const text = fixture("acc-91872763");
+    for (const options of [
+        {url: handoffURL(project + "甲级内容")}, {config: {wgNamespaceNumber: 1}},
+        {config: {wgArticleId: null}}, {config: {wgCurRevisionId: 202}},
+        {config: {wgPageName: project + "典范内容"}}, {fields: {wpSection: {value: "0"}}},
+        {fields: {editRevId: {value: "202"}}}, {fields: {wpEdittime: {value: "20261102140001"}}},
+        {initialText: text + " "}, {initialSummary: "draft"},
+        {duringHash: controls => {controls.wpTextbox1.value = "draft";}},
+        {duringHash: controls => {controls.wpSummary.value = "draft";}},
+        {duringHash: (_controls, fields) => {fields.editRevId.value = "202";}},
+    ]) {
+        const {calls, controls} = await listEditor(text, {}, options);
+        assert.equal(calls.changes.length + calls.diff + calls.preview + calls.save, 0);
+        assert.ok([text, text + " ", "draft"].includes(controls.wpTextbox1.value));
+        assert.ok(["/* */ ", "draft"].includes(controls.wpSummary.value));
+    }
+});
+
+test("an invalid, ambiguous or out-of-scope row cannot be proposed", async () => {
+    const row = "# {{class/icon|a}} [[:Old]]<small>（2026-05-10）</small>";
+    const current = "== 当前甲级条目 ==\n";
+    const remove = {operation: "remove", listed_title: "Old"};
+    for (const [text, changes] of [
+        [current + row, {article: "Old"}], [current + row, {article: "Game]]\n# [[Injected"}],
+        [current + row, {grade: "FA"}], [current + row, {title: project + "其他"}],
+        [current + row, {sha256: "0".repeat(64)}], [current + row, {...remove, date: "2026-05-11"}],
+        [current + row + "\n" + row, remove],
+        [current + row + "\n" + current + row, remove],
+        [current + "{{div col|colwidth=22em}}\n" + row, remove],
+        [current + "<!--\n" + row + "\n-->", remove],
+        [current + "=== Games ===\n" + row + "\n=== Games ===\n" + row, {sections: ["Games"], subsection: "Games"}],
+        [current + row + "\n== 参评甲级内容 ==\n" + row.replace("Old", "Candidate"), {...remove, listed_title: "Candidate"}],
+        [current + row + "\n== 撤销内容 ==\n" + row.replace("Old", "Former"), {...remove, listed_title: "Former"}],
+    ]) {
+        const {calls, controls} = await listEditor(text, changes);
+        assert.equal(calls.changes.length + calls.diff + calls.preview + calls.save, 0);
+        assert.equal(controls.wpTextbox1.value, text);
+    }
 });
 
 test("the script starts early and has no remote lookup or save action", () => {

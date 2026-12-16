@@ -162,7 +162,13 @@ def _fixtures() -> dict[str, object]:
             )
         },
         "homepage": {
-            "featured": [article],
+            "featured": [
+                {
+                    **article,
+                    "title": "Featured game",
+                    "url": title_url("Featured game"),
+                }
+            ],
             "good": [{**article, "title": "Good game", "kind": "ga"}],
             "upcoming": [
                 {
@@ -1035,16 +1041,18 @@ def write_interface_fixtures(
     snapshot["consistency"] = consistency_snapshot()["consistency"]
     snapshot["consistency"]["items"] = snapshot["consistency"]["items"][:2]
     article = snapshot["pageviews"]["items"][0]
-    article["title"] = "LongUnbrokenArticleIdentifier" * 7
-    article["assessment_class"] = None
-    article["assessment_importance"] = "unrecognized value"
-    article["extract"] = "A longer source introduction with context. " * 20
-    article["extract_zh"] = "保留中文源文与标点的简介。" * 30
-    article["extract_hant"] = "保留中文來源與標點的簡介。" * 30
+    article.update(
+        title="LongUnbrokenArticleIdentifier" * 7,
+        assessment_class=None,
+        assessment_importance="unrecognized value",
+        extract="A longer source introduction with context. " * 20,
+        extract_zh="保留中文源文与标点的简介。" * 30,
+        extract_hant="保留中文來源與標點的簡介。" * 30,
+    )
     snapshot["pageviews"]["items"].extend(
         {
             **article,
-            "title": f"Popular game {rank}",
+            "title": "Good game" if rank == 2 else f"Popular game {rank}",
             "rank": rank,
             "extract": "An introduction to this popular article.",
             "extract_zh": "热门条目的简介。",
@@ -1052,6 +1060,13 @@ def write_interface_fixtures(
         }
         for rank in range(2, 7)
     )
+    snapshot["pageviews"]["previous_month"] = "2026-09"
+    snapshot["pageviews"]["items"][0] = {
+        **article,
+        "creation_month": "2015-03",
+        "monthly": {"date": "2026-09", "views": 17_221, "site_rank": 92},
+        "yearly": {"date": "2025", "views": 683_228, "site_rank": 14},
+    }
     snapshot["reports"]["reviews"] = {
         "last_success_at": "2026-10-18T12:00:00Z",
     }
@@ -1623,31 +1638,19 @@ class ReviewPresentationTests(unittest.TestCase):
                 ] == [
                     (
                         "2026-10-07T03:04:00Z",
-                        interface.text(
-                            "reviews.started_age",
-                            age=interface.text("reviews.age_days", count=11),
-                        ),
+                        interface.text("reviews.age_days", count=11),
                     ),
                     (
                         "2026-10-16T12:00:30Z",
-                        interface.text(
-                            "reviews.replied_age",
-                            age=interface.text("reviews.age_days", count=2),
-                        ),
+                        interface.text("reviews.age_days", count=2),
                     ),
                     (
                         "2026-10-18T10:00:00Z",
-                        interface.text(
-                            "reviews.started_age",
-                            age=interface.text("reviews.age_hours", count=2),
-                        ),
+                        interface.text("reviews.age_hours", count=2),
                     ),
                     (
                         "2026-10-18T10:00:00Z",
-                        interface.text(
-                            "reviews.replied_age",
-                            age=interface.text("reviews.age_hours", count=2),
-                        ),
+                        interface.text("reviews.age_hours", count=2),
                     ),
                 ]
                 for value, tooltip, _ in review_times:
@@ -1717,11 +1720,10 @@ class ReviewPresentationTests(unittest.TestCase):
                         ),
                         time=utc_time(row["replied_at"]),
                     )
-                    phrase = interface.text("reviews.replied_age", age=compact)
                     assert read_review_times(section)[-1] == (
                         row["replied_at"],
                         tooltip,
-                        phrase,
+                        compact,
                     )
 
     def test_review_months_and_metadata_labels(self) -> None:
@@ -1764,17 +1766,17 @@ class ReviewPresentationTests(unittest.TestCase):
                 assert "#Review" in items[0]
                 started, replied = read_review_times(metadata[1])
                 assert started[2] == interface.text(
-                    "reviews.started_age",
-                    age=interface.text("reviews.age_months", count=8),
+                    "reviews.age_months", count=8
                 )
                 assert replied[2] == interface.text(
-                    "reviews.replied_age",
-                    age=interface.text("reviews.age_days", count=1),
+                    "reviews.age_days", count=1
                 )
                 assert items[3] == interface.text(
                     "reviews.participant_count", count=3
                 )
-                assert items[4] == "67\u00a0kB"
+                assert items[4] == interface.text(
+                    "reviews.section_size", size="67\u00a0kB"
+                )
 
     def test_review_ages_keep_fixed_units_and_exact_timestamps(
         self,
@@ -1823,7 +1825,7 @@ class ReviewPresentationTests(unittest.TestCase):
                         self.now,
                     )
                     review_times = read_review_times(output)
-                    for event, (value, tooltip, phrase) in zip(
+                    for event, (value, tooltip, elapsed_label) in zip(
                         ("started", "replied"),
                         review_times,
                         strict=True,
@@ -1857,9 +1859,7 @@ class ReviewPresentationTests(unittest.TestCase):
                                 count=count,
                             )
                         )
-                        assert phrase == interface.text(
-                            f"reviews.{event}_age", age=age
-                        )
+                        assert elapsed_label == age
 
     def test_known_participant_counts_survive_missing_reply_times(
         self,
@@ -1893,10 +1893,7 @@ class ReviewPresentationTests(unittest.TestCase):
                     else:
                         interface = Interface(locale)
                         visible = interface.text(
-                            "reviews.participant_count_one"
-                            if locale == "en" and count == 1
-                            else "reviews.participant_count",
-                            count=count,
+                            "reviews.participant_count", count=count
                         )
                         assert (
                             f'<li class="review-participants">{visible}</li>'
@@ -1975,6 +1972,11 @@ class ContentsNavigationTests(unittest.TestCase):
                     assert output.count('id="page-top"') == 1
                     identifiers = set(re.findall(r'\bid="([^"]+)"', output))
                     assert set(targets) <= identifiers
+                    if surface in {"checks", "consistency", "quarterly"}:
+                        assert targets[1:] == re.findall(
+                            r'<h2 id="([^"]+)">', output
+                        )
+                        assert len(targets) > 1
                     if surface == "quality-analysis" and locale == "zh-hans":
                         assert (
                             "中文维基百科电子游戏专题收录的条目与列表。"
@@ -2456,15 +2458,15 @@ class PresentationTests(unittest.TestCase):
             row["key"]: row["items"]
             for row in homepage_sections(self.data["snapshot"])
         }
+        assert list(sections) == ["recognized", "pageviews"]
         assert {item["title"] for item in sections["recognized"][:2]} == {
-            self.data["article"]["title"],
+            "Featured game",
             "Good game",
         }
         assert len(sections["pageviews"]) == 13
         assert sections["pageviews"][-1]["title"] == "Popular game 13"
         assert sections["recognized"][4]["title"] == "DYK game 2"
         assert len(self.data["snapshot"]["pageviews"]["items"]) == 13
-        assert set(sections) == {"pageviews", "recognized"}
         article = self.data["article"]
         assert article_extract(article, "zh")[1] == article["extract_zh"]
         assert article_extract({"extract": "simplified"}, "zh")[1] is None
@@ -2532,6 +2534,48 @@ class PresentationTests(unittest.TestCase):
                         )
                         assert f'<time datetime="{day}">{label}</time>' in card
         assert snapshot == original
+
+    def test_news_labels_follow_the_saved_bulletin(self) -> None:
+        """Keep recent deaths distinct in HTML and the Vue model."""
+        news = [
+            {
+                "title": name,
+                "url": f"https://zh.wikipedia.org/wiki/{name}",
+                "date": "2026-10-18",
+                "date_kind": "appearance",
+                **source,
+            }
+            for name, source in (
+                ("A", {"source_title": "Template:Itn/Recentdeaths"}),
+                ("B", {"source_title": "Template:Itn/Ongoing"}),
+                ("C", {"source_title": "Template:Itn"}),
+                ("D", {}),
+            )
+        ]
+        snapshot = {"homepage": {"news": news}}
+        for locale, recent in (
+            ("en", "In the news (recent deaths)"),
+            ("zh-hans", "新闻动态\uff08最近逝世\uff09"),
+            ("zh-hant", "新聞動態\uff08最近逝世\uff09"),
+        ):
+            with self.subTest(locale=locale):
+                ordinary = Interface(locale).text("homepage.type.itn")
+                expected = [recent, ordinary, ordinary, ordinary]
+                html = render_dashboard(snapshot, {}, {}, locale, self.now)
+                assert (
+                    re.findall(r'<li class="homepage-type">([^<]+)</li>', html)
+                    == expected
+                )
+                with browser_document("/", data_only=True):
+                    model = json.loads(
+                        render_dashboard(snapshot, {}, {}, locale, self.now)
+                    )
+                assert [
+                    card["showcase_type"]["description"]
+                    for section in model["context"]["sections"]
+                    if section["key"] == "recognized"
+                    for card in section["cards"]
+                ] == expected
 
     def test_news_date_label_uses_whole_utc_calendar_days(self) -> None:
         """Keep the News date visible across UTC midnight."""
@@ -2750,28 +2794,28 @@ class PresentationTests(unittest.TestCase):
         assert snapshot == original
 
     def _assert_popularity_period(self) -> None:
-        """Show one source date for the linked rankings."""
+        """Keep the refresh time separate from the measured day."""
         popularity = self.data["snapshot"]["pageviews"]
         popularity["date"] = "2025-10-31"
         popularity["items"][0]["views"] = 10_110
-        for locale, date_label, views_label, rank_label in (
+        self.data["snapshot"]["reports"]["pageviews"] = {
+            "last_success_at": "2025-11-01T03:42:08Z",
+        }
+        for locale, views_label, rank_label in (
             (
                 "en",
-                "Oct 31, 2025",
-                "10\N{THIN SPACE}110 views",
-                "14th site-wide",
+                "Oct 31, 2025: 10\N{THIN SPACE}110 views",
+                " (14th site-wide)",
             ),
             (
                 "zh-hans",
-                "2025年10月31日",
-                "10\N{THIN SPACE}110次浏览",
-                "全站第14名",
+                "2025年10月31日浏览量\uff1a10\N{THIN SPACE}110次",
+                "\uff08全站第14名\uff09",
             ),
             (
                 "zh-hant",
-                "2025年10月31日",
-                "10\N{THIN SPACE}110次瀏覽",
-                "全站第14名",
+                "2025年10月31日瀏覽量\uff1a10\N{THIN SPACE}110次",
+                "\uff08全站第14名\uff09",
             ),
         ):
             for rank in (14, None):
@@ -2792,22 +2836,73 @@ class PresentationTests(unittest.TestCase):
                         section,
                         re.DOTALL,
                     )[1]
-                    assert section.count('datetime="2025-10-31"') == 1
+                    assert metadata.count('datetime="2025-10-31"') == 1
                     assert (
-                        '<time class="ranking-date" datetime="2025-10-31" '
-                        f'title="2025-10-31">{date_label}</time>' in section
+                        f"{Interface(locale).text('page.updated')} "
+                        '<time datetime="2025-11-01T03:42:08Z">'
+                        "2025-11-01 03:42</time>" in section
                     )
                     assert 'class="pageviews-number"' in metadata
                     assert ('class="site-rank"' in metadata) == (
                         rank is not None
                     )
                     items = re.findall(r"<li>(.*?)</li>", metadata, re.DOTALL)
-                    assert unescape(re.sub(r"<[^>]+>", "", items[0])) == (
-                        views_label
-                    )
-                    assert len(items) == (2 if rank is not None else 1)
-                    if rank is not None:
-                        assert rank_label in items[1]
+                    assert len(items) == 1
+                    label = unescape(re.sub(r"<[^>]+>", "", items[0]))
+                    assert label == views_label + (rank_label if rank else "")
+
+    def test_daily_monthly_and_annual_rankings(self) -> None:
+        """Link each source period and preview window independently."""
+        snapshot = self.data["snapshot"]
+        popularity = snapshot["pageviews"]
+        popularity.update(date="2026-12-14", previous_month="2026-11")
+        article = popularity["items"][0]
+        article.update(
+            creation_month="2015-08",
+            views=3867,
+            site_rank=33,
+            monthly={"date": "2026-11", "views": 98_765, "site_rank": 22},
+            yearly={"date": "2025", "views": 683_228, "site_rank": 42},
+        )
+        now = dt.datetime(2026, 12, 16, tzinfo=dt.UTC)
+        output = render_dashboard(snapshot, {}, {}, "zh-hant", now)
+        body = output.split('class="reader-list ranking-list"', 1)[1]
+        rows = re.findall(r"<li>(.*?)</li>", body.split("</ul>", 1)[0])
+        assert [re.sub(r"<[^>]+>", "", row) for row in rows] == [
+            "12月14日瀏覽量\uff1a3\u2009867次\uff08全站第33名\uff09",
+            "11月瀏覽量\uff1a98\u2009765次\uff08全站第22名\uff09",
+            "2025年瀏覽量\uff1a683\u2009228次\uff08全站第42名\uff09",
+        ]
+        windows = (
+            ("2026-11-15", "2026-12-14", "2026-12-14"),
+            ("2025-12", "2026-11", "2026-11"),
+            ("2015-08", "2026-11", "2025"),
+        )
+        for row, (start, end, period) in zip(rows, windows, strict=True):
+            views, rank = [
+                urlsplit(unescape(url))
+                for url in re.findall(r'href="([^"]+)"', row)
+            ]
+            assert views.netloc == rank.netloc == "pageviews.wmcloud.org"
+            assert views.path == "/"
+            assert rank.path == "/topviews/"
+            params = parse_qs(views.query)
+            assert params["start"] == [start]
+            assert params["end"] == [end]
+            assert params["pages"] == [article["title"]]
+            assert params["project"] == ["zh.wikipedia.org"]
+            assert parse_qs(rank.query) == {
+                "project": ["zh.wikipedia.org"],
+                "date": [period],
+                "search": [article["title"]],
+            }
+
+        del article["monthly"], article["creation_month"]
+        output = render_dashboard(snapshot, {}, {}, "zh-hant", now)
+        assert "11月瀏覽量" not in output
+        assert "2025年</time>瀏覽量\uff1a683\u2009228次\uff08" in output
+        assert output.count('class="pageviews-number"') == 1
+        assert output.count('class="site-rank"') == 2
 
     def test_all_localized_dashboards(self) -> None:
         """Build escaped article pages with direct section headings."""
@@ -2996,6 +3091,7 @@ class PresentationTests(unittest.TestCase):
                     "quality_history",
                     "quality_matrix",
                     "quality_search_characters",
+                    "table_columns",
                     "table_pager",
                     "wiki_link_titles",
                     "wikitext",

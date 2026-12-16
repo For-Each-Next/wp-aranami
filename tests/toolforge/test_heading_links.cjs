@@ -36,6 +36,13 @@ test("root and nested routes preserve their actual stable destination", () => {
     assert.equal(headingWikilink("/assets/icons/credits.html", "attribution-images", "Images"), "[[toolforge:aranami/assets/icons/credits.html#attribution-images|Images]]");
 });
 
+test("checks preserve section IDs and the selected page for a finding", () => {
+    for (const id of ["consistency_history", "consistency_project_list_extra", "consistency-4fe5006b55bff90d-details"]) {
+        assert.equal(headingWikilink("/checks/", id, "結果", "?page=2&lang=zh-hant&issue=dyk"),
+            `[[toolforge:aranami/checks/?page=2&issue=dyk#${id}|結果]]`);
+    }
+});
+
 test("page headings copy the selected route without a fragment or language", () => {
     assert.equal(pageWikilink("/newsletter/", "简讯草稿", "?lang=zh-hans"), "[[toolforge:aranami/newsletter/|简讯草稿]]");
     assert.equal(pageWikilink("/newsletter/", "Drafts", "?issue=2026-11&lang=en&date=2026-11-09"), "[[toolforge:aranami/newsletter/?issue=2026-11&date=2026-11-09|Drafts]]");

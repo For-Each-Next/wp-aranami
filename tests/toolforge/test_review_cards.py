@@ -69,7 +69,7 @@ def read_review_times(section: str) -> list[tuple[str, str, str]]:
     """Read exact timestamps and descriptions from the card footer.
 
     Returns:
-        Source value, popover text and visible age.
+        Source value, popover text and the age inside the trigger.
     """
     times = []
     for indicator in re.findall(
@@ -87,7 +87,9 @@ def read_review_times(section: str) -> list[tuple[str, str, str]]:
         assert detail is not None
         assert f'popovertarget="{detail[1]}"' in time[2]
         assert f'aria-describedby="{detail[1]}"' in time[2]
-        times.append((time[1], detail[2], re.sub(r"<[^>]+>", "", time[2])))
+        trigger = re.search(r"<button\b[^>]*>(.*?)</button>", time[2])
+        assert trigger is not None
+        times.append((time[1], detail[2], trigger[1]))
     return times
 
 
@@ -133,23 +135,64 @@ class ReviewCardTests(TestCase):
                 assert utc_time(_OPENED) in times[1][1]
                 assert utc_time(_OPENED, seconds=True) not in times[1][1]
                 interface = Interface(locale)
-                label = interface.text("reviews.replied_age", age="").strip()
+                label = interface.text("reviews.replied_label")
                 assert re.search(
                     rf'<a href="{re.escape(_LATEST_URL)}"[^>]*>{label}</a>',
                     section,
                 )
-                person = interface.text(
-                    "reviews.participant_count_one", count=1
+                person = interface.text("reviews.participant_count", count=1)
+                comment = interface.text("reviews.comments", count=1)
+                size = interface.text(
+                    "reviews.section_size", size="35\u00a0kB"
                 )
-                comment = interface.text("reviews.comments_one", count=1)
                 assert (
                     f'<li class="review-participants">{person}</li>' in section
                 )
                 assert f'<li class="review-comments">{comment}</li>' in section
                 assert (
-                    '<li class="review-section-size">35\u00a0kB</li>'
-                    in section
+                    f'<li class="review-section-size">{size}</li>' in section
                 )
+
+    @staticmethod
+    def test_project_review_shows_labels_with_separate_controls() -> None:
+        """Keep the nomination, last comment and times distinct."""
+        section = _section(
+            _row(
+                review_type="acc",
+                started_at="2026-01-01T00:00:00Z",
+                latest_comment_at="2026-06-07T00:00:00Z",
+                participant_count=5,
+                comment_count=48,
+                section_bytes=67_000,
+            ),
+            "zh-hant",
+        )
+        assert ">專題甲級條目評審</a>" in section
+        assert "發起\uff1a<button " in section
+        assert (
+            f'<a href="{_LATEST_URL}" class="review-timestamp">'
+            "最後留言</a>\uff1a<button " in section
+        )
+        assert [age for _, _, age in read_review_times(section)] == [
+            "10個月前",
+            "5個月前",
+        ]
+        assert ">參與者\uff1a5人</li>" in section
+        assert ">留言數\uff1a48條</li>" in section
+        assert ">討論大小\uff1a67\u00a0kB</li>" in section
+
+    def test_discussion_sizes_use_half_kb_below_one_kb(self) -> None:
+        """Keep sub-kilobyte sizes distinct from full kilobytes."""
+        for size, expected in (
+            (1, "0.5"),
+            (540, "0.5"),
+            (999, "0.5"),
+            (1000, "1"),
+            (1001, "2"),
+        ):
+            with self.subTest(size=size):
+                section = _section(_row(section_bytes=size))
+                assert f"Discussion size: {expected}\u00a0kB" in section
 
     @staticmethod
     def test_latest_nominator_comment_is_distinct_from_response() -> None:
@@ -177,8 +220,8 @@ class ReviewCardTests(TestCase):
             _OPENED,
             _LATEST,
         ]
-        assert "1 person" in solo
-        assert "2 comments" in solo
+        assert "Participants: 1" in solo
+        assert "Comments: 2" in solo
 
     @staticmethod
     def test_legacy_reply_fallback_keeps_explicit_unknown() -> None:
@@ -211,8 +254,8 @@ class ReviewCardTests(TestCase):
         unknown = _section(row)
         assert [value for value, *_ in read_review_times(unknown)] == [_OPENED]
         assert _RESPONSE_URL not in unknown
-        assert "2 people" in unknown
-        assert "3 comments" in unknown
+        assert "Participants: 2" in unknown
+        assert "Comments: 3" in unknown
 
     @staticmethod
     def test_counts_and_size_survive_unknown_times() -> None:
@@ -224,8 +267,8 @@ class ReviewCardTests(TestCase):
         )
         section = _section(row)
         assert not read_review_times(section)
-        assert "1 person" in section
-        assert "1 comment" in section
+        assert "Participants: 1" in section
+        assert "Comments: 1" in section
         assert "35\u00a0kB" in section
         comments_only = _section(
             _row(
@@ -238,6 +281,6 @@ class ReviewCardTests(TestCase):
             ),
         )
         assert not read_review_times(comments_only)
-        assert "3 comments" in comments_only
+        assert "Comments: 3" in comments_only
         assert 'class="review-participants"' not in comments_only
         assert "kB" not in comments_only

@@ -80,7 +80,7 @@
     width: min(40%, 15rem);
 }
 
-#analysis-coverage-dialog td:nth-child(2) {
+#analysis-coverage-dialog td:is([data-column-index="1"], :nth-child(2):not([data-column-index])) {
     overflow-wrap: anywhere;
 }
 
@@ -207,6 +207,46 @@
     margin-block: var(--spacing-50) 0;
 }
 
+[data-column-settings] {
+    min-inline-size: 0;
+    margin-block-end: var(--spacing-100);
+}
+
+.column-groups {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
+    align-items: start;
+    gap: var(--spacing-100) var(--spacing-150);
+    margin-block-end: var(--spacing-100);
+    max-inline-size: var(--size-4000);
+}
+
+.column-options {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+}
+
+.column-options > li {
+    display: flex;
+    align-items: center;
+    gap: var(--spacing-25);
+    min-block-size: var(--size-200);
+    padding-block: var(--spacing-25);
+    border-block-end: 1px solid var(--border-color-subtle);
+}
+
+.column-options .analysis-checkbox {
+    flex: 1;
+    min-inline-size: 0;
+    overflow-wrap: anywhere;
+}
+
+.column-options .cdx-button {
+    flex-shrink: 0;
+    font-size: var(--font-size-large);
+}
+
 :is(.quality-history-controls, .quality-history-article-controls) {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
@@ -277,16 +317,16 @@
     overflow-wrap: anywhere;
 }
 
-:is(.quality-history-article-table, .quality-history-table) :is(th, td):nth-child(2) {
+:is(.quality-history-article-table, .quality-history-table) th[scope="row"] {
     min-inline-size: clamp(9rem, 32vi, 13rem);
 }
 
-.quality-history-article-table :is(th, td):nth-child(n + 6),
-.quality-history-table :is(th, td):last-child {
+.history-text {
     min-inline-size: 9rem;
 }
 
-:is(.quality-history-article-table, .quality-history-table) :is(th, td):nth-child(n + 3):nth-child(-n + 5) {
+:is(.quality-history-article-table, .quality-history-table) th[scope="col"]:not(.history-text),
+.history-compact {
     white-space: nowrap;
 }
 
@@ -655,35 +695,40 @@ table.quality-data-table {
     padding-inline: .4rem;
 }
 
-.quality-data-table :is(th, td):not(:nth-child(2)) {
+.quality-data-table :is(th, td):not([data-column-index="1"], :nth-child(2):not([data-column-index])) {
     inline-size: 1px;
     white-space: nowrap;
 }
 
-.quality-data-table :is(th, td):nth-child(2) {
+.quality-data-table :is(th, td):is([data-column-index="1"], :nth-child(2):not([data-column-index])) {
     min-inline-size: clamp(9rem, 45vi, 16rem);
     overflow-wrap: anywhere;
 }
 
-.quality-article-directory :is(th, td):nth-child(5),
-.quality-chart-articles :is(th, td):nth-child(5) {
+.quality-data-table:is(.quality-article-directory, .quality-chart-articles)
+    :is(th, td):is([data-column-index="4"], :nth-child(5):not([data-column-index])) {
     min-inline-size: 8.75rem;
 }
 
-.quality-author-directory :is(th, td):nth-child(2) {
+.quality-author-directory :is(th, td):is([data-column-index="1"], :nth-child(2):not([data-column-index])) {
     min-inline-size: clamp(12rem, 45vi, 16rem);
 }
 
-.analysis-directory .quality-article-directory :is(th, td):nth-child(2) {
+.analysis-directory .quality-article-directory :is(th, td):is([data-column-index="1"], :nth-child(2):not([data-column-index])) {
     inline-size: clamp(9rem, 45vi, 19rem);
 }
 
-.analysis-directory .quality-article-directory :is(th, td):nth-child(6) {
+.analysis-directory .quality-article-directory th:is([data-column-index="5"], :nth-child(6):not([data-column-index])) {
     inline-size: auto;
     min-inline-size: 8rem;
 }
 
-.analysis-directory .quality-article-directory td:nth-child(6) {
+.analysis-directory .quality-article-directory td:is(
+    [data-column-index="5"], [data-column-index="11"], [data-column-index="12"],
+    :is(:nth-child(6), :nth-child(12), :nth-child(13)):not([data-column-index])
+) {
+    inline-size: auto;
+    min-inline-size: 8rem;
     white-space: normal;
     overflow-wrap: anywhere;
 }
@@ -927,7 +972,7 @@ table.quality-data-table {
     text-align: center;
 }
 
-.analysis-editor-table tbody :is(th, td):nth-child(2) {
+.analysis-editor-table tbody :is(th, td):is([data-column-index="1"], :nth-child(2):not([data-column-index])) {
     text-align: start;
 }
 
@@ -960,6 +1005,10 @@ table.quality-data-table {
 
 #quality-authors {
     margin-top: 2.5rem;
+}
+
+.section-description {
+    color: var(--color-subtle);
 }
 
 #analysis-distribution, #analysis-years, #analysis-articles, #enwiki-directory {
@@ -1031,6 +1080,13 @@ table.quality-data-table {
 
 .analysis-pie-panel [data-quality-chart] {
     display: flow-root;
+}
+
+/* Reserve the closed settings panel between the chart and key until enhancement. */
+@media (scripting: enabled) {
+    .analysis-pie-panel [data-quality-chart] + .table-scroll {
+        padding-block-start: 4rem;
+    }
 }
 
 .analysis-pie, .analysis-pie-panel [data-quality-chart]:empty::before {
@@ -1326,23 +1382,23 @@ table.analysis-matrix {
 }
 
 /* Leave the majority of each panel for the plot, even with two panels side by side. */
-.analysis-pie-panel thead th:first-child {
+.analysis-pie-panel thead th:is([data-column-index="0"], :first-child:not([data-column-index])) {
     inline-size: 29%;
     padding-inline: 0;
 }
 
-.analysis-pie-panel thead th:nth-child(2) {
+.analysis-pie-panel thead th:is([data-column-index="1"], :nth-child(2):not([data-column-index])) {
     inline-size: 20%;
 }
 
 @container (min-width: 20rem) {
-    .analysis-pie-key thead th:first-child {
+    .analysis-pie-key thead th:is([data-column-index="0"], :first-child:not([data-column-index])) {
         inline-size: 6.5em;
     }
 }
 
 @container (min-width: 30rem) {
-    .analysis-pie-key thead th:nth-child(2) {
+    .analysis-pie-key thead th:is([data-column-index="1"], :nth-child(2):not([data-column-index])) {
         inline-size: 9em;
     }
 }

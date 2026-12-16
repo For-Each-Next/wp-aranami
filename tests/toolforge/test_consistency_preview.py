@@ -85,6 +85,27 @@ class TestConsistencyPreview(TestCase):
     """Keep exact changes visible and older hints advisory."""
 
     @staticmethod
+    def test_removed_lone_pipe_has_an_empty_value_label() -> None:
+        """Distinguish a blank anonymous value from an absent one."""
+        snapshot = consistency_snapshot()
+        before = "{{ArticleHistory\n|\n|currentstatus=GA\n}}"
+        after = (
+            "{{ArticleHistory\n|currentstatus=GA\n|maindateGA=2026-10-30\n}}"
+        )
+        _plan(snapshot, before, after, before)
+        preview = _preview(snapshot)
+        assert preview["action"]
+        change = preview["changes"][0]
+        assert change["label"] == "Remove the 1 parameter"
+        assert (change["before"]["code"], change["after"]["code"]) == (
+            "",
+            None,
+        )
+        output = render_consistency_checks(snapshot, None, None, "en")
+        assert "Empty value" in output
+        assert "Parameter absent" in output
+
+    @staticmethod
     def test_prepare_field_changes_with_surrounding_reordering() -> None:
         """Compare the verified alias after other source moves."""
         snapshot = consistency_snapshot()
@@ -224,6 +245,8 @@ class TestConsistencyPreview(TestCase):
             assert "<script>alert(1)" not in complete.text
             assert "aranami-action-id=" in complete.text
             assert "action=submit&amp;section=0" in complete.text
+            assert 'id="consistency-repair"' in complete.text
+            assert 'href="#consistency-repair"' in complete.text
             response = client.get(
                 "/api/consistency-repair",
                 params={

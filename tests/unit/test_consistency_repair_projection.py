@@ -792,6 +792,67 @@ class TestHeaderPreservation(TestCase):
         )
 
 
+class TestEmptyHistoryParameters(TestCase):
+    """Check position and content when updating an Article history."""
+
+    @staticmethod
+    def test_empty_positional_slots_keep_later_keys_and_comments() -> None:
+        """Skip blank anonymous slots without renumbering later ones."""
+        source = (
+            "{{ArticleHistory|| \r\n\t|kept|<!-- marker -->"
+            "|5=|notes= |other={{nested||value}}|}}"
+        )
+        result = render_section0_repair(_record(source))
+        assert result == (
+            "{{ArticleHistory\n"
+            "| 3          = kept\n"
+            "| 4          = <!-- marker -->\n"
+            "| 5          = \n"
+            "| notes      = \n"
+            "| other      = {{nested||value}}\n"
+            "| maindateGA = 2020-08-07\n}}"
+        )
+
+    @staticmethod
+    def test_standalone_pipe_allows_history_update() -> None:
+        """Prepare a checked edit even with a lone pipe in the lead."""
+        original = (
+            "{{ArticleHistory\n"
+            "|action1 = GAN\n"
+            "|action1date = 2015年5月30日\n"
+            "|action1link = Talk:偶像大師2#優良條目評選\n"
+            "|action1result = listed\n"
+            "|action1oldid = 35832292\n"
+            "|\n"
+            "|currentstatus = GA\n"
+            "|dykdate = 2015年5月11日\n"
+            "}}"
+        )
+        record = _record(original)
+        identity = record["id"]
+        snapshot = {
+            "consistency": {
+                "items": [{"repair_id": identity}],
+                "repair_inputs": {identity: record},
+            }
+        }
+        result = coordinator.prepare_snapshot_repairs(snapshot)["consistency"]
+        assert result["items"][0]["repair_id"] == identity
+        assert result["repair_inputs"][identity]["original_text"] == original
+        assert result["section0_repairs"][identity]["text"] == (
+            "{{ArticleHistory\n"
+            "| action1       = GAN\n"
+            "| action1date   = 2015年5月30日\n"
+            "| action1link   = Talk:偶像大師2#優良條目評選\n"
+            "| action1result = listed\n"
+            "| action1oldid  = 35832292\n"
+            "| currentstatus = GA\n"
+            "| maindateGA    = 2020-08-07\n"
+            "| dyk1date      = 2015-05-11\n"
+            "}}"
+        )
+
+
 class TestRepairSnapshotCoordination(TestCase):
     """Prepare manual output only in the runtime write path."""
 

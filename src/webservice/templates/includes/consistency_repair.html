@@ -1,11 +1,37 @@
 {% from "includes/reader_components.html" import accordion %}
-{% from "includes/consistency_action.html" import manual_edit_link with context %}
+{% from "includes/consistency_action.html" import manual_edit_link, repair_button with context %}
 {% set preview = finding.repair_preview %}
-<section class="consistency-repair" aria-labelledby="{{ finding.heading_id }}-repair">
+<section class="consistency-repair" aria-labelledby="{{ finding.heading_id }}-repair"{% if preview.list_plan %} data-project-list-repair{% endif %}>
   <h4 id="{{ finding.heading_id }}-repair">{{ preview.heading }}</h4>
   <p>{{ preview.description }}</p>
+  {% if preview.list_plan %}
+  <p>{{ t.consistency.repair.edit_summary }} <bdi lang="zh">{{ preview.action.edit_summary }}</bdi></p>
+  {% if preview.list_plan.date %}
+  <p>{{ t.consistency.repair.list_date }} <time datetime="{{ preview.list_plan.date }}">{{ preview.list_plan.date }}</time></p>
+  {% endif %}
+  {% if preview.needs_date or preview.list_plan.sections %}
+  <div class="form-layout form-columns" data-requires-script>
+    {% if preview.needs_date %}
+    <label class="form-field">
+      <span class="form-label">{{ t.consistency.repair.list_date }}</span>
+      <span class="cdx-text-input"><input class="cdx-text-input__input" type="date" min="1000-01-01" max="9999-12-31" required data-project-list-date></span>
+    </label>
+    {% endif %}
+    {% if preview.list_plan.sections %}
+    <label class="form-field">
+      <span class="form-label">{{ t.consistency.repair.list_section }}</span>
+      <select class="ui-select" data-project-list-section required>
+        {% if preview.list_plan.sections | length > 1 %}<option value="">{{ t.consistency.repair.choose_section }}</option>{% endif %}
+        {% for section in preview.list_plan.sections %}<option lang="zh" value="{{ section }}">{{ section }}</option>{% endfor %}
+      </select>
+    </label>
+    {% endif %}
+  </div>
+  {% endif %}
+  {% endif %}
   {% if preview.manual_url %}
   <div class="consistency-repair-actions">
+    {% if preview.list_plan %}{{ repair_button(preview.action) }}{% endif %}
     {{ manual_edit_link(preview.manual_url) }}
   </div>
   {% endif %}

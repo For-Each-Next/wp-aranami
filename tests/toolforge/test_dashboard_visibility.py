@@ -238,6 +238,76 @@ class TestDashboardVisibility(TestCase):
         with self.assertRaisesRegex(ValueError, "same project observation"):
             cards()
 
+    def test_annual_chart_uses_only_verified_creation_month(self) -> None:
+        """Pin a chart to the earliest edit of this public head."""
+        rows = [
+            {
+                "title": "Game",
+                "url": _WIKI + "Game",
+                "rank": 1,
+                "views": 500,
+                "yearly": {"date": "2025", "views": 18_000, "site_rank": 1},
+                "creation_month": "2014-01",
+            }
+        ]
+        self.snapshot["pageviews"] = {
+            "date": "2026-11-01",
+            "previous_month": "2026-10",
+            "limit": 12,
+            "scope": "site_top_1000",
+            "items": rows,
+            "source_url": "https://wikimedia.org/api/rest_v1/metrics/pageviews/top/zh.wikipedia.org/all-access/2026/11/01",
+        }
+        cache = ExtractCache(
+            self.path.parent / "pageview-extracts",
+            _NOW,
+            lambda *_: "Verified.",
+            membership=self.members.with_columns(
+                full_title=pl.col("page_title").str.replace_all("_", " ")
+            ),
+        )
+        cache.enrich(rows)
+
+        def cards() -> list[dict]:
+            """Return verified cards with the current history."""
+            selected = dashboard_visibility.ranking_cards(
+                self.runtime, self.snapshot, cycle=_NOW, observed=_NOW
+            )
+            assert selected
+            return selected
+
+        assert "creation_month" not in cards()[0]
+        history = pl.DataFrame({
+            "page_id": [1, 1],
+            "first_edit": [_NOW.replace(year=2025), _NOW.replace(year=2023)],
+        })
+        with patch(
+            "data.articles.revision_timeline.edit_years",
+            return_value=history,
+        ) as edits:
+            selected = cards()
+            assert edits.call_args.args[1].to_dicts() == [
+                {"page_id": 1, "head": 11}
+            ]
+            assert selected[0]["creation_month"] == "2023-11"
+            self.snapshot["pageviews"]["items"] = selected
+            self.save()
+            self.store.unavailable(11, queue=False)
+            revision_invalidations.notify(self.runtime)
+            projected = self.prepare()
+            assert projected == self.read()
+            [hidden] = projected["pageviews"]["items"]
+            assert "creation_month" not in hidden
+            assert hidden["yearly"] == rows[0]["yearly"]
+            edits.return_value = history.with_columns(first_edit=pl.lit(_NOW))
+            assert "creation_month" not in cards()[0]
+            edits.side_effect = ValueError("damaged timeline")
+            with self.assertLogs(
+                "data.caching.dashboard_visibility", level="WARNING"
+            ):
+                assert "creation_month" not in cards()[0]
+        assert rows[0]["creation_month"] == "2014-01"
+
     def test_every_public_rank_requires_a_verified_original(self) -> None:
         """Check both caches and wait for the last missing article."""
         rows = []
@@ -381,6 +451,29 @@ class TestDashboardVisibility(TestCase):
         assert limited["homepage"]["news"][1]["extract"] is None
         assert limited["reviews"]["items"] == []
         assert self.prepare() == self.read() == projected
+
+    def test_restricted_news_source_withdraws_the_appearance(self) -> None:
+        """Withdraw the card when the bulletin proof is unavailable."""
+        self.snapshot["reports"]["news_history"]["period"] = self.snapshot[
+            "period"
+        ]
+        row = {
+            "title": "Game",
+            "url": _WIKI + "Game",
+            "date": "2026-11-02",
+            "date_kind": "appearance",
+            "source_title": "Template:Itn/Recentdeaths",
+            "source_revision": 88,
+        }
+        self.snapshot["homepage"].update(news=[row], history=[])
+        self.save()
+        revision_invalidations.notify(self.runtime)
+        assert self.read()["homepage"]["news"] == []
+        assert self.prepare()["homepage"]["news"] == [row]
+        self.store.unavailable(88, queue=False)
+        revision_invalidations.notify(self.runtime)
+        assert self.prepare()["homepage"]["news"] == []
+        assert self.read()["homepage"]["news"] == []
 
     def test_alert_sources_and_tag_attribution(self) -> None:
         """Check alert evidence separately from the subject owner."""

@@ -1,4 +1,4 @@
-"""Show Article history changes from a saved section-zero proposal."""
+"""Show checked talk-page proposals and project list changes."""
 
 from __future__ import annotations
 
@@ -11,7 +11,8 @@ import mwparserfromhell
 from mwparserfromhell.nodes import Template
 
 from data.consistency import VIDEO_GAMES_BANNER
-from webservice.consistency_review import repair_link
+from shared.review_sources import QUALITY_LISTS
+from webservice.consistency_review import project_list_link, repair_link
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Iterator
@@ -48,7 +49,7 @@ def _paired_values(
 
 
 def _values(template: Template) -> dict[str, str] | None:
-    """Read one call using named-value whitespace rules.
+    """Label whitespace-only slots as empty in the field comparison.
 
     Returns:
         Literal values by name, or none when keys are ambiguous.
@@ -59,7 +60,9 @@ def _values(template: Template) -> dict[str, str] | None:
         if not name or name in values:
             return None
         value = str(parameter.value)
-        values[name] = value.strip() if parameter.showkey else value
+        values[name] = (
+            value.strip() if parameter.showkey or value.isspace() else value
+        )
     return values
 
 
@@ -290,6 +293,42 @@ def _manual_edit(title: str) -> str | None:
         "action": "submit",
         "section": 0,
     })
+
+
+def project_list_preview(
+    finding: Record, detail: Record, interface: Interface
+) -> Record | None:
+    """Describe the checked list and choices needed for an addition.
+
+    Returns:
+        A full-page editor link for a known list, with a script action
+        only when the collector retained an exact proposal for this row.
+    """
+    title = finding["checked_title"]
+    if title not in QUALITY_LISTS.values():
+        return None
+    plan = finding.get("list_repair")
+    return {
+        "summary": detail["description"],
+        "heading": interface.text(
+            "consistency.repair.ready"
+            if plan
+            else "consistency.repair.unavailable"
+        ),
+        "description": interface.text(
+            "consistency.repair.list_description", title=title
+        ),
+        "manual_url": _WIKI_EDITOR
+        + urlencode({
+            "title": title.replace(" ", "_"),
+            "action": "edit",
+        }),
+        "action": project_list_link(finding, interface) if plan else None,
+        "list_plan": plan,
+        "needs_date": bool(
+            plan and plan["operation"] == "add" and plan["date"] is None
+        ),
+    }
 
 
 def repair_preview(

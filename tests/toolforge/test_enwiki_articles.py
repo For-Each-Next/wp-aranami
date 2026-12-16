@@ -424,8 +424,8 @@ class EnglishProjectArticlesTests(TestCase):
                 custom = _cells(rows["Custom_assessments"])
                 assert custom[3] == "Local priority"
 
-    def test_last_column_links_only_saved_counterparts(self) -> None:
-        """Append Chinese title links to the shared columns."""
+    def test_directory_links_only_saved_counterparts(self) -> None:
+        """Keep counterpart links and independent editor fields."""
         save_enwiki_fixture(self.runtime)
         result = self.client.get(
             _ROUTE, params={"lang": "zh-hant", "q": "arcade", "size": "50"}
@@ -434,7 +434,7 @@ class EnglishProjectArticlesTests(TestCase):
         header = directory.split("<thead>", 1)[1].split("</thead>", 1)[0]
         assert _cells(header) == [
             "#",
-            "條目",
+            "條目名",
             "品質",
             "重要度",
             "評級時間",
@@ -442,10 +442,20 @@ class EnglishProjectArticlesTests(TestCase):
             "篇幅",
             "大小",
             "中文版條目",
+            "創建時間",
+            "修訂時間",
+            "創建者",
+            "最後修訂者",
         ]
         rows = _rows(result.text)
         lead = rows[_SERIES[0]]
-        assert _cells(lead)[-1] == "街機系列"
+        assert _cells(lead)[8:] == [
+            "街機系列",
+            "2026-11-17 00:07",
+            "2026-11-17 00:07",
+            "—",
+            "—",
+        ]
         counterpart = lead.split('class="enwiki-counterpart"', 1)[1]
         assert 'fill="#66FF66"' in counterpart
         assert 'title="優良"' in counterpart
@@ -458,11 +468,11 @@ class EnglishProjectArticlesTests(TestCase):
         ungraded = rows[_SERIES[1]].split('class="enwiki-counterpart"', 1)[1]
         assert 'href="https://zh.wikipedia.org/wiki/.gg"' in ungraded
         assert "analysis-swatch" not in ungraded
-        assert _cells(rows[_SERIES[1]])[-1] == ".gg"
+        assert _cells(rows[_SERIES[1]])[8] == ".gg"
         assert _cells(rows[_SERIES[1]])[5] == "無"
         assert re.search(r'<td data-sort="0"[^>]*>[^<]*0', rows[_SERIES[1]])
         for title in (_SERIES[2], _SERIES[3], _SERIES[4]):
-            assert not _cells(rows[title])[-1]
+            assert not _cells(rows[title])[8]
             assert _cells(rows[title])[5] == "未取得資料"
         assert 'data-sort="72"' not in rows[_SERIES[2]]
         assert 'data-sort="730"' not in rows[_SERIES[3]]
@@ -719,6 +729,9 @@ class EnglishProjectArticlesTests(TestCase):
         assert "contribution_days" not in result.text
         assert 'data-matrix-author="Threshold Editor"' in result.text
         assert 'data-contributed-prose data-sort="309"' in result.text
+        assert "data-weighted-contribution" not in result.text
+        invalid = self.client.get(directory_url(path, {**dated, "column": 6}))
+        assert invalid.status_code == HTTPStatus.BAD_REQUEST
         assert 'data-contributed-bytes data-sort="4100"' in result.text
         [main_link] = re.findall(
             r'<td data-sort="1" class="analysis-number"><a href="([^"]+)"',
@@ -796,6 +809,8 @@ class EnglishProjectArticlesTests(TestCase):
             ("importance", "asc", "BCA"),
             ("bytes", "desc", "ABC"),
             ("bytes", "asc", "BAC"),
+            ("last_edit", "desc", "BAC"),
+            ("last_edit", "asc", "ABC"),
         ):
             with self.subTest(sort=sort, order=order):
                 response = self.client.get(
@@ -883,7 +898,7 @@ class EnglishProjectArticlesTests(TestCase):
                 in result.text
             )
             assert list(_rows(result.text)) == list(titles)
-            article_column_count = 9
+            article_column_count = 13
             assert all(
                 len(_cells(row)) == article_column_count
                 for row in _rows(result.text).values()
@@ -1017,6 +1032,7 @@ class EnglishProjectArticlesTests(TestCase):
                 "page_revision": 1000 + page,
                 "talk_revision": 3000 + page,
                 "page_deleted": page_deleted,
+                "page_user": "Current Editor" if page_deleted == 0 else None,
                 "talk_deleted": talk_deleted,
             }
             for page, title, grade in (
@@ -1078,6 +1094,11 @@ class EnglishProjectArticlesTests(TestCase):
         date = f'datetime="{_EDITED.date().isoformat()}"'
         measured = 'data-sort="521"'
         assert "Threshold Editor" in _cells(public)[5]
+        assert _cells(public)[11:] == ["Other Creator", "Current Editor"]
+        assert (
+            'href="https://en.wikipedia.org/wiki/User%3ACurrent_Editor"'
+            in public
+        )
         assert date in public
         assert measured in public
         dated = directory_url(
@@ -1097,10 +1118,13 @@ class EnglishProjectArticlesTests(TestCase):
         assert 'data-total="0"' in withdrawn.text
         assert "Threshold Editor" not in withdrawn.text
         current = _rows(restricted)["Current_member"]
+        assert _cells(current)[11:] == ["—", "—"]
+        assert "Current Editor" not in restricted
         assert date not in current
         assert measured in current
         self._live_cohort(45, page_deleted=None, talk_deleted=None)
         unknown = _rows(self.client.get(_ROUTE).text)["Current_member"]
+        assert _cells(unknown)[10:] == ["—", "—", "—"]
         assert date not in unknown
         assert measured not in unknown
         assert "Threshold Editor" not in unknown

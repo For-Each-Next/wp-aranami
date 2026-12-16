@@ -5,7 +5,9 @@
 
 from __future__ import annotations
 
+import copy
 import datetime as dt
+import json
 import re
 import tempfile
 from pathlib import Path
@@ -13,6 +15,7 @@ from unittest import TestCase
 
 from starlette.testclient import TestClient
 
+from webservice.browser import browser_document
 from webservice.pages import (
     render_dashboard,
     render_discussions,
@@ -216,20 +219,20 @@ class DiscussionGroupTests(TestCase):
                         assert ("Opening editor" in tooltip[1]) == (
                             event == "started"
                         )
-                        phrase = interface.text(
-                            f"reviews.{event}_age", age=short
-                        )
+                        label = interface.text(f"reviews.{event}_label")
+                        separator = interface.text("reviews.time_separator")
                         assert f'datetime="{row[field]}"' in indicator
                         time = re.search(
                             r'<time class="review-date"[^>]*>(.*?)</time>',
                             indicator,
                         )
                         assert time is not None
-                        assert re.sub(r"<[^>]+>", "", time[1]) == phrase
+                        assert (
+                            re.sub(r"<[^>]+>", "", time[1])
+                            == label + separator + short
+                        )
+                        assert f">{short}</button>" in time[1]
                         if event == "replied":
-                            label = interface.text(
-                                "reviews.replied_age", age=""
-                            ).strip()
                             assert f">{label}</a>" in time[1]
                     assert 'class="review-timestamp"' in card
                     assert "tabindex=" not in card
@@ -302,6 +305,61 @@ class DiscussionGroupTests(TestCase):
         minimum = ["1", "2", "3", "4"]
         assert re.findall(r">Popular (\d+)</a>", output) == minimum
         assert re.findall(r">Showcase (\d+)</a>", output) == minimum
+
+    @staticmethod
+    def test_dashboard_skips_only_visible_highlights_in_rankings() -> None:
+        """Fill ranks after matching visible forecasts and articles."""
+        snapshot = _dashboard_snapshot([])
+        highlights = snapshot["homepage"]["good"]
+        highlights[1]["page_id"] = 112
+        highlights[2].update(title="遊戲", url=title_url("遊戲"))
+        ranked = snapshot["pageviews"]["items"]
+        ranked[2]["page_id"] = 112
+        for row, name in zip(
+            ranked[:5],
+            ("Scheduled game", "Showcase_1", "Moved", "Showcase 4", "游戏"),
+            strict=True,
+        ):
+            row.update(title=name, url=title_url(name))
+        ranked[3]["site_rank"] = 56
+        forecasts = {
+            "upcoming": [
+                {
+                    "title": "Scheduled game",
+                    "url": title_url("Scheduled game"),
+                    "kind": "fa",
+                    "date": "2026-11-11",
+                    "date_kind": "scheduled",
+                },
+            ]
+        }
+        original = copy.deepcopy(snapshot)
+        args = (snapshot, {}, {}, "zh-hans", _NOW)
+        for output in (
+            render_dashboard(*args, forecasts=forecasts),
+            render_reader_observations(
+                "/", snapshot, "zh-hans", _NOW, forecasts=forecasts
+            ),
+        ):
+            assert output.index('id="homepage-recognized"') < output.index(
+                'id="homepage-pageviews"'
+            )
+            links = re.findall(r'href="#homepage-(\w+)"', output)
+            assert links
+            assert links == ["recognized", "pageviews"] * (len(links) // 2)
+            popular = output.split('id="homepage-pageviews"', 1)[1]
+            assert ">Showcase 4</a>" in popular
+            assert "全站第56名" in popular
+            assert re.findall(
+                r'<li class="article-card"[^>]+ value="(\d+)"', popular
+            ) == ["4", "5", "6", "7"]
+        with browser_document("/?render=html", data_only=True):
+            model = json.loads(render_dashboard(*args, forecasts=forecasts))
+        showcase, popular = model["context"]["sections"]
+        assert showcase["key"] == "recognized"
+        assert popular["key"] == "pageviews"
+        assert [card["rank"] for card in popular["cards"]] == [4, 5, 6, 7]
+        assert snapshot == original
 
     @staticmethod
     def test_dashboard_fills_short_highlights_and_keeps_all_reviews() -> None:

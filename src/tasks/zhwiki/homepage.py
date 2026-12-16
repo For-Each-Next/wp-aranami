@@ -40,6 +40,7 @@ import polars as pl
 from mwparserfromhell.nodes import Comment, Tag, Template, Text, Wikilink
 from pywikibot.exceptions import NoPageError
 
+from data.articles.homepage_data import NEWS_SOURCES, RECENT_DEATHS
 from data.homepage_metadata import HomepageSubjects
 from shared.sources.wiki import WikiReader
 from shared.support.wikitext import COMMENT_RE, REF_RE, SELF_CLOSING_REF_RE
@@ -53,7 +54,7 @@ if TYPE_CHECKING:
 
     type HistoryReader = Callable[
         [str, dt.date, dt.date],
-        list[dict[str, str | dt.datetime]],
+        list[dict[str, str | int | dt.datetime]],
     ]
     type SnapshotReader = Callable[[str, dt.datetime], str]
     type BatchResolver = Callable[[Iterable[str]], None]
@@ -291,15 +292,28 @@ def _finish(
     frame = pl.DataFrame(
         records,
         schema=dict.fromkeys(records[0], pl.String),
-    ).unique(
-        subset=["title", "date", *(["kind"] if separate_kinds else [])],
+    )
+    return _select_appearances(
+        frame, members, slot="kind" if separate_kinds else None
+    ).to_dicts()
+
+
+def _select_appearances(
+    frame: pl.DataFrame,
+    members: set[str] | None,
+    *,
+    slot: str | None = None,
+) -> pl.DataFrame:
+    """Return unique daily subjects with their typed source evidence."""
+    frame = frame.unique(
+        subset=["title", "date", *([slot] if slot else [])],
         keep="first",
     )
     if members is not None:
         frame = frame.filter(
             pl.col("title").is_in([_title(title) for title in members]),
         )
-    return frame.sort(["date", "title"], descending=[True, False]).to_dicts()
+    return frame.sort(["date", "title"], descending=[True, False])
 
 
 def _prime_days(
@@ -706,7 +720,7 @@ def bulletin_subjects(title: str, revision: dict) -> list[str]:
         "Template:Dyk": _dyk_subjects,
         "Template:Itn": _headline_subjects,
         "Template:Itn/Ongoing": _separated_subjects,
-        "Template:Itn/Recentdeaths": _separated_subjects,
+        RECENT_DEATHS: _separated_subjects,
     }[title]
     return parsed_titles(
         title,
@@ -763,6 +777,7 @@ def _bulletin_intervals(  # ruff: ignore[too-many-arguments]
         raise ValueError(message)
     states = []
     parsed = []
+    news_source = title if title in NEWS_SOURCES else None
     for index, revision in enumerate(revisions):
         timestamp = revision.get("timestamp")
         text = revision.get("text")
@@ -773,7 +788,21 @@ def _bulletin_intervals(  # ruff: ignore[too-many-arguments]
         ):
             message = "Display history needs source text and UTC timestamps."
             raise ValueError(message)
-        states.append({"_revision": index, "_timestamp": timestamp})
+        source_revision = (
+            revision.get("revision")
+            if news_source and timestamp >= start_time
+            else None
+        )
+        if source_revision is not None and (
+            type(source_revision) is not int or not 0 < source_revision < 2**63
+        ):
+            message = "Invalid news display revision."
+            raise ValueError(message)
+        states.append({
+            "_revision": index,
+            "_timestamp": timestamp,
+            "source_revision": source_revision,
+        })
         parsed.append((index, bulletin_subjects(title, revision)))
     _prime_subjects(
         (subject for _index, titles in parsed for subject in titles),
@@ -790,6 +819,8 @@ def _bulletin_intervals(  # ruff: ignore[too-many-arguments]
         "_begin": pl.Datetime(time_zone="UTC"),
         "_until": pl.Datetime(time_zone="UTC"),
         "date_kind": pl.String,
+        "source_title": pl.String,
+        "source_revision": pl.Int64,
     }
     if not subjects:
         return pl.DataFrame(schema=schema)
@@ -807,10 +838,12 @@ def _bulletin_intervals(  # ruff: ignore[too-many-arguments]
             schema={
                 "_revision": pl.Int64,
                 "_timestamp": pl.Datetime(time_zone="UTC"),
+                "source_revision": pl.Int64,
             },
         )
         .sort("_timestamp", maintain_order=True)
         .with_columns(
+            pl.lit(news_source, dtype=pl.String).alias("source_title"),
             pl
             .col("_timestamp")
             .shift(-1)
@@ -856,22 +889,29 @@ def _bulletin_intervals(  # ruff: ignore[too-many-arguments]
 def _appearance_starts(
     intervals: list[pl.DataFrame],
     members: set[str] | None,
-) -> list[dict[str, str]]:
+    *,
+    news: bool = False,
+    separate_sources: bool = False,
+) -> list[dict[str, str | int]]:
     """Merge touching intervals to identify appearance dates.
 
     Args:
         intervals: Subject intervals from homepage display templates.
         members: Allowed canonical titles, or none for the entire wiki.
+        news: Keep the earliest confirmed news start on each UTC day.
+        separate_sources: Keep independent starts in different slots.
 
     Returns:
         Appearance starts, with window-start dates labelled explicitly.
+        Tied starts follow the same source order as the ledger.
     """
     timeline = (
         pl
         .concat(intervals)
         .sort(
-            ["title", "_begin", "date_kind", "_until"],
-            descending=[False, False, True, False],
+            ["title", "_begin", "date_kind"],
+            descending=[False, False, True],
+            maintain_order=True,
         )
         .with_columns(
             pl
@@ -891,11 +931,17 @@ def _appearance_starts(
     starts = (
         timeline
         .filter(pl.col("_new_appearance"))
-        .sort("_begin", descending=True)
+        .sort(
+            pl.col("date_kind") == "window_start",
+            "_begin",
+            descending=[False, not news],
+        )
         .select(
             "title",
             "url",
             "date_kind",
+            "source_title",
+            "source_revision",
             pl.col("_begin").dt.strftime("%Y-%m-%d").alias("date"),
             pl
             .when(pl.col("date_kind") == "appearance")
@@ -903,9 +949,12 @@ def _appearance_starts(
             .alias("appeared_at"),
         )
     )
+    selected = _select_appearances(
+        starts, members, slot="source_title" if separate_sources else None
+    )
     return [
         {key: value for key, value in row.items() if value is not None}
-        for row in _finish(starts.to_dicts(), members)
+        for row in selected.iter_rows(named=True)
     ]
 
 
@@ -1207,7 +1256,8 @@ def collect_news(  # ruff: ignore[too-many-arguments]
     resolve: Callable[[str], str] | None = None,
     resolve_many: BatchResolver | None = None,
     history: HistoryReader | None = None,
-) -> list[dict[str, str]]:
+    separate_sources: bool = False,
+) -> list[dict[str, str | int]]:
     """Find news and death subjects from actual display revisions.
 
     Args:
@@ -1219,11 +1269,14 @@ def collect_news(  # ruff: ignore[too-many-arguments]
         url: URL builder bound to the collector's existing wiki client.
         resolve_many: Optional batch primer for the canonical resolver.
         history: Complete revisions, including the last before start.
+        separate_sources: Keep each slot's first independent start for
+            the shared ledger, including ordinary news on a death day.
 
     Returns:
         Primary subjects dated by appearance, not news event dates.
         Continuous displays across headlines, ongoing news, and deaths
-        count once. Carried-in subjects have date_kind=window_start.
+        count once, retaining the opening template and known revision.
+        Carried-in subjects have date_kind=window_start.
 
     Raises:
         ValueError: The interval or display contract is unsupported.
@@ -1239,13 +1292,11 @@ def collect_news(  # ruff: ignore[too-many-arguments]
             resolve_many=resolve_many,
             history=history,
         )
-        for title in (
-            "Template:Itn",
-            "Template:Itn/Ongoing",
-            "Template:Itn/Recentdeaths",
-        )
+        for title in NEWS_SOURCES
     ]
-    return _appearance_starts(intervals, members)
+    return _appearance_starts(
+        intervals, members, news=True, separate_sources=separate_sources
+    )
 
 
 def collect_history(  # ruff: ignore[too-many-arguments]

@@ -103,6 +103,15 @@ during verification.
 | `per-article/{project}/all-access/user/{title}/daily/{start}/{end}` | Encode the raw title. Convert the caller's exclusive stop to an inclusive last date. A 404 supplies no observations. [Article fixtures](../tests/unit/test_pageviews.py) |
 | `top/{project}/all-access/{year}/{month}/{day}` | Use a UTC day or `all-days` for a calendar month. Validate up to 1,000 source ranks. Apply [Topviews](https://pageviews.wmcloud.org/topviews/) exclusions before numbering the remaining articles. [Rank fixtures](../tests/toolforge/test_pageviews.py) |
 
+For annual dashboard comparisons read the [published Topviews files](https://gitlab.wikimedia.org/repos/data-engineering/pageviews/-/blob/main/data/topviews/README.md)
+through the public GitLab raw file API for
+`data/topviews/zh.wikipedia/{year}.json` on `HEAD`. The
+[annual dataset](https://phabricator.wikimedia.org/T413393) is a JSON
+array of titles, counts and sequential ranks. Verify the project and
+year against the URL. For all site lists, limit responses to 1 MiB with
+a 10-second timeout and use the same article exclusions. Calendar years
+remain unsupported by the Analytics API top-list reader for wiki reports.
+
 The adapter records its 2026-10-18 check of Topviews'
 `config/topviews_excludes.yaml`. The filter excludes known namespace
 prefixes, main-page spellings and the configured global exception.

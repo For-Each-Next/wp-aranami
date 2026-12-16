@@ -565,11 +565,17 @@ function ArticleHeaders(context, title, showContributors = true, showDailyViews 
                 <col class="quality-column-prose" />
                 <col class="quality-column-size" />
                 {showDailyViews ? <col class="quality-column-views" /> : null}
+                {showContributors ? <>
+                    <col class="quality-column-created" />
+                    <col class="quality-column-latest" />
+                    <col class="quality-column-creator" />
+                    <col class="quality-column-last-editor" />
+                </> : null}
             </colgroup>
             <thead>
                 <tr>
                     <th scope="col">{"#"}</th>
-                    <th scope="col">{display(t.quality_authorship.article)}</th>
+                    <th scope="col">{display(showContributors ? t.quality_analysis.article_name : t.quality_authorship.article)}</th>
                     <th scope="col" data-sort-type="number">{display(t.quality_authorship.grade)}</th>
                     <th scope="col" data-sort-type="number">{display(t.quality_analysis.importance)}</th>
                     <th scope="col" data-sort-type="date">{display(t.quality_authorship.listed)}</th>
@@ -583,6 +589,12 @@ function ArticleHeaders(context, title, showContributors = true, showDailyViews 
                     {showDailyViews ? <th scope="col" data-sort-type="number">
                         {display(t.quality_analysis.daily_views)}
                     </th> : null}
+                    {showContributors ? <>
+                        <th scope="col" data-sort-type="date">{display(t.quality_analysis.created)}</th>
+                        <th scope="col" data-sort-type="date">{display(t.quality_analysis.last_edited)}</th>
+                        <th scope="col">{display(t.quality_analysis.creator)}</th>
+                        <th scope="col">{display(t.quality_analysis.last_editor)}</th>
+                    </> : null}
                 </tr>
             </thead>
         </>
@@ -681,6 +693,7 @@ function ArticleCells(context, article, number, showContributors = true, showDai
     const { t } = context;
     const { authorship, contributors, prose_characters, source_bytes, daily_views } = article;
     const date = tableAssessmentDate(article);
+    const details = article.details || article.popup;
     return (
         <>
             <td class="analysis-number">{number}</td>
@@ -733,6 +746,16 @@ function ArticleCells(context, article, number, showContributors = true, showDai
                 {daily_views == null ? null : MeasurementUnit(daily_views === 1
                     ? t.quality_analysis.daily_views_unit_one : t.quality_analysis.daily_views_unit)}
             </td> : null}
+            {showContributors ? ["created", "latest"].map(key => (
+                <td key={key} data-sort={attribute(details?.[key]?.sort ?? details?.[key]?.value ?? "")}>
+                    <DetailTime value={details?.[key]} unknown="—" />
+                </td>
+            )) : null}
+            {showContributors ? ["creator", "last_editor"].map(key => (
+                <td key={key} data-sort={attribute(article[key]?.label ?? "")}>
+                    <OptionalLink href={attribute(article[key]?.url)}>{display(article[key]?.label ?? "—")}</OptionalLink>
+                </td>
+            )) : null}
         </>
     );
 }
@@ -936,6 +959,8 @@ function ArticleDirectory(context) {
             <h2 id="analysis-articles-heading">{t.quality_analysis.articles}</h2>
             {hasContent(quality_analysis?.available) ? (
                 <>
+                    <div data-column-settings="articles" data-column-defaults="1 2 3 5 6 8"
+                        data-column-labels={JSON.stringify(t.table_settings)} hidden />
                     <div
                         class="analysis-directory"
                         data-quality-analysis={""}
@@ -1106,7 +1131,11 @@ function QualityContributors(context) {
     return (
         <section aria-labelledby="quality-authors">
             <h2 id="quality-authors">{t.quality_analysis.by_author}</h2>
+            <p class="section-description">{t.quality_authorship.description}</p>
             {quality_authorship?.available && quality_authorship.total !== undefined && <ContributionFilters t={t} />}
+            {quality_authorship?.available && (quality_authorship.total !== undefined || hasContent(quality_authorship.authors)) &&
+                <div data-column-settings="contributors" data-column-defaults="1 2 3 5 6"
+                    data-column-labels={JSON.stringify(t.table_settings)} hidden />}
             {!hasContent(quality_authorship?.available) ? (
                 <p class="context">{t.quality_authorship.unavailable}</p>
             ) : !hasContent(quality_authorship?.authors) && quality_authorship.total === undefined ? (
@@ -1137,6 +1166,7 @@ function QualityContributors(context) {
                                     <col class="quality-column-prose" />
                                     <col class="quality-column-size" />
                                     <col class="quality-column-active" />
+                                    <col class="quality-column-weighted" />
                                 </colgroup>
                                 <thead>
                                     <tr>
@@ -1151,6 +1181,9 @@ function QualityContributors(context) {
                                         <th scope="col" data-sort-type="number">{display(t.quality_analysis.source_size)}</th>
                                         <th scope="col" data-sort-type="date">
                                             {display(t.quality_authorship.latest_active)}
+                                        </th>
+                                        <th scope="col" data-sort-type="number" title={attribute(t.quality_authorship.weighted_hint)}>
+                                            {display(t.quality_authorship.weighted_contribution)}
                                         </th>
                                     </tr>
                                 </thead>
@@ -1246,6 +1279,9 @@ function QualityContributors(context) {
                                                         {display(t.data.unknown)}
                                                     </span>
                                                 )}
+                                            </td>
+                                            <td data-weighted-contribution="" data-sort={attribute(author.weighted_contribution ?? "")} class="analysis-number">
+                                                {display(author.weighted_contribution_label)}
                                             </td>
                                         </tr>
                                     ))}

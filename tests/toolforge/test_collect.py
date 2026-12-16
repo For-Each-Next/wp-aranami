@@ -283,6 +283,10 @@ class TestRevisionBoundaries(TestCase):
             )
         assert [row["text"] for row in rows] == ["1", "2", "3"]
         assert all(row["timestamp"].tzinfo is dt.UTC for row in rows)
+        assert (
+            self.reader.source_timestamps["Template:Bulletin"]
+            == rows[-1]["timestamp"]
+        )
 
     def test_overwritten_anniversary_uses_completed_day_revision(
         self,
@@ -394,6 +398,16 @@ class TestRevisionBoundaries(TestCase):
         after = dt.datetime(2026, 10, 18, tzinfo=dt.UTC)
         self.page.get.return_value = "4"
         self.page.latest_revision_id = 4
+        self.page.latest_revision = SimpleNamespace(
+            revid=4,
+            text="4",
+            timestamp=after.astimezone(dt.timezone(dt.timedelta(hours=8))),
+        )
+        timestamps = {
+            "1": before - dt.timedelta(seconds=1),
+            "3": after - dt.timedelta(seconds=1),
+            "4": after,
+        }
         with patch(
             "shared.sources.wiki.pywikibot.Page",
             return_value=self.page,
@@ -411,8 +425,32 @@ class TestRevisionBoundaries(TestCase):
                     assert self.reader.sources[title]["url"].endswith(
                         "oldid=" + expected,
                     )
+                    stamp = self.reader.source_timestamps[title]
+                    assert stamp == timestamps[expected]
+                    assert stamp.tzinfo is dt.UTC
         self.page.get.assert_called_once()
         assert self.page.revisions.call_count == 2  # ruff: ignore[magic-value-comparison]
+
+    def test_unverified_time_is_unavailable_for_script_actions(self) -> None:
+        """Read text without trusting another revision's edit time."""
+        self.page.get.return_value = "body"
+        self.page.latest_revision_id = 1
+        with patch(
+            "shared.sources.wiki.pywikibot.Page",
+            return_value=self.page,
+        ):
+            for title, revision in (
+                ("Unknown", SimpleNamespace(revid=1, text="body")),
+                (
+                    "Changed",
+                    SimpleNamespace(
+                        revid=2, text="body", timestamp=self.reader.now
+                    ),
+                ),
+            ):
+                self.page.latest_revision = revision
+                assert self.reader(title) == "body"
+                assert self.reader.source_timestamps[title] is None
 
 
 class TestTitleResolution(TestCase):
@@ -446,6 +484,13 @@ class TestTitleResolution(TestCase):
         assert reader.resolve("Intermediate") == "Game"
         assert reader.resolve("繁體名稱") == "Game"
         assert reader.resolve("missing_name") == "Missing name"
+        assert reader.source_redirects == {
+            "old_name",
+            "Old name",
+            "Intermediate",
+            "繁體名稱",
+            "简体名称",
+        }
         for title in (
             "old_name",
             "Old name",
@@ -465,6 +510,37 @@ class TestTitleResolution(TestCase):
             converttitles=True,
             formatversion=2,
         )
+
+    @staticmethod
+    def test_only_confirmed_whole_page_redirects_can_be_rewritten() -> None:
+        """Protect conversions, section links and broken targets."""
+        site = Mock()
+        site.simple_request.return_value.submit.return_value = {
+            "query": {
+                "normalized": [{"from": "game", "to": "Game"}],
+                "converted": [{"from": "遊戲", "to": "游戏"}],
+                "redirects": [
+                    {"from": "Old", "to": "Section"},
+                    {"from": "Section", "to": "Alias", "tofragment": "Plot"},
+                    {"from": "Alias", "to": "Game"},
+                    {"from": "Broken", "to": "Missing"},
+                    {"from": "Unresolved", "to": "Redirect"},
+                ],
+                "pages": [
+                    {"pageid": 1, "title": "Game"},
+                    {"pageid": 2, "title": "游戏"},
+                    {"pageid": 3, "title": "Redirect", "redirect": True},
+                    {"title": "Missing", "missing": True},
+                ],
+            },
+        }
+        reader = WikiReader(site)
+        reader.resolve_many(["game", "遊戲", "Old", "Broken", "Unresolved"])
+        assert reader.resolve("Old") == "Game"
+        assert reader.resolve("Section") == "Game"
+        assert reader.resolve("Alias") == "Game"
+        assert reader.source_redirects == {"Alias"}
+        site.simple_request.assert_called_once()
 
     @staticmethod
     def test_invalid_page_has_no_target_id_without_another_query() -> None:

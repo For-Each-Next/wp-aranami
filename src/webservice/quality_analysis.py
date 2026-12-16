@@ -29,6 +29,7 @@ from webservice.presentation import (
     Interface,
     grouped_number,
     kilobyte_label,
+    timestamp,
     title_url,
     utc_time,
 )
@@ -79,6 +80,20 @@ _GRADE_GROUPS = {
     label.code: label.article_group
     for label in _PROFILE.classes
     if label.code in _GRADES
+}
+_GROUP_WEIGHTS = {
+    "Unassessed": 1,
+    "Stub": 1,
+    "Start": 1,
+    "C": 3,
+    "B": 6,
+    "Bplus": 10,
+    "GA": 15,
+    "A": 21,
+    "FA": 28,
+}
+_GRADE_WEIGHTS = {
+    code: _GROUP_WEIGHTS[group] for code, group in _GRADE_GROUPS.items()
 }
 _DISTRIBUTION_GRADES = tuple(
     label.code
@@ -609,6 +624,42 @@ def _article_dates(row: dict, saved: dict, interface: Interface) -> dict:
     }
 
 
+def article_editor_label(name: str | None, interface: Interface) -> str | None:
+    """Label a creator or last editor consistently with main authors.
+
+    Returns:
+        The saved account name, anonymous label or a missing value.
+    """
+    if not name:
+        return None
+    if "." not in name and ":" not in name:
+        return name
+    try:
+        ip_address(name)
+    except ValueError:
+        return name
+    return interface.text("quality_analysis.anonymous_user")
+
+
+def _article_editors(saved: dict, interface: Interface) -> dict:
+    """Link publicly named creators and last editors on their wiki.
+
+    Returns:
+        Display labels and optional account links for known editors.
+    """
+    editors = {}
+    for key in ("creator", "last_editor"):
+        name = saved.get(key)
+        if label := article_editor_label(name, interface):
+            editors[key] = {
+                "label": label,
+                "url": title_url(f"User:{name}", source_wiki(interface))
+                if label == name
+                else None,
+            }
+    return editors
+
+
 def article_rows(
     data: dict,
     interface: Interface,
@@ -648,6 +699,7 @@ def article_rows(
             "grade": row["grade"],
             "listed_date": listed,
             **_article_dates(row, saved, interface),
+            **_article_editors(saved, interface),
             **(
                 {"creation_year": row["creation_year"]}
                 if "creation_year" in row
@@ -815,16 +867,27 @@ def article_edit_times(
     return created, latest
 
 
+def _edit_timestamp(value: str | None) -> dict | None:
+    """Keep the source instant and a comparable UTC key for the browser.
+
+    Returns:
+        A minute label and full sort key, or no time when unavailable.
+    """
+    if (instant := timestamp(value)) is None:
+        return None
+    return {
+        "value": value,
+        "label": utc_time(value),
+        "sort": instant.isoformat(),
+    }
+
+
 def _detail_measurements(row: dict, saved: dict) -> dict:
     """Return the measured fields shared by inline and paged dialogs."""
     created, latest = article_edit_times(row, saved)
     return {
-        "created": {"value": created, "label": utc_time(created)}
-        if created
-        else None,
-        "latest": {"value": latest, "label": utc_time(latest)}
-        if latest
-        else None,
+        "created": _edit_timestamp(created),
+        "latest": _edit_timestamp(latest),
         "activity": _edit_activity(saved.get("years", [])),
         "prose_characters": row.get("prose_characters"),
         "source_bytes": row.get("source_bytes"),
@@ -1107,7 +1170,10 @@ def catalog_article(
         proof if proof["available"] else None,
         dates["review_url"],
         main,
-        _article_details(row, saved, interface),
+        {
+            **_article_details(row, saved, interface),
+            **_article_editors(saved, interface),
+        },
         dates["assessment_date"],
         dates["listed_date_source"],
         dates["milestone_date"],
@@ -1236,42 +1302,68 @@ def main_author_directory(
     return output
 
 
+def contribution_weights(
+    articles: list[dict], interface: Interface
+) -> dict[int, int] | None:
+    """Index the current Chinese quality weights by subject page ID.
+
+    Returns:
+        One weight per page, or none for the English directory.
+    """
+    if source_wiki(interface) != "zhwiki":
+        return None
+    return {row["page_id"]: _GRADE_WEIGHTS[row["grade"]] for row in articles}
+
+
 def author_contribution_totals(
     contributions: list[tuple[int, int | None, int | None]],
     page_ids: set[int] | None,
+    weights: dict[int, int] | None = None,
 ) -> dict[str, int | None]:
-    """Sum the saved prose and byte counts within the selected cohort.
+    """Sum prose, source bytes and weighted prose in the selection.
 
     Returns:
         Totals with null for a metric lacking any measured contribution.
     """
-    prose = size = None
+    prose = size = weighted = None
     for page_id, characters, raw_bytes in contributions:
         if page_ids is not None and page_id not in page_ids:
             continue
         if characters is not None:
             prose = (prose or 0) + characters
+            if weights is not None:
+                weighted = (weighted or 0) + characters * weights[page_id]
         if raw_bytes is not None:
             size = (size or 0) + raw_bytes
-    return {"prose": prose, "bytes": size}
+    totals = {"prose": prose, "bytes": size}
+    if weights is not None:
+        totals["weighted"] = weighted
+    return totals
 
 
 def author_contribution_measurements(
     contributions: list[tuple[int, int | None, int | None]],
     page_ids: set[int] | None,
+    weights: dict[int, int] | None = None,
 ) -> dict[str, int | str | None]:
     """Measure a contributor's selected pages.
 
     Returns:
-        Attributed prose and byte totals with their display labels.
+        Attributed totals with their display labels.
     """
-    totals = author_contribution_totals(contributions, page_ids)
-    return {
+    totals = author_contribution_totals(contributions, page_ids, weights)
+    measurements = {
         "contributed_prose": totals["prose"],
         "contributed_prose_label": prose_thousands(totals["prose"]),
         "contributed_bytes": totals["bytes"],
         "contributed_bytes_label": kilobyte_label(totals["bytes"]),
     }
+    if weights is not None:
+        measurements.update(
+            weighted_contribution=totals["weighted"],
+            weighted_contribution_label=_number(totals["weighted"]),
+        )
+    return measurements
 
 
 def _author_article(article: dict, prefix: str) -> dict:
@@ -1291,6 +1383,7 @@ def prepare_author_summaries(
     authors: list[dict],
     selected_ids: set[int] | None,
     interface: Interface,
+    weights: dict[int, int] | None = None,
 ) -> None:
     """Label profiles and rank contributors by attributed prose."""
     for author in authors:
@@ -1307,7 +1400,7 @@ def prepare_author_summaries(
                 name=name,
             ),
             **author_contribution_measurements(
-                author["contributions"], selected_ids
+                author["contributions"], selected_ids, weights
             ),
         )
     authors.sort(
@@ -1349,6 +1442,7 @@ def prepare_author_articles(
         authors,
         selected_ids,
         interface,
+        contribution_weights(analysis["articles"], interface),
     )
     rows = article_rows(
         {
@@ -1563,6 +1657,7 @@ def quality_analysis_context(
             ),
             **(
                 {
+                    "contribution_weights": _GRADE_WEIGHTS,
                     "public_editors": {
                         key: row["public_editors"]
                         for key, row in data.get(

@@ -127,6 +127,50 @@ class TestConsistencyRepairSidecar(TestCase):
     """Serve complete prepared repairs with safe compact fallbacks."""
 
     @staticmethod
+    def test_retire_cached_recent_death_repairs_only() -> None:
+        """Filter old direct and mixed repairs from both saved views."""
+        data = _snapshot(3)["consistency"]
+        first, mixed, other = data["items"]
+        source = "Template:Itn/Recentdeaths"
+        first.update(source_title=source, expected_field="itndate")
+        mixed["appearance_history"] = [
+            {
+                "source_title": source,
+                "source_url": first["source_url"],
+                "field": "itndate",
+                "date": first["event_date"],
+                "observed_at": first["observed_at"],
+            }
+        ]
+        data["sources"] = [{"label": source, "url": first["source_url"]}]
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            path = root / "data/parsed/dashboard.json"
+            coordinator.save_dashboard_snapshot(path, _dashboard(data))
+            assert len(read_snapshot(path)["consistency"]["items"]) == 3
+            with TestClient(server.create_app(root)) as client:
+                public = client.get("/api/dashboard").json()["consistency"]
+                assert valid_result(public)
+                assert [item["title"] for item in public["items"]] == [
+                    other["title"]
+                ]
+                assert public["sources"] == []
+                assert public["checks"][0]["status"] == "unavailable"
+                assert public["checks"][0]["issue_count"] == 1
+                assert set(public["section0_repairs"]) == {other["repair_id"]}
+                assert set(public["repair_inputs"]) == {other["repair_id"]}
+                html = client.get("/checks/?lang=en").text
+                assert source not in html
+                assert other["repair_id"] in html
+                for item in (first, mixed):
+                    assert item["repair_id"] not in html
+                    response = client.get(
+                        "/api/consistency-repair",
+                        params={"aranami-action-id": item["repair_id"]},
+                    )
+                    assert response.status_code == HTTPStatus.NOT_FOUND
+
+    @staticmethod
     def test_history_fragments_slice_and_reuse_current_projection() -> None:
         """Project visible reports and reuse their saved inputs."""
         data = _snapshot(25)["consistency"]

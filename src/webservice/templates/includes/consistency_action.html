@@ -4,5 +4,5 @@
 {%- endmacro %}
 
 {% macro manual_edit_link(url) -%}
-<a href="{{ url }}" target="_blank" rel="noopener" class="consistency-manual-link">{{ t.consistency.repair.edit_manually }}<svg width="14" height="14" viewBox="0 0 20 20" aria-hidden="true" focusable="false"><use href="{{ asset_url('assets/icons/report-icons.svg') }}#link-external"></use></svg><span class="visually-hidden"> {{ t.nav.opens_new_tab }}</span></a>
+<a href="{{ url }}" target="_blank" rel="noopener" class="cdx-button cdx-button--fake-button cdx-button--fake-button--enabled cdx-button--action-default cdx-button--weight-normal consistency-manual-link">{{ t.consistency.repair.edit_manually }}<svg width="14" height="14" viewBox="0 0 20 20" aria-hidden="true" focusable="false"><use href="{{ asset_url('assets/icons/report-icons.svg') }}#link-external"></use></svg><span class="visually-hidden"> {{ t.nav.opens_new_tab }}</span></a>
 {%- endmacro %}

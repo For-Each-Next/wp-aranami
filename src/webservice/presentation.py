@@ -22,6 +22,7 @@ from typing import TYPE_CHECKING
 from urllib.parse import quote, urlencode, urlsplit
 
 import polars as pl
+from dateutil.relativedelta import relativedelta
 from markupsafe import Markup, escape
 from opencc import OpenCC
 
@@ -345,22 +346,24 @@ class Interface:
             value: Saved ISO calendar date or month.
             month_only: Display the month and year without a day.
             compact: Abbreviate English full dates for card metadata.
-            reference_year: Omit this year in compact English dates.
+            reference_year: Omit this year in compact dates and months.
                 Without a reference, retain every date's year.
 
         Returns:
             A localized calendar date or month label.
         """
         day = dt.date.fromisoformat(value + "-01" if month_only else value)
+        omit_year = compact and day.year == reference_year
         if self.locale != "en":
+            year = "" if omit_year else f"{day.year}年"
             suffix = "" if month_only else f"{day.day}日"
-            return f"{day.year}年{day.month}月{suffix}"
+            return f"{year}{day.month}月{suffix}"
         if compact and not month_only:
             label = f"{calendar.month_abbr[day.month]} {day.day}"
-            return (
-                label if day.year == reference_year else f"{label}, {day.year}"
-            )
+            return label if omit_year else f"{label}, {day.year}"
         month = calendar.month_name[day.month]
+        if omit_year:
+            return month
         return (
             f"{month} {day.year}"
             if month_only
@@ -1061,7 +1064,7 @@ def homepage_sections(
     *,
     forecasts: Record | None = None,
 ) -> list[Record]:
-    """Order the saved popularity ranks and homepage appearances.
+    """Put homepage appearances before saved popularity ranks.
 
     Args:
         snapshot: Saved homepage facts, possibly unavailable.
@@ -1088,16 +1091,8 @@ def homepage_sections(
     )
     views = (snapshot.get("pageviews") or {}).get("items")
     sections = [
-        (
-            "pageviews",
-            views,
-            views == [],
-        ),
-        (
-            "recognized",
-            highlights,
-            highlights == [] and all(known),
-        ),
+        ("recognized", highlights, highlights == [] and all(known)),
+        ("pageviews", views, views == []),
     ]
     return [
         {"key": key, "items": items}
@@ -1238,6 +1233,42 @@ def pageviews_url(item: Record, day: str) -> str:
         end=day,
         pages=item["title"],
     )
+
+
+def pageview_periods(
+    item: Record, pageviews: Record
+) -> Iterator[tuple[str, Record, str | None]]:
+    """Pair each saved ranking with its Pageviews Analysis window.
+
+    Yields:
+        The measured period, its counts and a link when both bounds
+        are known. The day, month and year have independent rankings.
+    """
+    day = pageviews["date"]
+    yield day, item, pageviews_url(item, day)
+
+    def monthly_link(start: str, end: str) -> str:
+        return local_url(
+            "https://pageviews.wmcloud.org/",
+            start=start,
+            end=end,
+            project="zh.wikipedia.org",
+            pages=item["title"],
+        )
+
+    if month := item.get("monthly"):
+        end = month["date"]
+        first = dt.date.fromisoformat(end + "-01") - relativedelta(months=11)
+        yield end, month, monthly_link(first.strftime("%Y-%m"), end)
+    if year := item.get("yearly"):
+        start = item.get("creation_month")
+        end = pageviews.get("previous_month")
+        url = (
+            monthly_link(start, end)
+            if start and end and start <= end
+            else None
+        )
+        yield year["date"], year, url
 
 
 def duration(

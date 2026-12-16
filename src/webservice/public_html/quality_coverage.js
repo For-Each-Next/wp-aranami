@@ -2,6 +2,7 @@
 import { groupedNumber } from "./number_format.js";
 import { applyPageAtCurrentScroll } from "./page_fragments.js";
 import { initializeLocalPager, pageWindow } from "./table_pager.js";
+import { initializeDetailColumns, originalCells } from "./table_columns.js";
 import { articleDetailLink, catalogArticle, createQualityPager, qualityMetadata } from "./quality_matrix.js";
 
 let cohortListenerInstalled = false;
@@ -46,6 +47,8 @@ export function initializeQualityCoverage() {
     const table = body.closest("table");
     const tableRegion = table.closest(".table-scroll") || table;
     const lookupColumn = table.querySelector("[data-coverage-status-column], [data-coverage-date-column]");
+    const headings = Array.from(table.tHead?.rows[0].cells ?? []);
+    let columnSettings;
     const nav = dialog.querySelector('[data-table-pager="coverage"]');
     const form = document.querySelector("[data-quality-matrix]");
     const remote = Boolean(form?.dataset.directoryUrl);
@@ -91,7 +94,7 @@ export function initializeQualityCoverage() {
             }
         } else selected = records().filter(record => record.dataset.cohort !== "0" && !articleCoverage(record)[kind]);
         if (kind === "authorship") selected.sort((left, right) =>
-            (right.cells[4].dataset.sort || "").localeCompare(left.cells[4].dataset.sort || ""));
+            (originalCells(right)[4].dataset.sort || "").localeCompare(originalCells(left)[4].dataset.sort || ""));
         total = selected.length;
     }
 
@@ -146,8 +149,13 @@ export function initializeQualityCoverage() {
             }
             return row;
         }));
-        for (const heading of dialog.querySelectorAll("[data-coverage-comparison-column]")) heading.hidden = kind !== "total";
-        if (lookupColumn) lookupColumn.hidden = kind === "total";
+        if (headings.length && columnSettings?.dataset.columnSettings !== "coverage-" + kind) {
+            for (const heading of dialog.querySelectorAll("[data-coverage-comparison-column]")) heading.hidden = kind !== "total";
+            if (lookupColumn) lookupColumn.hidden = kind === "total";
+            columnSettings = initializeDetailColumns(table, "coverage-" + kind, nav,
+                headings.filter((heading, index) => index < 2 || !heading.hidden));
+        }
+        if (columnSettings) columnSettings.hidden = !total;
         empty.hidden = total > 0;
         empty.textContent = labels.no_missing;
         if (kind === "total") {
@@ -176,6 +184,7 @@ export function initializeQualityCoverage() {
             pager.setLoading(true, button);
         } else {
             tableRegion.hidden = true;
+            if (columnSettings) columnSettings.hidden = true;
             nav.hidden = true;
             empty.hidden = true;
             loading.hidden = false;

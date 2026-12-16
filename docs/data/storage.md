@@ -65,6 +65,64 @@ column declarations and digest of ordered source rows. Schema 2 stores
 redirect flag. [Report provenance](../../src/data/observations.py) records the
 selected snapshot and consumed page and revision keys.
 
+## Dashboard traffic
+
+The schema 2 `pageviews.json` candidate and `dashboard.json` selection
+keep the daily top list's date and counts. `previous_month` is the last
+complete UTC month (`YYYY-MM`) before the successful observation.
+Each matching daily item can include `monthly` and `yearly` objects with
+the period `date` (`YYYY-MM` or `YYYY`), nonnegative integer `views` and
+positive article-only `site_rank` up to 1,000. Each period has its own
+[source](../development.md#pageviews-reference-cases). Preserve earlier
+daily-only snapshots. The next successful download replaces them.
+
+On publication a yearly item can gain `creation_month` (`YYYY-MM`) from
+the earliest UTC edit in the retained Chinese article timeline for its
+exact, visible page and revision. Omit the month if the history is
+missing, unverified or later than the ranked year. Recheck the evidence
+when reusing a ranking.
+
+## News appearance evidence
+
+The [homepage ledger](../../src/data/articles/homepage_data.py) uses
+`source_title` and `source_revision` to identify the bulletin behind an
+`itndate`. The [dashboard](../../src/data/website.py) also stores these
+fields on news rows. Accept only `Template:Itn`, `Template:Itn/Ongoing`
+and `Template:Itn/Recentdeaths`. A positive integer revision belongs to
+the selected appearance start. A display already in progress at the
+window boundary cannot establish its first revision. Older dashboard
+rows without source information remain readable as ordinary news.
+
+Quarterly newsletter rows keep the chosen `source_revision`. The
+`homepage_sources.news.sources` list pairs each source title with its
+exact `https://zh.wikipedia.org/w/index.php?oldid=…` URL. Read the
+subsection from that revision's unique label. Missing or conflicting
+labels leave a plain news date. Existing captures use the same format.
+Today's supplemental preview rows are never written to the archive.
+
+## Project list proposals
+
+The [consistency report](../../src/data/consistency.py) can retain
+`list_repair` on a `project_list_missing` or `project_list_extra` finding.
+The Parquet finding's `extensions` field stores this optional object.
+Its `page_id`, UTC `timestamp` and lowercase `sha256` identify the list
+at the finding's `checked_title` and `checked_revision`. Hash the entire
+original UTF-8 text with LF line endings, retaining trailing newlines.
+In the browser handoff, require positive page and revision IDs within
+JavaScript's safe integer range. Record the list timestamp with seconds
+and an explicit UTC offset matching `checked_timestamp`.
+Keep the source text out of the proposal. The finding's own `page_id`
+and `title` identify the current article.
+
+Accept only the audited FA, FL, A, AL, GA and Bplus `grade` values for
+their respective lists. An `add` operation has a null `listed_title`,
+an ISO calendar `date` when known and the ordered `sections` containing
+current entries for that grade. A flat section needs no choices. Keep
+at most 64 distinct labels of up to 120 characters each. A `remove` or
+`redirect` operation requires the original link target without the
+initial colon and surrounding spaces, its listed date and no choices.
+Older findings without the extension remain readable for manual review.
+
 ## Quality history projections
 
 The [history writer](../../src/data/articles/quality_history.py) prepares
@@ -202,6 +260,20 @@ migration before replacing legacy data.
 Ordinary reads reject damaged generations. A repair-enabled checkpoint read can
 use a verified predecessor or, where supported, find a validated `saved` or
 `unchanged` generation. Avoid editing selected files in place.
+
+### Article edit metadata
+
+The Chinese [article details](../../src/data/articles/quality_details.py)
+reuse the selected project membership at the cohort's observation time.
+Match the article page ID and revision ID before retaining the public
+head's UTC `latest_at` and optional `last_editor` in the existing report
+metadata. Unavailable membership leaves history-based times intact.
+The English directory selects the same fields directly from membership.
+The daily fallback lacks actor evidence. Both directories use the
+separate creator observation for the exact article head. Never infer
+an editor from the order of the public contributor list. Missing or
+restricted actors remain unknown. Existing reports without the optional
+editor field stay readable until refreshed.
 
 ### Daily contributions in the Chinese directory
 

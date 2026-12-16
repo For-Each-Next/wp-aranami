@@ -435,6 +435,38 @@ class ReaderObservationTests(TestCase):
 class DashboardDocumentTests(TestCase):
     """Separate frontend JSON from background Parquet observations."""
 
+    def test_news_sources_require_a_matching_slot_and_revision(self) -> None:
+        """Read legacy displays and reject misplaced source records."""
+        value = _document()
+        value["reports"]["news_history"]["period"] = value["period"]
+        row = {
+            "title": "Person",
+            "url": "https://zh.wikipedia.org/wiki/Person",
+            "date": "2026-11-02",
+            "date_kind": "appearance",
+        }
+        value["homepage"].update(news=[row], history=[])
+        assert validate_dashboard_snapshot(value)
+        row.update(
+            source_title="Template:Itn/Recentdeaths", source_revision=42
+        )
+        assert validate_dashboard_snapshot(value)
+        for invalid in (
+            {"source_title": "Template:Unrelated"},
+            {"source_revision": True},
+            {"source_revision": "42"},
+            {"source_revision": 0},
+            {"source_revision": 2**63},
+            {"date_kind": "window_start"},
+            {"date": None},
+            {"date": "2026-11-03"},
+        ):
+            with self.subTest(invalid=invalid):
+                value["homepage"]["news"] = [{**row, **invalid}]
+                assert not validate_dashboard_snapshot(value)
+        value["homepage"].update(news=[], history=[row])
+        assert not validate_dashboard_snapshot(value)
+
     @staticmethod
     def test_legacy_api_omits_forecast_rows() -> None:
         """Keep older schedules saved and show observed displays."""

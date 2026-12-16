@@ -8,15 +8,18 @@ excluded. Unsupported markup never establishes emptiness.
 from __future__ import annotations
 
 import datetime as dt
+import hashlib
+import json
 import logging
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 
 import mwparserfromhell
 import polars as pl
 from pywikibot import Page
 
+from data.consistency import Evidence, valid_list_repair
 from shared.assessment_profiles import assessment_profile
 from shared.review_sources import QUALITY_LISTS
 from tasks.consistency_evidence import (
@@ -35,7 +38,23 @@ if TYPE_CHECKING:
 _LOGGER = logging.getLogger(__name__)
 _MAX_BYTES = 1024 * 1024
 _MAX_ROWS = 3000
-_LIST_SCHEMA = {"title": pl.String, "listed_class": pl.String}
+_LIST_SCHEMA = {
+    "title": pl.String,
+    "listed_class": pl.String,
+    "listed_target": pl.String,
+    "listed_date": pl.String,
+    "subsection": pl.String,
+}
+_ICON = re.compile(
+    r"\s*#\s+\{\{\s*(?:class/)?icon\s*\|\s*([a-z]+)\s*}}\s*(.+)",
+    re.IGNORECASE,
+)
+_ENTRY = re.compile(
+    r"\[\[\s*+:?\s*+([^\[\]{}|#<>]+)(?:\|[^\[\]<>|]+)?\]\]\s*"
+    r"<small>\s*\uff08([1-9][0-9]{3}-[0-9]{2}-[0-9]{2})\uff09\s*</small>\s*",
+    re.IGNORECASE,
+)
+_SUBSECTION = re.compile(r"(={3,6})([^=]+)\1")
 
 
 @dataclass(frozen=True, slots=True)
@@ -77,81 +96,80 @@ LIST_CONTRACTS = (
 )
 
 
-def _row_title(line: str, site: BaseSite, grade: str) -> str | None:
-    """Validate one audited row and return its subject or empty marker.
+def _entry(
+    line: str, site: BaseSite, grade: str
+) -> tuple[str, str, str] | None:
+    """Validate one audited row and retain its original link and date.
 
     Returns:
-        Canonical subject title, or null for the explicit empty marker.
+        Normalized title, original target and date, or an empty marker.
 
     Raises:
         ValueError: The row differs from the audited row form.
     """
-    match = re.fullmatch(r"\s*#\s+(.+)", line)
-    if match is None:
-        message = "Unsupported numbered project-list row."
-        raise ValueError(message)
-    row = mwparserfromhell.parse(match[1])
-    templates = row.filter_templates(recursive=False)
-    if (
-        len(templates) != 1
-        or str(templates[0].name).strip().casefold()
-        not in {"icon", "class/icon"}
-        or not templates[0].has(1)
-        or str(templates[0].get(1).value).strip().casefold()
-        != grade.casefold()
-    ):
+    icon = _ICON.fullmatch(line)
+    if icon is None or icon[1].casefold() != grade.casefold():
         message = "Unsupported project-list grade icon."
         raise ValueError(message)
-    row.remove(templates[0])
-    links = row.filter_wikilinks(recursive=False)
-    if not links and str(row).strip() == "\uff08無\uff09":
+    if icon[2].strip() == "\uff08無\uff09":
         return None
-    if len(links) != 1:
-        message = "Project-list row lacks one subject link."
+    match = _ENTRY.fullmatch(icon[2])
+    if match is None or "{{" in icon[2] or "}}" in icon[2]:
+        message = "Project-list row requires one dated subject link."
         raise ValueError(message)
-    page = Page(site, str(links[0].title).lstrip(":"))
-    if page.namespace() != 0 or page.section() is not None:
+    target = match[1].strip()
+    page = Page(site, target)
+    if (
+        target.startswith(":")
+        or page.namespace() != 0
+        or page.section() is not None
+    ):
         message = "Project-list row does not identify a subject page."
         raise ValueError(message)
-    row.remove(links[0])
-    tags = row.filter_tags(recursive=False)
-    if len(tags) != 1 or str(tags[0].tag).casefold() != "small":
-        message = "Project-list row lacks its audited date wrapper."
-        raise ValueError(message)
-    date = re.fullmatch(
-        r"\uff08(\d{4}-\d{2}-\d{2})\uff09",
-        str(tags[0].contents).strip(),
-    )
-    if date is None:
-        message = "Project-list date has unsupported markup."
-        raise ValueError(message)
-    dt.date.fromisoformat(date[1])
-    row.remove(tags[0])
-    if str(row).strip():
-        message = "Unexpected project-list row content."
-        raise ValueError(message)
-    return page.title()
+    dt.date.fromisoformat(match[2])
+    return page.title(), target, match[2]
 
 
-def _section_rows(text: str, site: BaseSite, grade: str) -> list[dict]:
+def _section_rows(text: str, site: BaseSite, grade: str) -> list[tuple]:
     """Require explicit evidence for either populated or empty sections.
 
     Returns:
         Parsed current-content titles with their section's grade.
 
     Raises:
-        ValueError: A section lacks its verified empty marker.
+        ValueError: The heading, rows or empty marker are ambiguous.
     """
     rows, empty = [], 0
-    for line in text.splitlines():
-        if not line.lstrip().startswith("#"):
+    label = None
+    seen = set()
+    columns = False
+    for raw in text.splitlines()[1:]:
+        line = raw.strip()
+        if not line:
             continue
-        title = _row_title(line, site, grade)
-        if title is None:
+        if line == "{{div col|colwidth=22em}}" and not columns:
+            columns = True
+            continue
+        if line == "{{div col end}}" and columns:
+            columns = False
+            continue
+        if not columns and (heading := _SUBSECTION.fullmatch(raw.rstrip())):
+            label = heading[2].strip()
+            if not label or label in seen:
+                message = "Ambiguous project-list subsection."
+                raise ValueError(message)
+            seen.add(label)
+            continue
+        entry = _entry(line, site, grade)
+        if entry is None:
             empty += 1
         else:
-            rows.append({"title": title, "listed_class": grade})
-    if (not rows and empty != 1) or (rows and empty):
+            title, target, date = entry
+            rows.append((title, grade, target, date, label))
+    if columns or (seen and any(row[-1] is None for row in rows)):
+        message = "Ambiguous project-list column or section structure."
+        raise ValueError(message)
+    if (not rows and (empty != 1 or seen)) or (rows and empty):
         message = "An empty project section requires its explicit marker."
         raise ValueError(message)
     return rows
@@ -192,7 +210,7 @@ def parse_current_list(
             message = "Project list lacks one unambiguous current section."
             raise ValueError(message)
         rows.extend(_section_rows(str(matches[0]), site, grade))
-    frame = pl.DataFrame(rows, schema=_LIST_SCHEMA)
+    frame = pl.DataFrame(rows, schema=_LIST_SCHEMA, orient="row")
     if frame.height > _MAX_ROWS or frame["title"].n_unique() != frame.height:
         message = "Project-list identities are duplicated or oversized."
         raise ValueError(message)
@@ -207,103 +225,272 @@ def _listed_subjects(
     Returns:
         Subjects from all validated sections in source order.
     """
-    titles = parsed_titles(
-        contract.title + ":current-list-1",
+    rows = parsed_titles(
+        contract.title + ":current-list-2",
         read.revision_id(contract.title),
         text,
-        lambda source: parse_current_list(source, read.site, contract)[
-            "title"
-        ].to_list(),
+        lambda source: [
+            json.dumps(row, ensure_ascii=False, separators=(",", ":"))
+            for row in parse_current_list(
+                source, read.site, contract
+            ).iter_rows()
+        ],
     )
-    return pl.DataFrame({"title": titles}, schema={"title": pl.String})
+    return pl.DataFrame(
+        [json.loads(row) for row in rows], schema=_LIST_SCHEMA, orient="row"
+    )
+
+
+def _graded_members(
+    membership: pl.DataFrame, history: pl.DataFrame | None, now: dt.datetime
+) -> pl.DataFrame:
+    """Attach recorded promotion dates for current public talk heads.
+
+    Returns:
+        Assessed article identities with a nullable ISO date. An
+        undated decision or a later withdrawal leaves the date unknown.
+    """
+    members = membership.filter(pl.col("page_namespace") == 0)
+    if "page_is_redirect" in members.columns:
+        members = members.filter(pl.col("page_is_redirect") == 0)
+    members = members.with_columns(
+        member_grade=assessment_profile("zhwiki", "电子游戏").expression(
+            "pa_class", "class", preserve_unknown=False
+        )
+    )
+    if (
+        history is None
+        or history.is_empty()
+        or not {"talk_page_id", "talk_revision", "talk_deleted"}
+        <= set(members.columns)
+    ):
+        return members.with_columns(promotion=pl.lit(None, dtype=pl.String))
+    keys = ["page_id", "talk_page_id", "talk_revision"]
+    visible = members.filter(
+        pl.col("talk_deleted").and_(1) == 0,
+        pl.col("talk_page_id") > 0,
+        pl.col("talk_revision") > 0,
+    ).select(pl.col(keys).cast(pl.Int64))
+    dates = (
+        history
+        .select(
+            "page_id",
+            "talk_page_id",
+            "events",
+            pl.col("revision_id").alias("talk_revision"),
+        )
+        .join(visible, on=keys, how="semi")
+        .unique(subset="page_id", keep="none")
+        .explode("events", empty_as_null=False)
+        .unnest("events")
+        .filter(pl.col("kind") == "quality")
+        .group_by("page_id", member_grade=pl.col("grade"))
+        .agg(
+            pl.col("date").is_not_null().all().alias("dated"),
+            pl
+            .col("date")
+            .filter(pl.col("action") == "added")
+            .max()
+            .alias("added"),
+            pl
+            .col("date")
+            .filter(pl.col("action") == "removed")
+            .max()
+            .alias("removed"),
+        )
+        .filter(
+            pl.col("dated"),
+            pl.col("added") <= now.date(),
+            pl.col("removed").is_null()
+            | (pl.col("added") > pl.col("removed")),
+        )
+        .select(
+            pl.col("page_id").cast(members.schema["page_id"]),
+            "member_grade",
+            pl.col("added").cast(pl.String).alias("promotion"),
+        )
+    )
+    return members.join(dates, on=["page_id", "member_grade"], how="left")
+
+
+def _resolve_entries(
+    read: WikiReader, members: pl.DataFrame, listed: pl.DataFrame
+) -> pl.DataFrame:
+    """Resolve indirect names without discarding the original link.
+
+    Returns:
+        Listed rows with article IDs and explicit redirect evidence.
+
+    Raises:
+        ValueError: A subject has no unique stable page identity.
+    """
+    direct = (
+        members if "page_is_redirect" in members.columns else members.head(0)
+    ).select(
+        pl.col("full_title").alias("listed_title"),
+        "page_id",
+        pl.col("full_title").alias("resolved_title"),
+        pl.lit(value=False).alias("redirect"),
+    )
+    entries = listed.rename({"title": "listed_title"})
+    names = entries.join(direct, on="listed_title", how="anti")[
+        "listed_title"
+    ].to_list()
+    if names:
+        read.resolve_many(names)
+        aliases = getattr(read, "source_redirects", None)
+        indirect = pl.DataFrame(
+            [
+                (
+                    name,
+                    read.resolve_page_id(name),
+                    read.resolve(name),
+                    isinstance(aliases, set) and name in aliases,
+                )
+                for name in names
+            ],
+            schema=direct.schema,
+            orient="row",
+        )
+        direct = pl.concat([direct, indirect])
+    actual = entries.join(direct, on="listed_title", how="left")
+    if (
+        actual.height != listed.height
+        or actual["page_id"].null_count()
+        or actual["page_id"].n_unique() != actual.height
+    ):
+        message = "A listed subject lacks a unique stable page identity."
+        raise ValueError(message)
+    return actual
+
+
+def _changes(
+    members: pl.DataFrame, actual: pl.DataFrame, contract: ListContract
+) -> pl.DataFrame:
+    """Separate missing, obsolete and redirected list entries.
+
+    Returns:
+        Distinct operations with grade and date from the relevant side.
+    """
+    expected = (
+        pl
+        .col("member_grade")
+        .is_in([grade for _, grade in contract.sections])
+        .fill_null(value=False)
+    )
+    missing = (
+        members
+        .filter(expected)
+        .join(actual, on="page_id", how="anti")
+        .with_columns(
+            operation=pl.lit("add"),
+            listed_class=pl.col("member_grade"),
+            listed_date=pl.col("promotion"),
+        )
+    )
+    existing = (
+        actual
+        .join(members, on="page_id", how="left", validate="1:1")
+        .with_columns(
+            full_title=pl.coalesce("full_title", "resolved_title"),
+            operation=pl
+            .when(~expected)
+            .then(pl.lit("remove"))
+            .when(
+                pl.col("redirect"),
+                pl.col("listed_title") != pl.col("resolved_title"),
+                pl.col("resolved_title") == pl.col("full_title"),
+                pl.col("listed_class") == pl.col("member_grade"),
+            )
+            .then(pl.lit("redirect")),
+        )
+        .drop_nulls("operation")
+    )
+    return pl.concat([missing, existing], how="diagonal_relaxed")
+
+
+def _list_revision(
+    read: WikiReader, title: str, text: str
+) -> tuple[Evidence, dict | None]:
+    """Pair a proposal with its precise, visible list revision.
+
+    Returns:
+        Checked evidence and optional source facts for native review.
+    """
+    checked = source_evidence(read, title)
+    if checked.revision is None or checked.revision != read.revision_id(title):
+        return checked, None
+    stamp = getattr(read, "source_timestamps", {}).get(title)
+    page_id = getattr(read, "source_page_ids", {}).get(title)
+    if (
+        type(page_id) is not int
+        or page_id <= 0
+        or not isinstance(stamp, dt.datetime)
+        or stamp.utcoffset() is None
+    ):
+        return checked, None
+    timestamp = stamp.astimezone(dt.UTC).isoformat()
+    source = text.replace("\r\n", "\n").replace("\r", "\n")
+    return replace(checked, timestamp=timestamp), {
+        "page_id": page_id,
+        "timestamp": timestamp,
+        "sha256": hashlib.sha256(source.encode()).hexdigest(),
+    }
 
 
 def _compare(
     read: WikiReader,
-    membership: pl.DataFrame,
-    listed: pl.DataFrame,
+    members: pl.DataFrame,
     contract: ListContract,
+    text: str,
     now: dt.datetime,
-) -> list[dict]:
+) -> tuple[list[dict], int]:
     """Join identities and retain both list and assessment evidence.
 
     Returns:
-        Missing and extra current-list members, without automatic edits.
-
-    Raises:
-        ValueError: A listed subject has no stable page identity.
+        Findings with independently reviewable operations and row count.
     """
-    members = membership.filter(pl.col("page_namespace") == 0)
-    direct = (
-        members.filter(pl.col("page_is_redirect") == 0)
-        if "page_is_redirect" in members.columns
-        else members.head(0)
-    ).select("page_id", pl.col("full_title").alias("listed_title"))
-    matched = listed.select(pl.col("title").alias("listed_title")).join(
-        direct,
-        on="listed_title",
-        how="left",
-        validate="m:1",
-    )
-    names = matched.filter(pl.col("page_id").is_null())[
-        "listed_title"
-    ].to_list()
-    actual = matched.drop_nulls("page_id").select("page_id", "listed_title")
-    if names:
-        read.resolve_many(names)
-        actual = pl.concat([
-            actual,
-            pl.DataFrame(
-                [
-                    (read.resolve_page_id(name), read.resolve(name))
-                    for name in names
-                ],
-                schema=actual.schema,
-                orient="row",
-            ),
-        ])
-    if actual["page_id"].null_count():
-        message = "A listed subject has no observed stable page identity."
-        raise ValueError(message)
-    actual = actual.unique("page_id")
-    expected = members.filter(
-        assessment_profile("zhwiki", "电子游戏")
-        .expression("pa_class", "class", preserve_unknown=False)
-        .is_in([grade for _, grade in contract.sections]),
-    )
-    missing = expected.join(actual, on="page_id", how="anti").with_columns(
-        pl.lit("project_list_missing").alias("kind"),
-    )
-    extra = (
-        actual
-        .join(expected.select("page_id"), on="page_id", how="anti")
-        .join(members, on="page_id", how="left")
-        .with_columns(
-            pl.coalesce("full_title", "listed_title").alias("full_title"),
-            pl.lit("project_list_extra").alias("kind"),
-        )
-    )
-    checked = source_evidence(read, contract.title)
+    listed = _listed_subjects(read, text, contract)
+    actual = _resolve_entries(read, members, listed)
+    sections = {
+        grade: listed
+        .filter(pl.col("listed_class") == grade)["subsection"]
+        .drop_nulls()
+        .unique(maintain_order=True)
+        .to_list()
+        for _, grade in contract.sections
+    }
+    checked, source = _list_revision(read, contract.title, text)
     result = []
-    for row in pl.concat([missing, extra], how="diagonal_relaxed").iter_rows(
-        named=True,
-    ):
-        title = row["full_title"]
-        result.append(
-            issue(
-                site=read.site,
-                kind=row["kind"],
-                check_id=contract.check_id,
-                title=title,
-                page_id=row["page_id"],
-                source=assessment_evidence(row, read.site),
-                checked=checked,
-                observed_at=now.isoformat(),
-                assessment_class=row.get("pa_class"),
-                assessment_importance=row.get("pa_importance"),
-            ),
+    for row in _changes(members, actual, contract).iter_rows(named=True):
+        adding = row["operation"] == "add"
+        finding = issue(
+            site=read.site,
+            kind="project_list_missing" if adding else "project_list_extra",
+            check_id=contract.check_id,
+            title=row["full_title"],
+            page_id=row["page_id"],
+            source=assessment_evidence(row, read.site),
+            checked=checked,
+            observed_at=now.isoformat(),
+            assessment_class=row.get("pa_class"),
+            assessment_importance=row.get("pa_importance"),
         )
-    return result
+        if source:
+            grade = row["listed_class"]
+            finding["list_repair"] = {
+                **source,
+                "operation": row["operation"],
+                "grade": grade,
+                "listed_title": row["listed_target"],
+                "date": row["listed_date"],
+                "sections": sections[grade] if adding else [],
+            }
+            if not valid_list_repair(finding):
+                del finding["list_repair"]
+        if row["operation"] != "redirect" or "list_repair" in finding:
+            result.append(finding)
+    return result, listed.height
 
 
 def collect_list_checks(
@@ -311,6 +498,7 @@ def collect_list_checks(
     membership: pl.DataFrame,
     *,
     now: dt.datetime,
+    history: pl.DataFrame | None = None,
 ) -> tuple[list[dict], list[dict]]:
     """Check each audited list independently against current membership.
 
@@ -318,11 +506,13 @@ def collect_list_checks(
         read: Configured read-only wiki source with revision metadata.
         membership: Complete selected project rows with stable page IDs.
         now: Actual aware UTC collection time.
+        history: Current retained talk snapshots with quality events.
 
     Returns:
         Findings and independent source/contract statuses.
     """
     items, checks = [], []
+    members = _graded_members(membership, history, now)
     for contract in LIST_CONTRACTS:
         check = {
             "check_id": contract.check_id,
@@ -340,8 +530,7 @@ def collect_list_checks(
             )
         else:
             try:
-                listed = _listed_subjects(read, text, contract)
-                found = _compare(read, membership, listed, contract, now)
+                found, count = _compare(read, members, contract, text, now)
             except ValueError:
                 check["status"] = "unsupported"
                 _LOGGER.warning(
@@ -359,10 +548,16 @@ def collect_list_checks(
                 items.extend(found)
                 check.update(
                     status="complete",
-                    checked_count=listed.height,
+                    checked_count=count,
                     issue_count=len(found),
                 )
         checks.append(check)
+    # The first finding determines each article's link and position.
+    items.sort(
+        key=lambda row: (
+            row.get("list_repair", {}).get("operation") == "redirect"
+        )
+    )
     quarterly, quarterly_check = collect_quarter_check(read, now=now)
     items.extend(quarterly)
     checks.append(quarterly_check)

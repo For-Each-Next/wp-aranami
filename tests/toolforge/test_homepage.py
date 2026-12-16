@@ -376,7 +376,124 @@ class HomepageTests(unittest.TestCase):
             "游戏乙",
             "游戏甲",
         ]
+        assert [item["source_title"] for item in items] == [
+            "Template:Itn/Recentdeaths",
+            "Template:Itn/Ongoing",
+            "Template:Itn/Ongoing",
+            "Template:Itn",
+        ]
+        assert all("source_revision" not in item for item in items)
         assert {item["date"] for item in items} == {"2026-10-18"}
+
+    def test_recent_deaths_retains_the_opening_revision(self) -> None:
+        """Bind the slot and revision to the same resolved subject."""
+        when = dt.datetime(2026, 10, 18, 1, tzinfo=dt.UTC)
+        later = when + dt.timedelta(hours=2)
+        revisions = {
+            "Template:Itn": [
+                {
+                    "timestamp": when,
+                    "revision": 81,
+                    "text": "<div id='column-itn'>'''[[甲]]'''</div>",
+                },
+            ],
+            "Template:Itn/Ongoing": [
+                {
+                    "timestamp": later,
+                    "revision": 84,
+                    "text": "{{Separated entries|[[麻枝准]]}}",
+                },
+            ],
+            "Template:Itn/Recentdeaths": [
+                {
+                    "timestamp": when,
+                    "revision": 82,
+                    "text": "{{Separated entries|[[舊名]]|[[甲]]}}",
+                },
+                {
+                    "timestamp": later,
+                    "revision": 83,
+                    "text": "{{Separated entries}}",
+                },
+            ],
+        }
+        items = homepage.collect_news(
+            self.start,
+            self.end,
+            {"甲", "麻枝准"},
+            Mock(),
+            resolve=lambda title: "麻枝准" if title == "舊名" else title,
+            history=lambda title, _start, _end: revisions[title],
+            url=article_url,
+        )
+        assert [
+            (row["title"], row["source_title"], row["source_revision"])
+            for row in items
+        ] == [
+            ("甲", "Template:Itn", 81),
+            ("麻枝准", "Template:Itn/Recentdeaths", 82),
+        ]
+        assert {row["appeared_at"] for row in items} == {when.isoformat()}
+        revisions["Template:Itn/Recentdeaths"][0]["revision"] = True
+        with self.assertRaisesRegex(
+            ValueError, "Invalid news display revision"
+        ):
+            homepage.collect_news(
+                self.start,
+                self.end,
+                None,
+                Mock(),
+                history=lambda title, _start, _end: revisions[title],
+                url=article_url,
+            )
+
+    def test_repeated_news_keeps_the_first_confirmed_display(self) -> None:
+        """Prefer an actual start and preserve distinct ledger slots."""
+        start = dt.datetime(2026, 10, 18, tzinfo=dt.UTC)
+
+        def revision(hour: int, number: int, text: str) -> dict:
+            """Return one bulletin revision at a fixed UTC hour."""
+            return {
+                "revision": number,
+                "text": text,
+                "timestamp": start + dt.timedelta(hours=hour),
+            }
+
+        revisions = {
+            "Template:Itn": [
+                revision(1, 101, "<div id='column-itn'>'''[[甲]]'''</div>"),
+                revision(2, 102, "<div id='column-itn'></div>"),
+            ],
+            "Template:Itn/Ongoing": [
+                revision(-1, 97, "{{Separated entries}}"),
+            ],
+            "Template:Itn/Recentdeaths": [
+                revision(-1, 98, "{{Separated entries|[[乙]]}}"),
+                revision(1, 99, "{{Separated entries}}"),
+                revision(3, 103, "{{Separated entries|[[甲]]|[[乙]]}}"),
+                revision(4, 104, "{{Separated entries}}"),
+                revision(5, 105, "{{Separated entries|[[乙]]}}"),
+            ],
+        }
+        for separate in (False, True):
+            displays = homepage.collect_news(
+                self.start,
+                self.end,
+                None,
+                Mock(),
+                history=lambda title, _start, _end: revisions[title],
+                url=article_url,
+                separate_sources=separate,
+            )
+            expected = [("乙", 103), ("甲", 101)]
+            if separate:
+                expected.append(("甲", 103))
+            assert (
+                sorted(
+                    (row["title"], row["source_revision"]) for row in displays
+                )
+                == expected
+            )
 
     def test_news_keeps_broken_markup_inside_its_own_headline(self) -> None:
         """Isolate the broken link before the Rockstar Games mention."""
@@ -609,6 +726,8 @@ class HomepageTests(unittest.TestCase):
         assert [(item["title"], item["date_kind"]) for item in items] == [
             ("甲", "window_start"),
         ]
+        assert items[0]["source_title"] == "Template:Itn"
+        assert "source_revision" not in items[0]
 
     @staticmethod
     def test_daily_archive_range_preserves_repeat_display_dates() -> None:

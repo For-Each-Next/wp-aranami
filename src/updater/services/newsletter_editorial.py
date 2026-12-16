@@ -38,7 +38,7 @@ from shared.newsletter import (
     ROOT,
     annual_dyk_category_labels,
 )
-from updater.services.newsletter_layout import draft_source_link
+from updater.services.newsletter_layout import cutoff_badge, draft_source_link
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping
@@ -165,13 +165,7 @@ def _annual_as_of(
     Returns:
         An inline date badge or an explicit missing-date placeholder.
     """
-    day = annual_data_through(review, data_through=data_through)
-    label = (
-        f"截至{day.year}年{day.month}月{day.day}日"
-        if day is not None
-        else "截止日期待補"
-    )
-    return f"{{{{Badge|{label}}}}}  "
+    return cutoff_badge(annual_data_through(review, data_through=data_through))
 
 
 def _annual_intro(

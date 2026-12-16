@@ -20,6 +20,7 @@ from data.articles import (
     rating_history,
     revision_timeline,
 )
+from data.caching.dashboard_visibility import withheld_bulletins
 from data.homepage_metadata import NewsletterMetadata
 from data.newsletter import schema, traffic
 from data.newsletter.historical import (
@@ -28,6 +29,7 @@ from data.newsletter.historical import (
 )
 from data.newsletter.observations import save_observation
 from data.observations import membership_observed_at
+from data.revision_queue import settled_epoch
 from shared.assessment_profiles import assessment_profile
 from shared.newsletter import DYK_PROJECT_DATABASE_TITLES
 from shared.sources.quarry.projects import (
@@ -329,6 +331,9 @@ def collect_newsletter(  # ruff: ignore[too-many-arguments,too-many-locals]
     Returns:
         Complete prepared facts after successful durable capture, where
         configured. Existing daily observations remain immutable.
+
+    Raises:
+        ValueError: Revision visibility is unsettled or changes.
     """
     articles = membership.filter(pl.col("page_namespace") == 0).select(
         "page_id",
@@ -413,6 +418,7 @@ def collect_newsletter(  # ruff: ignore[too-many-arguments,too-many-locals]
                 imported.tables["figures"],
             ),
         }
+    epoch = settled_epoch(runtime) if runtime is not None else ()
     lookup = cache(partial(_assessments_at, read))
     with (
         using_sources(providers),
@@ -451,6 +457,9 @@ def collect_newsletter(  # ruff: ignore[too-many-arguments,too-many-locals]
             homepage_anniversaries=anniversaries,
             shared_homepage=shared_homepage,
             homepage_list_titles=list_titles,
+            withheld_news=partial(withheld_bulletins, runtime)
+            if epoch
+            else None,
         )
     if metadata is not None:
         metadata.commit()
@@ -458,5 +467,8 @@ def collect_newsletter(  # ruff: ignore[too-many-arguments,too-many-locals]
         with suppress(OSError, ValueError):
             proofs = rating_history.load(runtime)["inference"]
             _add_bl_cohorts(facts, membership, proofs, read, lookup=lookup)
+        if settled_epoch(runtime) != epoch:
+            message = "Revision visibility changed during newsletter capture."
+            raise ValueError(message)
         save_observation(observations_path, facts, schema.valid_newsletter)
     return facts

@@ -21,6 +21,22 @@ nonarticle classes and groups values outside its grade grid under Unassessed,
 retaining raw labels where available. These differences matter when comparing
 totals with the [daily assessments](../data/assessments.md).
 
+## Choose columns
+
+Open **Table settings** above a table. Check a field to add it to the
+end of the visible columns or uncheck it to hide it. Move a checked field
+up to place it earlier in the table or down to place it later. Keep at
+least one field checked. **Restore defaults** restores the initial columns
+and their order for that table. Changes follow the results as you search,
+sort and page in the same browser tab.
+
+The Chinese article directory starts with title, grade, importance,
+main contributors, prose length and daily views. The English directory
+uses the Chinese counterpart in place of daily views. Both contributor
+tables show the contributor's name, main article count, prose length
+and latest activity. The Chinese table also includes weighted contribution.
+The underlying sort still applies when you hide its column.
+
 ## Find articles
 
 1.  Enter a title fragment. Use `Mario|Zelda` for either literal fragment.
@@ -42,6 +58,16 @@ start in alphabetical order, grades and importance start at the highest
 level, dates start with the most recent, and lengths, sizes and daily
 views start with the largest value. Select the same heading again to
 reverse the order. Missing observations stay last.
+
+**Created** and **Last edited** show UTC times from the saved article
+history and current revision. Sorting uses the full timestamp, including
+seconds. **Quality assessment date** follows the recorded project
+assessment. A separate review milestone can appear in its tooltip.
+**Creator** identifies the public author of the first revision when
+that revision has no parent. **Last editor** identifies the public author
+of the current revision. Registered names link to their user pages on
+the source wiki. Anonymous edits use the same anonymous label as main
+contributions. A dash marks an unavailable time or name.
 
 The English directory uses English grades for the article and Chinese
 project grades for the swatch beside the Chinese link. For example,
@@ -135,6 +161,10 @@ work can fill gaps later.
 
 ## Check contributor credit
 
+Use the contributor list to find active video game editors who may be
+able to answer questions, especially if you are new to editing. The
+figures describe the selected articles and do not rank editors by merit.
+
 The analyzed revision is the saved current article revision. Read the
 [measurement and replay rules](../data/assessments.md#measure-surviving-contributions)
 before comparing editors. **Share** uses assigned bytes after reference
@@ -157,6 +187,14 @@ contributor. Coauthors can each receive credit. Prose and byte totals include
 measured significant contributions within the selection. An anonymous editor
 may appear on an article. **Latest active date** reports the latest public edit
 observed for that account anywhere on the source wiki.
+
+In the Chinese directory, **Weighted contribution** multiplies the
+editor's surviving prose on each selected article by its current
+[grade weight](../data/assessments.md#measure-surviving-contributions)
+and adds the results. For example, 500 units on a B article and 100 on
+a GA article give 4,500. The column shows the full number and sorts the
+entire selection before paging. The same article and contribution period
+filters apply as for prose. A dash means no measured prose was available.
 
 ### Filter contributions by date
 
@@ -198,6 +236,14 @@ input. You can also filter by grade, listing date or task force. Listing
 dates refer to recorded review outcomes. A different banner assessment date
 can appear in the project directory.
 
+Each history table has its own **Table settings**. The current list starts
+with article, grade, importance, listing date and task forces. On the
+English page it also shows the Chinese counterpart. Select **Notes** to
+see article annotations. Event records show article, grade, action, date
+and notes by default so a change in grade keeps its explanation.
+Filtering, sorting event records and changing pages preserve the selected
+columns and their order in both tables.
+
 On the English history page, **Article list** uses the same Chinese
 assessment swatch as the English project directory. The saved Chinese
 title and grade must come from the same counterpart record for that
@@ -234,6 +280,10 @@ With scripting, the buttons below each group select all, clear or invert
 only those choices. Apply the filters to update the results. Clearing any
 group yields no matches. Selecting every option leaves the group unrestricted
 and preserves topics with zero foreign badges in the default view.
+
+The badge table starts with the topic, the number of matching editions
+and their links. Enable **QID** in **Table settings** to open a topic on
+Wikidata. Changing the columns leaves any unfinished filter choices intact.
 
 A language filter selects topics. For each topic, the count
 includes every non-Chinese edition with a matching badge on a nonredirect

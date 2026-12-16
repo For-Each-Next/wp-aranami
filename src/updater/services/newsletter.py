@@ -24,9 +24,13 @@ from typing import TYPE_CHECKING
 import polars as pl
 from opencc import OpenCC
 
-from data.newsletter.schema import STAT_KEYS
+from data.newsletter.schema import (
+    STAT_KEYS,
+    news_source,
+    recent_death_revisions,
+)
 from data.newsletter.subpages import (
-    HOMEPAGE_UNAVAILABLE_MEMO,
+    HOMEPAGE_UNAVAILABLE_BADGE,
     announcement_intro_slots,
     complete_announcement_layout,
 )
@@ -37,6 +41,7 @@ from updater.services.newsletter_editorial import (
     render_editorial,
 )
 from updater.services.newsletter_layout import (
+    cutoff_badge,
     issue_contents,
     newsletter_source_banner,
 )
@@ -194,15 +199,18 @@ def _observation_end(issue: Issue, facts: Mapping[str, object]) -> dt.date:
 def _quarter_as_of(
     issue: Issue,
     facts: Mapping[str, object],
+    *,
+    supplement: str = "",
 ) -> str:
     """Mark the inclusive saved cutoff of an incomplete quarterly draft.
 
     Args:
         issue: Selected publication issue and reporting quarter.
         facts: Saved observations with an exclusive cutoff.
+        supplement: A note for confirmed news after the daily cutoff.
 
     Returns:
-        An inline Memo for a known cutoff inside the quarter, otherwise
+        A date badge for a known cutoff inside the quarter, otherwise
         an empty string without inferring a date for older saved facts.
     """
     cutoff = facts.get("observation_end")
@@ -212,7 +220,7 @@ def _quarter_as_of(
     if not issue.start < end < issue.end:
         return ""
     day = end - dt.timedelta(days=1)
-    return f"{{{{Memo|截至{day.year}年{day.month}月{day.day}日|inline:info}}}}"
+    return cutoff_badge(day, supplement=supplement)
 
 
 def _homepage_history_as_of(issue: Issue, facts: Mapping) -> str:
@@ -576,10 +584,13 @@ def _source_homepage_rows(  # ruff: ignore[too-many-arguments]
         *({**row, "_forecast": True} for row in forecasts or []),
     ]
     unavailable = (
-        HOMEPAGE_UNAVAILABLE_MEMO if section == "history" else _UNAVAILABLE
+        HOMEPAGE_UNAVAILABLE_BADGE if section == "history" else _UNAVAILABLE
     )
     if not records:
         return "* （無）" if observed else unavailable
+    deaths = (
+        recent_death_revisions(sources or []) if section == "news" else set()
+    )
     labels = {"fa": "典範條目", "fl": "特色列表", "ga": "優良條目"}
     lines, linked = [], set()
     for row in sorted(records, key=itemgetter("date")):
@@ -598,6 +609,8 @@ def _source_homepage_rows(  # ruff: ignore[too-many-arguments]
             else _homepage_date_target(row, section, sources or [])
         )
         if target and (section != "dyk" or target not in linked):
+            if row.get("source_revision") in deaths:
+                date += "最近逝世"
             date = _link(target, date)
             linked.add(target)
         lines.append(
@@ -729,7 +742,7 @@ def _source_new_pages(issue: Issue, facts: Mapping, layout: Mapping) -> str:
     data = facts.get("new_pages_data")
     if data is None:
         text = str(facts.get("new_pages") or _UNAVAILABLE)
-        return hint + " " + text if hint and text != _UNAVAILABLE else text
+        return hint + text if text != _UNAVAILABLE else text
     count = data["total"]
     value = f"{count if count is not None else data.get('known_count', 0):,}"
     lines = []
@@ -755,7 +768,7 @@ def _source_new_pages(issue: Issue, facts: Mapping, layout: Mapping) -> str:
             "",
         ])
     lines.append(
-        (hint + " " if hint else "")
+        hint
         + _fill(
             layout["new_pages_summary"],
             {
@@ -788,7 +801,11 @@ def _source_new_pages(issue: Issue, facts: Mapping, layout: Mapping) -> str:
     return "\n".join(lines)
 
 
-def _announcements(issue: Issue, facts: Mapping[str, object]) -> str:
+def _announcements(
+    issue: Issue,
+    facts: Mapping[str, object],
+    recent_deaths: list[dict],
+) -> str:
     """Fill the actual previous announcements page with collected facts.
 
     Returns:
@@ -824,13 +841,19 @@ def _announcements(issue: Issue, facts: Mapping[str, object]) -> str:
             else (facts.get("homepage") or {}).get(kind)
         )
         history = (facts.get("homepage_sources") or {}).get(kind) or {}
+        sources = history.get("sources") or []
+        complete = history.get("complete", True)
+        if kind == "news" and recent_deaths:
+            complete = complete and rows is not None
+            rows = [*(rows or []), *recent_deaths]
+            sources = [*sources, *(news_source(row) for row in recent_deaths)]
         values["homepage:" + kind] = _source_homepage_rows(
             rows,
             prototype,
             section=kind,
-            sources=history.get("sources"),
+            sources=sources,
             forecasts=_homepage_forecast_rows(facts, {kind}),
-            complete=history.get("complete", True),
+            complete=complete,
         )
     newcomers = facts.get("newcomers")
     if newcomers:
@@ -856,9 +879,12 @@ def _announcements(issue: Issue, facts: Mapping[str, object]) -> str:
             if name == "homepage:history"
             else hint
         )
-        values["asof:" + name] = (
-            cutoff + " " if cutoff and values[name] != _UNAVAILABLE else ""
-        )
+        if name == "homepage:news" and recent_deaths:
+            day = _date_label(recent_deaths[0]["date"])
+            cutoff = _quarter_as_of(
+                issue, facts, supplement=f"，另含{day}最近逝世"
+            )
+        values["asof:" + name] = cutoff if values[name] != _UNAVAILABLE else ""
     text = _fill(
         newsletter_source_banner(announcement_intro_slots(layout), "宣告"),
         values,
@@ -870,7 +896,9 @@ def _announcements(issue: Issue, facts: Mapping[str, object]) -> str:
     )
 
 
-def _source_links(facts: Mapping[str, object]) -> list[dict]:
+def _source_links(
+    facts: Mapping[str, object], recent_deaths: list[dict]
+) -> list[dict]:
     """Combine original and homepage revision evidence for display.
 
     Returns:
@@ -883,6 +911,7 @@ def _source_links(facts: Mapping[str, object]) -> list[dict]:
             observation.get("sources", [])
             for observation in (facts.get("homepage_sources") or {}).values()
         ),
+        [news_source(row) for row in recent_deaths],
     ]
     sources = {}
     for group in groups:
@@ -894,12 +923,15 @@ def _source_links(facts: Mapping[str, object]) -> list[dict]:
 def render_issue(
     issue: Issue,
     facts: Mapping[str, object] | None = None,
+    *,
+    recent_deaths: list[dict] | None = None,
 ) -> dict[str, object]:
     """Prepare collected data and editorial templates for wiki pages.
 
     Args:
         issue: Validated publication month.
         facts: Saved facts for this issue, or none when unavailable.
+        recent_deaths: Verified appearances today for an open preview.
 
     Returns:
         Presentation context with provenance and Chinese wikitext.
@@ -912,12 +944,13 @@ def render_issue(
         message = "Newsletter facts belong to a different issue."
         raise ValueError(message)
     available = bool(facts.get("available"))
+    recent_deaths = recent_deaths or []
     end = _observation_end(issue, facts) if available else issue.end
     texts = (
         [
             _main(issue, facts),
             _quality(issue, facts),
-            _announcements(issue, facts),
+            _announcements(issue, facts, recent_deaths),
         ]
         if available
         else []
@@ -938,7 +971,7 @@ def render_issue(
         "available": available,
         "complete": bool(facts.get("complete", end == issue.end)),
         "updated_at": facts.get("updated_at"),
-        "sources": _source_links(facts),
+        "sources": _source_links(facts, recent_deaths),
         "pages": [
             {
                 "label": suffix or "主頁",

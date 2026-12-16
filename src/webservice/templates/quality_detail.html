@@ -14,7 +14,7 @@
   <script type="module" src="{{ asset_url('components.js') }}"></script>
 </head>
 <body>
-<main class="shell">
+<main class="shell" data-column-labels='{{ t.table_settings | tojson }}'>
   <h1>{{ dialog_title }}</h1>
   {% if article %}
     {% set return_to = return_url ~ '#' ~ (english_directory.anchor if english_directory else 'analysis-articles') %}

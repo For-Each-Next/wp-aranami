@@ -6,12 +6,15 @@
 from __future__ import annotations
 
 import datetime as dt
+from copy import deepcopy
 from unittest import TestCase
 from unittest.mock import patch
 from urllib.error import HTTPError
 
 from wiki_fixtures import offline_site as _site
 
+from data.website import ranking_sources, valid_report_data
+from shared.sources.cycle import source_cycle
 from tasks.website.pageviews import collect_pageviews
 
 
@@ -45,6 +48,157 @@ def _response(
 def _http_error(status: int) -> HTTPError:
     """Return an HTTP failure from the shared source transport."""
     return HTTPError("https://wikimedia.org", status, "fixture", {}, None)
+
+
+class TestComparisonLists(TestCase):
+    """Retain observed monthly and annual matches independently."""
+
+    def setUp(self) -> None:
+        """Provide the previous December and previous calendar year."""
+        self.today = dt.date(2027, 1, 2)
+        self.members = {"Game A", "Game B", "Game C", "Game D"}
+        self.daily = _response("31")
+        self.daily["items"][0].update(
+            month="12",
+            articles=[
+                {"article": title, "views": 10 - rank, "rank": rank}
+                for rank, title in enumerate(sorted(self.members), start=1)
+            ],
+        )
+        self.monthly = _response("all-days")
+        self.monthly["items"][0].update(
+            month="12",
+            articles=[
+                {"article": "Game_B", "views": 200, "rank": 4},
+                {"article": "首页", "views": 600, "rank": 1},
+                {"article": "Other", "views": 400, "rank": 2},
+                {"article": "Game A", "views": 300, "rank": 3},
+            ],
+        )
+        self.yearly = [
+            {"article": "XHamster", "views": 1000, "rank": 1},
+            {"article": "Game C", "views": 900, "rank": 2},
+            {"article": "Other", "views": 800, "rank": 3},
+            {"article": "Game_A", "views": 700, "rank": 4},
+        ]
+
+    def test_match_full_source_ranks_once_despite_daily_fallback(self) -> None:
+        """Anchor calendar periods to collection across New Year."""
+        site = _site()
+        with (
+            source_cycle(),
+            patch(
+                "shared.sources.pageviews._request_top_payload",
+                side_effect=[self.daily, self.monthly, self.yearly],
+            ) as fetch,
+        ):
+
+            def collect() -> dict:
+                """Return the ranking on a morning catch-up pass."""
+                return collect_pageviews(
+                    self.today,
+                    self.members,
+                    site=site,
+                    latest=dt.date(2026, 12, 31),
+                )
+
+            ranking = collect()
+            assert collect() == ranking
+        assert [call.args[1] for call in fetch.call_args_list] == [
+            ("2026", "12", "31"),
+            ("2026", "12", "all-days"),
+            ("2026", "all-months", "all-days"),
+        ]
+        assert ranking["previous_month"] == "2026-12"
+        first, second, third, fourth = ranking["items"]
+        assert first["monthly"] == {
+            "date": "2026-12",
+            "views": 300,
+            "site_rank": 2,
+        }
+        assert first["yearly"] == {
+            "date": "2026",
+            "views": 700,
+            "site_rank": 3,
+        }
+        assert second["monthly"] == {
+            "date": "2026-12",
+            "views": 200,
+            "site_rank": 3,
+        }
+        assert "yearly" not in second
+        assert "monthly" not in third
+        assert third["yearly"] == {
+            "date": "2026",
+            "views": 900,
+            "site_rank": 1,
+        }
+        assert not {"yearly", "monthly"}.intersection(fourth)
+        assert valid_report_data("pageviews", ranking, 1)
+        assert set(ranking_sources(ranking)) == {
+            ranking["source_url"],
+            (
+                "https://wikimedia.org/api/rest_v1/metrics/pageviews/top/"
+                "zh.wikipedia.org/all-access/2026/12/all-days"
+            ),
+            (
+                "https://gitlab.wikimedia.org/api/v4/projects/"
+                "repos%2Fdata-engineering%2Fpageviews/repository/files/"
+                "data%2Ftopviews%2Fzh.wikipedia%2F2026.json/raw?ref=HEAD"
+            ),
+        }
+
+    def test_partial_comparisons_never_replace_daily_views(self) -> None:
+        """Preserve a valid period when another fails validation."""
+        for month, year, missing, present in (
+            (_http_error(404), self.yearly, "monthly", "yearly"),
+            (self.monthly, OSError("offline"), "yearly", "monthly"),
+            (self.daily, self.yearly, "monthly", "yearly"),
+            (self.monthly, self.yearly[1:], "yearly", "monthly"),
+        ):
+            with (
+                self.subTest(missing=missing),
+                patch(
+                    "shared.sources.pageviews._request_top_payload",
+                    side_effect=[None, self.daily, month, year],
+                ),
+                self.assertLogs("tasks.website.pageviews", level="WARNING"),
+            ):
+                ranking = collect_pageviews(
+                    self.today, self.members, site=_site()
+                )
+            row = ranking["items"][0]
+            assert (
+                row["views"] == self.daily["items"][0]["articles"][0]["views"]
+            )
+            assert missing not in row
+            assert present in row
+            assert valid_report_data("pageviews", ranking, 1)
+
+    def test_reject_inconsistent_saved_periods(self) -> None:
+        """Require a matching annual entry for any chart start."""
+        with patch(
+            "shared.sources.pageviews._request_top_payload",
+            side_effect=[None, self.daily, self.monthly, self.yearly],
+        ):
+            ranking = collect_pageviews(self.today, self.members, site=_site())
+        ranking["items"][0]["creation_month"] = "2015-03"
+        assert valid_report_data("pageviews", ranking, 1)
+        for key, value in (
+            ("creation_month", "2015-13"),
+            ("creation_month", "2027-01"),
+            ("monthly", {"date": "2026-11", "views": 1, "site_rank": 3}),
+            ("monthly", {"date": "2026-12", "views": 1, "site_rank": 0}),
+            ("yearly", {"date": "2026", "views": False, "site_rank": 1}),
+            ("yearly", {"date": "2025", "views": 1, "site_rank": 1}),
+            ("yearly", None),
+        ):
+            with self.subTest(key=key, value=value):
+                invalid = deepcopy(ranking)
+                invalid["items"][0][key] = value
+                assert not valid_report_data("pageviews", invalid, 1)
+        del ranking["items"][0]["yearly"]
+        assert not valid_report_data("pageviews", ranking, 1)
 
 
 class TestDailyPageviews(TestCase):
@@ -111,7 +265,7 @@ class TestDailyPageviews(TestCase):
         )
         with patch(
             "shared.sources.pageviews._request_top_payload",
-            return_value=_response("15", articles),
+            side_effect=[_response("15", articles), None, None],
         ):
             result = collect_pageviews(
                 dt.date(2026, 10, 16),
@@ -153,7 +307,7 @@ class TestDailyPageviews(TestCase):
         ]
         with patch(
             "shared.sources.pageviews._request_top_payload",
-            return_value=_response(articles=articles),
+            side_effect=[_response(articles=articles), None, None],
         ):
             result = collect_pageviews(
                 dt.date(2026, 10, 18),
@@ -182,7 +336,7 @@ class TestDailyPageviews(TestCase):
         )
         with patch(
             "shared.sources.pageviews._request_top_payload",
-            return_value=response,
+            side_effect=[response, None, None],
         ) as fetch:
             result = collect_pageviews(
                 dt.date(2026, 10, 18),
@@ -220,7 +374,11 @@ class TestDailyPageviews(TestCase):
             "https://wikimedia.org/api/rest_v1/metrics/pageviews/top/"
             "zh.wikipedia.org/all-access/2026/10/17"
         )
-        fetch.assert_called_once_with("zh.wikipedia.org", ("2026", "10", "17"))
+        assert [call.args for call in fetch.call_args_list] == [
+            ("zh.wikipedia.org", ("2026", "10", "17")),
+            ("zh.wikipedia.org", ("2026", "09", "all-days")),
+            ("zh.wikipedia.org", ("2025", "all-months", "all-days")),
+        ]
 
     @staticmethod
     def test_top_twelve_uses_views_and_stable_source_rank_ties() -> None:
@@ -235,7 +393,7 @@ class TestDailyPageviews(TestCase):
         ]
         with patch(
             "shared.sources.pageviews._request_top_payload",
-            return_value=_response(articles=articles),
+            side_effect=[_response(articles=articles), None, None],
         ):
             result = collect_pageviews(
                 dt.date(2026, 10, 18),
@@ -259,6 +417,8 @@ class TestDailyPageviews(TestCase):
                 _http_error(404),
                 {"items": []},
                 _response("15", [{"article": "Game", "views": 9, "rank": 5}]),
+                None,
+                None,
             ],
         ) as fetch:
             result = collect_pageviews(
@@ -271,6 +431,8 @@ class TestDailyPageviews(TestCase):
             "17",
             "16",
             "15",
+            "all-days",
+            "all-days",
         ]
 
     def test_empty_measurements_and_nonmatching_members_do_not_fall_back(

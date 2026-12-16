@@ -21,6 +21,20 @@ Nested passes isolate their observations. Closing a pass clears them, including
 copies of its context. An observed empty category is usable. An uncovered
 category can require a query.
 
+The [wiki reader](../../src/shared/sources/wiki.py) keeps the text, page
+ID, revision ID and UTC edit time together for each title and cutoff.
+Selecting a cached current or historical text restores its own evidence.
+Project list checks use the revision time in `source_timestamps` for
+the editor's base revision check. An unknown edit time leaves the
+finding available without a script action. Never substitute the time of
+the check. Reading these fields requires no additional wiki request.
+
+The same reader records `source_redirects` when the title query follows
+a redirect to an existing page with a known ID. A spelling change from
+normalization or script conversion alone does not qualify. A redirect
+chain that includes a section target cannot be rewritten as a link to
+the whole page. Cached aliases retain these distinctions.
+
 | Input | Reuse and expiry |
 | --- | --- |
 | Site top lists | Separate production and preview process caches keep up to 24 complete results each for one hour, keyed by normalized hostname, all-access and exact period. Failed or absent results remain due. |
@@ -80,6 +94,42 @@ six live sections to succeed against the same Chinese observation before
 replacing `dashboard.json`. Pageviews and newsletter have separate daily
 checks.
 
+The daily newsletter's shared homepage input includes the news source
+title and permanent revision link. Rebuild the previous input contract
+on the next scheduled collection. Current and archived drafts already
+holding that evidence can show recent deaths when rendered. Reads leave
+the retained facts and publication dates untouched.
+
+For new daily drafts, pin the settled revision restriction marker
+before collecting the issue. After a restriction, use the dashboard's
+revision header checks for the quarter's candidate bulletins. Withhold
+all affected bulletin links and appearances if the archive check fails.
+A pending withdrawal or marker change before saving stops the refresh
+and leaves the previous selection intact for a retry.
+
+On the first news refresh after adding bulletin identities, reread the
+news window while retaining verified anniversary rows. Reuse exact
+subject parses and the existing article history ledger. The new dashboard
+classification needs no further wiki queries during page rendering.
+
+The consistency check keeps every verified bulletin in the shared
+appearance ledger. Exclude recent-deaths evidence when reading that
+ledger for talk-page checks, including after a failed reread. Recheck
+the display window to recover distinct same-day news slots. Include
+protected recent-death dates in the talk-page suggestion cache key.
+While a saved dashboard or repair sidecar still contains the older
+evidence, withhold affected history proposals until the next successful
+check. Other pages remain available.
+
+Recheck the [four project lists](../tasks/project-activity.md#check-project-lists)
+on the first collection with list proposals. The `current-list-2`
+parser checkpoint keeps each ordered row's normalized and original
+target, grade, date and subsection as a compact JSON tuple under the
+exact list title, revision and source digest. Rejoin current membership,
+resolve redirects and check promotion evidence on every pass.
+Reuse the existing [finding extension](storage.md#project-list-proposals)
+for saved proposals. No new wiki reads occur on the checks page.
+
 The live collector stages article cards in memory until it has checked the
 introductions against the selected page, public revision and touched time.
 It first requests original Chinese introductions for the saved traffic
@@ -102,6 +152,17 @@ its traffic date, success and attempt timestamps. Updates to introductions
 alone preserve these fields. The live collector fills gaps between hourly
 runs using its own introduction cache. It reads the hourly cache without
 writing to the hourly collector's files.
+The [monthly and annual matches](storage.md#dashboard-traffic) share
+that candidate and its successful observation. Cache successful annual
+Topviews datasets separately from Analytics API dates in the site list
+cache. Missing periods are never cached as empty matches. A new traffic
+configuration invalidates the candidate for the next eligible download.
+On upgrade, recheck a populated daily-only ranking at the next hourly
+run. Respect the normal daily cutoff and retain the original candidate
+if the download fails. Midnight alone does not invalidate an eligible
+empty daily ranking or one already checked for calendar comparisons.
+At publication derive the creation month again from the visible article
+head. Withhold it together with unverified introductions.
 
 At publication, match all ranked titles against both caches and the
 current Chinese observation, even when an hourly update is in flight.
@@ -128,7 +189,9 @@ retained review results can predate the capture, so older introductions
 must match the same public head, touched time and saved script text.
 For each ranked article and script, select the latest verified text
 from either cache. Withdraw affected discussions, reviews
-and maintenance alerts including closed cases. Check tag attribution
+and maintenance alerts including closed cases. Also withhold a news
+appearance when its recorded bulletin revision is restricted or the
+visibility check cannot finish. Check tag attribution
 separately from article text. Repair proposals retain their own
 ownership checks.
 
@@ -240,6 +303,12 @@ each reference, digest, size and page's bucket before admitting the
 private snapshot to the query cache. Reject incomplete or inconsistent sets.
 Existing inline directories stay readable during turnover. A visibility
 change retires both the directory and all its metadata.
+
+The Chinese article metadata includes the latest public editor when
+the same project observation confirms the article head. The existing
+report digest and visibility epoch protect this field. In the English
+directory the membership selector and restriction identity cover the
+head edit. Sorting by actor or edit time requires no history read.
 
 Both directories bind contribution days to the same article metadata
 as the selected revision. The Chinese resource digest covers that

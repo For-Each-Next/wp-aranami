@@ -738,6 +738,7 @@ def _timeline_expectations(
         resolve_many=read.resolve_many,
         history=history,
         url=partial(page_url, read.site),
+        **({"separate_sources": True} if section == "news" else {}),
     )
     revisions = {}
     # Only the final revision at a given second has a display interval.
@@ -872,6 +873,7 @@ def _retained_expectations(
         .filter(
             pl.col("field") == _HOMEPAGE_CHECKS[check_id],
             pl.col("source_kind") == "homepage",
+            pl.col("source_title") != homepage_data.RECENT_DEATHS,
         )
         .drop("title")
         .join(
@@ -1270,7 +1272,32 @@ def _quality_history_check(
     return findings, outcome
 
 
-def _migration_candidates(context: _Checks) -> pl.DataFrame:
+def _recent_death_days(appearances: pl.DataFrame) -> pl.DataFrame:
+    """Select article dates attested only by the recent deaths slot.
+
+    Returns:
+        Protected notice dates, excluding independently proven news.
+    """
+    return (
+        appearances
+        .filter(
+            pl.col("field") == "itndate",
+            pl.col("source_kind") == "homepage",
+        )
+        .group_by("page_id", "date")
+        .agg(
+            (pl.col("source_title") == homepage_data.RECENT_DEATHS)
+            .all()
+            .alias("recent_death")
+        )
+        .filter("recent_death")
+        .select("page_id", "date")
+    )
+
+
+def _migration_candidates(
+    context: _Checks, protected: pl.DataFrame
+) -> pl.DataFrame:
     """Select retained notices without scanning every talk page.
 
     Returns:
@@ -1287,6 +1314,11 @@ def _migration_candidates(context: _Checks) -> pl.DataFrame:
                 (pl.col("kind") == "news")
                 & pl.col("parameter").str.starts_with("itntalk")
             ),
+        )
+        .join(
+            protected.with_columns(kind=pl.lit("news")),
+            on=["page_id", "date", "kind"],
+            how="anti",
         )
         .select("page_id")
         .unique()
@@ -1739,12 +1771,23 @@ def _repair_candidates(
             yield from batch
 
 
-def _suggestion_rule(rule: str, title: str, rows: list[dict]) -> str:
+def _suggestion_rule(
+    rule: str,
+    title: str,
+    rows: list[dict],
+    protected_dates: frozenset[dt.date],
+) -> str:
     """Identify mutable dependencies of a suggestion for a talk head.
 
     Returns:
         The parser, target, display and companion evidence signature.
     """
+    if protected_dates:
+        rule = signature(
+            rule,
+            "recent-deaths",
+            sorted(day.isoformat() for day in protected_dates),
+        )
     return signature(
         rule,
         title,
@@ -1784,10 +1827,25 @@ def _attach_homepage_details(  # ruff: ignore[complex-structure, too-many-branch
             "page_id", "title", "talk_page_id", "revision_id", "contract"
         ).iter_rows()
     )
+    protected = _recent_death_days(context.appearances)
+    protected_dates = {
+        page_id: frozenset(dates)
+        for page_id, dates in protected
+        .group_by("page_id")
+        .agg("date")
+        .iter_rows()
+    }
+    evidence = context.appearances.filter(
+        pl.col("source_title") != homepage_data.RECENT_DEATHS
+    ).join(
+        protected.with_columns(field=pl.lit("itndate")),
+        on=["page_id", "date", "field"],
+        how="anti",
+    )
     homepage = members.join(
         pl.concat([
-            context.appearances.select("page_id"),
-            _migration_candidates(context).select("page_id"),
+            evidence.select("page_id"),
+            _migration_candidates(context, protected).select("page_id"),
         ]).unique(),
         on="page_id",
         how="semi",
@@ -1813,7 +1871,7 @@ def _attach_homepage_details(  # ruff: ignore[complex-structure, too-many-branch
         for name in names:
             context.aliases_for(name)
     grouped = dict(
-        context.appearances
+        evidence
         .sort("date", "observed_at", descending=[True, True])
         .group_by("page_id", maintain_order=True)
         .agg(pl.struct(pl.exclude("page_id")).alias("appearances"))
@@ -1867,7 +1925,10 @@ def _attach_homepage_details(  # ruff: ignore[complex-structure, too-many-branch
                 talk,
                 revision,
                 _suggestion_rule(
-                    history_rule, title, grouped.get(page_id, [])
+                    history_rule,
+                    title,
+                    grouped.get(page_id, []),
+                    protected_dates.get(page_id, frozenset()),
                 ),
             ))
         ):
@@ -1922,6 +1983,7 @@ def _attach_homepage_details(  # ruff: ignore[complex-structure, too-many-branch
             )
             continue
         rows = grouped.get(page_id, [])
+        protected_days = protected_dates.get(page_id, frozenset())
         appearances = [
             HomepageAppearance(
                 row["field"],
@@ -1940,7 +2002,7 @@ def _attach_homepage_details(  # ruff: ignore[complex-structure, too-many-branch
             talk_snapshots.append(snapshot)
         findings = homepage_findings.get(page_id, [])
         unchanged_key = observation.key(
-            _suggestion_rule(history_rule, title, rows)
+            _suggestion_rule(history_rule, title, rows, protected_days)
         )
         if (
             not findings
@@ -1967,6 +2029,7 @@ def _attach_homepage_details(  # ruff: ignore[complex-structure, too-many-branch
                 site=read.site,
                 legacy_dyk_aliases=context.aliases["DYKtalk"],
                 legacy_itn_aliases=context.aliases["ITNtalk"],
+                protected_itn_dates=protected_days,
                 article_title=title,
                 dyk_archive_aliases=context.aliases["DYKEntry/archive"],
             )
@@ -2021,6 +2084,11 @@ def _attach_homepage_details(  # ruff: ignore[complex-structure, too-many-branch
             (row["field"], row["date"], row["source_url"]) for row in rows
         }
         for record in local_records:
+            if (
+                record["field"] == "itndate"
+                and record["date"] in protected_days
+            ):
+                continue
             identity = record["field"], record["date"], record["source_url"]
             if identity not in known:
                 rows.append(record)
@@ -2110,7 +2178,7 @@ def _display_checkpoint(
     today = context.now.date()
     start = today - dt.timedelta(days=days - 1)
     scope = signature(
-        "display-window:1",
+        "display-window:2",
         days,
         today.toordinal() // _RECONCILE_DAYS,
         frame_digest(
@@ -2347,7 +2415,9 @@ def collect_consistency(  # ruff: ignore[complex-structure, too-many-arguments, 
     items.extend(findings)
     checks.append(outcome)
     context.checkpoint()
-    findings, outcomes = collect_list_checks(read, membership, now=now)
+    findings, outcomes = collect_list_checks(
+        read, membership, now=now, history=context.history
+    )
     items.extend(findings)
     checks.extend(outcomes)
     items = list({row["id"]: row for row in items}.values())

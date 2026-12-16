@@ -9,6 +9,7 @@ from data import project_base
 from data.caching.dashboard_visibility import ranking_cards
 from data.newsletter.archive import DEFAULT_PATH, NewsletterDraftArchive
 from data.website import (
+    ranking_sources,
     read_dashboard,
     read_report_cache,
     read_timestamp,
@@ -64,10 +65,11 @@ def _select_ranking(
         previous = None
     report = snapshot["reports"]["pageviews"]
     previous_report = {}
+    pending_sources = ranking_sources(candidate)
     snapshot["sources"] = [
         source
         for source in snapshot["sources"]
-        if source["url"] != candidate["source_url"]
+        if source["url"] not in pending_sources
     ]
     if (
         previous
@@ -79,10 +81,11 @@ def _select_ranking(
         ready = _complete_ranking(previous, cycle, observed)
         if ready is not None:
             previous_report = previous["reports"]["pageviews"]
+            retained_sources = ranking_sources(ready)
             snapshot["sources"].extend(
                 source
                 for source in previous["sources"]
-                if source["url"] == ready["source_url"]
+                if source["url"] in retained_sources
             )
     snapshot["pageviews"] = ready
     for field in ("source_config_id", "last_success_at"):

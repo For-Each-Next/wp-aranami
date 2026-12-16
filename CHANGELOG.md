@@ -1,5 +1,35 @@
 # Aranami changelog
 
+## 2026.1216.3 · 16 December 2026
+
+- Label the start, last comment, participants, comments and size of each
+  review and discussion. Open time details from the elapsed time or
+  follow the last comment link. Show empty activity shortcuts in gray.
+- Place Main-page highlights above Popular articles and avoid repeating
+  the same title across the two sections.
+- Show when Popular articles last updated. Link daily views and site
+  ranks alongside matches from the previous month and year. Annual
+  rankings use the Topviews data published on Wikimedia GitLab.
+- Identify recent deaths on the dashboard and link newsletter
+  announcements to the exact bulletin revision. Use `{{Badge}}` for
+  generated notices throughout the newsletter.
+- Exclude recent deaths from In the news repairs on talk pages. Keep
+  existing notices and check other appearances of the same article.
+- Choose, reorder and reset columns across the Article List pages.
+  Both directories offer creation and revision times, creators and
+  last editors. Each table remembers its settings in the current tab.
+- Find active editors to ask for help in the Chinese contributor list.
+  The new weighted contribution column multiplies each editor's surviving
+  prose on each page by its quality weight and adds the results.
+- Drop empty unnamed parameters when preparing Article history updates.
+  A stray pipe on its own line no longer blocks the proposed edit.
+- Link the Checks contents menus to the displayed sections. Copy a link
+  to a check or an individual finding. Use the white Edit manually button
+  to open the wiki editor in a new tab.
+- Preview additions, removals and redirect fixes on project quality
+  lists. Each suggestion opens the checked list in the Wikipedia editor
+  with a summary of the proposed change.
+
 ## 2026.1216.2 · 16 December 2026
 
 - Keep a request slot available for prepared pages such as the newsletter

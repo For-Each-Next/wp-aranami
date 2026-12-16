@@ -95,7 +95,7 @@ class NewsletterAnnouncementHintTests(unittest.TestCase):
     @staticmethod
     def test_partial_announcement_hints_use_the_saved_data_date() -> None:
         """Date figures while preserving unavailable sources."""
-        hint = "{{Memo|截至2026年10月31日|inline:info}}"
+        hint = "{{Badge|截至2026年10月31日}}  "
         text = _render({
             "observation_end": "2026-11-01",
             "complete": False,
@@ -112,20 +112,19 @@ class NewsletterAnnouncementHintTests(unittest.TestCase):
         })[2]["text"]
         expected_hints = 5
         assert text.count(hint) == expected_hints
-        assert (
-            hint + " " + "2026年第四季度，專題共新進條目0篇。其中："
-        ) in text
-        assert (hint + " 2026年第四季間，") in text
+        assert "{{Memo|" not in text
+        assert (hint + "2026年第四季度，專題共新進條目0篇。其中：") in text
+        assert (hint + "2026年第四季間，") in text
         assert "編寫中，截至" not in text
         assert (
-            hint + " 以下條目曾登上首頁的「新條目推薦」區塊。\n"
+            hint + "以下條目曾登上首頁的「新條目推薦」區塊。\n"
             "{{div col|colwidth=27em}}\n* （無）\n{{div col end}}"
         ) in text
         unavailable = text.partition("==== 新聞動態 ====")[2].partition(
             "==== 歷史上的今天 ====",
         )[0]
         assert "來源資料暫未取得。" in unavailable
-        assert "{{Memo|" not in unavailable
+        assert "{{Badge|" not in unavailable
         assert "2030年" not in text
 
     @staticmethod
@@ -143,8 +142,9 @@ class NewsletterAnnouncementHintTests(unittest.TestCase):
                 "dyk": [],
                 "awards": [],
             })[2]["text"]
-            assert "{{Memo|截至" not in text
-            assert "{{Memo|來源資料暫未取得。|inline:info}}" in text
+            assert "{{Badge|截至" not in text
+            assert "{{Badge|來源資料暫未取得。}}" in text
+            assert "{{Memo|" not in text
 
     @staticmethod
     def test_announcement_hints_refresh_with_reused_source() -> None:
@@ -179,14 +179,10 @@ class NewsletterAnnouncementHintTests(unittest.TestCase):
         )["pages"][2]["text"]
         assert "截至2026年10月31日" not in following
         expected_hints = 6
-        assert (
-            following.count("{{Memo|截至2027年1月31日|inline:info}}")
-            == expected_hints
-        )
+        assert following.count("{{Badge|截至2027年1月31日}}") == expected_hints
         assert "2027年第一季度，專題共新進條目0篇" in following
         assert (
-            "{{Memo|截至2027年1月31日|inline:info}} "
-            "2027年第一季度，專題共新進條目0篇"
+            "{{Badge|截至2027年1月31日}}  2027年第一季度，專題共新進條目0篇"
         ) in following
 
 
@@ -827,7 +823,7 @@ class NewsletterObservedRenderingTests(unittest.TestCase):
         assert str(chart.get("direction").value).strip() == "row-reverse"
         assert (
             text.index(str(chart))
-            < text.index("{{Memo|截至2026年10月30日|inline:info}}")
+            < text.index("{{Badge|截至2026年10月30日}}")
             < text.index("2026年第四季度，專題共新進條目36篇。其中：")
         )
         assert sum(row["value"] for row in values) == registered
@@ -1073,7 +1069,46 @@ class NewsletterHomepageDateLinkTests(unittest.TestCase):
         assert facts["homepage"]["news"][0]["date"] == "2026-11-24"
 
     @staticmethod
-    def test_anniversary_memo_uses_covered_period_or_availability() -> None:
+    def test_recent_deaths_require_matching_revision_evidence() -> None:
+        """Keep one dated link and support later layout reuse."""
+        facts = {
+            "new_pages_data": {"total": 0, "months": []},
+            "awards": [],
+            "homepage": {
+                "news": [
+                    {
+                        "title": "麻枝准",
+                        "date": "2026-12-16",
+                        "date_kind": "appearance",
+                        "source_revision": 12345,
+                    },
+                ],
+            },
+            "homepage_sources": {"news": {"sources": []}},
+        }
+        sources = facts["homepage_sources"]["news"]["sources"]
+        source = {
+            "label": "Template:Itn/Recentdeaths",
+            "url": "https://zh.wikipedia.org/w/index.php?oldid=12345",
+        }
+        sources.append(source)
+        text = _render(facts)[2]["text"]
+        assert (
+            "* [[:麻枝准]]<small>（[[:Special:PermanentLink/12345|"
+            "12月16日最近逝世]]）</small>" in text
+        )
+        layout = prepare_subpage_layout(
+            text, Issue.parse("2027-01"), "announcements"
+        )
+        assert layout is not None
+        assert "最近逝世" not in layout["homepage_rows"]["news"]
+        sources.append({**source, "label": "Template:Itn"})
+        assert "最近逝世" not in _render(facts)[2]["text"]
+        sources[:] = [{**source, "url": source["url"] + "0"}]
+        assert "最近逝世" not in _render(facts)[2]["text"]
+
+    @staticmethod
+    def test_anniversary_badge_uses_covered_period_or_availability() -> None:
         """Keep known source coverage distinct from a failed attempt."""
         day = "2026-11-24"
         facts = {
@@ -1090,17 +1125,19 @@ class NewsletterHomepageDateLinkTests(unittest.TestCase):
         history = text.partition("==== 歷史上的今天 ====")[2].partition(
             "=== ACG專題獎 ===",
         )[0]
-        memo = "{{Memo|截至2026年11月24日|inline:info}}"
-        assert memo + " 以下條目曾登上首頁的「歷史上的今天」區塊。" in history
+        badge = "{{Badge|截至2026年11月24日}}"
+        assert (
+            badge + "  以下條目曾登上首頁的「歷史上的今天」區塊。" in history
+        )
         facts["homepage_sources"]["history"]["complete"] = False
         facts["observation_end"] = "2026-11-25"
         partial = _render(facts)[2]["text"]
         history = partial.partition("==== 歷史上的今天 ====")[2].partition(
             "=== ACG專題獎 ===",
         )[0]
-        assert memo not in history
+        assert badge not in history
         assert "[[:歷史遊戲]]" in history
-        assert "{{Memo|來源資料暫未取得。|inline:info}}" in history
+        assert "{{Badge|來源資料暫未取得。}}" in history
 
     @staticmethod
     def test_anniversary_dates_require_one_exact_saved_revision() -> None:

@@ -90,7 +90,9 @@ class TestConsistencyUserscript(TestCase):
             manual = re.search(
                 r'<a href="https://zh.wikipedia.org/[^"]+section=0[^"]*" '
                 r'target="_blank" rel="noopener" '
-                r'class="consistency-manual-link">'
+                r'class="cdx-button cdx-button--fake-button '
+                r"cdx-button--fake-button--enabled cdx-button--action-default "
+                r'cdx-button--weight-normal consistency-manual-link">'
                 r"(.*?)</a>",
                 dialog,
             )

@@ -804,7 +804,7 @@ class QualityAnalysisHTTPTests(unittest.TestCase):
             response = client.get("/article-list/?lang=zh-hant")
             assert response.status_code == HTTPStatus.OK
             table = response.text.partition('id="analysis-articles"')[2]
-            assert "日均瀏覽</th></tr>" in table
+            assert "日均瀏覽</th>" in table
             assert "篇幅</th>" in table
             link = re.search(r'data-directory-url="([^"]+)"', response.text)
             assert link is not None

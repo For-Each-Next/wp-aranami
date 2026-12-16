@@ -43,6 +43,7 @@ from webservice.quality_analysis import (
     ARTICLE_PAGE_SIZES,
     article_assessment_date,
     article_edit_times,
+    article_editor_label,
     article_rows,
     assessment_ranks,
     author_contribution_measurements,
@@ -51,6 +52,7 @@ from webservice.quality_analysis import (
     cohort_assessment_date,
     cohort_year,
     comparison_details,
+    contribution_weights,
     contributor_names,
     coverage_diagnostic_url,
     prose_thousands,
@@ -60,6 +62,7 @@ from webservice.quality_site import article_title, source_wiki
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+    from datetime import datetime
     from pathlib import Path
 
     from shared.article_query import Expression, Predicate
@@ -142,8 +145,11 @@ _AUTHOR_COLUMNS = (
     "contributed_bytes",
     "last_active",
 )
+_CHINESE_AUTHOR_COLUMNS = (*_AUTHOR_COLUMNS, "weighted_contribution")
 _CONTRIBUTORS_COLUMN = _COLUMNS.index("authors")
-COUNTERPART_COLUMN = len(_COLUMNS)
+_EDIT_COLUMNS = ("created", "last_edit", "creator", "last_editor")
+ENGLISH_ARTICLE_COLUMNS = (*_COLUMNS, "zh_title", *_EDIT_COLUMNS)
+_CHINESE_ARTICLE_COLUMNS = (*_COLUMNS, "daily_views", *_EDIT_COLUMNS)
 _COHORT_FILTERS = (
     "cells",
     "year",
@@ -375,9 +381,15 @@ def _validate_query(value: object, *, counterpart: bool = False) -> dict:
         raise ValueError(message)
     view = value["view"]
     first_column = 0 if view == "articles" else 1
-    columns = _AUTHOR_COLUMNS if view == "authors" else _COLUMNS
+    columns = _COLUMNS
+    if view == "authors":
+        columns = _AUTHOR_COLUMNS if counterpart else _CHINESE_AUTHOR_COLUMNS
     if view == "articles":
-        columns += ("zh_title" if counterpart else "daily_views",)
+        columns = (
+            ENGLISH_ARTICLE_COLUMNS
+            if counterpart
+            else _CHINESE_ARTICLE_COLUMNS
+        )
     if (
         not 1 <= value.get("page", 1) <= _MAX_PAGE
         or value.get("size", ARTICLE_PAGE_SIZE) not in ARTICLE_PAGE_SIZES
@@ -676,12 +688,22 @@ def _sort_articles(
     default_column = 4 if query.get("view") in {"chart", "author"} else 0
     column = query.get("column", default_column)
     english = source_wiki(interface) == "enwiki"
-    columns = (*_COLUMNS, "zh_title" if english else "daily_views")
+    columns = ENGLISH_ARTICLE_COLUMNS if english else _CHINESE_ARTICLE_COLUMNS
     key = columns[column]
     saved = record["data"]
     metadata = saved.get("article_metadata", {})
     grade_order = assessment_ranks(saved.get("grades", ()))
     importance_order = assessment_ranks(saved.get("importance", ()))
+
+    def edit_time(row: dict) -> datetime | None:
+        times = article_edit_times(row, metadata.get(str(row["page_id"]), {}))
+        return timestamp(times[0 if key == "created" else 1])
+
+    def editor(row: dict) -> str | None:
+        name = metadata.get(str(row["page_id"]), {}).get(key)
+        label = article_editor_label(name, interface)
+        return label.casefold() if label else None
+
     keys = {
         "title": lambda row: _display_title(row, interface).casefold(),
         "grade": lambda row: grade_order.get(row["grade"]),
@@ -706,12 +728,18 @@ def _sort_articles(
         "daily_views": lambda row: metadata.get(str(row["page_id"]), {}).get(
             "daily_views"
         ),
+        "created": edit_time,
+        "last_edit": edit_time,
+        "creator": editor,
+        "last_editor": editor,
     }
     return _sort_rows(
         rows,
         keys.get(key, lambda row: row.get(key)),
         descending=query.get(
-            "descending", key not in {"title", "authors", "zh_title"}
+            "descending",
+            key
+            not in {"title", "authors", "zh_title", "creator", "last_editor"},
         ),
     )
 
@@ -840,8 +868,7 @@ def _selected_contributions(
 def _author_totals(
     author: dict,
     credit: int,
-    contributions: list[tuple[int, int | None, int | None]],
-    ids: set[int],
+    measurements: dict,
     interface: Interface,
 ) -> dict:
     """Present a contributor's selected measurements.
@@ -853,14 +880,14 @@ def _author_totals(
         **author,
         "credit": credit,
         **article_count_label(credit, interface),
-        **author_contribution_measurements(contributions, ids),
+        **measurements,
     }
 
 
 def _authors_page(
     saved: dict,
     query: dict,
-    ids: set[int],
+    cohort: list[dict],
     interface: Interface,
 ) -> dict:
     """Count, order and slice contributors in the active cohort.
@@ -875,6 +902,8 @@ def _authors_page(
     if summaries is None:
         message = "The contributor directory has expired."
         raise LookupError(message)
+    ids = {row["page_id"] for row in cohort}
+    weights = contribution_weights(cohort, interface)
     authors = []
     incomplete = False
     for author in sorted(summaries.values(), key=itemgetter("number")):
@@ -883,12 +912,14 @@ def _authors_page(
         )
         incomplete |= missing
         if main:
-            authors.append(
-                _author_totals(
-                    author, len(main), contributions, ids, interface
-                )
+            measurements = author_contribution_measurements(
+                contributions, ids, weights
             )
-    key = _AUTHOR_COLUMNS[query.get("column", 3)]
+            authors.append(
+                _author_totals(author, len(main), measurements, interface)
+            )
+    columns = _AUTHOR_COLUMNS if weights is None else _CHINESE_AUTHOR_COLUMNS
+    key = columns[query.get("column", 3)]
     keys = {
         "name": lambda author: author["name"].casefold(),
         "last_active": lambda author: (author["last_active"] or {}).get(
@@ -981,7 +1012,12 @@ def _author_page(
         **result,
         "rows": articles,
         "author": _author_totals(
-            author, len(main), measurements, ids, interface
+            author,
+            len(main),
+            author_contribution_measurements(
+                measurements, ids, contribution_weights(cohort, interface)
+            ),
+            interface,
         ),
     }
 
@@ -1099,6 +1135,7 @@ def _summary(
     cohort: list[dict],
     query: dict,
     chosen: set[str],
+    interface: Interface,
 ) -> dict:
     """Return only figure counts, plotted summaries and author totals.
 
@@ -1112,24 +1149,23 @@ def _summary(
     ]
     if len(cohort) != sum(cell["pages"] for cell in selected):
         selected = catalog_cells(cohort)
-    ids = {row["page_id"] for row in cohort}
-    author_data = (
-        {
+    author_data = {}
+    if query.get("author_totals", True):
+        ids = {row["page_id"] for row in cohort}
+        weights = contribution_weights(cohort, interface)
+        author_data = {
             "author_counts": {
                 name: len(ids.intersection(pages))
                 for name, pages in saved["authors"].items()
             },
             "author_totals": {
-                name: author_contribution_totals(contributions, ids)
+                name: author_contribution_totals(contributions, ids, weights)
                 for name, contributions in saved.get(
                     "contributions",
                     {},
                 ).items()
             },
         }
-        if query.get("author_totals", True)
-        else {}
-    )
     return {
         "cells": [
             {
@@ -1467,7 +1503,9 @@ def selection_cells(
     cohort, cells, _, incomplete, advanced, _ = _selected_cohort(
         record, query, interface, runtime=runtime
     )
-    summary = _summary(record["data"], cohort, {"author_totals": False}, cells)
+    summary = _summary(
+        record["data"], cohort, {"author_totals": False}, cells, interface
+    )
     if incomplete:
         summary["participation_incomplete"] = True
     if advanced:
@@ -1503,14 +1541,13 @@ def _read_filtered_directory(
     if view == "summary":
         if incomplete:
             result["participation_incomplete"] = True
-        return {**result, **_summary(saved, cohort, query, cells)}
+        return {**result, **_summary(saved, cohort, query, cells, interface)}
     if view == "coverage":
         result = _coverage(saved, cohort, query, cells, interface)
         return {**result, "controls": query} if html else result
     if view == "authors":
-        ids = {row["page_id"] for row in cohort}
         return {
-            **_authors_page(saved, query, ids, interface),
+            **_authors_page(saved, query, cohort, interface),
             "controls": query,
         }
     if view == "author":

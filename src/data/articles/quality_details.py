@@ -6,11 +6,33 @@ from typing import TYPE_CHECKING
 
 import polars as pl
 
+from data import project_base
 from data.articles import project_links, revision_timeline
 
 if TYPE_CHECKING:
     from datetime import datetime
     from pathlib import Path
+
+_HIDDEN_TEXT = 1
+_HIDDEN_USER = 4
+
+
+def last_editor(members: pl.DataFrame) -> pl.Expr:
+    """Select only a verified, public editor of the article revision.
+
+    Returns:
+        A nullable name. Daily fallback snapshots lack actor evidence.
+    """
+    if not {"page_user", "page_deleted"}.issubset(members.columns):
+        return pl.lit(None, dtype=pl.String).alias("last_editor")
+    visible = (pl.col("page_deleted") & (_HIDDEN_TEXT | _HIDDEN_USER)) == 0
+    name = pl.col("page_user")
+    return (
+        pl
+        .when(visible & name.str.strip_chars().ne(""))
+        .then(name)
+        .alias("last_editor")
+    )
 
 
 def presentation(
@@ -60,6 +82,29 @@ def presentation(
             validate="1:1",
             maintain_order="left_right",
         )
-    return {
+    records = {
         str(row.pop("page_id")): row for row in details.iter_rows(named=True)
-    }, annual.select("page_id", "creation_year")
+    }
+    selected = project_base.project_members(
+        "zhwiki", "电子游戏", runtime=runtime
+    )
+    if selected is not None and selected[0] == observed_at:
+        members = selected[1]
+        heads = (
+            members
+            .filter((pl.col("page_deleted") & _HIDDEN_TEXT) == 0)
+            .select(
+                "page_id",
+                pl.col("page_revision").alias("head"),
+                pl.col("page_rev_timestamp").dt.to_string("%+"),
+                last_editor(members),
+            )
+            .join(pages, on=["page_id", "head"], how="semi")
+        )
+        for page_id, _, latest, editor in heads.iter_rows():
+            record = records.setdefault(str(page_id), {})
+            if latest:
+                record["latest_at"] = latest
+            if editor:
+                record["last_editor"] = editor
+    return records, annual.select("page_id", "creation_year")

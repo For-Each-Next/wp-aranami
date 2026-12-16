@@ -38,6 +38,8 @@ from webservice.pages import (
 )
 from webservice.presentation import Interface
 from webservice.quality_analysis import (
+    author_contribution_measurements,
+    contribution_weights,
     main_author_directory,
     prose_length_maximum,
     prose_length_position,
@@ -567,7 +569,9 @@ class QualityResourcePresentationTests(unittest.TestCase):
         assert "按品质和评级时间筛选条目" not in output
         assert "article-list-guide" not in output
         assert '<h2 id="quality-authors">贡献者清单</h2>' in output
-        assert "可向活跃编者请教" not in output
+        assert '<p class="section-description">本表方便编者' in output
+        assert "不作荣誉排名" in output
+        assert "加权贡献" in output
         assert "人工核查名单见" not in output
         assert "小提琴图的高度按" not in output
         assert "资料观测时间" not in output
@@ -1600,6 +1604,74 @@ class QualityResourceHTTPTests(unittest.TestCase):
                 assert response.status_code == HTTPStatus.OK
                 assert [row[0] for row in response.json()["rows"]] == ids
 
+    def test_directory_edit_column_values_and_sort_keys(self) -> None:
+        """Sort UTC instants and public names with gaps last."""
+        data = _catalog_fixture(count=3)
+        data["analysis"]["article_metadata"] = {
+            "1": {
+                "created_at": "2024-03-01T00:59:59+01:00",
+                "latest_at": "2026-03-01T09:31:59Z",
+                "creator": "Zoe",
+                "last_editor": "Ada Example",
+            },
+            "2": {
+                "created_at": "2024-03-01T00:00:00Z",
+                "latest_at": "2026-03-01T09:31:01Z",
+                "creator": "Alice",
+                "last_editor": "192.0.2.1",
+            },
+        }
+        browser, resources = prepare_quality_view(
+            data, None, None, "en", navigation={}, resource_prefix=_PREFIX
+        )
+        model = json.loads(browser)["context"]["quality_analysis"]
+        unknown, anonymous, named = model["articles"]
+        assert "creator" not in unknown
+        assert anonymous["last_editor"]["url"] is None
+        assert named["last_editor"]["url"].endswith("User%3AAda_Example")
+        runtime = Path(self.enterContext(TemporaryDirectory()))
+        quality_pages.save(
+            quality_pages.path_for(runtime, "en"),
+            browser,
+            (),
+            resources=resources,
+        )
+        client = self.enterContext(TestClient(create_app(runtime)))
+        for column, default in (
+            (9, [2, 1]),
+            (10, [1, 2]),
+            (11, [2, 1]),
+            (12, [1, 2]),
+        ):
+            for options, ids in (
+                ({}, default),
+                ({"descending": column > 10}, default[::-1]),
+            ):
+                controls = {
+                    "view": "articles",
+                    "cells": ["FA:High"],
+                    "column": column,
+                    **options,
+                }
+                url = directory_url(model["directory_url"], controls)
+                response = client.get(url)
+                assert response.status_code == HTTPStatus.OK
+                assert "192.0.2.1" not in response.text
+                rows = response.json()["rows"]
+                assert [row[0] for row in rows] == [*ids, 3]
+                html = client.get(url, headers={"Accept": "text/html"}).text
+                assert (
+                    'href="https://zh.wikipedia.org/wiki/User%3AAda_Example"'
+                    in html
+                )
+                assert "2024-02-29 23:59" in html
+                assert 'data-sort="2024-02-29T23:59:59+00:00"' in html
+                assert "192.0.2.1" not in html
+        invalid = directory_url(
+            model["directory_url"], {"view": "articles", "column": 13}
+        )
+        assert client.get(invalid).status_code == HTTPStatus.BAD_REQUEST
+
     def test_advanced_filters_use_directory_edit_times_and_attribution(
         self,
     ) -> None:
@@ -2468,6 +2540,7 @@ class QualityResourceHTTPTests(unittest.TestCase):
                 assert summary["author_totals"][author] == {
                     "prose": 1100,
                     "bytes": 1600,
+                    "weighted": 30_800,
                 }
                 detail = client.get(f"{_PREFIX}author-1-significant.html")
                 assert detail.status_code == HTTPStatus.OK
@@ -2486,6 +2559,38 @@ class QualityResourceHTTPTests(unittest.TestCase):
 
 class QualityDirectoryStorageTests(unittest.TestCase):
     """Serve contributor evidence from bounded private resources."""
+
+    @staticmethod
+    def test_weighted_contribution_uses_current_grade_groups() -> None:
+        """Apply the same weights to equivalent list grades."""
+        grades = {
+            "Unassessed": 1,
+            "Stub": 1,
+            "SL": 1,
+            "Start": 1,
+            "List": 1,
+            "C": 3,
+            "CL": 3,
+            "B": 6,
+            "BL": 6,
+            "Bplus": 10,
+            "GA": 15,
+            "A": 21,
+            "AL": 21,
+            "FA": 28,
+            "FL": 28,
+        }
+        articles = [
+            {"page_id": index, "grade": grade}
+            for index, grade in enumerate(grades, 1)
+        ]
+        weights = contribution_weights(articles, Interface("en"))
+        assert weights == dict(enumerate(grades.values(), 1))
+        missing = author_contribution_measurements(
+            [(1, None, 1000), (2, 600, 901)], {1}, weights
+        )
+        assert missing["weighted_contribution"] is None
+        assert missing["weighted_contribution_label"] == "—"
 
     def _contributor_directory(
         self, data: dict
@@ -2588,6 +2693,7 @@ class QualityDirectoryStorageTests(unittest.TestCase):
         assert 'data-sort="2" class="analysis-number"><a ' in filtered.text
         assert 'data-contributed-prose data-sort="900"' in filtered.text
         assert 'data-contributed-bytes data-sort="2403"' in filtered.text
+        assert 'data-weighted-contribution data-sort="25200"' in filtered.text
         [link] = findall(
             r'href="([^"]+)" data-quality-detail="quality-author-user-1"',
             filtered.text,
@@ -2679,6 +2785,40 @@ class QualityDirectoryStorageTests(unittest.TestCase):
             ("1000", "1.0"),
             ("12345", "13"),
         ]
+
+    def test_filtered_weighted_contribution_and_sort_order(self) -> None:
+        """Weight each page's selected prose before sorting editors."""
+        data = _contributor_fixture()
+        articles = data["analysis"]["selection"]["articles"]
+        articles[1]["grade"] = "B"
+        articles[12]["grade"] = "CL"
+        client, url = self._contributor_directory(data)
+        cells = ["FA:High", "B:High", "CL:High"]
+        day = "2026-01-02"
+        result = client.get(
+            url(cells=cells, contribution_from=day, contribution_to=day)
+        )
+        # 200 on FA, 600 on B and 100 on a significant-only CL.
+        assert "Weighted contribution" in result.text
+        assert (
+            'data-weighted-contribution data-sort="9500" '
+            'class="analysis-number">9\N{THIN SPACE}500</td>' in result.text
+        )
+        scores = ["25480", "16800", "5640"]
+        for descending in (True, False):
+            page = client.get(
+                url(
+                    cells=cells,
+                    contribution_from="2026-01-03",
+                    search="article 2|article 3",
+                    column=6,
+                    descending=descending,
+                )
+            )
+            assert findall(
+                r'data-weighted-contribution data-sort="(\d+)"', page.text
+            ) == (scores if descending else scores[::-1])
+        assert client.get(url(column=7)).status_code == HTTPStatus.BAD_REQUEST
 
     def test_order_period_articles_by_exact_contribution(self) -> None:
         """Order by unrounded period credit, even with equal labels."""
@@ -2783,6 +2923,7 @@ class QualityDirectoryStorageTests(unittest.TestCase):
         result = client.get(url(contribution_to="2026-01-01"))
         assert 'data-page="1" data-total="1"' in result.text
         assert 'data-contributed-prose data-sort="0"' in result.text
+        assert 'data-weighted-contribution data-sort="0"' in result.text
         assert 'data-contributed-bytes data-sort="1"' in result.text
         assert 'class="analysis-number">0.0<small' in result.text
         assert 'class="analysis-number">1<small' in result.text
@@ -2872,6 +3013,10 @@ class QualityDirectoryStorageTests(unittest.TestCase):
                 leader = authors[0]
                 assert leader["credit"] == 12
                 assert leader["contributed_prose"] == 7300
+                assert leader["weighted_contribution"] == 204_400
+                assert leader["weighted_contribution_label"] == (
+                    "204\N{THIN SPACE}400"
+                )
                 assert leader["contributed_bytes"] == 13_013
                 assert leader["contributed_bytes_label"] == "14"
                 native = client.get(
@@ -2880,6 +3025,11 @@ class QualityDirectoryStorageTests(unittest.TestCase):
                 assert native.status_code == HTTPStatus.OK
                 assert "data-started-at=" in native.text
                 assert native.text.count("<tr data-matrix-author=") == 10
+                assert "加權貢獻" in native.text
+                assert "尤其是新編者" in native.text
+                assert 'data-weighted-contribution data-sort="204400"' in (
+                    native.text
+                )
                 assert f'href="{authorship["url"]}"' in unescape(native.text)
                 _check_contributor_directory(
                     client,

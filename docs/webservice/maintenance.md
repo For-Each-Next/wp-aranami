@@ -11,6 +11,13 @@ The coverage line distinguishes complete, unavailable and unsupported
 checks. Only completed checks can confirm that there are no discrepancies.
 An empty search result applies only to the selected filters.
 
+**In the news** checks cover headlines and ongoing news. Exclude
+`Template:Itn/Recentdeaths` from the dates, links, evidence and proposed
+`Article history` changes. Keep existing editorial entries and standalone
+`ITNtalk` notices for dates supported only by recent deaths. Other
+appearances of the same article, including independently verified ordinary
+news on the same day, remain eligible for their own repairs.
+
 ## Find a worklist
 
 The overview shows up to ten rows per group with a link to longer lists.
@@ -74,6 +81,14 @@ A task with unavailable saved observations returns 503.
 
 ## Review a proposed change
 
+Use the contents menu or the `#` next to a heading to jump to a check.
+Open **Repair summary** and use the `#` next to the article title to
+copy a Toolforge link to its details on the selected results page.
+Opening that link displays the same finding if it is still on that
+page. Close the dialog to return to its row. A refreshed list can move
+or resolve a finding. An absent target leaves the results visible.
+The white **Edit manually** button opens the wiki editor in a new tab.
+
 1. Expand **Homepage appearances** or **Sources used in this check**.
    Check the relevant dates, hooks, links and revision IDs. A finding
    can include several appearances of the same article.
@@ -98,15 +113,53 @@ A task with unavailable saved observations returns 503.
    a proposal. If the source changed or the proposal expired, return to
    the latest checks and compare the evidence again.
 
+When updating a checked `Article history` template, the proposal omits
+unnamed parameters containing only whitespace or no text, including a
+line with a lone `|`. The comparison shows these as empty values being
+removed. Later positional values keep their original numbers. Explicit
+numeric and named fields still follow the checked plan. Comments count
+as content. A nonempty positional value with surrounding whitespace
+still requires manual review because naming it would trim that text.
+
 [The userscript](../../frontend/consistency-repair.js) reads a compressed
 packet embedded in the selected button. It stores the packet under a
 single-use ticket for under ten minutes and passes the ticket in the URL
-fragment. The target is the Chinese Wikipedia section 0 source editor
+fragment. The talk-page target is the Chinese Wikipedia section 0 source editor
 with MonoBook and safe mode. The script checks the talk namespace, title,
 revision, timestamp, available page IDs, original text and empty summary
 before filling fields. A stale base, existing draft, missing editor or
 invalid ticket stops the handoff. Preserve any draft and use the manual
 review link if needed.
+
+### Verify a project list diff
+
+Choose **Add entry**, **Remove entry** or **Fix redirect** in the action
+column to preview a single list change. When an addition needs a date
+or subsection, the details open first. Fill in the missing information
+and choose **Add entry**. If a row covers several lists, use **Choose
+list** to review them separately. Compare the checked revision and
+proposed edit summary before continuing. **Edit manually** opens the
+entire checked list, including when a safe proposal is unavailable.
+
+For the four [reviewed quality lists](../../src/shared/review_sources.py)
+the same ticket carries one `edit_project_list` action. It opens the
+full Chinese Wikipedia source editor for the checked list in namespace
+102. The script verifies the list title, page and revision IDs, edit
+timestamp and SHA-256 of the UTF-8 source with LF line endings. If the
+editor supplies one extra final newline, the script accepts it only
+when the text still equals the textarea's initial value and removing
+that newline recovers the exact checked source. It checks the form,
+text and summary again after computing the digest. A changed draft,
+unsupported row or ambiguous destination stops the operation.
+
+An addition requires a valid listing date and, on a categorized list,
+one of the saved subsections. The script follows the row's grade icon
+and places the new entry in descending date order. Removing the last
+entry of a current grade restores its `（無）` marker. A redirect fix
+changes only the target of the checked link and preserves any explicit
+label. Check the one-row change and attributed operation summary in
+**Show changes**. The script leaves nomination and former-content
+sections untouched and never saves the edit.
 
 ## Trace a missing action
 

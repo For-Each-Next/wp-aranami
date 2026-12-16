@@ -19,7 +19,7 @@ import mwparserfromhell
 
 from data.newsletter.subpages import (
     HOMEPAGE_KINDS,
-    HOMEPAGE_UNAVAILABLE_MEMO,
+    HOMEPAGE_UNAVAILABLE_BADGE,
     award_heading,
     bounded_layout_text,
     complete_announcement_layout,
@@ -322,11 +322,11 @@ def _homepage_slots(
         )
         if columns is None:
             return None
-        old_body = _homepage_date_text(_without_cutoff_memos(columns[2]))
+        old_body = _homepage_date_text(_without_cutoffs(columns[2]))
         bullet = re.search(
             r"^(\*\s*)(\[\[[^\r\n]+?\]\])(<small[^>]*>（)"
             r"(?:(?:預計)?\d{1,2}月\d{1,2}日"
-            r"(?:典範條目|特色列表|優良條目)?"
+            r"(?:典範條目|特色列表|優良條目|最近逝世)?"
             r"|期初已在首頁，首次日期不詳)(）</small>)$",
             old_body,
             re.MULTILINE,
@@ -336,7 +336,8 @@ def _homepage_slots(
             "（無）",
             "* （無）",
             "來源資料暫未取得。",
-            HOMEPAGE_UNAVAILABLE_MEMO,
+            HOMEPAGE_UNAVAILABLE_BADGE,
+            "{{Memo|來源資料暫未取得。|inline:info}}",
         }:
             return None
         rows[kind] = (
@@ -367,26 +368,27 @@ def _homepage_slots(
     }
 
 
-def _without_cutoff_memos(text: str) -> str:
+def _without_cutoffs(text: str) -> str:
     """Remove observation dates from a bounded generated data body.
 
     Returns:
         Source without the previous draft's exact inline cutoff notices.
-        Other Memo content and styles remain unchanged.
+        Preserve other notes and styles in both supported formats.
     """
     code = mwparserfromhell.parse(text)
     for template in code.filter_templates():
-        if not template.name.matches("Memo"):
-            continue
-        if sorted(str(param.name).strip() for param in template.params) != [
-            "1",
-            "2",
-        ]:
-            continue
-        if str(template.get("2").value).strip() != "inline:info":
+        keys = sorted(str(param.name).strip() for param in template.params)
+        if not (
+            (template.name.matches("Badge") and keys == ["1"])
+            or (
+                template.name.matches("Memo")
+                and keys == ["1", "2"]
+                and str(template.get("2").value).strip() == "inline:info"
+            )
+        ):
             continue
         if re.fullmatch(
-            r"截至\d{4}年\d{1,2}月\d{1,2}日",
+            r"截至\d{4}年\d{1,2}月\d{1,2}日(?:，另含\d{1,2}月\d{1,2}日最近逝世)?",
             str(template.get("1").value).strip(),
         ):
             code.remove(template)
@@ -398,7 +400,7 @@ def _without_intro_cutoffs(text: str) -> str:
 
     Returns:
         Prepared source without same-line cutoff prefixes; separate
-        author notes and other Memo content remain unchanged.
+        author notes and other badges remain unchanged.
     """
     replacements = []
     for start, end, _name in introduction_ranges(text):
@@ -408,7 +410,7 @@ def _without_intro_cutoffs(text: str) -> str:
         if trimmed == prefix:
             continue
         nodes = mwparserfromhell.parse(trimmed).nodes
-        if nodes and not _without_cutoff_memos(str(nodes[-1])).strip():
+        if nodes and not _without_cutoffs(str(nodes[-1])).strip():
             replacements.append((
                 start + len(trimmed) - len(str(nodes[-1])),
                 prefix_end,
@@ -444,7 +446,7 @@ def _announcements(  # ruff: ignore[too-many-locals, too-many-return-statements]
     ):
         return None
     prototypes = _new_pages_prototypes(
-        _without_cutoff_memos(text[new_pages.end() : homepage.start()]),
+        _without_cutoffs(text[new_pages.end() : homepage.start()]),
         issue,
     )
     columns = _homepage_slots(text, homepage.end(), awards.start())
@@ -468,7 +470,7 @@ def _announcements(  # ruff: ignore[too-many-locals, too-many-return-statements]
         return None
     first = bullets[0][0] if bullets else ""
     row = re.fullmatch(
-        r"(\*\s*)(\[\[User:[^\r\n]+?\]\])(：共得)([\d,]+)(分<small[^>]*>（累計分數)([\d,]+)(分）</small>)",
+        r"(\*\s*)(\[\[:?User:[^\r\n]+?\]\])(：共得)([\d,]+)(分<small[^>]*>（累計分數)([\d,]+)(分）</small>)",
         first,
     )
     newcomer = re.search(
@@ -499,7 +501,7 @@ def _announcements(  # ruff: ignore[too-many-locals, too-many-return-statements]
     prefix = award_body[:award_start].rstrip()
     nodes = mwparserfromhell.parse(prefix).nodes
     # The generated cutoff directly precedes the award data slot.
-    if nodes and not _without_cutoff_memos(str(nodes[-1])).strip():
+    if nodes and not _without_cutoffs(str(nodes[-1])).strip():
         award_start = len(prefix) - len(str(nodes[-1]))
     replacements.append((
         awards.end() + award_start,

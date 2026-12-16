@@ -3,6 +3,7 @@ import { applyPageAtCurrentScroll, fetchQualityDirectory, pageReadSignal } from 
 import { initializeQualityActivities, prepareQualityActivities } from "./quality_activity.js";
 import { initializeDateRange } from "./quality_dates.js";
 import { createLocalPager, initializeLocalPager, pageWindow } from "./table_pager.js";
+import { initializeDetailColumns, initializeTableColumns, originalCells, refreshTableColumns } from "./table_columns.js";
 import { createQualityPager, matchesQualitySelection, preparedArticleDialog, watchQualityCohort } from "./quality_matrix.js";
 
 let detailHandlersInstalled = false;
@@ -34,7 +35,7 @@ export function applyQualityDetailCohort(dialog, opener) {
     const author = opener?.closest("[data-matrix-author]");
     if (author && dialog.querySelector(".quality-author-info")) {
         for (const [name, source] of [
-            ["main", author.cells[2].querySelector("a")],
+            ["main", originalCells(author)[2].querySelector("a")],
             ["prose", author.querySelector("[data-contributed-prose]")],
             ["size", author.querySelector("[data-contributed-bytes]")],
         ]) {
@@ -320,6 +321,10 @@ export function initializeQualitySort(headings, caption, sortBy) {
         button.className = "ui-table__table__sort-button";
         button.textContent = heading.textContent;
         button.title = caption?.replace("{caption}", heading.textContent) || heading.textContent;
+        if (heading.title) {
+            button.setAttribute("aria-description", heading.title);
+            button.title += "\n" + heading.title;
+        }
         button.addEventListener("click", () => sortBy(index, button));
         heading.replaceChildren(button);
     }
@@ -406,7 +411,7 @@ function initializeContributionPeriod(period, change) {
 function initializePagedAuthorship(host, table, detail, form) {
     const body = table.tBodies[0];
     const headings = [...table.querySelectorAll("thead th")];
-    const columns = detail ? [0, 1, 2, 3, 4, 6, 7] : [0, 1, 2, 3, 4, 5];
+    const columns = detail ? [0, 1, 2, 3, 4, 6, 7] : headings.map((_, index) => index);
     const controls = detail ? JSON.parse(detail.dataset.controls) : {};
     const dialog = detail && host.closest("dialog");
     const period = detail ? null : host.closest("section")?.querySelector("[data-contribution-period]");
@@ -463,6 +468,7 @@ function initializePagedAuthorship(host, table, detail, form) {
     function showResponse(response, bounds) {
         applyPageAtCurrentScroll(nav, () => {
             body.replaceChildren(...response.rows);
+            refreshTableColumns(table);
             detail?.querySelector("[data-quality-dialogs]").replaceChildren(...response.dialogs);
             ({page, total} = response);
             applied = bounds;
@@ -546,6 +552,10 @@ export function initializeQualityAuthorship(root = document) {
     initializeQualityDetails();
     if (typeof MutationObserver === "function" &&
             document.querySelector("[data-quality-results], [data-quality-edit-activity]")) initializeQualityActivities();
+    for (const table of root.querySelectorAll(".analysis-editor-table[data-no-pagination]")) {
+        if (root !== document || table.closest("dialog[open]"))
+            initializeDetailColumns(table, "editors", table.closest(".table-scroll") || table);
+    }
     for (const host of root.querySelectorAll("[data-quality-authorship-table]")) {
         const dialog = host.closest("dialog");
         if (root === document && dialog && !dialog.open) continue;
@@ -556,8 +566,13 @@ export function initializeQualityAuthorship(root = document) {
         const form = document.querySelector("[data-quality-matrix]");
         if (paged && !form?.qualitySelection) continue;
         host.setAttribute("data-table-enhanced", "");
+        function columns() {
+            if (dialog) initializeDetailColumns(table, "author-articles", detail || host);
+            else initializeTableColumns(document.querySelector('[data-column-settings="contributors"]'), table);
+        }
         if (detail || paged) {
             initializePagedAuthorship(host, table, detail, form);
+            columns();
             continue;
         }
         const tbody = table.querySelector("tbody");
@@ -584,8 +599,8 @@ export function initializeQualityAuthorship(root = document) {
             const type = headings[column].dataset.sortType;
             const rows = originalRows.filter(row => row.dataset.cohort !== "0").sort((left, right) =>
                 compareValues(
-                    left.cells[column].dataset.sort,
-                    right.cells[column].dataset.sort,
+                    originalCells(left)[column].dataset.sort,
+                    originalCells(right)[column].dataset.sort,
                     descending,
                     locale,
                     type,
@@ -621,5 +636,6 @@ export function initializeQualityAuthorship(root = document) {
             });
         }
         render();
+        columns();
     }
 }

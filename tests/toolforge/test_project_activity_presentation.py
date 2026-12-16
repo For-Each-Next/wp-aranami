@@ -2,15 +2,20 @@
 
 import datetime as dt
 import json
+import re
 from unittest import TestCase
 
 from webservice.browser import browser_document
-from webservice.pages import render_dashboard
+from webservice.pages import render_dashboard, render_reader_observations
 from webservice.presentation import Interface
 
 _NOW = dt.datetime(2026, 10, 18, 12, tzinfo=dt.UTC)
 _ARTICLE = {"title": "Games", "url": "https://zh.wikipedia.org/wiki/Games"}
 _SOURCE = "https://zh.wikipedia.org/w/index.php?oldid=123#Games"
+_WORKFLOWS = (
+    "AfD XfD COPYVIO LLM CSD N SUBSTUB RfC ER SPL MRG RM AFC FAC FAR "
+    "FLC FLRC ACR GAN GAR BPAN PR PPR DYKN ASSESS FTC FTRC GTC TFA"
+)
 
 
 def _activity(rendered: str) -> str:
@@ -29,7 +34,7 @@ class ProjectActivityPresentationTests(TestCase):
 
     @staticmethod
     def test_quick_links_match_visible_groups_across_languages() -> None:
-        """Link to visible groups in workflow order."""
+        """Show every workflow and link only to visible groups."""
         snapshot = {
             "project_alerts": {
                 "items": [
@@ -49,8 +54,16 @@ class ProjectActivityPresentationTests(TestCase):
             result = _activity(
                 render_dashboard(snapshot, None, None, locale, _NOW)
             )
+            assert result == _activity(
+                render_reader_observations("/", snapshot, locale, _NOW)
+            )
             links, _, content = result.partition("</nav>")
             assert t("activity.quick_links") in links
+            labels = re.findall(r">([A-Za-z]+)</(?:a|abbr)>", links)
+            assert " ".join(labels) == _WORKFLOWS
+            assert f'<abbr title="{t("reviews.gan")}">GAN</abbr>' in links
+            assert "project-activity-gan" not in result
+            assert t("activity.reviews_unavailable") in content
             assert links.count("<a ") == len(expected)
             for kind, abbreviation in expected.items():
                 title = t(f"activity.{kind}")
@@ -60,13 +73,35 @@ class ProjectActivityPresentationTests(TestCase):
                 assert f'<h3 id="{anchor}">{title}</h3>' in content
             with browser_document("/?render=html", data_only=True):
                 model = render_dashboard(snapshot, None, None, locale, _NOW)
-            groups = json.loads(model)["context"]["project_activity"]["groups"]
+            activity = json.loads(model)["context"]["project_activity"]
+            assert (
+                " ".join(
+                    item["abbreviation"] for item in activity["shortcuts"]
+                )
+                == _WORKFLOWS
+            )
             assert [
-                (group["key"], group["abbreviation"]) for group in groups
+                item["key"] for item in activity["shortcuts"] if item["anchor"]
+            ] == list(expected)
+            assert [
+                (group["key"], group["abbreviation"])
+                for group in activity["groups"]
             ] == list(expected.items())
-        assert "<nav" not in _activity(
-            render_dashboard({}, None, None, "en", _NOW)
-        )
+
+    @staticmethod
+    def test_empty_quick_links_distinguish_missing_observations() -> None:
+        """Keep empty abbreviations without a navigation landmark."""
+        snapshot = {"reviews": {"items": []}, "project_alerts": {"items": []}}
+        result = _activity(render_dashboard(snapshot, None, None, "en", _NOW))
+        assert "No records." in result
+        labels = re.findall(r">([A-Za-z]+)</abbr>", result)
+        assert " ".join(labels) == _WORKFLOWS
+        assert "<nav" not in result
+        assert "<a " not in result
+        assert "<h3" not in result
+        missing = _activity(render_dashboard({}, None, None, "en", _NOW))
+        assert "Data is temporarily unavailable." in missing
+        assert "project-activity-links" not in missing
 
     def test_speedy_deletion_credits_the_tag_editor(self) -> None:
         """Show a proposal byline when the tag editor is known."""

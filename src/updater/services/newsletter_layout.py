@@ -13,6 +13,8 @@ import mwparserfromhell
 from shared.newsletter import DRAFT_HEADINGS
 
 if TYPE_CHECKING:
+    import datetime as dt
+
     from shared.newsletter import Issue
 
 _SOURCE_NOTICE = re.compile(
@@ -21,6 +23,20 @@ _SOURCE_NOTICE = re.compile(
     r"|\[\{\{fullurl:toolforge:aranami/newsletter/\|issue=[^\s|}]+"
     r"\}\} 此處\])參看自動生成的wikitext文字。"
 )
+
+
+def cutoff_badge(day: dt.date | None, *, supplement: str = "") -> str:
+    """Format a coverage date before a newsletter introduction.
+
+    Returns:
+        A badge and two spaces, including any separate coverage note.
+    """
+    label = (
+        f"截至{day.year}年{day.month}月{day.day}日"
+        if day is not None
+        else "截止日期待補"
+    )
+    return f"{{{{Badge|{label}{supplement}}}}}  "
 
 
 def draft_source_link(issue: str, label: str) -> str:

@@ -14,6 +14,7 @@ import polars as pl
 from sqlalchemy.exc import SQLAlchemyError
 
 from data import project_base
+from data.articles import revision_timeline
 from data.caching.extracts import ExtractCache
 from data.paths import storage_path
 from data.project_revision_database import CONFIG_PATH
@@ -90,6 +91,45 @@ def _review_source(row: dict, talk: int | None) -> int | None:
     return None
 
 
+def _creation_months(
+    runtime: Path, cards: list[dict], members: pl.DataFrame
+) -> None:
+    """Attach annual chart starts only for verified current articles."""
+    for card in cards:
+        card.pop("creation_month", None)
+    titles = [
+        card["title"]
+        for card in cards
+        if card.get("yearly") and card["extract_zh"]
+    ]
+    if not titles:
+        return
+    pages = members.filter(
+        pl.col("full_title").is_in(titles),
+        (pl.col("page_deleted") & 1) == 0,
+        pl.col("page_is_redirect") == 0,
+    ).select("full_title", "page_id", head="page_revision")
+    try:
+        history = revision_timeline.edit_years(
+            runtime, pages.select("page_id", "head")
+        )
+    except OSError, ValueError, pl.exceptions.PolarsError:
+        _LOGGER.warning("Annual traffic chart start dates unavailable.")
+        return
+    months = dict(
+        history
+        .group_by("page_id")
+        .agg(pl.col("first_edit").min().dt.to_string("%Y-%m"))
+        .join(pages, on="page_id")
+        .select("full_title", "first_edit")
+        .iter_rows()
+    )
+    for card in cards:
+        month = months.get(card["title"])
+        if month and month[:4] <= card["yearly"]["date"]:
+            card["creation_month"] = month
+
+
 def _saved_cards(
     runtime: Path,
     rows: list[dict],
@@ -108,7 +148,10 @@ def _saved_cards(
     )
     if ranking:
         extracts.use_ranking(root / "pageview-extracts")
-    return extracts.cached(rows)
+    cards = extracts.cached(rows)
+    if ranking:
+        _creation_months(runtime, cards, members)
+    return cards
 
 
 def ranking_cards(
@@ -229,17 +272,22 @@ def _evidence(
             )
             verified = [
                 all(
-                    not row.get(field) or row[field] == card[field]
-                    for field in _LEADS
+                    not row.get(field) or row[field] == card.get(field)
+                    for field in (*_LEADS, "creation_month")
                 )
                 for row, card in zip(rows, saved, strict=True)
             ]
         for row, confirmed in zip(rows, verified, strict=True):
             lead = articles.get(row["title"], 0) if confirmed else 0
             yield _Evidence(
-                lead if any(row.get(field) for field in _LEADS) else None,
+                lead
+                if row.get("creation_month")
+                or any(row.get(field) for field in _LEADS)
+                else None,
                 _review_source(row, talk_heads.get(row["title"]))
                 if section == "reviews"
+                else row.get("source_revision")
+                if key == "news"
                 else None,
             )
 
@@ -292,6 +340,22 @@ def _restricted(
     return blocked, anonymous
 
 
+def withheld_bulletins(runtime: Path, revisions: set[int]) -> set[int]:
+    """Check saved bulletin proofs for a new daily newsletter.
+
+    Returns:
+        Revisions whose text is withheld. A failed header lookup
+        withholds all candidates. Bulletin templates are independent
+        of the project's article and talk heads.
+    """
+    try:
+        blocked, _ = _restricted(runtime, None, revisions)
+    except OSError, ValueError, pl.exceptions.PolarsError, SQLAlchemyError:
+        _LOGGER.warning("Cannot verify newsletter news. Withholding proofs.")
+        return revisions
+    return blocked
+
+
 def _decisions(runtime: Path, snapshot: dict, cycle: dt.datetime) -> str:
     """Return one action per row after checking revision headers."""
     selected = project_base.project_members(
@@ -335,7 +399,9 @@ def _mask(snapshot: dict, decisions: str | None) -> dict:
         for row in rows:
             action = next(actions)
             if action == _CLEAR:
-                visible.append({**row, **dict.fromkeys(_LEADS)})
+                cleared = {**row, **dict.fromkeys(_LEADS)}
+                cleared.pop("creation_month", None)
+                visible.append(cleared)
             elif action != _DROP:
                 visible.append(row)
         result[section] = {**result[section], key: visible}
@@ -345,9 +411,12 @@ def _mask(snapshot: dict, decisions: str | None) -> dict:
 def _fallback(snapshot: dict) -> str:
     """Return a conservative display if verification is incomplete."""
     return "".join(
-        (_DROP if section in {"reviews", "project_alerts"} else _CLEAR)
-        * len(rows)
-        for section, _, rows in _groups(snapshot)
+        _DROP
+        if section in {"reviews", "project_alerts"}
+        or (key == "news" and row.get("source_revision") is not None)
+        else _CLEAR
+        for section, key, rows in _groups(snapshot)
+        for row in rows
     )
 
 

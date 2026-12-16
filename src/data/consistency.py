@@ -10,14 +10,23 @@ import hashlib
 import json
 import math
 import re
+from collections import Counter
 from dataclasses import dataclass
 from itertools import pairwise
 from operator import itemgetter
 from urllib.parse import urlsplit
 
-from data.articles.homepage_data import FIELDS as HOMEPAGE_FIELDS
+from data.articles.homepage_data import (
+    FIELDS as HOMEPAGE_FIELDS,
+    RECENT_DEATHS,
+)
+from shared.assessment_profiles import assessment_profile
+from shared.review_sources import QUALITY_LISTS
 from shared.support.dates import parse_iso_date
-from shared.support.timestamps import parse_aware_timestamp
+from shared.support.timestamps import (
+    parse_aware_timestamp,
+    parse_utc_timestamp,
+)
 from shared.template_sources import VIDEO_GAMES_BANNER
 
 _MAX_ITEMS = 10_000
@@ -33,6 +42,30 @@ MAX_REPAIR_INPUTS = _MAX_ITEMS
 MAX_REPAIR_INPUT_BYTES = 12 * 1024 * 1024
 MAX_REPAIR_TEXT_BYTES = 128 * 1024
 _MAX_EDIT_SUMMARY_BYTES = 255
+_MAX_LIST_SECTIONS = 64
+_MAX_SECTION_CHARS = 120
+_MAX_TITLE_BYTES = 255
+_MAX_SAFE_ID = 2**53 - 1
+_LIST_TIMESTAMP = re.compile(
+    r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}"
+    r"(?:\.[0-9]+)?(?:Z|\+00:00)"
+)
+_LIST_GRADES = {
+    "fa": ("FA", "FL"),
+    "acc": ("A", "AL"),
+    "ga": ("GA",),
+    "bpca": ("Bplus",),
+}
+_LIST_REPAIR_FIELDS = {
+    "operation",
+    "page_id",
+    "timestamp",
+    "sha256",
+    "grade",
+    "listed_title",
+    "date",
+    "sections",
+}
 _REPAIR_FIELDS = {
     "id",
     "page_id",
@@ -166,6 +199,93 @@ def _url(value: object) -> bool:
     )
 
 
+def _list_label(value: str) -> bool:
+    """Return whether a single plain title or label can enter a link."""
+    return (
+        _text(value)
+        and value == value.strip()
+        and not value.startswith(":")
+        and not re.search(r"[#<>\[\]{}|\x7f\ud800-\udfff]", value)
+    )
+
+
+def _list_target(value: str) -> bool:
+    """Return whether a subject fits MediaWiki's title byte limit."""
+    return _list_label(value) and len(value.encode()) <= _MAX_TITLE_BYTES
+
+
+def valid_list_repair(row: dict) -> bool:
+    """Bind an optional project list change to its observed finding.
+
+    Args:
+        row: Finding carrying the article and checked list identities.
+
+    Returns:
+        Whether its proposal is bounded and matches the list and grade.
+    """
+    plan = row.get("list_repair")
+    key = row.get("check_id", "").removeprefix("project_list_")
+    revision = row.get("checked_revision")
+    if not (
+        isinstance(plan, dict)
+        and plan.keys() == _LIST_REPAIR_FIELDS
+        and re.fullmatch(r"[0-9a-f]{64}", row["id"])
+        and key in _LIST_GRADES
+        and row["check_id"] == f"project_list_{key}"
+        and row.get("checked_title") == QUALITY_LISTS[key]
+        and type(revision) is int
+        and 0 < revision <= _MAX_SAFE_ID
+        and row.get("checked_url")
+        == f"https://zh.wikipedia.org/w/index.php?oldid={revision}"
+        and type(plan["page_id"]) is int
+        and 0 < plan["page_id"] <= _MAX_SAFE_ID
+        and plan["page_id"] != row["page_id"]
+        and plan["timestamp"] == row.get("checked_timestamp")
+        and parse_utc_timestamp(plan["timestamp"]) is not None
+        and _LIST_TIMESTAMP.fullmatch(plan["timestamp"])
+        and isinstance(plan["sha256"], str)
+        and re.fullmatch(r"[0-9a-f]{64}", plan["sha256"])
+        and plan["grade"] in _LIST_GRADES[key]
+        and _list_target(row["title"])
+    ):
+        return False
+    date, sections = plan["date"], plan["sections"]
+    if date is not None and (
+        parse_iso_date(date) is None or date.startswith("0")
+    ):
+        return False
+    grade = assessment_profile("zhwiki", "电子游戏").code(
+        row.get("assessment_class"), "class", preserve_unknown=False
+    )
+    if plan["operation"] == "add":
+        return (
+            row["kind"] == "project_list_missing"
+            and plan["listed_title"] is None
+            and plan["grade"] == grade
+            and isinstance(sections, list)
+            and len(sections) <= _MAX_LIST_SECTIONS
+            and all(
+                _list_label(label) and len(label) <= _MAX_SECTION_CHARS
+                for label in sections
+            )
+            and len(set(sections)) == len(sections)
+        )
+    return (
+        row["kind"] == "project_list_extra"
+        and date is not None
+        and sections == []
+        and _list_target(plan["listed_title"])
+        and (
+            (plan["operation"] == "remove" and grade not in _LIST_GRADES[key])
+            or (
+                plan["operation"] == "redirect"
+                and plan["grade"] == grade
+                and plan["listed_title"].replace("_", " ") != row["title"]
+            )
+        )
+    )
+
+
 def _valid_issue(row: object) -> bool:
     """Validate one complete finding without consulting source clients.
 
@@ -200,6 +320,7 @@ def _valid_issue(row: object) -> bool:
         and _timestamp(row.get("observed_at"))
         and _valid_suggestions(row)
         and _valid_homepage_details(row)
+        and ("list_repair" not in row or valid_list_repair(row))
         and _text(row.get("expected_template"), empty=True)
         and all(
             row.get(key) is None or _text(row[key])
@@ -799,6 +920,71 @@ def review_repair(result: dict, repair_id: str) -> dict | None:
         "original_text": record["original_text"],
         "text": projected["text"],
         "edit_summary": projected["edit_summary"],
+    }
+
+
+def current_history_checks(result: dict) -> dict:
+    """Withhold old history plans that include recent deaths.
+
+    Args:
+        result: Validated compact or full consistency results.
+
+    Returns:
+        The saved results with each affected article's combined
+        history plan retired until the collector can recompute it.
+        Independent pages remain available during the transition.
+    """
+    affected = {
+        row["page_id"]
+        for row in result["items"]
+        if row["kind"] == "homepage_history"
+        and (
+            row["source_title"] == RECENT_DEATHS
+            or any(
+                proof["source_title"] == RECENT_DEATHS
+                for proof in row.get("appearance_history") or ()
+            )
+        )
+    }
+    if not affected:
+        return result
+    stale = {
+        key
+        for key, plan in result.get("repair_inputs", {}).items()
+        if plan["page_id"] in affected
+    }
+    removed = Counter()
+    items = []
+    for row in result["items"]:
+        if row["kind"] == "homepage_history" and row["page_id"] in affected:
+            removed[row["check_id"]] += 1
+            continue
+        items.append(
+            {k: v for k, v in row.items() if k != "repair_id"}
+            if row.get("repair_id") in stale
+            else row
+        )
+    return {
+        **result,
+        "items": items,
+        "checks": [
+            {
+                **check,
+                "status": "unavailable",
+                "issue_count": max(0, check["issue_count"] - removed[key]),
+            }
+            if (key := check["check_id"]) in removed
+            else check
+            for check in result["checks"]
+        ],
+        "sources": [
+            row for row in result["sources"] if row["label"] != RECENT_DEATHS
+        ],
+        **{
+            name: {k: v for k, v in result[name].items() if k not in stale}
+            for name in ("repair_inputs", "section0_repairs")
+            if name in result
+        },
     }
 
 

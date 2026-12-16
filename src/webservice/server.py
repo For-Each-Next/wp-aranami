@@ -44,7 +44,7 @@ from data.caching.game_titles import (
     read_game_title_labels,
 )
 from data.caching.http_views import Document, PreparedViews
-from data.consistency import review_repair
+from data.consistency import current_history_checks, review_repair
 from data.newsletter.observations import OBSERVATIONS_PATH
 from data.newsletter.publication import (
     FIRST_MANAGED_ISSUE,
@@ -164,6 +164,7 @@ lazy from data.newsletter.historical import (
     with_canonical_dyk_series,
 )
 lazy from data.newsletter.schema import (
+    preview_recent_deaths,
     read_newsletter_data,
     with_homepage_forecasts,
 )
@@ -2470,18 +2471,25 @@ class _PublicViews:
             )
         if durable_facts is not None:
             state = context.lifecycle.get("states", {}).get(issue.value)
+            recent_deaths = []
             if (
                 day is None
                 and not durable_facts.get("complete")
                 and state not in {"published", "cancelled"}
             ):
                 now = dt.datetime.now(dt.UTC)
+                dashboard = self._dashboard()
                 durable_facts = with_homepage_forecasts(
                     durable_facts,
-                    dashboard_forecasts(self._dashboard()),
+                    dashboard_forecasts(dashboard),
                     now=now,
                 )
-            value = render_issue(issue, durable_facts)
+                recent_deaths = preview_recent_deaths(
+                    durable_facts, dashboard, now=now
+                )
+            value = render_issue(
+                issue, durable_facts, recent_deaths=recent_deaths
+            )
             generated_at = durable_facts["updated_at"]
             day = _newsletter_current_day(issue, durable_facts, dates)
         elif entry is not None:
@@ -2934,6 +2942,8 @@ class _PublicViews:
             if not validate_dashboard_snapshot(value):
                 return None
         value["homepage"] = homepage_observations(value["homepage"])
+        if value.get("consistency") is not None:
+            value["consistency"] = current_history_checks(value["consistency"])
         if self.preparing:
             return value
         return dashboard_visibility.apply(

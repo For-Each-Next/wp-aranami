@@ -6,14 +6,27 @@
 from __future__ import annotations
 
 import datetime as dt
+from functools import partial
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest import TestCase
+from unittest.mock import patch
 
 import polars as pl
 
 from data.articles import homepage_data
+from data.caching.dashboard_visibility import withheld_bulletins
+from data.newsletter.schema import valid_newsletter
+from data.revisions import RevisionStore
+from newsletter.test_newsletter_data import Reader
 from shared.newsletter import Issue
 from tasks.articles.history_archive import SCHEMA as ANNIVERSARY_SCHEMA
-from tasks.zhwiki.newsletter.homepage import collect_newsletter_homepage
+from tasks.zhwiki.newsletter.collection import collect_source_facts
+from tasks.zhwiki.newsletter.homepage import (
+    collect_newsletter_homepage,
+    newsletter_news,
+)
+from updater.services.newsletter import render_issue
 
 _NOW = dt.datetime(2026, 10, 4, 12, tzinfo=dt.UTC)
 _ISSUE = Issue.parse("2027-01")
@@ -208,6 +221,112 @@ class NewsletterHomepageCollectionTests(TestCase):
             },
         ]
 
+    @staticmethod
+    def test_newsletter_includes_verified_recent_deaths_once() -> None:
+        """Use the same proof with or without a matching talk notice."""
+        events = pl.DataFrame(
+            {
+                "title": ["Game"],
+                "kind": ["news"],
+                "date": [dt.date(2026, 12, 16)],
+                "grade": [None],
+                "action": ["appeared"],
+                "revision_id": [500],
+            },
+            schema_overrides={"grade": pl.String},
+        )
+        rows = [
+            {
+                "title": title,
+                "url": "https://zh.wikipedia.org/wiki/" + title,
+                "date": "2026-12-16",
+                "date_kind": "appearance",
+                "source_title": "Template:Itn/Recentdeaths",
+                "source_revision": 100,
+            }
+            for title in ("Game", "Person", "Outside")
+        ]
+        rows.extend([
+            {**rows[0], "source_revision": 101},
+            {**rows[1], "date": "2026-12-15", "source_revision": None},
+            {
+                **rows[0],
+                "date": "2026-12-15",
+                "source_title": "Template:Itn",
+                "source_revision": 99,
+            },
+        ])
+        result = collect_source_facts(
+            Reader(),
+            now=dt.datetime(2026, 12, 17, tzinfo=dt.UTC),
+            members={"Game", "Person"},
+            article_history=events,
+            shared_homepage={"homepage": {"news": rows}},
+        )
+        assert valid_newsletter(result)
+        facts = result["issues"]["2027-01"]
+        assert [
+            (row["title"], row["date"], row["source_revision"])
+            for row in facts["homepage"]["news"]
+        ] == [
+            ("Game", "2026-12-16", 100),
+            ("Person", "2026-12-16", 100),
+        ]
+        issue = render_issue(Issue.parse("2027-01"), facts)
+        assert (
+            issue["pages"][2]["text"].count(
+                "[[:Special:PermanentLink/100|12月16日最近逝世]]"
+            )
+            == 2
+        )
+
+    def test_earliest_news_revision_keeps_its_appearance(self) -> None:
+        """Keep a proven display across overlapping windows."""
+        appearance = {
+            "title": "Game",
+            "date": str(_ISSUE.start),
+            "url": "https://zh.wikipedia.org/wiki/Game",
+            "date_kind": "appearance",
+            "source_revision": 103,
+        }
+        evidence = {
+            "label": "Template:Itn/Recentdeaths",
+            "url": "https://zh.wikipedia.org/w/index.php?oldid=103",
+        }
+        prior = {
+            "issue": _ISSUE.value,
+            "homepage": {"news": [appearance]},
+            "homepage_sources": {"news": {"sources": [evidence]}},
+        }
+        shared = {
+            "title": "Game",
+            "date": str(_ISSUE.start),
+            "url": "https://zh.wikipedia.org/wiki/Game?variant=zh-hant",
+        }
+        for kind, revision in (
+            ("window_start", None),
+            ("appearance", None),
+            ("appearance", 105),
+        ):
+            with self.subTest(kind=kind, revision=revision):
+                other = {
+                    **shared,
+                    "date_kind": kind,
+                    "source_revision": revision,
+                }
+                facts = self.collect(
+                    prior=prior,
+                    saved_homepage={"homepage": {"news": [other]}},
+                )
+                assert facts["homepage"]["news"] == [appearance]
+                assert newsletter_news(facts, []) == [appearance]
+
+        carry = {**shared, "date_kind": "window_start"}
+        facts = self.collect(saved_homepage={"homepage": {"news": [carry]}})
+        notice = {**shared, "date_kind": "appearance"}
+        assert newsletter_news(facts, [notice]) == [notice]
+        assert newsletter_news(facts, []) == []
+
     def test_prior_complete_quarter_preserves_saved_facts(self) -> None:
         """Retain closed-quarter evidence after source-cache expiry."""
         row = {
@@ -230,6 +349,55 @@ class NewsletterHomepageCollectionTests(TestCase):
         assert result["homepage"]["featured"] == [row]
         assert result["homepage_sources"]["featured"]["complete"]
         assert prior["homepage"]["featured"] == [row]
+
+    def test_news_visibility_precedes_revision_selection(self) -> None:
+        """Withdraw ledger proofs before selecting a visible display."""
+        runtime = Path(self.enterContext(TemporaryDirectory()))
+        RevisionStore.local(runtime, "zhwiki").unavailable(10, queue=False)
+        ledger = (
+            _appearances()
+            .head(1)
+            .with_columns(
+                field=pl.lit("itndate"),
+                source_title=pl.lit("Template:Itn/Recentdeaths"),
+            )
+        )
+        notice = {
+            "title": "Game",
+            "date": str(_ISSUE.start),
+            "date_kind": "appearance",
+            "url": "https://zh.wikipedia.org/wiki/Game",
+        }
+        later = {
+            **notice,
+            "source_title": "Template:Itn/Recentdeaths",
+            "source_revision": 20,
+        }
+        options = {
+            "appearances": ledger,
+            "saved_homepage": {"homepage": {"news": [later]}},
+            "withheld_news": partial(withheld_bulletins, runtime),
+        }
+        visible = self.collect(**options)
+        assert newsletter_news(visible, []) == [
+            {**notice, "source_revision": 20}
+        ]
+        assert visible["homepage_sources"]["news"]["sources"] == [
+            {
+                "label": "Template:Itn/Recentdeaths",
+                "url": "https://zh.wikipedia.org/w/index.php?oldid=20",
+            }
+        ]
+        with (
+            patch.object(RevisionStore, "metadata_many", side_effect=OSError),
+            self.assertLogs(
+                "data.caching.dashboard_visibility", level="WARNING"
+            ),
+        ):
+            missing = self.collect(**options)
+        assert newsletter_news(missing, []) == []
+        assert newsletter_news(missing, [notice]) == [notice]
+        assert missing["homepage_sources"]["news"]["sources"] == []
 
     def test_anniversary_subjects_use_saved_ids_and_exact_revisions(
         self,

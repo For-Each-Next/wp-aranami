@@ -575,10 +575,9 @@ class ArticleBadgesPageTests(TestCase):
         assert f'href="{_ROUTE}"' in listing.text.split("</header>", 1)[0]
         main = listing.text.split("<main ", 1)[1].split("</main>", 1)[0]
         assert _ROUTE not in main
-        assert (
-            "Badge data is currently unavailable."
-            in self.client.get(_ROUTE).text
-        )
+        unavailable = self.client.get(_ROUTE)
+        assert "Badge data is currently unavailable." in unavailable.text
+        assert "data-column-settings" not in unavailable.text
 
         badges.save(self.runtime, badge_observation())
         assert "ja.wikipedia.org" in self.client.get(_ROUTE).text
@@ -598,3 +597,4 @@ class ArticleBadgesPageTests(TestCase):
         )
         empty = self.client.get(_ROUTE)
         assert "No articles or lists match this selection." in empty.text
+        assert 'data-column-settings="badges"' in empty.text

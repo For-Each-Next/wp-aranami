@@ -173,6 +173,26 @@ significant articles. An absent endpoint leaves that end open. A missing
 daily breakdown cannot establish a period match. Unfiltered credit and
 account activity remain independent of these dates.
 
+The Chinese directory calculates **Weighted contribution** from those
+same measured prose units. For each selected page, multiply the editor's
+units by the current project grade's weight, then add the products. Use
+the saved grade even when a contribution period is set. Lists share their
+article group's weight.
+
+| Grade | Weight |
+| --- | ---: |
+| Unassessed, Stub, SL, Start, List | 1 |
+| C, CL | 3 |
+| B, BL | 6 |
+| Bplus | 10 |
+| GA | 15 |
+| A, AL | 21 |
+| FA, FL | 28 |
+
+Skip missing measurements. A total with no measured prose is unknown.
+Keep a measured zero. Recalculate from saved evidence for each selection
+without changing the underlying credit or storing a new source fact.
+
 ## Retain and withdraw evidence
 
 [History acquisition](../../src/tasks/articles/source_history.py)

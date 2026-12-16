@@ -173,16 +173,21 @@ class TestPageviewsRate(TestCase):
 
         with _paced_clock() as clock:
 
-            def open_request(request: urllib.request.Request) -> addinfourl:
+            def open_request(
+                request: urllib.request.Request, *, timeout: int | None = None
+            ) -> addinfourl:
                 """Record a request and return its matching payload.
 
                 Args:
                     request: Article or top-list request to simulate.
+                    timeout: Explicit timeout used for site lists.
 
                 Returns:
                     Readable response body for the selected endpoint.
                 """
                 starts.append(clock.now_ns)
+                if "/top/" in request.full_url:
+                    assert timeout is not None
                 payload = (
                     daily
                     if "/per-article/" in request.full_url

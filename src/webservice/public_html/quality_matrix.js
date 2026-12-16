@@ -4,6 +4,7 @@ import { prepareQualityActivities } from "./quality_activity.js";
 import { createAdjacentPageCache, fetchQualityDirectory, qualityPageURL, tablePageWindow } from "./page_fragments.js";
 export { qualityPageURL } from "./page_fragments.js";
 import { pageWindow } from "./table_pager.js";
+import { initializeDetailColumns, originalCells } from "./table_columns.js";
 
 const metadataRequests = new WeakMap();
 const directoryViews = new WeakMap();
@@ -250,14 +251,19 @@ export function createQualityPager(form, {detail, controls, available} = {}) {
 }
 
 /** Sum observed contribution counts for the selected articles. */
-export function selectedAuthorTotals(contributions, ids) {
-    let prose = null, bytes = null;
+export function selectedAuthorTotals(contributions, ids, weights) {
+    let prose = null, bytes = null, weighted = null;
     for (const [id, characters, size] of contributions) {
-        if (!ids.has(String(id))) continue;
-        if (characters !== null) prose = (prose ?? 0) + characters;
+        const key = String(id);
+        if (!ids.has(key)) continue;
+        if (characters !== null) {
+            prose = (prose ?? 0) + characters;
+            const weight = weights.get(key);
+            if (weight != null) weighted = (weighted ?? 0) + characters * weight;
+        }
         if (size !== null) bytes = (bytes ?? 0) + size;
     }
-    return {prose, bytes};
+    return {prose, bytes, weighted};
 }
 
 function measurementUnit(label) {
@@ -272,7 +278,7 @@ function displayProse(cell, count, unit) {
     if (count != null) cell.append(measurementUnit(unit));
 }
 
-function renderAuthorTotals(row, {prose, bytes}, words) {
+function renderAuthorTotals(row, {prose, bytes, weighted}, words) {
     const proseCell = row.querySelector("[data-contributed-prose]");
     const sizeCell = row.querySelector("[data-contributed-bytes]");
     if (!proseCell || !sizeCell) return;
@@ -281,6 +287,11 @@ function renderAuthorTotals(row, {prose, bytes}, words) {
     sizeCell.dataset.sort = bytes ?? "";
     sizeCell.textContent = kilobyteLabel(bytes);
     if (bytes !== null) sizeCell.append(measurementUnit("kB"));
+    const weightedCell = row.querySelector("[data-weighted-contribution]");
+    if (weightedCell) {
+        weightedCell.dataset.sort = weighted ?? "";
+        weightedCell.textContent = weighted == null ? "—" : groupedNumber(weighted);
+    }
 }
 
 /** Use the same confirmed grade and importance in every browse view. */
@@ -300,7 +311,7 @@ function filteredQualityCells(rows) {
         const cell = cells.get(key);
         cell.pages++;
         if (row.dataset.measured === "1") {
-            const value = Number(row.cells[6].dataset.sort);
+            const value = Number(originalCells(row)[6].dataset.sort);
             cell.measured++;
             cell.histogram.set(value, (cell.histogram.get(value) || 0) + 1);
         }
@@ -751,7 +762,13 @@ function catalogRecord(values, data, gradeOrder, importanceOrder) {
         ? article.listed_date?.slice(0, 4) : article.assessment_year;
     const year = article.creation_year === undefined ? assessmentYear : article.creation_year;
     const cells = [null, article.title_label, gradeOrder.get(article.grade) ?? null, importanceOrder.get(article.importance) ?? null, date, (article.main_contributors || []).map(author => author.label).join(", "), article.prose_characters, article.source_bytes];
-    if (data.labels?.daily_views_unit) cells.push(article.daily_views ?? null);
+    if (data.labels?.daily_views_unit) cells.push(
+        article.daily_views ?? null,
+        article.details?.created?.sort ?? article.details?.created?.value ?? null,
+        article.details?.latest?.sort ?? article.details?.latest?.value ?? null,
+        article.details?.creator?.label ?? null,
+        article.details?.last_editor?.label ?? null,
+    );
     return {
         article, metadata: data,
         dataset: {pageId: String(article.page_id), title: article.title, grade: article.grade, importance: article.importance, year: String(year ?? ""), assessmentYear: assessmentYear ?? "", measured: article.prose_characters === null ? "0" : "1", cohort: "0", mainAuthors: JSON.stringify(article.authorship?.available === true ? article.authors || [] : []), mainAuthorLabels: JSON.stringify(article.authorship?.available === true ? (article.main_contributors || []).map(author => author.label) : []), significantAuthors: JSON.stringify(article.authorship?.available === true ? article.authorship.editors.map(editor => editor.name) : [])},
@@ -849,6 +866,20 @@ export function articleElement(record, chart = false) {
         cell.textContent = article.daily_views == null ? "—" : groupedNumber(article.daily_views);
         if (article.daily_views != null) cell.append(measurementUnit(article.daily_views === 1
             ? labels.daily_views_unit_one : labels.daily_views_unit));
+        for (const [index, date] of [[9, info.created], [10, info.latest]]) {
+            if (date) {
+                const time = node("time", date.label);
+                time.dateTime = date.value;
+                row.cells[index].replaceChildren(time);
+            } else row.cells[index].textContent = "—";
+        }
+        for (const [index, editor] of [[11, info.creator], [12, info.last_editor]]) {
+            if (editor?.url) {
+                const link = node("a", editor.label);
+                link.href = editor.url;
+                row.cells[index].replaceChildren(link);
+            } else row.cells[index].textContent = editor?.label ?? "—";
+        }
     }
     return row;
 }
@@ -942,7 +973,7 @@ export function preparedArticleDialog(link) {
     const labels = qualityMetadata()?.labels;
     const more = link.dataset.qualityDetail === `quality-article-${pageId}-authorship`;
     if (!labels || (!more && link.dataset.qualityDetail !== `quality-article-${pageId}-details`)) return null;
-    const article = {...JSON.parse(articlePopup), page_id: pageId, title, title_label: row.cells[1].dataset.sort};
+    const article = {...JSON.parse(articlePopup), page_id: pageId, title, title_label: originalCells(row)[1].dataset.sort};
     const dialog = node("dialog");
     fillArticleDialog(dialog, link, article, labels, more);
     dialog.dataset.qualityDetailUrl = link.href.split("#", 1)[0];
@@ -1121,6 +1152,7 @@ export function renderAuthorshipDetails(body, proof, labels) {
     for (const editor of proof.summary_rows || []) tbody.append(editorRow(editor, editor.index));
     table.append(head, tbody);
     body.append(table);
+    initializeDetailColumns(table, "editors", table);
 }
 
 /** Synchronize matrix checkboxes while leaving the applied cohort in place. */
@@ -1206,6 +1238,9 @@ export function initializeQualityMatrix() {
     const spinner = status.querySelector("[data-matrix-spinner]");
     const results = document.querySelector("[data-quality-results]");
     const grades = data.grades;
+    const weights = remote ? null : new Map(rows.map(row => [
+        row.dataset.pageId, data.contribution_weights?.[row.dataset.grade],
+    ]));
     const key = (grade, level) => grade + ":" + level;
     const yearHost = document.querySelector('[data-quality-chart="years"]');
     const gradeHost = document.querySelector('[data-quality-chart="grades"]');
@@ -1214,7 +1249,7 @@ export function initializeQualityMatrix() {
     const maximum = data.length_scale_maximum ?? proseLengthMaximum(data.cells, linearMaximum);
     const pagedAuthors = Boolean(document.querySelector("[data-author-total]"));
     const authorRows = (pagedAuthors ? [] : [...document.querySelectorAll("[data-matrix-author]")]).map(row => {
-        const link = row.cells[2].querySelector("a");
+        const link = originalCells(row)[2].querySelector("a");
         return {
             row, link,
             unit: link.querySelector(".analysis-unit")?.dataset.unit || "",
@@ -1332,12 +1367,12 @@ export function initializeQualityMatrix() {
                 : (pages ? pages.filter(id => ids.has(id)).length :
                     dialog?.querySelectorAll('[data-matrix-page][data-cohort="1"]').length ?? 0);
             row.dataset.cohort = count ? "1" : "0";
-            row.cells[2].dataset.sort = String(count);
+            originalCells(row)[2].dataset.sort = String(count);
             const countUnit = data.labels[count === 1 ? "article_count_unit_one" : "article_count_unit"] ?? unit;
             link.replaceChildren(document.createTextNode(groupedNumber(count)), measurementUnit(countUnit));
             const totals = summary
                 ? (Object.hasOwn(summary.author_totals || {}, name) ? summary.author_totals[name] : null)
-                : selectedAuthorTotals(contributions, ids);
+                : selectedAuthorTotals(contributions, ids, weights);
             if (totals) renderAuthorTotals(row, totals, data.labels.words);
         }
         const totalNode = document.querySelector("[data-matrix-total]");
