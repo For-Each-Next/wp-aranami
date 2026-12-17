@@ -23,7 +23,11 @@ from data.articles.authorship_store import (
     SIGNIFICANT_SHARE_THRESHOLD,
 )
 from data.articles.quality_analysis import QUALITY_GRADES
-from data.articles.quality_selection import LEGACY_FIRST_YEAR, quartiles
+from data.articles.quality_selection import (
+    LEGACY_FIRST_YEAR,
+    LENGTH_INTERVALS,
+    quartiles,
+)
 from shared.assessment_profiles import assessment_profile
 from webservice.presentation import (
     Interface,
@@ -244,6 +248,15 @@ def quality_grade_group(code: str) -> str:
     return _GRADE_GROUPS.get(code, code)
 
 
+def prose_form_grade(code: str) -> bool:
+    """Check whether a Chinese grade belongs to the prose form.
+
+    Returns:
+        Whether the exact grade is also its article group.
+    """
+    return quality_grade_group(code) == code
+
+
 def _chart_grade_counts(rows: list[dict], *, grouped: bool) -> list[dict]:
     """Group chart counts independently of filters.
 
@@ -329,7 +342,9 @@ def _years(data: dict, interface: Interface) -> dict:
     }
 
 
-def prose_length_maximum(data: dict) -> float:
+def prose_length_maximum(
+    data: dict, *, prose_forms_only: bool = False
+) -> float:
     """Share one scale across groups and filters using saved lengths.
 
     Returns:
@@ -340,6 +355,7 @@ def prose_length_maximum(data: dict) -> float:
         (
             item["value"]
             for cell in selection.get("cells", [])
+            if not prose_forms_only or prose_form_grade(cell["grade"])
             for item in cell.get("histogram", [])
             if item["count"] > 0
         )
@@ -348,6 +364,7 @@ def prose_length_maximum(data: dict) -> float:
             row["prose_characters"]
             for row in data.get("articles", [])
             if row.get("prose_characters") is not None
+            and (not prose_forms_only or prose_form_grade(row["grade"]))
         )
     )
     return max(
@@ -377,6 +394,53 @@ def prose_length_position(
     )
 
 
+def _importance_plot_adjustments(
+    data: dict,
+    selection: dict,
+) -> dict[str, tuple[Counter[str], dict | None]]:
+    """Remove list pages from prepared Chinese importance distributions.
+
+    Returns:
+        List page counts and replacement curves for importance groups
+        that contain measured list pages.
+    """
+    grades = {row["grade"] for row in data.get("grade_totals", [])}
+    removed: dict[str, Counter[str]] = defaultdict(Counter)
+    selected = []
+    for cell in selection.get("cells", []):
+        grade = cell["grade"]
+        if grade not in grades:
+            continue
+        if prose_form_grade(grade):
+            selected.append(cell)
+        else:
+            counts = removed[cell["importance"]]
+            counts["pages"] += cell["pages"]
+            counts["measured"] += cell["measured"]
+    affected = {
+        level for level, counts in removed.items() if counts["measured"]
+    }
+    corrected = {
+        row["importance"]: row
+        for row in quartiles(
+            [cell for cell in selected if cell["importance"] in affected],
+            [grade for grade in grades if prose_form_grade(grade)],
+            selection.get("last_year", 9999),
+            first_year=selection.get("first_year", LEGACY_FIRST_YEAR),
+            include_density=True,
+            include_intervals=True,
+        )
+        if row["group"] == "importance"
+    }
+    return {
+        level: (
+            counts,
+            corrected.get(level, {}) if level in affected else None,
+        )
+        for level, counts in removed.items()
+    }
+
+
 def _lengths(
     data: dict,
     interface: Interface,
@@ -390,6 +454,11 @@ def _lengths(
     selection = data.get("selection") or {}
     linear = data.get("prose_linear_maximum", CHINESE_PROSE_LINEAR)
     importance_codes = data.get("importance_codes", _IMPORTANCE)
+    adjustments = (
+        _importance_plot_adjustments(data, selection)
+        if source_wiki(interface) == "zhwiki"
+        else {}
+    )
     quartile_lookup = {
         (row["group"], row[row["group"]]): row
         for row in quartiles(
@@ -428,12 +497,27 @@ def _lengths(
         )
     ]
     lengths = []
-    for row in visible:
-        low, high = row.get("central_68_low"), row.get("central_68_high")
+    for length in visible:
+        row = length
         points = quartile_lookup.get(
             (row["group"], row["grade"] or row["importance"]),
             {},
         )
+        if adjustment := adjustments.get(row["importance"]):
+            removed, corrected = adjustment
+            row = {
+                **row,
+                "pages": row["pages"] - removed["pages"],
+                "measured": row["measured"] - removed["measured"],
+            }
+            if corrected is not None:
+                points = corrected
+                row.update(
+                    median_characters=points.get("p50"),
+                    density=points.get("density", []),
+                    **{name: points.get(name) for name in LENGTH_INTERVALS},
+                )
+        low, high = row.get("central_68_low"), row.get("central_68_high")
         median = row.get("median_characters", points.get("p50"))
         lengths.append({
             **row,
@@ -1534,7 +1618,7 @@ def edit_count_measurement(
     prefix = "≥" if 0 < observed < selected else ""
     return {
         "edit_count": count,
-        "edit_count_label": prefix + _number(count),
+        "edit_count_label": _number(count),
         "edited_article_count": articles,
         "edited_article_count_label": prefix + _number(articles),
     }
@@ -1817,7 +1901,7 @@ def quality_analysis_context(
         interface,
         importance_codes,
     )
-    length_maximum = prose_length_maximum(data)
+    length_maximum = prose_length_maximum(data, prose_forms_only=grouped)
     lengths = _lengths(data, interface, length_maximum)
     length_lookup = {
         (row["group"], row["grade"] or row["importance"]): row

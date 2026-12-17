@@ -14,7 +14,8 @@ function articleCohortYear(article) {
 export function DistributionPanel(context, rows, dimension, caption) {
     const { t } = context;
     const heading = "analysis-" + dimension + "-pie-heading";
-    const grouped = dimension === "class" && context.quality_analysis.grouped_grades;
+    const proseArticlesOnly = context.quality_analysis.grouped_grades;
+    const grouped = dimension === "class" && proseArticlesOnly;
     return (
         <figure class="analysis-pie-panel">
             <figcaption id={attribute(heading)} class="visually-hidden">
@@ -22,7 +23,8 @@ export function DistributionPanel(context, rows, dimension, caption) {
             </figcaption>
             <div data-quality-chart={dimension === "class" ? "grades" : "importance"} data-chart-caption={caption} />
             <div class="table-scroll" tabindex="0" role="region" aria-labelledby={attribute(heading)}>
-                <table class="analysis-pie-key" data-no-pagination="" data-grade-share={grouped ? t.quality_analysis.grouped_grade_share : undefined}>
+                <table class="analysis-pie-key" data-no-pagination="" data-prose-articles={proseArticlesOnly ? "" : undefined}
+                    data-grade-share={grouped ? t.quality_analysis.grouped_grade_share : undefined}>
                     <caption class="visually-hidden">{display(caption)}</caption>
                     <thead>
                         <tr>
@@ -34,7 +36,7 @@ export function DistributionPanel(context, rows, dimension, caption) {
                                 )}
                             </th>
                             <th scope="col">{t.quality_analysis.count_column}</th>
-                            <th scope="col">{grouped ? (
+                            <th scope="col">{proseArticlesOnly ? (
                                 <span class="analysis-prose-heading">
                                     {display(t.quality_analysis.length_distribution)}
                                     <span class="analysis-contribution-help" role="img" tabindex="0" aria-label={t.quality_analysis.article_prose_hint}>
@@ -729,9 +731,9 @@ function AssessmentDate(context, article, date) {
     );
 }
 
-function WeightedCell(row) {
+function WeightedCell(row, initiallyHidden = false) {
     if (row.weighted_contribution === undefined) return null;
-    return <td data-weighted-contribution="" data-sort={attribute(row.weighted_contribution ?? "")} class="analysis-number">
+    return <td data-weighted-contribution="" data-sort={attribute(row.weighted_contribution ?? "")} class="analysis-number" hidden={initiallyHidden}>
         {display(row.weighted_contribution_label)}
     </td>;
 }
@@ -1021,7 +1023,7 @@ function ArticleDirectory(context) {
                             <div class="ui-table__header">
                                 <h2 id="analysis-articles-heading"><span class="ui-table__header__caption">{t.quality_analysis.articles}</span></h2>
                                 <span class="cdx-button table-columns-placeholder" aria-hidden="true">{t.table_settings.adjust}</span>
-                                <div data-column-settings="articles" data-column-defaults="1 2 6 8 5"
+                                <div data-column-settings="articles" data-column-defaults="1 2 3 6 8 5"
                                     data-column-icons={assetUrl(context, "assets/icons/report-icons.svg")}
                                     data-column-labels={JSON.stringify(t.table_settings)} hidden />
                             </div>
@@ -1267,9 +1269,9 @@ function QualityContributors(context) {
                                     <col class="quality-column-title" />
                                     <col class="quality-column-count" />
                                     <col class="quality-column-prose" />
-                                    <col class="quality-column-size" />
+                                    <col class="quality-column-size" hidden />
                                     <col class="quality-column-active" />
-                                    <col class="quality-column-weighted" />
+                                    <col class="quality-column-weighted" hidden />
                                     <col />
                                     <col class="quality-column-count" />
                                     <col />
@@ -1284,11 +1286,11 @@ function QualityContributors(context) {
                                             {display(t.quality_authorship.main_article_count)}
                                         </th>
                                         <th scope="col" data-sort-type="number">{display(t.quality_analysis.prose)}</th>
-                                        <th scope="col" data-sort-type="number">{display(t.quality_analysis.source_size)}</th>
+                                        <th scope="col" data-sort-type="number" hidden>{display(t.quality_analysis.source_size)}</th>
                                         <th scope="col" data-sort-type="date">
                                             {display(t.quality_authorship.latest_active)}
                                         </th>
-                                        <th scope="col" data-sort-type="number" data-first-sort="descending" aria-sort="descending" title={attribute(t.quality_authorship.weighted_hint)}>
+                                        <th scope="col" data-sort-type="number" data-first-sort="descending" aria-sort="descending" title={attribute(t.quality_authorship.weighted_hint)} hidden>
                                             {display(t.quality_authorship.weighted_contribution)}
                                         </th>
                                         <th scope="col" data-sort-type="number" data-first-sort="descending" title={attribute(t.quality_authorship.edit_count_hint)}>
@@ -1339,7 +1341,7 @@ function QualityContributors(context) {
                                             <td data-contributed-prose="" data-sort={attribute(author.contributed_prose ?? "")} class="analysis-number">
                                                 {ContributionMeasurement(author.contributed_prose_label, author.contributed_prose, t.quality_analysis.contribution_unit)}
                                             </td>
-                                            <td data-contributed-bytes="" data-sort={attribute(author.contributed_bytes ?? "")} class="analysis-number">
+                                            <td data-contributed-bytes="" data-sort={attribute(author.contributed_bytes ?? "")} class="analysis-number" hidden>
                                                 {SizeMeasurement(author.contributed_bytes_label, author.contributed_bytes)}
                                             </td>
                                             <td
@@ -1371,7 +1373,7 @@ function QualityContributors(context) {
                                                     </span>
                                                 )}
                                             </td>
-                                            {WeightedCell(author)}
+                                            {WeightedCell(author, true)}
                                             <td data-author-edit-count="" data-sort={attribute(author.edit_count ?? "")} class="analysis-number">
                                                 {display(author.edit_count_label ?? "—")}
                                             </td>

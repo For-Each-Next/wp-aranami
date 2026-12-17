@@ -37,14 +37,15 @@ Focus or hover over the help icon next to **Main contributors**,
 The contributor threshold follows the wiki being viewed. Press Escape
 to dismiss the explanation.
 
-The Chinese article directory starts with title, grade, prose length,
-daily views and main contributors. The English directory starts with
-title, grade, prose length, main contributors and the Chinese counterpart.
-Open **Adjust columns** to show importance or move the counterpart.
-Both contributor
-tables show the contributor's name, main article count, prose length
-and latest activity. The Chinese table also includes weighted contribution.
-The underlying sort still applies when you hide its column.
+The Chinese article directory starts with title, quality, importance,
+prose length, daily views and main contributors. The English directory
+starts with title, quality, prose length, main contributors and the Chinese
+counterpart. In the English directory, open **Adjust columns** to show
+importance or move the counterpart.
+Both contributor tables start with the contributor's name, main article
+count, prose length and latest activity. In the Chinese table, use
+**Adjust columns** to show size and weighted contribution. The Chinese
+table starts sorted by descending weighted contribution.
 
 ## Find articles
 
@@ -61,10 +62,11 @@ The underlying sort still applies when you hide its column.
    or year bar to inspect its articles. **Reset** clears the controls.
 
 The Chinese **Quality distribution** and **Creation year** group each
-list grade with its corresponding article grade. The Chinese quality
-table counts both forms. Hover or focus the help icon next to the prose
-column to see why its plots use only article-form pages. The assessment
-grid can still filter any grade separately.
+list grade with its corresponding article grade. The Chinese quality and
+importance tables count both forms. Their length plots use measured
+prose-form articles. Hover or focus the help icon next to either length
+heading for that scope. The assessment grid can still filter any grade
+separately.
 
 In both directories the article table starts with the largest page ID.
 The **#** column numbers rows in the current results. Choose a heading

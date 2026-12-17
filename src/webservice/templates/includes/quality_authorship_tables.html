@@ -136,8 +136,8 @@
 {%- endif -%}
 {%- endmacro %}
 
-{% macro weighted_cell(row) -%}
-{% if row.weighted_contribution is defined %}<td data-weighted-contribution data-sort="{{ row.weighted_contribution if row.weighted_contribution is not none else '' }}" class="analysis-number">{{ row.weighted_contribution_label }}</td>{% endif %}
+{% macro weighted_cell(row, initially_hidden=false) -%}
+{% if row.weighted_contribution is defined %}<td data-weighted-contribution data-sort="{{ row.weighted_contribution if row.weighted_contribution is not none else '' }}" class="analysis-number"{% if initially_hidden %} hidden{% endif %}>{{ row.weighted_contribution_label }}</td>{% endif %}
 {%- endmacro %}
 
 {% macro quality_article_cells(article, number, show_contributors=true, show_counterpart=false, show_daily_views=false) -%}
@@ -290,9 +290,9 @@
   <td data-sort="{{ author.name }}"><a href="{{ author.url }}">{{ author.name }}</a>{{ detail_info(author.significant_popup_id, author.info_title, author.significant_detail_url, significant=true) }}</td>
   {{ author_count_cell(author.credit, author, author.popup_id, author.detail_url) }}
   <td data-contributed-prose data-sort="{{ author.contributed_prose if author.contributed_prose is not none else '' }}" class="analysis-number">{{ contribution_measurement(author.contributed_prose_label, author.contributed_prose, t.quality_analysis.contribution_unit) }}</td>
-  <td data-contributed-bytes data-sort="{{ author.contributed_bytes if author.contributed_bytes is not none else '' }}" class="analysis-number">{{ size_measurement(author.contributed_bytes_label, author.contributed_bytes) }}</td>
+  <td data-contributed-bytes data-sort="{{ author.contributed_bytes if author.contributed_bytes is not none else '' }}" class="analysis-number"{% if chinese %} hidden{% endif %}>{{ size_measurement(author.contributed_bytes_label, author.contributed_bytes) }}</td>
   <td data-sort="{{ author.last_active.value if author.last_active else '' }}">{% if author.last_active %}<a href="{{ author.contributions_url }}"><time datetime="{{ author.last_active.value }}" title="{{ author.last_active.title }}">{{ author.last_active.label }}</time></a>{{ measurement_unit(author.last_active.age) }}{% else %}<span class="context">{{ t.data.unknown }}</span>{% endif %}</td>
-  {{ weighted_cell(author) }}
+  {{ weighted_cell(author, initially_hidden=chinese) }}
   {% if author.edit_count is defined %}<td data-author-edit-count data-sort="{{ author.edit_count if author.edit_count is not none else '' }}" class="analysis-number">{{ author.edit_count_label }}</td>{% endif %}
   {% if chinese %}{{ author_count_cell(author.significant_count | default(none), author.significant_count_display, author.significant_popup_id ~ '-articles', author.selected_significant_detail_url, significant=true) }}{% endif %}
   {% if chinese %}<td data-author-edited-articles data-sort="{{ author.edited_article_count if author.edited_article_count is defined and author.edited_article_count is not none else '' }}" class="analysis-number">{{ author.edited_article_count_label | default('—') }}</td>{% endif %}

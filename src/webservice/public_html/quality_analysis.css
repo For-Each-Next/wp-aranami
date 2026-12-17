@@ -1366,7 +1366,7 @@ table.analysis-matrix {
 .analysis-prose-heading {
     position: relative;
     display: flex;
-    justify-content: space-between;
+    justify-content: center;
     align-items: center;
 }
 

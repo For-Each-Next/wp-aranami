@@ -18,15 +18,15 @@ function validColumns(selection, fields) {
         new Set(selection).size === selection.length && selection.every(index => fields.includes(index));
 }
 
-function readColumns(key, fields, defaults, legacyKey) {
+function readColumns(key, fields, defaults, legacy) {
     try {
         const preference = name => tabColumns.get(name) ?? JSON.parse(sessionStorage.getItem(name));
         const saved = preference(key);
         if (validColumns(saved, fields)) return saved;
-        if (saved === null && legacyKey) {
-            const legacy = preference(legacyKey);
-            // Carry customized Chinese contributor selections across newly added fields.
-            if (validColumns(legacy, fields.slice(0, 6)) && legacy.join(" ") !== "1 2 3 5 6") return legacy;
+        if (saved === null && legacy) {
+            const previous = preference(legacy.key);
+            if (validColumns(previous, legacy.fields) && previous.join(" ") !== legacy.defaults)
+                return previous;
         }
     } catch { /* Keep the panel usable without session storage. */ }
     return defaults;
@@ -128,20 +128,21 @@ function columnIcon(sheet, symbol) {
 function moveColumn(visible, index, action, target) {
     const position = visible.indexOf(index);
     if (action === "add") return [...visible, index];
-    if (action === "remove") return visible.filter(field => field !== index);
+    if (action === "remove" || (action === "drag" && target === null))
+        return visible.filter(field => field !== index);
     if (action === "up") target = position - 1;
     if (action === "down") target = position + 1;
-    if (!Number.isInteger(target) || position < 0 || target < 0 || target >= visible.length || target === position)
+    const next = visible.filter(field => field !== index);
+    if (!Number.isInteger(target) || target < 0 || target > next.length || target === position)
         return visible;
-    const next = visible.slice();
-    next.splice(position, 1);
     next.splice(target, 0, index);
     return next;
 }
 
-/** Show the drop position and save the order only when the pointer finishes inside the visible list. */
-function initializeColumnDrag(list, change) {
-    let active, marker;
+/** Drop into either group and mark the insertion point for visible columns. */
+function initializeColumnDrag(groups, selected, hidden, change) {
+    const body = groups.parentElement;
+    let active, marker, scrollFrame;
 
     function clearMarker() {
         marker?.removeAttribute("data-column-drop");
@@ -154,23 +155,49 @@ function initializeColumnDrag(list, change) {
         active = undefined;
         handle.removeAttribute("data-column-dragging");
         clearMarker();
+        cancelAnimationFrame(scrollFrame);
+        scrollFrame = undefined;
         if (handle.hasPointerCapture(pointerId)) handle.releasePointerCapture(pointerId);
     }
 
     function destination({clientX, clientY}) {
-        const bounds = list.getBoundingClientRect();
-        if (clientX < bounds.left || clientX > bounds.right || clientY < bounds.top || clientY > bounds.bottom) return;
-        const rows = [...list.children].filter(row => row !== active.row);
+        const fieldset = document.elementFromPoint(clientX, clientY)?.closest("fieldset");
+        if (fieldset === hidden.parentElement && active.row.parentElement === selected)
+            return {position: null, element: hidden, side: "inside"};
+        if (fieldset !== selected.parentElement) return;
+        const rows = [...selected.children].filter(row => row !== active.row);
         const before = rows.findIndex(row => {
             const box = row.getBoundingClientRect();
             return clientY < box.top + box.height / 2;
         });
         const position = before < 0 ? rows.length : before;
-        if (list.children[position] === active.row) return;
-        return {position, row: rows[before] ?? rows.at(-1), side: before < 0 ? "after" : "before"};
+        if (selected.children[position] === active.row) return;
+        return {position, element: rows[before] ?? rows.at(-1), side: before < 0 ? "after" : "before"};
     }
 
-    list.addEventListener("pointerdown", event => {
+    function markDrop() {
+        const drop = destination(active.point);
+        if (marker === drop?.element && marker?.dataset.columnDrop === drop?.side) return;
+        clearMarker();
+        if (drop) {
+            marker = drop.element;
+            marker.setAttribute("data-column-drop", drop.side);
+        }
+    }
+
+    function scrollNearEdge() {
+        scrollFrame = undefined;
+        const {clientX, clientY} = active.point;
+        const {left, right, top, bottom} = body.getBoundingClientRect();
+        if (clientX < left || clientX > right || clientY < top || clientY > bottom) return;
+        const edge = 32;
+        const delta = Math.max(0, clientY - bottom + edge) - Math.max(0, top + edge - clientY);
+        const previous = body.scrollTop;
+        body.scrollTop += delta / 2;
+        if (body.scrollTop !== previous) scrollFrame = requestAnimationFrame(scrollNearEdge);
+    }
+
+    groups.addEventListener("pointerdown", event => {
         const handle = event.target.closest("[data-column-drag]");
         if (!handle || handle.hidden || !event.isPrimary || event.button !== 0 || active) return;
         event.preventDefault();
@@ -178,16 +205,16 @@ function initializeColumnDrag(list, change) {
         handle.setAttribute("data-column-dragging", "");
         active = {handle, row: handle.closest("li"), pointerId: event.pointerId};
     });
-    list.addEventListener("pointermove", event => {
+    groups.addEventListener("pointermove", event => {
         if (event.pointerId !== active?.pointerId) return;
-        clearMarker();
-        const drop = destination(event);
-        if (drop) {
-            marker = drop.row;
-            marker.setAttribute("data-column-drop", drop.side);
-        }
+        active.point = event;
+        markDrop();
+        scrollFrame ??= requestAnimationFrame(scrollNearEdge);
     });
-    list.addEventListener("pointerup", event => {
+    body.addEventListener("scroll", () => {
+        if (active?.point) markDrop();
+    });
+    groups.addEventListener("pointerup", event => {
         if (event.pointerId !== active?.pointerId) return;
         const index = Number(active.handle.dataset.columnDrag);
         const drop = destination(event);
@@ -195,7 +222,7 @@ function initializeColumnDrag(list, change) {
         if (drop) change(index, "drag", drop.position);
     });
     for (const type of ["pointercancel", "lostpointercapture"]) {
-        list.addEventListener(type, event => {
+        groups.addEventListener(type, event => {
             if (event.pointerId === active?.pointerId) cancel();
         });
     }
@@ -236,7 +263,7 @@ function columnChoice(index, heading, labels, sheet, change) {
     }
     const {add, remove, up, down} = buttons;
     function update(position, total) {
-        handle.hidden = position < 0 || total < 2;
+        handle.hidden = position >= 0 && total === 1;
         if (position < 0) {
             actions.replaceChildren(add);
             return;
@@ -272,11 +299,17 @@ export function initializeTableColumns(panel, table, headings) {
     const defaults = validColumns(raw, fields) ? raw : fields;
     const path = panel.dataset.columnPath || location.pathname.split(/\/(?:directory|resources)\//)[0];
     const prefix = ["aranami-columns", path, id].join(":");
-    const key = `${prefix}:${fields.length}`;
-    const legacyKey = id === "contributors" && /^\/article-list\/?$/.test(path) && fields.length > 6
-        ? `${prefix}:6`
-        : null;
-    let visible = readColumns(key, fields, defaults, legacyKey);
+    let key = `${prefix}:${fields.length}`;
+    let legacy;
+    if (/^\/article-list\/?$/.test(path)) {
+        if (id === "articles") {
+            legacy = {key, fields, defaults: "1 2 6 8 5"};
+            key += ":importance";
+        } else if (id === "contributors" && fields.length > 6) {
+            legacy = {key: `${prefix}:6`, fields: fields.slice(0, 6), defaults: "1 2 3 5 6"};
+        }
+    }
+    let visible = readColumns(key, fields, defaults, legacy);
     const labels = JSON.parse(panel.dataset.columnLabels);
     const dialog = element("dialog", "ui-dialog table-columns-dialog");
     if (typeof dialog.showModal !== "function") return;
@@ -314,7 +347,7 @@ export function initializeTableColumns(panel, table, headings) {
     }
     const choices = new Map(fields.map(index =>
         [index, columnChoice(index, headings[index], labels, panel.dataset.columnIcons, change)]));
-    const cancelDrag = initializeColumnDrag(selected, change);
+    const cancelDrag = initializeColumnDrag(groups, selected, hidden, change);
     adjust.addEventListener("click", () => {
         adjust.focus({preventScroll: true});
         dialog.showModal();
@@ -350,13 +383,14 @@ export function initializeTableColumns(panel, table, headings) {
     function change(index, action, target) {
         const updated = moveColumn(visible, index, action, target);
         if (updated === visible || !validColumns(updated, fields)) return;
-        const focused = selected.contains(document.activeElement) ? document.activeElement : null;
+        const focused = groups.contains(document.activeElement) ? document.activeElement : null;
+        const focusedRow = focused?.closest("li");
         visible = updated;
         save();
         if (action === "drag") {
-            const focusTarget = focused?.disabled
-                ? focused.closest("li").querySelector(".column-actions button:not(:disabled)")
-                : focused;
+            const focusTarget = focused?.isConnected && !focused.disabled
+                ? focused
+                : focusedRow?.querySelector(".column-actions button:not(:disabled)");
             focusTarget?.focus({preventScroll: true});
         } else choices.get(index).focus(action);
         const place = visible.indexOf(index);

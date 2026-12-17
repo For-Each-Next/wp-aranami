@@ -493,7 +493,7 @@ class AnnualFigureIntroductionTests(TestCase):
         )
         text = render_annual_feature(Issue(2027, 1), review)
         assert (
-            "條目質量方面，小作品級內容占45.0%，較去年下降5.0個百分點。"
+            "條目品質方面，小作品級內容占45.0%，較去年下降5.0個百分點。"
             "初級、丙級內容分別占28.0%和15.0%，"
             "前者較去年下降2.0個百分點，後者與去年持平。"
             "乙級內容由去年年末的5篇增至12篇。"

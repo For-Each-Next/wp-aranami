@@ -54,7 +54,8 @@ test("tab column settings accept only a nonempty, distinct subset of the table's
 
 test("adding contributor fields retains customized columns", () => {
     const fields = [1, 2, 3, 4, 5, 6, 7, 8, 9], defaults = [1, 2, 3, 5];
-    const read = () => context.readColumns("contributors", fields, defaults, "legacy");
+    const legacy = {key: "legacy", fields: fields.slice(0, 6), defaults: "1 2 3 5 6"};
+    const read = () => context.readColumns("contributors", fields, defaults, legacy);
     try {
         context.sessionStorage = {getItem: key => key === "legacy" ? "[2,1,6]" : null};
         assert.deepEqual(Array.from(read()), [2, 1, 6]);
@@ -69,11 +70,31 @@ test("adding contributor fields retains customized columns", () => {
     }
 });
 
+test("showing Importance by default carries forward customized article columns", () => {
+    const fields = Array.from({length: 12}, (_, index) => index + 1);
+    const defaults = [1, 2, 3, 6, 8, 5];
+    const legacy = {key: "articles", fields, defaults: "1 2 6 8 5"};
+    const read = () => context.readColumns("articles:importance", fields, defaults, legacy);
+    try {
+        context.sessionStorage = {getItem: key => key === "articles" ? "[1,2,6,8,5]" : null};
+        assert.equal(read(), defaults);
+        context.sessionStorage = {getItem: key => key === "articles" ? "[8,1,5]" : null};
+        assert.deepEqual(Array.from(read()), [8, 1, 5]);
+        context.sessionStorage = {getItem: key => key === "articles:importance" ? "[1,2,6,8,5]" : null};
+        assert.deepEqual(Array.from(read()), [1, 2, 6, 8, 5]);
+    } finally {
+        delete context.sessionStorage;
+    }
+});
+
 test("column commands keep unrelated fields in order and reject an empty selection", () => {
     const visible = [1, 2, 5, 8];
     const move = (index, action, target) => Array.from(context.moveColumn(visible, index, action, target));
     assert.deepEqual(move(4, "add"), [1, 2, 5, 8, 4]);
     assert.deepEqual(move(2, "remove"), [1, 5, 8]);
+    assert.deepEqual(move(4, "drag", 1), [1, 4, 2, 5, 8]);
+    assert.deepEqual(move(4, "drag", 4), [1, 2, 5, 8, 4]);
+    assert.deepEqual(move(2, "drag", null), [1, 5, 8]);
     assert.deepEqual(move(5, "drag", 0), [5, 1, 2, 8]);
     assert.deepEqual(move(5, "up"), [1, 5, 2, 8]);
     assert.deepEqual(move(2, "down"), [1, 5, 2, 8]);
@@ -82,10 +103,11 @@ test("column commands keep unrelated fields in order and reject an empty selecti
     assert.deepEqual(move(1, "up"), visible);
     assert.deepEqual(move(8, "down"), visible);
     assert.equal(context.validColumns(context.moveColumn([1], 1, "remove"), visible), false);
+    assert.equal(context.validColumns(context.moveColumn([1], 1, "drag", null), visible), false);
     assert.deepEqual(visible, [1, 2, 5, 8]);
 });
 
-test("column controls use named Codex icons and retain the field explanation when hidden", () => {
+test("column controls use named Codex icons and retain drag handles and help for hidden fields", () => {
     const {context} = attributionFixture();
     const sheet = "/assets/icons/report-icons.svg?v=123";
     for (const locale of ["en", "zh-hans", "zh-hant"]) {
@@ -105,9 +127,9 @@ test("column controls use named Codex icons and retain the field explanation whe
         assert.equal(icon(help), sheet + "#help-notice");
         assert.equal(icon(handle), sheet + "#drag-vertical");
         assert.equal(handle.title, labels.drag.replace("{column}", name));
-        field.update(-1, 3);
+        field.update(-1, 1);
         const [add] = actions.childNodes;
-        assert.equal(handle.hidden, true);
+        assert.equal(handle.hidden, false);
         assert.equal(actions.childNodes.length, 1);
         assert.equal(icon(add), sheet + "#page-previous");
         assert.equal(add.getAttribute("aria-label"), labels.add.replace("{column}", name));

@@ -58,6 +58,7 @@ from webservice.quality_analysis import (
     contributor_names,
     coverage_diagnostic_url,
     edit_count_measurement,
+    prose_form_grade,
     prose_label,
     quality_grade_group,
     significant_count_measurement,
@@ -1330,6 +1331,11 @@ def _summary(
     ]
     if len(cohort) != sum(cell["pages"] for cell in selected):
         selected = catalog_cells(cohort)
+    plot_cells = (
+        [cell for cell in selected if prose_form_grade(cell["grade"])]
+        if source_wiki(interface) == "zhwiki"
+        else selected
+    )
     author_data = {}
     if query.get("author_totals", True):
         ids = {row["page_id"] for row in cohort}
@@ -1356,7 +1362,7 @@ def _summary(
             for cell in selected
         ],
         "lengths": violin_groups(
-            selected,
+            plot_cells,
             first_year=saved.get("first_year", LEGACY_FIRST_YEAR),
             last_year=saved["last_year"],
         ),

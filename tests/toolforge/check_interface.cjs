@@ -582,10 +582,8 @@ async function checkInterface(assetRoot) {
                 });
                 const handles = rows.every(row => {
                     const handle = row.querySelector('.column-name > [data-column-drag]');
-                    return row.closest('fieldset') === groups[0]
-                        ? handle === handle.parentNode.firstChild && handle.nextSibling.nodeType === Node.TEXT_NODE &&
-                            handle.checkVisibility() && Boolean(handle.title)
-                        : handle.hidden;
+                    return handle === handle.parentNode.firstChild && handle.nextSibling.nodeType === Node.TEXT_NODE &&
+                        handle.checkVisibility() && Boolean(handle.title);
                 });
                 control('add', 9).focus();
                 return {title: dialog.querySelector('.ui-dialog__header__title').textContent,
@@ -606,10 +604,10 @@ async function checkInterface(assetRoot) {
                     fits: dialog.scrollWidth <= dialog.clientWidth + 1 && document.documentElement.scrollWidth <= innerWidth + 1};
             })()`);
             assert.deepEqual(defaults, {title: interfaceMessages['table_settings.title'][locale],
-                button: interfaceMessages['table_settings.adjust'][locale], columns: [0,1,2,6,8,5],
+                button: interfaceMessages['table_settings.adjust'][locale], columns: [0,1,2,3,6,8,5],
                 announced: true, focused: true, modal: true, caption: true,
                 groups: ['visible', 'hidden'].map(key => interfaceMessages['table_settings.' + key][locale]),
-                equal: true, stacked: width === 320, choices: 12, named: true, handles: true, controls: 22, checkboxes: 0, plain: true,
+                equal: true, stacked: width === 320, choices: 12, named: true, handles: true, controls: 24, checkboxes: 0, plain: true,
                 contributors: [0,1,2,3,5], fits: true});
             const shot = await call('Page.captureScreenshot', {format: 'png', captureBeyondViewport: false}, sessionId);
             fs.writeFileSync(path.join(outputRoot, `${locale}-article-columns-${width}.png`), Buffer.from(shot.data, 'base64'));
@@ -619,19 +617,20 @@ async function checkInterface(assetRoot) {
                 return focusedOn(9) && !control('add', 9) && fields().at(-1) === 9;
             })()`), 'showing a field appends it and keeps keyboard focus on that field');
             const touch = width === 320;
-            const drag = async (target, after) => {
+            const row = index => `li:has([data-column-drag="${index}"])`;
+            const hiddenList = 'fieldset:last-child .column-options';
+            const drag = async (index, target, fraction, expected) => {
                 const [start, end] = await evaluate(`(async () => {
                     ${view}
                     dialog.querySelector('.ui-dialog__body').scrollTop = 0;
                     await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-                    const handle = panel.querySelector('[data-column-drag="9"]');
+                    const handle = panel.querySelector('[data-column-drag="${index}"]');
                     const source = handle.getBoundingClientRect();
-                    const target = panel.querySelector('[data-column-drag="${target}"]').closest('li').getBoundingClientRect();
-                    const x = source.left + source.width / 2;
-                    const start = {x, y: source.top + source.height / 2};
+                    const target = dialog.querySelector(${JSON.stringify(target)}).getBoundingClientRect();
+                    const start = {x: source.left + source.width / 2, y: source.top + source.height / 2};
                     if (document.elementFromPoint(start.x, start.y)?.closest('[data-column-drag]') !== handle)
                         throw new Error('Column drag handle is outside the visible table settings');
-                    return [start, {x, y: target.top + target.height * ${after ? 0.75 : 0.25}}];
+                    return [start, {x: target.left + target.width / 2, y: target.top + target.height * ${fraction}}];
                 })()`);
                 if (touch) {
                     await call('Input.dispatchTouchEvent', {type: 'touchStart', touchPoints: [start]}, sessionId);
@@ -647,18 +646,28 @@ async function checkInterface(assetRoot) {
                 } else {
                     await call('Input.dispatchMouseEvent', {type: 'mouseReleased', button: 'left', clickCount: 1, ...end}, sessionId);
                 }
-                assert.equal(marker, after ? 'after' : 'before');
+                assert.equal(marker, expected);
             };
             if (touch) await call('Emulation.setTouchEmulationEnabled', {enabled: true, maxTouchPoints: 1}, sessionId);
             try {
-                await drag(1, false);
+                await drag(9, row(1), 0.25, 'before');
                 const first = await evaluate(`(() => {
                     ${view}
                     return {fields: fields(), atTop: focusedOn(9) && control('up', 9).disabled};
                 })()`);
-                assert.deepEqual(first, {fields: [0,9,1,2,6,8,5], atTop: true},
+                assert.deepEqual(first, {fields: [0,9,1,2,3,6,8,5], atTop: true},
                     'dragging to the start keeps focus on the field and the row number first');
-                await drag(5, true);
+                await drag(9, hiddenList, 0.25, 'inside');
+                assert.ok(await evaluate(`(() => {
+                    ${view}
+                    return fields().join() === '0,1,2,3,6,8,5' && document.activeElement === control('add', 9);
+                })()`), 'dragging a visible field into Hidden columns hides it and preserves focus');
+                await drag(9, row(5), 0.25, 'before');
+                assert.ok(await evaluate(`(() => {
+                    ${view}
+                    return fields().join() === '0,1,2,3,6,8,9,5' && focusedOn(9);
+                })()`), 'dragging a hidden field into Visible columns inserts it at the marked position');
+                await drag(9, row(5), 0.75, 'after');
             } finally {
                 if (touch) await call('Emulation.setTouchEmulationEnabled', {enabled: false}, sessionId);
             }
@@ -674,9 +683,9 @@ async function checkInterface(assetRoot) {
             const order = await evaluate(`(async () => {
                 ${view}
                 const focused = document.activeElement === control('up', 9);
-                control('add', 3).click();
-                control('remove', 3).click();
-                const removed = document.activeElement === control('add', 3) && !control('remove', 3);
+                control('add', 4).click();
+                control('remove', 4).click();
+                const removed = document.activeElement === control('add', 4) && !control('remove', 4);
                 control('down', 1).click();
                 const selected = fields();
                 dialog.close();
@@ -695,9 +704,20 @@ async function checkInterface(assetRoot) {
                 panel.querySelector('[data-column-reset]').click();
                 return {focused, removed, selected, next, minimum, hiddenHelp, reset: fields()};
             })()`);
-            assert.deepEqual(order, {focused: true, removed: true, selected: [0,2,1,6,8,9,5], next: true, minimum: true,
+            assert.deepEqual(order, {focused: true, removed: true, selected: [0,2,1,3,6,8,9,5], next: true, minimum: true,
                 hiddenHelp: ['contribution_main_help', 'daily_views_help'].map(key => interfaceMessages['quality_analysis.' + key][locale]),
                 reset: defaults.columns}, 'Keyboard and pointer changes preserve row identity, field help and the selection on later pages');
+            if (!touch) {
+                const all = await evaluate(`(() => {
+                    ${view}
+                    for (const button of dialog.querySelectorAll('[data-column-add]')) button.click();
+                    return fields();
+                })()`);
+                await drag(9, hiddenList, 0.5, 'inside');
+                assert.deepEqual(await evaluate(`(() => { ${view} return fields(); })()`),
+                    all.filter(index => index !== 9), 'the empty hidden list accepts a drop');
+                await evaluate(`(() => { ${view} dialog.querySelector('[data-column-reset]').click(); })()`);
+            }
             await press('Escape', 27);
             assert.ok(await evaluate(`(() => {
                 ${view}
@@ -1010,19 +1030,29 @@ async function checkInterface(assetRoot) {
                 const [grade, count, plot] = headers.map(cell => cell.getBoundingClientRect().width);
                 const fits = table.parentElement.scrollWidth <= table.parentElement.clientWidth + 1 &&
                     [...table.querySelectorAll('th, td.analysis-number')].every(cell => cell.scrollWidth <= cell.clientWidth + 1);
-                return {heading: headers[2].textContent.trim(), grade, count, plot, fits};
+                const centered = headers.every(cell => getComputedStyle(cell).textAlign === 'center');
+                return {heading: headers[2].textContent.trim(), grade, count, plot, fits, centered};
             })`);
-            assert.ok(panels.length === 2 && panels.every(({heading, grade, count, plot, fits}) =>
-                heading === interfaceMessages['quality_analysis.length_distribution'][locale] && fits && plot > grade + count),
-                'Prose plots must take over half of each table while labels and counts fit: ' + JSON.stringify(panels));
+            assert.ok(panels.length === 2 && panels.every(({heading, grade, count, plot, fits, centered}) =>
+                heading === interfaceMessages['quality_analysis.length_distribution'][locale] && centered && fits && plot > grade + count),
+                'The distribution tables center their headings and leave most of the width for the plot: ' + JSON.stringify(panels));
             if (await evaluate(`Boolean(document.querySelector('[data-grade-share]'))`)) {
                 const grouped = await evaluate(`(() => {
                     const table = document.querySelector('[data-grade-share]');
                     const previous = document.activeElement;
-                    const help = table.querySelector('.analysis-prose-heading [role="img"]');
-                    help.focus({preventScroll: true});
-                    const focused = document.activeElement === help && getComputedStyle(help, '::after').content !== 'none';
-                    if (previous === document.body) help.blur();
+                    const hints = [...document.querySelectorAll('[data-prose-articles] .analysis-prose-heading [role="img"]')].map(help => {
+                        help.focus({preventScroll: true});
+                        const heading = help.parentElement, range = document.createRange();
+                        range.setStart(heading, 0);
+                        range.setEndBefore(help);
+                        const label = range.getBoundingClientRect(), icon = help.getBoundingClientRect();
+                        const box = heading.getBoundingClientRect();
+                        const centered = getComputedStyle(heading).justifyContent === 'center' && label.right <= icon.left &&
+                            (range.getClientRects().length > 1 || Math.abs(label.left + icon.right - box.left - box.right) <= 2);
+                        return {label: help.getAttribute('aria-label'), centered,
+                            focused: document.activeElement === help && getComputedStyle(help, '::after').content !== 'none'};
+                    });
+                    if (previous === document.body) document.activeElement.blur();
                     else previous.focus({preventScroll: true});
                     const sameLine = [...table.querySelectorAll('.analysis-count')].every(count => {
                         const share = count.querySelector('small');
@@ -1030,11 +1060,12 @@ async function checkInterface(assetRoot) {
                         return countStyle.whiteSpace === 'nowrap' && ['(', '（'].includes(share.textContent.trim()[0]) &&
                             parseFloat(shareStyle.fontSize) < parseFloat(countStyle.fontSize) && shareStyle.color !== countStyle.color;
                     });
-                    return {label: help.getAttribute('aria-label'), focused, sameLine};
+                    return {hints, sameLine};
                 })()`);
                 assert.deepEqual(grouped, {
-                    label: interfaceMessages['quality_analysis.article_prose_hint'][locale], focused: true, sameLine: true,
-                }, 'grouped distribution keeps shares inline and explains the article-only plot on focus');
+                    hints: Array(2).fill({label: interfaceMessages['quality_analysis.article_prose_hint'][locale],
+                        focused: true, centered: true}), sameLine: true,
+                }, 'Both Chinese length headings center their trailing help icon and show the hint on focus');
             }
         };
         const checkQualityDistributions = async (phase, renderer = 'browser') => {
@@ -1055,7 +1086,8 @@ async function checkInterface(assetRoot) {
                     const [group, code] = svg.closest('[data-quality-length]').dataset.qualityLength.split(':');
                     if (code !== svg.dataset.analysisViolin) return false;
                     if (!metadata) return svg.dataset.chartRenderer === renderer && Boolean(svg.getAttribute('aria-label'));
-                    const cells = metadata.cells.filter(cell => checked.has(cell.grade + '/' + cell.importance) && cell[group] === code);
+                    const cells = metadata.cells.filter(cell => checked.has(cell.grade + '/' + cell.importance) &&
+                        cell[group] === code && (metadata.grade_groups?.[cell.grade] ?? cell.grade) === cell.grade);
                     const sample = cells.flatMap(cell => cell.histogram.flatMap(item => Array(item.count).fill(item.value))).sort((a,b) => a-b);
                     const percentile = p => { const position = (sample.length - 1) * p; return sample[Math.floor(position)] + (sample[Math.ceil(position)] - sample[Math.floor(position)]) * (position % 1); };
                     const values = !sample.length ? {} : sample[0] === sample.at(-1) ? {length:sample[0]} : {
@@ -1451,9 +1483,9 @@ async function checkInterface(assetRoot) {
                         getComputedStyle(summary, '::after').display === 'none',
                     besideLogo: mobile.parentElement === brand.parentElement && icon.right <= logo.left &&
                         Math.abs(icon.top + icon.bottom - logo.top - logo.bottom) < 2,
-                    topTarget: Boolean(document.querySelector('header.masthead#page-top'))};
+                    topTarget: Boolean(document.getElementById('page-top'))};
             })()`);
-            assert.equal(navigation.topTarget, true, "the page-top entry must reach the masthead");
+            assert.equal(navigation.topTarget, true, "the page-top entry must have a destination");
             assert.equal(navigation.outlines.length, 2, "desktop and mobile must each have a contents menu");
             const [outline, mobileOutline] = navigation.outlines;
             assert.deepEqual(outline, mobileOutline, "desktop and mobile must share the same contents hierarchy");
@@ -1539,6 +1571,37 @@ async function checkInterface(assetRoot) {
                 })()`);
                 assert.equal(closed, true, "native mobile contents did not close");
             }
+        };
+        const checkStickyMasthead = async () => {
+            const state = await evaluate(`(async () => {
+                const originalURL = location.href;
+                const masthead = document.querySelector('.masthead');
+                const sidebar = document.querySelector('.contents-panel');
+                const mobile = masthead.querySelector('.contents-mobile');
+                const frame = () => new Promise(resolve => requestAnimationFrame(resolve));
+                const follow = async hash => {
+                    if (mobile.checkVisibility()) mobile.querySelector('summary').click();
+                    const contents = mobile.open ? mobile : sidebar;
+                    contents.querySelector('a[href="' + hash + '"]').click();
+                    await frame();
+                };
+                scrollTo(0, 500);
+                await frame();
+                const box = masthead.getBoundingClientRect();
+                const brand = masthead.querySelector('.brand');
+                const logo = brand.getBoundingClientRect();
+                const staysVisible = scrollY > 100 && Math.abs(box.top) <= 1 &&
+                    brand.contains(document.elementFromPoint(logo.x + logo.width / 2, logo.y + logo.height / 2));
+                const sidebarClear = !sidebar.checkVisibility() || sidebar.getBoundingClientRect().top >= box.bottom;
+                await follow('#project-activity');
+                const headingClear = document.querySelector('#project-activity').getBoundingClientRect().top >= box.bottom - 1;
+                await follow('#page-top');
+                const atTop = scrollY <= 1;
+                history.replaceState(history.state, '', originalURL);
+                return {staysVisible, sidebarClear, headingClear, atTop};
+            })()`);
+            assert.deepEqual(state, {staysVisible: true, sidebarClear: true, headingClear: true, atTop: true},
+                'the masthead remains usable while scrolling and leaves room for contents and fragment targets');
         };
         const navigationMenus = '.global-navigation details.navigation-tools';
         const articleListsMenu = `${navigationMenus}:has(a[href="/article-list/"])`;
@@ -3087,6 +3150,7 @@ async function checkInterface(assetRoot) {
                 assert.equal(await evaluate("document.querySelectorAll('[data-v-app]').length"), Number(usesVue(surface)), "unexpected Vue roots");
                 await checkContents(surface, locale);
                 await checkNavigation(surface, locale);
+                if (surface === 'home' && [320, 640, 1440].includes(width)) await checkStickyMasthead();
                 const pages = await evaluate(`(async () => {
                     // The optional pager module can initialize after the document's load event.
                     const unmeasured = '.ui-table-pager:not([data-pager-rows]):has(> .ui-table-pager__start):has(> .ui-table-pager__center):has(> .ui-table-pager__end)';
@@ -4259,7 +4323,7 @@ async function checkInterface(assetRoot) {
                             footer: Boolean(host.querySelector('.ui-table__footer > [data-table-pager="articles"] .ui-table-pager__end')) &&
                                 (table.compareDocumentPosition(host.querySelector('.ui-table__footer')) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0,
                             caption: host.querySelector('.ui-table__header__caption').textContent.trim() === table.caption.textContent.trim(),
-                            importanceHidden: table.tHead.rows[0].querySelector('[data-column-index="3"]').hidden,
+                            importanceAfterQuality: [...table.tHead.rows[0].cells].filter(cell => !cell.hidden)[3].dataset.columnIndex === '3',
                             sizesUnlinked: !host.querySelector('tbody [data-column-index="7"] a'),
                             neutralReset: reset.getBoundingClientRect().width > 0 &&
                                 reset.matches('button.cdx-button[type=reset]') &&
@@ -4267,7 +4331,7 @@ async function checkInterface(assetRoot) {
                                 reset.previousElementSibling.matches('button.cdx-button--weight-primary[type=submit]'),
                             fits: document.documentElement.scrollWidth <= innerWidth + 1};
                     })()`);
-                    assert.deepEqual(metrics, {rows: 10, records: 48, enhanced: true, retiredControlsRemoved: true, countsHidden: true, fixedTables: true, chartDataRemoved: true, pies: 2, footer: true, caption: true, importanceHidden: true, sizesUnlinked: true, neutralReset: true, fits: true});
+                    assert.deepEqual(metrics, {rows: 10, records: 48, enhanced: true, retiredControlsRemoved: true, countsHidden: true, fixedTables: true, chartDataRemoved: true, pies: 2, footer: true, caption: true, importanceAfterQuality: true, sizesUnlinked: true, neutralReset: true, fits: true});
                     if ([320, 1440].includes(width)) await checkArticleColumns(locale, width);
                     const directorySort = await evaluate(`(() => {
                         const table = document.querySelector('[data-quality-analysis] table');
@@ -4412,13 +4476,13 @@ async function checkInterface(assetRoot) {
                         const button = heading.querySelector('button');
                         return [document.querySelector('#quality-authors + .section-description').textContent.trim(),
                             button.textContent.trim(), button.getAttribute('aria-description'),
-                            ['6','7','8','9'].every(index => table.querySelector('thead [data-column-index="' + index + '"]').hidden),
+                            ['4','6','7','8','9'].every(index => table.querySelector('thead [data-column-index="' + index + '"]').hidden),
                             heading.getAttribute('aria-sort') === 'descending' &&
                                 totals.length > 0 && totals.every((value, index) => !index || totals[index - 1] >= value)];
                     })()`);
                     assert.deepEqual(weighted, [...['description', 'weighted_contribution', 'weighted_hint'].map(key =>
                         interfaceMessages['quality_authorship.' + key][locale]), true, true],
-                    'the hidden weighted field orders the author directory and additional metrics are initially hidden');
+                    'the hidden weighted field orders the author directory while size and additional metrics start hidden');
                     assert.deepEqual(await evaluate(`(async () => {
                         const table = document.querySelector('.quality-author-directory');
                         const heading = table.querySelector('thead [data-column-index="6"]');
@@ -4441,7 +4505,10 @@ async function checkInterface(assetRoot) {
                             directions.push([heading.getAttribute('aria-sort'), scores.length > 0 && ordered && labels]);
                         }
                         panel.querySelector('[data-column-adjust]').click();
-                        panel.querySelector('[data-column-remove="6"]').click();
+                        panel.querySelector('[data-column-add="4"]').click();
+                        panel.querySelector('[data-column-reset]').click();
+                        if (!table.querySelector('thead [data-column-index="4"]').hidden || !heading.hidden)
+                            throw new Error('Contributor defaults must hide Size and Weighted contribution');
                         modal.close();
                         return directions;
                     })()`), [['ascending', true], ['descending', true]], 'weighted scores show grouped whole points and sort by exact totals');
@@ -4787,7 +4854,9 @@ async function checkInterface(assetRoot) {
                             const yearSelection = await selectAnnualGrade('GA') && await selectAnnualGrade('FA');
                             const listYear = await selectAnnualGrade('FL');
                             const listLength = document.querySelector('[data-quality-length="grade:FA"]');
+                            const listImportance = [...document.querySelectorAll('[data-quality-length^="importance:"]')];
                             const listOnlyDistribution = listYear && Boolean(listLength?.querySelector('.analysis-violin-placeholder')) &&
+                                listImportance.length > 0 && listImportance.every(cell => cell.querySelector('.analysis-violin-placeholder')) &&
                                 Number(listLength.closest('tr').querySelector('.analysis-count > span').textContent) === total() &&
                                 host.analysisRows.filter(row => row.dataset.cohort === '1').every(row => row.dataset.grade === 'FL');
                             const violinMinimum = async (code, expected) => {
@@ -6438,6 +6507,8 @@ async function checkInterface(assetRoot) {
                 if (surface === "quality-analysis") {
                     const native = await evaluate(`(() => {
                         const host = document.querySelector('[data-quality-analysis]');
+                        const authorRows = [...document.querySelector('.quality-author-directory').rows];
+                        const initialColumns = authorRows.length > 1 && authorRows.every(row => row.cells[4].hidden && row.cells[6].hidden);
                         return {rows: host.querySelectorAll('[data-analysis-row]:not([hidden])').length,
                             searchDisabled: document.querySelector('[data-matrix-apply]').disabled,
                             bplus: Boolean(host.querySelector('[data-grade="Bplus"]')),
@@ -6445,13 +6516,14 @@ async function checkInterface(assetRoot) {
                             noMethod: !document.getElementById('analysis-method'),
                             columns: document.querySelectorAll('[data-quality-chart="years"] svg [data-chart-year] rect').length,
                             proseGroups: document.querySelectorAll('.analysis-mini-violin').length,
-                            pageFits: document.documentElement.scrollWidth <= innerWidth + 1};
+                            pageFits: document.documentElement.scrollWidth <= innerWidth + 1, initialColumns};
                     })()`);
                     assert.equal(native.rows, 10);
                     assert.equal(native.pies, 2);
                     assert.ok(native.noMethod);
                     assert.ok(native.columns > 0, 'annual bars must render without JavaScript');
                     assert.ok(native.proseGroups > 0, 'length distributions must render without JavaScript');
+                    assert.ok(native.initialColumns, 'Size and Weighted contribution start hidden without JavaScript');
                     await checkDistributionLayout(locale);
                     assert.ok(native.searchDisabled && native.bplus && native.pageFits);
                 }

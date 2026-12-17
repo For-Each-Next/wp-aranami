@@ -1,5 +1,16 @@
 # Aranami changelog
 
+## 2026.1217.2 · 17 December 2026
+
+- Keep site navigation visible while scrolling and support dragging fields
+  between the visible and hidden column lists.
+- Show Importance after Quality in the Chinese article list. Start the
+  contributor list with Size and Weighted contribution hidden and sort it
+  by weighted contribution. Show observed edit counts as plain numbers.
+- Center the distribution headings with their help icons. Use prose-form
+  articles for both the quality and importance length plots.
+- Use 「條目品質」 in the annual Chinese newsletter draft.
+
 ## 2026.1217.1 · 17 December 2026
 
 - Show cumulative percentages in the annual Chinese Video games

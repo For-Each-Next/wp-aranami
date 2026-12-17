@@ -707,7 +707,7 @@ def _assessment_prose(review: Mapping, year: int) -> str:
         for row in review.get("quality_statistics") or []
     }
     current, previous = records.get(year), records.get(year - 1)
-    lead = "條目質量方面，" + _grade_shares(current, previous)
+    lead = "條目品質方面，" + _grade_shares(current, previous)
     if not current:
         known = (
             f"去年年末共有{_count(previous['b'] + previous['bl'])}篇。"

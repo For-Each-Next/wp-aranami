@@ -1283,11 +1283,10 @@ export function initializeQualityMatrix() {
     });
 
     function distributionEntries(group, options, selected, lengths) {
-        const grouped = group === "grade" && data.grade_groups;
         const groups = new Map();
         for (const cell of selected) {
             const value = cell[group];
-            const code = grouped ? gradeGroups[value] ?? value : value;
+            const code = group === "grade" ? gradeGroups[value] ?? value : value;
             if (!groups.has(code)) groups.set(code, []);
             groups.get(code).push(cell);
         }
@@ -1296,7 +1295,7 @@ export function initializeQualityMatrix() {
             const cells = groups.get(option.value);
             if (!cells) continue;
             const pages = cells.reduce((sum, cell) => sum + cell.pages, 0);
-            const samples = grouped ? cells.filter(cell => cell.grade === option.value) : cells;
+            const samples = cells.filter(cell => (gradeGroups[cell.grade] ?? cell.grade) === cell.grade);
             const summary = lengths ? {
                 pages: samples.reduce((sum, cell) => sum + cell.pages, 0),
                 measured: samples.reduce((sum, cell) => sum + cell.measured, 0),
@@ -1422,15 +1421,15 @@ export function initializeQualityMatrix() {
                 : selectedAuthorTotals(contributions, ids, weights);
             if (totals) renderAuthorTotals(row, totals, data.labels);
             if (edits) {
-                for (const [field, counts] of [
-                    ["[data-author-edit-count]", edits.counts],
-                    ["[data-author-edited-articles]", edits.articles],
+                for (const [field, counts, prefix] of [
+                    ["[data-author-edit-count]", edits.counts, ""],
+                    ["[data-author-edited-articles]", edits.articles, edits.partial ? "≥" : ""],
                 ]) {
                     const cell = row.querySelector(field);
                     if (!cell) continue;
                     const count = edits.observed ? counts.get(name) ?? 0 : null;
                     cell.dataset.sort = count ?? "";
-                    cell.textContent = count == null ? "—" : (edits.partial ? "≥" : "") + groupedNumber(count);
+                    cell.textContent = count == null ? "—" : prefix + groupedNumber(count);
                 }
             }
         }

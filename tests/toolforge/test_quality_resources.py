@@ -28,7 +28,7 @@ from test_quality_authorship import (
 )
 
 from data.articles import quality_pages
-from data.articles.quality_selection import quartiles
+from data.articles.quality_selection import quartiles, violin_groups
 from data.revision_invalidations import notify
 from webservice.browser import PAGE_DATA_TYPE
 from webservice.http import encoded_response
@@ -45,7 +45,7 @@ from webservice.quality_analysis import (
     prose_length_position,
     quality_analysis_context,
 )
-from webservice.quality_directory import directory_url
+from webservice.quality_directory import catalog_cells, directory_url
 from webservice.server import create_app
 
 if TYPE_CHECKING:
@@ -1634,6 +1634,97 @@ class QualityResourcePresentationTests(unittest.TestCase):
 class QualityResourceHTTPTests(unittest.TestCase):
     """Serve saved generations without source reads or writes."""
 
+    def test_length_plots_exclude_measured_lists(self) -> None:
+        """Exclude lists from prepared and applied distributions."""
+        data = _catalog_fixture(count=4)
+        selection = data["analysis"]["selection"]
+        for article, (grade, level, prose) in zip(
+            selection["articles"],
+            (
+                ("FA", "High", 0),
+                ("FA", "High", 2000),
+                ("FL", "High", 100_000),
+                ("FL", "Low", 150_000),
+            ),
+            strict=True,
+        ):
+            article.update(
+                grade=grade, importance=level, prose_characters=prose
+            )
+        cells = catalog_cells(selection["articles"])
+        selection["cells"] = cells
+        defaults = selection["defaults"][0]
+        defaults.update(
+            grade_totals=[
+                {"grade": grade, "pages": 2} for grade in ("FA", "FL")
+            ],
+            importance_totals=[
+                {"importance": "High", "pages": 3},
+                {"importance": "Low", "pages": 1},
+            ],
+            lengths=[
+                {
+                    "group": "importance",
+                    "grade": None,
+                    "importance": level,
+                    "pages": count,
+                    "measured": count,
+                    "median_characters": median,
+                    "central_68_high": 150_000,
+                }
+                for level, count, median in (
+                    ("High", 3, 2000),
+                    ("Low", 1, 150_000),
+                )
+            ],
+            length_groups=violin_groups(
+                cells, first_year=2009, last_year=2026
+            ),
+        )
+        browser, resources = prepare_quality_view(
+            data, None, None, "en", navigation={}, resource_prefix=_PREFIX
+        )
+        analysis = json.loads(browser)["context"]["quality_analysis"]
+        high, low = analysis["importance_totals"]
+        assert (high["pages"], low["pages"]) == (3, 1)
+        assert analysis["grades"][0]["pages"] == 4
+        assert analysis["length_scale_maximum"] == 25_000
+        assert high["length"]["pages"] == high["length"]["measured"] == 2
+        assert high["length"]["median_characters"] == 1000
+        assert high["length"]["central_68_high"] == 1680
+        assert high["length"]["density"][-1]["position"] == 2000
+        assert low["length"]["measured"] == 0
+        assert low["length"]["median_characters"] is None
+        assert low["length"]["extrema"] == low["length"]["density"] == []
+
+        runtime = Path(self.enterContext(TemporaryDirectory()))
+        quality_pages.save(
+            quality_pages.path_for(runtime, "en"),
+            browser,
+            (),
+            resources=resources,
+        )
+        client = self.enterContext(TestClient(create_app(runtime)))
+        response = client.get(
+            directory_url(
+                analysis["directory_url"],
+                {
+                    "view": "summary",
+                    "cells": ["FA:High", "FL:High", "FL:Low"],
+                },
+            )
+        )
+        assert response.status_code == HTTPStatus.OK
+        summary = response.json()
+        assert sum(cell["pages"] for cell in summary["cells"]) == 4
+        assert summary["coverage"]["length"] == 4
+        assert summary["lengths"]["grade"].keys() == {"FA"}
+        assert summary["lengths"]["importance"].keys() == {"High"}
+        assert (
+            summary["lengths"]["importance"]["High"]
+            == summary["lengths"]["grade"]["FA"]
+        )
+
     def test_first_sort_uses_grade_and_importance_ranks(self) -> None:
         """Check preset IDs and the first sort of each field."""
         data = _catalog_fixture(count=5)
@@ -2953,9 +3044,11 @@ class QualityDirectoryStorageTests(unittest.TestCase):
             "Paged Editor 01"
         ]
         assert 'data-contributed-prose data-sort="200"' in result.text
-        assert 'data-contributed-bytes data-sort="401"' in result.text
         assert 'class="analysis-number">0.2<small' in result.text
-        assert 'class="analysis-number">1<small' in result.text
+        assert (
+            'data-contributed-bytes data-sort="401" '
+            'class="analysis-number" hidden>1<small' in result.text
+        )
         [link] = findall(
             r'href="([^"]+)" data-quality-detail="quality-author-user-1"',
             result.text,
@@ -2980,9 +3073,11 @@ class QualityDirectoryStorageTests(unittest.TestCase):
             assert applied[key] == value
         cleared = client.get(url(**selection))
         assert 'data-contributed-prose data-sort="600"' in cleared.text
-        assert 'data-contributed-bytes data-sort="1001"' in cleared.text
         assert 'class="analysis-number">0.6<small' in cleared.text
-        assert 'class="analysis-number">2<small' in cleared.text
+        assert (
+            'data-contributed-bytes data-sort="1001" '
+            'class="analysis-number" hidden>2<small' in cleared.text
+        )
         [link] = findall(
             r'href="([^"]+)" data-quality-detail="quality-author-user-1"',
             cleared.text,
@@ -3010,7 +3105,7 @@ class QualityDirectoryStorageTests(unittest.TestCase):
         assert "Weighted contribution" in result.text
         assert (
             'data-weighted-contribution data-sort="7900" '
-            'class="analysis-number">7</td>' in result.text
+            'class="analysis-number" hidden>7</td>' in result.text
         )
         scores = ["18200", "12000", "5640"]
         for descending in (True, False):
@@ -3122,7 +3217,7 @@ class QualityDirectoryStorageTests(unittest.TestCase):
         partial = client.get(url(search="article 2|article 3|article 4")).text
         assert (
             'data-author-edit-count data-sort="9" '
-            'class="analysis-number">≥9</td>' in partial
+            'class="analysis-number">9</td>' in partial
         )
         assert (
             'data-author-edited-articles data-sort="2" '
@@ -3238,9 +3333,11 @@ class QualityDirectoryStorageTests(unittest.TestCase):
         assert 'data-page="1" data-total="1"' in result.text
         assert 'data-contributed-prose data-sort="0"' in result.text
         assert 'data-weighted-contribution data-sort="0"' in result.text
-        assert 'data-contributed-bytes data-sort="1"' in result.text
         assert 'class="analysis-number">0.0<small' in result.text
-        assert 'class="analysis-number">1<small' in result.text
+        assert (
+            'data-contributed-bytes data-sort="1" '
+            'class="analysis-number" hidden>1<small' in result.text
+        )
 
     def test_invalid_contribution_periods_are_rejected(self) -> None:
         """Reject malformed bounds and selectors outside the list."""
@@ -3343,10 +3440,10 @@ class QualityDirectoryStorageTests(unittest.TestCase):
                     '>0.73<small class="analysis-unit" data-unit="萬字">'
                     in native.text
                 )
-                assert 'class="analysis-number">146</td>' in native.text
                 assert "尤其是新編者" in native.text
-                assert 'data-weighted-contribution data-sort="146000"' in (
-                    native.text
+                assert (
+                    'data-weighted-contribution data-sort="146000" '
+                    'class="analysis-number" hidden>146</td>' in native.text
                 )
                 assert f'href="{authorship["url"]}"' in unescape(native.text)
                 _check_contributor_directory(

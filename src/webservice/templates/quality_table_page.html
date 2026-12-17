@@ -24,8 +24,8 @@
 <table{% if view == 'authors' %} class="ui-table__table quality-data-table quality-author-directory"{% endif %}>
 {% if view == 'authors' %}
 <caption class="visually-hidden">{{ t.quality_authorship.authors }}</caption>
-<thead><tr><th scope="col">#</th><th scope="col">{{ t.quality_analysis.author_filter }}</th><th scope="col">{{ t.quality_authorship.main_article_count }}</th><th scope="col">{{ t.quality_analysis.prose }}</th><th scope="col">{{ t.quality_analysis.source_size }}</th><th scope="col">{{ t.quality_authorship.latest_active }}</th>
-{% if not english_directory %}<th scope="col" title="{{ t.quality_authorship.weighted_hint }}">{{ t.quality_authorship.weighted_contribution }}</th><th scope="col" title="{{ t.quality_authorship.edit_count_hint }}">{{ t.quality_authorship.edit_count }}</th><th scope="col">{{ t.quality_authorship.significant_article_count }}</th><th scope="col" title="{{ t.quality_authorship.edited_article_count_hint }}">{{ t.quality_authorship.edited_article_count }}</th>{% endif %}</tr></thead>
+<thead><tr><th scope="col">#</th><th scope="col">{{ t.quality_analysis.author_filter }}</th><th scope="col">{{ t.quality_authorship.main_article_count }}</th><th scope="col">{{ t.quality_analysis.prose }}</th><th scope="col"{% if not english_directory %} hidden{% endif %}>{{ t.quality_analysis.source_size }}</th><th scope="col">{{ t.quality_authorship.latest_active }}</th>
+{% if not english_directory %}<th scope="col" title="{{ t.quality_authorship.weighted_hint }}" hidden>{{ t.quality_authorship.weighted_contribution }}</th><th scope="col" title="{{ t.quality_authorship.edit_count_hint }}">{{ t.quality_authorship.edit_count }}</th><th scope="col">{{ t.quality_authorship.significant_article_count }}</th><th scope="col" title="{{ t.quality_authorship.edited_article_count_hint }}">{{ t.quality_authorship.edited_article_count }}</th>{% endif %}</tr></thead>
 {% endif %}
 <tbody>
 {% if view == 'authors' %}

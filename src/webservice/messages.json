@@ -4578,9 +4578,9 @@
     "zh-hant": "編輯次數"
   },
   "quality_authorship.edit_count_hint": {
-    "en": "Public edits in the selected articles. ≥ marks a partial count.",
-    "zh-hans": "已筛选条目内的公开编辑次数。≥ 表示只统计了部分记录。",
-    "zh-hant": "已篩選條目內的公開編輯次數。≥ 表示只統計了部分紀錄。"
+    "en": "Public edits from available histories of the selected articles.",
+    "zh-hans": "已筛选条目的可用编辑历史中记录的公开编辑次数。",
+    "zh-hant": "已篩選條目的可用編輯歷史中記錄的公開編輯次數。"
   },
   "quality_authorship.edited_article_count": {
     "en": "Articles edited",
@@ -6645,9 +6645,9 @@
     "zh-hant": "篇幅分布"
   },
   "quality_analysis.article_prose_hint": {
-    "en": "The prose plot uses articles only. The count includes articles and lists.",
-    "zh-hans": "篇幅分布只统计条目。数量包含条目和列表。",
-    "zh-hant": "篇幅分布只統計條目。數量包含條目和列表。"
+    "en": "Includes prose-form articles only",
+    "zh-hans": "仅统计文段体条目",
+    "zh-hant": "僅統計文段體條目"
   },
   "quality_analysis.grouped_grade_share": {
     "en": " ({share})",

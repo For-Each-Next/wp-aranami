@@ -25,6 +25,12 @@ LEGACY_FIRST_YEAR = 2009
 _MAX_YEAR = 9999
 _MAX_ARTICLES = 30_000
 _HISTOGRAM = pl.List(pl.Struct({"value": pl.Int64, "count": pl.Int64}))
+LENGTH_INTERVALS = {
+    "central_68_low": 0.16,
+    "central_68_high": 0.84,
+    "central_95_low": 0.025,
+    "central_95_high": 0.975,
+}
 
 
 def cells(articles: pl.DataFrame) -> pl.DataFrame:
@@ -65,6 +71,7 @@ def quartiles(  # ruff: ignore[too-many-arguments] - Independent selection bound
     *,
     first_year: int = LEGACY_FIRST_YEAR,
     include_density: bool = False,
+    include_intervals: bool = False,
     cache: DensityCache | None = None,
 ) -> list[dict]:
     """Derive cohort statistics from saved histograms.
@@ -75,6 +82,7 @@ def quartiles(  # ruff: ignore[too-many-arguments] - Independent selection bound
         last_year: Inclusive final year for dated observations.
         first_year: Inclusive first year for dated observations.
         include_density: Calculate the display density for each cohort.
+        include_intervals: Calculate the central 68% and 95% ranges.
         cache: Share unchanged histograms during background preparation.
 
     Returns:
@@ -108,6 +116,14 @@ def quartiles(  # ruff: ignore[too-many-arguments] - Independent selection bound
         .filter(pl.col("count") > 0)
     )
     output = []
+    intervals = (
+        [
+            _weighted_quantile(share).alias(name)
+            for name, share in LENGTH_INTERVALS.items()
+        ]
+        if include_intervals
+        else []
+    )
     for dimension in ("grade", "importance"):
         histogram = (
             samples
@@ -129,6 +145,7 @@ def quartiles(  # ruff: ignore[too-many-arguments] - Independent selection bound
                 _weighted_quantile(0.25).alias("p25"),
                 _weighted_quantile(0.5).alias("p50"),
                 _weighted_quantile(0.75).alias("p75"),
+                *intervals,
                 *(["value", "count"] if include_density else []),
             )
         )

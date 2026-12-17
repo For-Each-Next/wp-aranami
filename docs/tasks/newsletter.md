@@ -256,7 +256,8 @@ The daily job archives facts only. Chart images, plotting scripts and
 file descriptions are no longer generated or served.
 
 Summarize new and promoted articles and their year-on-year change in
-one sentence. Follow the grade lists with the main contributors.
+one sentence. Introduce the annual grade comparisons with
+`條目品質方面，`. Follow the grade lists with the main contributors.
 Write each table header on its own line with `scope="col"` and start
 each data cell on a new line. Center rank numbers and share a rank cell
 across tied rows. Keep each editor's dated entries in a collapsible list.

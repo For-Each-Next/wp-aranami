@@ -59,7 +59,7 @@ function Navigation({ context, contents }) {
     ];
     const current = (href) => (navigation?.path === href ? "page" : undefined);
     return (
-        <header id="page-top" class="masthead">
+        <header class="masthead">
             <div class="shell header-inner">
                 <div class="header-brand">
                     <details class="contents-mobile navigation-tools">
@@ -249,8 +249,10 @@ async function start() {
     }
     rendered.id = host.id;
     rendered.dataset.rendered = "vue";
+    document.body.id = "page-top";
     host.replaceWith(rendered);
     boot?.remove();
+    await Promise.all(scripts.map((script) => import(script)));
     if (location.hash) {
         try {
             document.getElementById(decodeURIComponent(location.hash.slice(1)))?.scrollIntoView();
@@ -258,7 +260,6 @@ async function start() {
             // Ignore malformed fragment escapes.
         }
     }
-    await Promise.all(scripts.map((script) => import(script)));
     rendered.dataset.ready = "true";
 }
 

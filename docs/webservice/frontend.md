@@ -175,9 +175,9 @@ can embed that model.
 
 [The model encoder](../../src/webservice/browser.py) produces schema 1
 with `page`, `context`, `markup`, `scripts` and `styles`.
-[app.jsx](../../frontend/app.jsx) validates the schema and page, renders
-off the document, swaps in the successful view, restores the hash target
-and loads enhancements. Only paths marked by the server become authored
+[app.jsx](../../frontend/app.jsx) validates the schema and page. It renders
+off the document, swaps in the successful view and restores the hash target
+after loading enhancements. Only paths marked by the server become authored
 HTML through [rendering.js](../../frontend/rendering.js). Keep wiki text
 and user input escaped. A loading failure leaves a localized error.
 Retry with `render=html` to inspect the server response.
@@ -223,11 +223,16 @@ remains a search control. Native and Vue views share these rules.
 Each table keeps its own order and at least one data column. The row
 number stays first on numbered tables. Show equal-width **Visible
 columns** and **Hidden columns** groups, stacked in narrow containers.
-Put a drag handle before each movable field name in the visible list.
-Move within that list by dragging or by using the quiet up and down
-buttons. The right chevron hides a visible field. The left chevron
-restores a hidden field to the end of the visible list. Omit row dividers.
-Disable moves past either end and removal of the final visible field.
+Put a drag handle before each movable field name in both groups. Drag
+with a mouse or touch to move between the groups or reorder visible
+fields. Dropping in the visible group inserts the field at the marked
+position. Dropping in the hidden group hides the field, even when that
+group is empty. Hidden fields appear in the table's original column
+order. In a scrollable dialog, dragging near an edge scrolls the lists.
+Keep the quiet up and down buttons for reordering visible fields. The
+right chevron hides a visible field. The left chevron restores a hidden
+field to the end of the visible list. Omit row dividers. Disable moves
+past either end and removal of the final visible field.
 Give each button a localized name with the field label and retain
 keyboard focus on the affected field. **Restore defaults**
 recovers the table's initial selection and order. Provide focusable
@@ -244,10 +249,12 @@ defaults if stored preferences are invalid and keep controls usable in
 memory when storage is unavailable.
 Carry customized contributor columns forward when adding fields to the
 directory. Adopt the current defaults when the saved selection matched
-the previous defaults.
+the previous defaults. Apply the same rule when adding **Importance**
+to the default Chinese article columns.
 No preference changes the URL, server cache key or public response. With
-scripts disabled the native result keeps every column. Unavailable tables
-do not offer settings.
+scripts disabled, tables show their rendered columns. The Chinese
+contributor list hides Size and Weighted contribution in its initial
+markup. Unavailable tables do not offer settings.
 
 ### Filter and navigate results
 
@@ -304,8 +311,10 @@ source bytes up to whole decimal kB in every language. Sort by the
 underlying counts.
 
 The Chinese project directory orders contributors by **Weighted
-contribution** descending before a heading is selected. Hide this field,
-**Edit count** and **Articles edited** in the default column selection.
+contribution** descending before a heading is selected. The default column
+selection hides **Size**, **Weighted contribution**, **Edit count** and
+**Articles edited**. The initial markup hides **Size** and **Weighted
+contribution** so both fields start hidden during enhancement.
 For `view=authors` they use `column=6`, `column=7` and `column=9`
 respectively. Compute
 [weighted totals](quality-analysis.md#check-contributor-credit)
@@ -317,10 +326,11 @@ including after local filtering. Put the weighting rule in the field's
 help text. Selecting this field switches to descending order. Selecting
 the active heading reverses the order. Edit counts use public revisions
 through the saved heads of the selected articles. **Articles edited**
-counts each page with at least one such edit once. Display partial counts
-as a lower bound and unavailable counts as a dash. Order missing values
-last. These contributor fields are specific to the Chinese project
-directory.
+counts each page with at least one such edit once. Show **Edit count** as
+the observed number. Its help explains the coverage. Mark partial
+**Articles edited** counts with a lower bound and show unavailable counts
+as a dash. Order missing values last. These contributor fields are
+specific to the Chinese project directory.
 
 In both contributor tables, format the latest activity date as
 `2025-12-12` in Chinese and `12 Dec 2025` in English. Use short English
@@ -373,6 +383,10 @@ The English directory also accepts `sort=page_id`. The ordinal header
 stays outside the sort controls and the first click on any data heading
 starts that column's own order.
 
+The Chinese article table starts with **Importance** immediately after
+**Quality**, followed by prose length, daily views and main contributors.
+The English directory keeps importance available in **Adjust columns**.
+
 In both directories the main article table keeps its original sort keys
 1 through 8. Keys 9 through 12 select creation time, latest edit time,
 creator and last editor respectively. English native requests accept the
@@ -386,12 +400,17 @@ charts and the quality distribution table combine each article grade
 with its corresponding list grade. The labels use the article grade.
 Each chart mark opens both forms of that grade within the applied
 selection. The assessment grid continues to use the exact grades.
-Only article-form pages contribute to the quality distribution's prose
-plot. The prose heading explains this on hover or keyboard focus.
-A group with only lists has a count and no prose plot.
+Only prose-form articles contribute to the Chinese quality and importance
+length plots. The prose headings say so on hover or keyboard focus.
+Use the saved article-form histograms for the prepared view and the
+applied selection. The table counts include both forms. A group with
+only lists has a count and no prose plot.
 
 Each grade or importance table reserves more than half its width for
-the prose length distribution. Keep the share on the same line as its
+the prose length distribution. In the Chinese directory center the column
+headings and keep the prose length label and its trailing help icon
+centered as a group.
+Keep the share on the same line as its
 count in the Chinese quality distribution, in smaller muted text
 and parentheses. Other distributions can wrap the share below the count.
 This layout applies to prepared and filtered results. Both modes use
@@ -742,6 +761,14 @@ In the Article List overview, show the four named coverage buttons once
 their dialog is ready. Enter and Space open the selected details. Closing
 the dialog returns focus to the same button. Keep the counts and ordinary
 article and contributor links available independently of these buttons.
+
+## Use the page navigation
+
+Keep the masthead at the top of the viewport while the page scrolls, in
+native and Vue views at all supported widths. Keep its menus reachable
+and the desktop contents below it. Leave room below the masthead for
+fragment targets and the skip link destination. The **Page top** link
+in Contents returns to the start of the document.
 
 ## Copy a heading link
 

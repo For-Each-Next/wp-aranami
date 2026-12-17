@@ -8,6 +8,16 @@ if (location.pathname === "/about/" && [
     location.replace(`/monitor/${location.search}${location.hash}`);
 }
 
+// Measure the wrapped navigation before following fragments in the rendered view.
+const masthead = document.querySelector(".masthead");
+if (masthead) {
+    const measure = () => document.documentElement.style.setProperty(
+        "--masthead-height", `${masthead.getBoundingClientRect().height}px`,
+    );
+    measure();
+    if (typeof ResizeObserver === "function") new ResizeObserver(measure).observe(masthead);
+}
+
 initializeHeadingLinks();
 initializeWikiLinkTitles();
 (() => {
