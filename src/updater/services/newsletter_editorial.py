@@ -626,7 +626,7 @@ def _quality_charts(review: Mapping, year: int) -> str:
     )
     if not records:
         return ""
-    params = {}
+    params = {"cumulative": "yes"}
     for index, row in enumerate(records, start=1):
         title = f"{row['year']}年年终条目品质概况"
         counts = annual_pie_counts(row["counts"])

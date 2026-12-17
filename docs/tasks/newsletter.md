@@ -183,18 +183,19 @@ each year's title immediately above its data, newest first.
 
 | Function | Input and result |
 | --- | --- |
-| `promotions` | `data` contains ordered `years` and equally long series for `FA` (FA and FL), `A` (A and AL), `GA` and `Bplus`. Use solid fills without outlines. Each stack has its annual total above it. Only active series appear in the horizontal legend below the plot. |
+| `promotions` | `data` contains ordered `years` and equally long series. Use the same grades, order, names and colors as `class_count`. Sum article and list grades year by year. Use solid fills without outlines. Each stack has its annual total above it. Only active series appear in the horizontal legend below the plot. |
 | `annual_trends` | `data` contains ordered `years`, `dyk` appearances and `articles` created. Two lines share year positions. Space labels evenly back from the last year, with at most six intervals. For 2003–2026 the four-year ticks include 2026, 2022, 2018 and 2014. The left axis counts appearances, with 100 aligned to 500 articles on the right. A missing point is `false` and breaks the line. The frame includes the caption. |
-| `class_count` | `data` maps grouped grades to counts, for example `{"FA":36,"GA":215}`. Use `title1`, `data1`, `title2` and `data2` for two wrapping charts. Each pie and its right legend share at most 400px. Size the pie close to the height of the legend. The right legend inherits the body font size and line spacing. |
+| `class_count` | `data` maps grades to counts, for example `{"FA":36,"GA":215}`. Equivalent article and list grades are summed. Use `title1`, `data1`, `title2` and `data2` for two wrapping charts. Set `cumulative=yes` to show the share at or above each grade in its legend. Each pie and its right legend share at most 400px. Size the pie close to the height of the legend. The right legend inherits the body font size and line spacing. |
 | `new_articles` | Use a single grade object for the quarterly pie. Its default legend shows the grade, number of articles and percentage. Round percentages to whole numbers throughout the chart, including the legend and tooltip. |
 
-Label slices of at least 8% with the same precision as their legend.
-Show one decimal place in the annual report and whole percentages
-in the quarterly announcement.
-The default legends put percentages in parentheses, as in
-`典範 36 (0.3%)` and `初級 38篇 (45%)`.
+Label slices of at least 8% with the share of that slice. Show one decimal
+place in the annual report and whole percentages in the quarterly
+announcement. The default legends use small text for percentages, as in
+`典範 36 <small>0.3%</small>` and `初級 38篇 <small>45%</small>`.
+With `cumulative=yes`, each pie sums counts from its highest grade down
+and uses its own total, as in `優良 215 <small>累積1.9%</small>`.
 Set `legend=right` or `bottom` and optionally use
-`format=$label $value篇 <span style="font-size: 90%">($percent)</span>`.
+`format=$label $value篇 <small>$percent</small>`.
 Counts have thousands separators. Use `<1%` or `<0.1%` for a positive
 share that would round to zero.
 
@@ -240,14 +241,15 @@ comments.
 
 Use one module call per chart block, without image placeholders or
 external frame templates. Use one pie call for the two comparison
-years, newest first. Skip years without positive counts. The same
-renderer builds current and dated drafts from the saved observations.
+years, newest first, with `cumulative=yes`. Skip years without positive
+counts. The same renderer builds current and dated drafts from the saved
+observations.
 For each year, add the list grades to their article groups only when
 rendering the pie. Keep the separate observations for all other uses.
 Use `FA` for 典範 (FA and FL), `A` for 甲級 (A and AL), `GA` for 優良,
 `Bplus` for 乙上, `B` for 乙級 (B and BL), `C` for 丙級 (C and CL),
-`Start` for 初級 (Start and List), `Stub` for 小作品 (Stub and SL)
-and `Unassessed` for 未評級. Omit zero totals, including 甲級. Check
+`Start` for 初級 (Start and List), `Stub` for 小級 (Stub and SL)
+and `Unassessed` for 未評. Omit zero totals, including 甲級. Check
 that previously copied calls with separate lists give the same result.
 
 The daily job archives facts only. Chart images, plotting scripts and

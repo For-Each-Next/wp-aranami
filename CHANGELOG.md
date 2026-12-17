@@ -1,5 +1,10 @@
 # Aranami changelog
 
+## 2026.1217.1 · 17 December 2026
+
+- Show cumulative percentages in the annual Chinese Video games
+  newsletter draft. Each year's quality chart uses its own total.
+
 ## 2026.1217.0 · 17 December 2026
 
 - Remove discussion sizes from dashboard and discussion collection. Add

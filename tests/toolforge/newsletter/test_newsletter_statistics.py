@@ -585,6 +585,7 @@ class AnnualFigureIntroductionTests(TestCase):
         chart = _chart(code, "class_count")
         assert str(chart) == (
             "{{#invoke:PJ:VG/NL/graph|class_count|400px|center\n"
+            "| cumulative = yes\n"
             "| title1 = 2026年年终条目品质概况\n"
             '| data1 = {"FA": 10}\n'
             "| title2 = 2025年年终条目品质概况\n"
