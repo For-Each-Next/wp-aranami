@@ -6,6 +6,7 @@ import {
     fragmentPageKey,
     fragmentPageWindow,
     fragmentURL,
+    matchesFragmentPage,
     pageReadSignal,
     showPageFailure,
     showPageProgress,
@@ -99,7 +100,11 @@ function initializeConsistencyHistory() {
     const visited = new Map();
     const pages = createAdjacentPageCache(async (url, signal, speculative) => {
         const saved = await loadSection(url, visited.get(pageKey(url)), signal, speculative);
-        if (!speculative || (saved.retain && saved.section.dataset.page === url.searchParams.get("page"))) return saved;
+        if (!matchesFragmentPage(saved.section.querySelector(pagerSelector), url, saved.section.dataset.page, speculative)) {
+            if (speculative) return;
+            throw new Error("Checks history returned the wrong page");
+        }
+        if (!speculative || saved.retain) return saved;
     }, {
         key: pageKey, identity: saved => saved.section.dataset.generation, lifetime: 30000,
         available: () => root.isConnected,

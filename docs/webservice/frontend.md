@@ -377,6 +377,15 @@ saved responses after 30 seconds for changing fragments and 60 seconds
 for directories, history tables and badges. A failed background read
 leaves the current view intact and can be retried on demand.
 
+First and last page controls keep the displayed rows and range until
+the requested page is ready. Match a returned page and row range to the
+requested selection and size before displaying or saving it. A smaller
+confirmed result can clamp a request to its new last page. If a directory
+returns a different page, retry the same request once without the HTTP
+cache. Keep the previous results if the retry fails. Directory foreground
+reads get their request deadline when they reach the browser's shared
+slot, so a running background read does not consume that deadline.
+
 Both article tables use descending page ID before any heading is selected.
 The directory selector for `view=articles` uses `column=0` for page ID.
 The English directory also accepts `sort=page_id`. The ordinal header
@@ -410,9 +419,9 @@ Each grade or importance table reserves more than half its width for
 the prose length distribution. In the Chinese directory center the column
 headings and keep the prose length label and its trailing help icon
 centered as a group.
-Keep the share on the same line as its
-count in the Chinese quality distribution, in smaller muted text
-and parentheses. Other distributions can wrap the share below the count.
+In the Chinese directory, both distribution tables show the share in
+parentheses beside the count, using smaller muted text. Other
+distributions can wrap the share below the count.
 This layout applies to prepared and filtered results. Both modes use
 the same outlines and grade colors. Keep the violin
 plots informational, with accessible summaries, marker labels and a
@@ -495,7 +504,8 @@ each row.
   profile and article dialogs read that generation. Creation and latest
   edit times link to the exact revisions where the evidence supports a
   link. Keep the native links for direct navigation. Foreground
-  directory reads retry a busy response within the 15 second deadline.
+  directory reads retry a busy response within 15 seconds of taking
+  the browser reader slot.
   Both directories share one reader. Interactive contributor list requests
   (`view=authors`), including applying or clearing dates, send
   `Prefer: wait=3`. Only this exact preference allows one request to
@@ -639,6 +649,9 @@ any other alerts. Never report an empty period based on a failed read.
 
 Closed cases keep their original opening date in red alongside a written
 outcome. Keep the unknown-date message when there is no opening date.
+An explicit project or community review outcome uses the same closed
+presentation and links to the saved decision. Closed review archives are
+excluded from the discussion views.
 Show a saved relist notice for open and closed deletion discussions beside
 the participant count, or on its own when that count is unavailable.
 A relist leaves the original nomination date and credit intact.

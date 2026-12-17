@@ -27,7 +27,7 @@ from tasks.zhwiki.discussions import (
     talk_topics,
 )
 from tasks.zhwiki.review_cache import ReviewCache
-from tasks.zhwiki.reviews import retain_review_results
+from tasks.zhwiki.reviews import retain_review_results, talk_review
 from webservice.browser import browser_document
 from webservice.pages import (
     render_dashboard,
@@ -69,6 +69,19 @@ _GAR = """\
 * {{noGA}} [[User:Voter]] 2026年12月8日 (二) 13:14 (UTC)
 <hr>{{GANresult|GAR|0|7|0|no|sign=[[U:Closer]] \
 2026年12月14日 (一) 13:56 (UTC)}}</div>
+"""
+_PROJECT_CLOSURE = """\
+== 甲級條目評審 ==
+{{Archive top|status=not done|result=執行者：[[User talk:Closer]] \
+2026年12月17日 (四) 17:11 (UTC)}}
+[[User:Reviewer]] 2026年6月20日 (六) 13:16 (UTC)
+=== 意見 ===
+[[User:Opener]] 2026年2月5日 (四) 14:15 (UTC)
+{{Archive bottom}}
+
+{{DYKEntry/archive|article=豐川祥子}}
+[[User:Voter]] 2026年2月2日 (一) 11:36 (UTC)
+{{DYKvoteF}}
 """
 
 
@@ -217,7 +230,6 @@ class TestRenderedTopicCache(TestCase):
         """Ignore unsigned and ambiguous results and other subjects."""
         for content in (
             _GAR,
-            _GAR.replace("星露谷物语", "Game").replace("|GAR|", "|GAN|"),
             _GAR.replace("星露谷物语", "Game").replace("sign=", "comment="),
             _GAR.replace("星露谷物语", "Game").replace("投票期", "时间"),
             (_GAR + _GAR).replace("星露谷物语", "Game"),
@@ -233,6 +245,86 @@ class TestRenderedTopicCache(TestCase):
                 closed_reviews=outcomes,
             )
             assert not outcomes
+
+    def test_closed_project_review_stays_in_activity_for_seven_utc_dates(
+        self,
+    ) -> None:
+        """Recover the decision after removal from its category."""
+        title = "豐川祥子"
+        self.talk = "Talk:" + title
+        self.content = _PROJECT_CLOSURE
+        now = dt.datetime(2026, 12, 17, 17, 12, tzinfo=dt.UTC)
+
+        def collect(at: dt.datetime) -> dict:
+            """Build the reviews report from this talk source.
+
+            Returns:
+                Discussions and closures for the selected collection.
+            """
+            closed = []
+            discussions = collect_discussions(
+                self.site,
+                pl.DataFrame({"full_title": [title]}),
+                now=at,
+                cache_directory=self.path.parent,
+                observed={self.talk: self.revision},
+                closed_reviews=closed,
+            )
+            return {
+                "items": [],
+                "discussions": discussions,
+                "closed_items": closed,
+            }
+
+        data = collect(now)
+        (decision,) = data["closed_items"]
+        assert not data["discussions"]
+        assert valid_report_data("reviews", data, 30)
+        assert decision["review_type"] == "acc"
+        assert decision["result"] == "failed"
+        assert decision["started_at"] == "2026-02-05T14:15:00+00:00"
+        assert decision["closed_at"] == "2026-12-17T17:11:00+00:00"
+        assert unquote(decision["source_url"]).endswith(
+            "/Special:PermanentLink/11#甲級條目評審"
+        )
+        snapshot = {"reviews": data}
+        dashboard = render_dashboard(snapshot, {}, {}, "zh-hant", now)
+        assert 'href="#project-activity-acc"' in dashboard
+        assert decision["source_url"] in dashboard
+        assert decision["review_url"] not in render_discussions(
+            snapshot, {}, {}, "zh-hant", now
+        )
+        assert collect(now.replace(day=23))["closed_items"] == [decision]
+        assert not collect(now.replace(day=24))["closed_items"]
+        self.site.simple_request.assert_called_once()
+
+    def test_only_a_whole_project_review_archive_closes_it(self) -> None:
+        """Skip ordinary or partially archived topics as decisions."""
+        for kind, heading in (
+            ("acc", "甲級條目評審"),
+            ("bpan", "乙上級評審"),
+            ("ppr", "專題同儕評審"),
+            ("reassess", "重新評級"),
+        ):
+            with self.subTest(kind=kind):
+                text = _PROJECT_CLOSURE.replace("甲級條目評審", heading)
+                (decision,) = talk_review(
+                    text, kind, title="Game", talk="Talk:Game", url=article_url
+                )
+                assert decision["closed_at"] == "2026-12-17T17:11:00+00:00"
+                assert not talk_topics(text, talk="Talk:Game", url=article_url)
+
+        for text in (
+            _PROJECT_CLOSURE.replace("甲級條目評審", "普通討論"),
+            _PROJECT_CLOSURE.replace(
+                "{{Archive top", "=== 意見 ===\n{{Archive top"
+            ),
+            _PROJECT_CLOSURE.replace("{{Archive bottom}}", ""),
+        ):
+            (topic,) = talk_topics(
+                text, talk="Talk:Game", url=article_url, include_results=True
+            )
+            assert topic["review_type"] == "discussion"
 
     def test_converted_rename_keeps_ping_and_canonical_links(self) -> None:
         """Join the pinned opening to seven converted heading labels."""

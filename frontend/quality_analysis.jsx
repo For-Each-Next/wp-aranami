@@ -15,7 +15,7 @@ export function DistributionPanel(context, rows, dimension, caption) {
     const { t } = context;
     const heading = "analysis-" + dimension + "-pie-heading";
     const proseArticlesOnly = context.quality_analysis.grouped_grades;
-    const grouped = dimension === "class" && proseArticlesOnly;
+    const shareFormat = proseArticlesOnly ? t.quality_analysis.grouped_grade_share : undefined;
     return (
         <figure class="analysis-pie-panel">
             <figcaption id={attribute(heading)} class="visually-hidden">
@@ -24,7 +24,7 @@ export function DistributionPanel(context, rows, dimension, caption) {
             <div data-quality-chart={dimension === "class" ? "grades" : "importance"} data-chart-caption={caption} />
             <div class="table-scroll" tabindex="0" role="region" aria-labelledby={attribute(heading)}>
                 <table class="analysis-pie-key" data-no-pagination="" data-prose-articles={proseArticlesOnly ? "" : undefined}
-                    data-grade-share={grouped ? t.quality_analysis.grouped_grade_share : undefined}>
+                    data-grade-share={shareFormat}>
                     <caption class="visually-hidden">{display(caption)}</caption>
                     <thead>
                         <tr>
@@ -76,7 +76,7 @@ export function DistributionPanel(context, rows, dimension, caption) {
                                 <td class="analysis-number">
                                     <span class="analysis-count">
                                         <span>{display(category?.count_label)}</span>
-                                        <small>{display(grouped ? format(t.quality_analysis.grouped_grade_share, {share: category?.share_label}) : category?.share_label)}</small>
+                                        <small>{display(shareFormat ? format(shareFormat, {share: category?.share_label}) : category?.share_label)}</small>
                                     </span>
                                 </td>
                                 <td

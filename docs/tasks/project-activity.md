@@ -81,13 +81,27 @@ late. Traffic has its own daily data date.
   signature is missing, the first observed closure can start that window.
   A missing participant total is unknown. A review reply requires a
   signed comment by someone other than the nominator.
-- A GAR can move to article talk between two observations of the GAN
-  board. During the existing talk-page pass, also collect signed GAR
-  decisions from reviews explicitly moved from that board. Check the
-  named article against the talk page and use the archived section's
-  permanent link. Apply the same seven UTC dates to the signed decision.
-  A matching live proposal takes precedence. Leave ambiguous and unsigned
-  archives out of the results and all review archives out of recent topics.
+- On article talk, an archive wrapper around the whole section
+  establishes closure for A-class, B-plus, project peer review and
+  rerating requests.
+  Read the outcome and signature from the archive's result notice.
+  Remove the section from both discussion views even after its review
+  request category is removed. A signed closure can appear in project
+  activity from the verified talk revision and exact heading. If a
+  request is still listed in its category, it can use the first observed
+  closure when a closing signature is unavailable. A quoted or nested
+  archive cannot close the surrounding review.
+- During the talk-page pass, collect signed FAC, FAR, FLC, FLRC, GAN
+  and GAR decisions from reviews explicitly moved from their boards.
+  For a moved peer review, the archive notice's signature supplies the
+  closing time and the review is marked ended. Check the named article
+  against the talk page and use the archived section's permanent link.
+  Apply the same seven UTC dates to these outcomes. A matching live
+  proposal takes precedence. DYK archives can preserve votes and a
+  board link without a verified closing time. Keep their previously
+  observed board outcomes for the rest of the retention window.
+  Leave ambiguous and unsigned archives out of the results and all
+  review archives out of recent topics.
 - [Discussion collection](../../src/tasks/zhwiki/discussions.py) looks
   back 30 days for signed activity on associated talk pages, including
   `WikiProject talk:电子游戏`. The dashboard prioritizes the last week

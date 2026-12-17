@@ -1363,6 +1363,12 @@ table.analysis-matrix {
     white-space: nowrap;
 }
 
+@container (max-width: 20rem) {
+    .analysis-pie-key[data-grade-share] tbody :is(th, .analysis-number) {
+        padding-inline: calc(var(--spacing-25) / 2) 0;
+    }
+}
+
 .analysis-prose-heading {
     position: relative;
     display: flex;

@@ -63,32 +63,27 @@ export function loadQualityMetadata(form) {
 /** Read an HTML page of one author's articles for an already open dialog. */
 export async function requestAuthorArticles(path, options, signal, speculative) {
     const url = qualityPageURL(path, options);
-    const page = await fetchQualityPage(url, options, true, signal, speculative);
-    return directoryResponse(page, {...options, view: "author"});
+    const {result} = await fetchQualityPage(url, options, true, signal, speculative);
+    return result;
 }
 
 /** Extract only the expected table and its dialogs from a bounded response. */
-function readQualityTable(document, view, size) {
+function readQualityTable(document, view) {
     const section = document.querySelector(`[data-quality-page="${view}"]`);
     const body = section?.querySelector("table > tbody");
-    const total = Number(section?.dataset.total);
-    const page = Number(section?.dataset.page);
-    if (!body || body.rows.length > size || !Number.isInteger(page) || page < 1 ||
-            !Number.isInteger(total) || total < 0) {
-        throw new Error("Invalid article directory page");
-    }
+    if (!body) throw new Error("Invalid article directory page");
     return {
         ...JSON.parse(section.dataset.details || "{}"),
         rows: [...body.rows],
         dialogs: [...(section.querySelector("[data-quality-dialogs]")?.children || [])],
-        total, page, html: true,
+        total: Number(section.dataset.total), page: Number(section.dataset.page),
+        size: Number(section.dataset.size), html: true,
     };
 }
 
-/** Read a bounded saved page or a summary of the selected cohort. */
-async function fetchQualityPage(url, options, html, signal, speculative = false) {
+async function readQualityResponse(url, options, html, signal, speculative, cache) {
     const response = await fetchQualityDirectory(
-        url, signal, speculative, html ? "text/html" : "application/json", options.view === "authors",
+        url, signal, speculative, html ? "text/html" : "application/json", options.view === "authors", cache,
     );
     const type = response.headers.get("content-type");
     if (response.url) {
@@ -100,24 +95,36 @@ async function fetchQualityPage(url, options, html, signal, speculative = false)
     if (!response.ok) throw new Error("Article directory unavailable");
     if (html && type?.startsWith("text/html")) return response.text();
     if (html || !type?.startsWith("application/json")) throw new Error("Invalid article directory response");
-    const result = await response.json();
-    if (options.view === "summary") {
-        if (!Array.isArray(result.cells) || !result.lengths?.grade || !result.lengths?.importance ||
-                !result.coverage || (options.author_totals !== false && !result.author_counts))
-            throw new Error("Invalid article directory summary");
-    } else if (!Array.isArray(result.rows) || result.rows.length > options.size ||
-            !Number.isInteger(result.page) || result.page < 1 ||
-            !Number.isInteger(result.total) || result.total < 0) {
-        throw new Error("Invalid article directory page");
+    return response.json();
+}
+
+/** Keep a returned page only when its range matches the request. */
+async function fetchQualityPage(url, options, html, signal, speculative = false) {
+    for (const cache of speculative ? ["default"] : ["default", "no-store"]) {
+        const saved = await readQualityResponse(url, options, html, signal, speculative, cache);
+        const result = directoryResponse(saved, options);
+        if (result?.regex_error || result?.query_error) return {saved, result};
+        if (options.view === "summary") {
+            if (!Array.isArray(result?.cells) || !result.lengths?.grade || !result.lengths?.importance ||
+                    !result.coverage || (options.author_totals !== false && !result.author_counts))
+                throw new Error("Invalid article directory summary");
+            return {saved, result};
+        }
+        if (!Array.isArray(result?.rows) || !Number.isSafeInteger(result.total) || result.total < 0)
+            throw new Error("Invalid article directory page");
+        const size = options.size ?? 10;
+        const range = pageWindow(options.page ?? 1, size, result.total);
+        if (result.page === range.page && result.rows.length === range.end - range.start &&
+                (!result.html || result.size === size)) return {saved, result};
     }
-    return result;
+    throw new Error("Article directory returned the wrong page");
 }
 
 /** Parse cached HTML anew so each caller owns its rows and dialogs. */
-function directoryResponse(saved, {view, size}) {
+function directoryResponse(saved, {view}) {
     if (typeof saved !== "string") return saved;
     const page = new DOMParser().parseFromString(saved, "text/html");
-    return readQualityTable(page, view, size);
+    return readQualityTable(page, view);
 }
 
 /** Reuse recent saved pages and summaries independently of live filters. */
@@ -128,7 +135,7 @@ export async function requestQualityPage(form, selection, options, signal, {
     const url = qualityPageURL(path, options);
     const html = form.dataset.htmlPages !== undefined && options.view !== "summary";
     if (signal || options.expression)
-        return directoryResponse(await fetchQualityPage(url, options, html, signal, speculative), options);
+        return (await fetchQualityPage(url, options, html, signal, speculative)).result;
     if (!directoryViews.has(form)) directoryViews.set(form, {pages: new Map(), summaries: new Map(), requests: new Map()});
     const {pages, summaries, requests} = directoryViews.get(form);
     const cache = options.view === "summary" ? summaries : pages;
@@ -139,13 +146,12 @@ export async function requestQualityPage(form, selection, options, signal, {
         cache.set(key, saved);
         return directoryResponse(saved, options);
     }
-    if (requests.has(key)) return directoryResponse(await requests.get(key), options);
+    if (requests.has(key)) return directoryResponse((await requests.get(key)).saved, options);
     const request = fetchQualityPage(url, options, html);
     const shared = requests.size < directoryCacheLimit;
     if (shared) requests.set(key, request);
     try {
-        const saved = await request;
-        const result = directoryResponse(saved, options);
+        const {saved, result} = await request;
         if (!result.regex_error && !result.query_error) {
             cache.set(key, saved);
             if (cache.size > directoryCacheLimit) cache.delete(cache.keys().next().value);

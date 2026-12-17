@@ -24,7 +24,10 @@ Closed entries remain visible while present on the candidate page.
 FANresult (92516309) and GANresult (92516280) declare closed outcomes in
 still-listed proposals, including FAR (95406237), FLRC (95579791 and
 95634824), and GAN (95840744). Their sign parameter records the closing
-editor's signature.
+editor's signature. Talk archives preserve these same decisions in a
+styled div or mw-archivedtalk (94343077, 95779168 and 95579847).
+Archived peer reviews date the move in a signed notice, including
+the legacy notice without an explicit closing paragraph (94343077).
 Talk:豐川祥子 (93157031) places the opening in a nested section and an
 unrelated DYKEntry/archive discussion after the project review.
 See https://zh.wikipedia.org/w/index.php?oldid=REVISION.
@@ -44,10 +47,17 @@ from urllib.parse import quote, quote_plus, urlsplit
 
 import mwparserfromhell
 import polars as pl
-from mwparserfromhell.nodes import Heading, Tag, Template, Text, Wikilink
+from mwparserfromhell.nodes import (
+    Comment,
+    Heading,
+    Tag,
+    Template,
+    Text,
+    Wikilink,
+)
 from pywikibot import Page
 
-from data.website import REVIEW_TYPES, recent_project_closure
+from data.website import REVIEW_TYPES, read_timestamp, recent_project_closure
 from shared.assessment_profiles import assessment_profile
 from shared.review_sources import (
     COMMUNITY_SOURCES,
@@ -57,7 +67,7 @@ from shared.review_sources import (
 from shared.sources.quarry.projects import category_members, query_tags
 from shared.support.titles import page_url
 from tasks.zhwiki.article_milestones import explicit_account, explicit_question
-from tasks.zhwiki.assessment_lists import review_heading
+from tasks.zhwiki.assessment_lists import matches_review_heading
 from tasks.zhwiki.review_cache import ITEM_SCHEMA, ReplyLinkCache, ReviewCache
 
 if TYPE_CHECKING:
@@ -95,6 +105,31 @@ _PERIOD = re.compile(
 _PROJECT_HEADINGS = {
     "ppr": r"(?:[專专][題题]|同[儕侪行]).*[評评][審审]|peer review",
     "reassess": r"重新[評评][級级估]|重[評评]|reassessment",
+}
+# Archive top and bottom aliases as linked on 18 December 2026.
+# See Template:Archive top (92872447) and Talk:豐川祥子 (96137886).
+_ARCHIVE_TOP = {
+    "archive top",
+    "discussion top",
+    "archiveh",
+    "存档顶",
+    "存檔頂",
+}
+_ARCHIVE_BOTTOM = {
+    "archive bottom",
+    "discussion bottom",
+    "archivef",
+    "closed rfc bottom",
+    "rm bottom",
+    "存档底",
+    "存檔底",
+}
+_ARCHIVE_OUTCOMES = {
+    "+": "passed",
+    "done": "passed",
+    "-": "failed",
+    "not done": "failed",
+    "withdrawn": "withdrawn",
 }
 _USER_NAMESPACES = {
     "u",
@@ -163,6 +198,8 @@ _DYK_FAILED = {
     "落選",
     "落选",
 }
+_ARCHIVE_OVERFLOW = re.compile(r"(?:^|;)\s*overflow\s*:\s*auto\s*(?:;|$)")
+_LEGACY_MOVE_NOTICE = re.compile(r'^\s*<p\s+class="metadata"(?:\s|>)')
 
 
 def _review_end(
@@ -274,25 +311,125 @@ def _board_closure(section: Wikicode, kind: str) -> dict[str, str | None]:
     return {"board_kind": board_kind, "result": result, "closed_at": closed}
 
 
-def archived_gar(section: Wikicode, review_url: str) -> dict | None:
-    """Read a signed GAR copied from the nomination board to talk.
+def _review_archive(tag: Tag) -> bool:
+    """Recognize the current and legacy review archive wrappers.
 
     Returns:
-        One archived decision with a named subject and voting period.
+        Whether the div uses a recognized class or overflow style.
+    """
+    return tag.tag.matches("div") and (
+        (
+            tag.has("class")
+            and "mw-archivedtalk" in str(tag.get("class").value).split()
+        )
+        or (
+            tag.has("style")
+            and _ARCHIVE_OVERFLOW.search(str(tag.get("style").value))
+            is not None
+        )
+    )
+
+
+def _move_notice_tags(section: Wikicode) -> list[Tag]:
+    """Read move paragraphs, including a legacy implicit paragraph end.
+
+    Returns:
+        Top-level tags that can supply move notices. A legacy paragraph
+        is repaired for parsing only when an archive div ends it.
+    """
+    tags = section.filter_tags(recursive=False)
+    nodes = section.nodes
+    if (
+        len(nodes) > 1
+        and isinstance(nodes[1], Text)
+        and _LEGACY_MOVE_NOTICE.match(str(nodes[1]))
+    ):
+        for index, node in enumerate(nodes[2:], start=2):
+            if isinstance(node, Heading):
+                break
+            if isinstance(node, Tag) and _review_archive(node):
+                notice = "".join(map(str, nodes[1:index])) + "</p>"
+                tags.extend(
+                    mwparserfromhell.parse(notice).filter_tags(recursive=False)
+                )
+                break
+    return tags
+
+
+def review_move_notices(section: Wikicode) -> dict[str, list[Wikicode]]:
+    """Identify explicitly moved review topics and their move notices.
+
+    Returns:
+        Each recognized board with the move paragraphs that name it.
+    """
+    notices = {}
+    for tag in _move_notice_tags(section):
+        if (
+            not tag.tag.matches("p")
+            or not tag.has("class")
+            or "metadata" not in str(tag.get("class").value).split()
+        ):
+            continue
+        links = [link.title for link in tag.contents.filter_wikilinks()]
+        for kind, source in COMMUNITY_SOURCES.items():
+            aliases = (
+                (source, "Wikipedia:优良条目评选/提名区")
+                if kind == "gan"
+                else (source,)
+            )
+            if any(link.matches(aliases) for link in links):
+                notices.setdefault(kind, []).append(tag.contents)
+    return notices
+
+
+def _peer_archive_closure(section: Wikicode) -> dict[str, str]:
+    """Date an archived peer review from its signed move notice.
+
+    Returns:
+        An ended review with the closing time, or no verified outcome.
+    """
+    notices = review_move_notices(section).get("pr", ())
+    if len(notices) != 1:
+        return {}
+    signatures = _signed_comments(notices[0])
+    if len(signatures) != 1:
+        return {}
+    return {
+        "board_kind": "pr",
+        "result": "ended",
+        "closed_at": signatures[0][1],
+    }
+
+
+def archived_review(
+    section: Wikicode, kind: str, review_url: str
+) -> dict | None:
+    """Read a signed community decision copied from its board to talk.
+
+    Args:
+        section: Talk section identified by its move notice.
+        kind: Base review type established by that notice.
+        review_url: Link to the matching talk heading.
+
+    Returns:
+        One archived decision with a named subject and review period.
         The caller verifies its subject against the talk page owner.
     """
     blocks = [
         tag.contents
         for tag in section.filter_tags(recursive=False)
-        if tag.tag.matches("div")
-        and tag.has("class")
-        and "mw-archivedtalk" in str(tag.get("class").value).split()
+        if _review_archive(tag)
     ]
     if len(blocks) != 1:
         return None
     (body,) = blocks
-    closure = _board_closure(body, "gan")
-    if closure.get("board_kind") != "gar" or not closure.get("closed_at"):
+    closure = (
+        _peer_archive_closure(section)
+        if kind == "pr"
+        else _board_closure(body, kind)
+    )
+    closed = closure.get("closed_at")
+    if not closure.get("board_kind") or not closed:
         return None
     articles = [
         str(node.get("1").value).strip()
@@ -301,15 +438,15 @@ def archived_gar(section: Wikicode, review_url: str) -> dict | None:
     ]
     if len(articles) != 1 or not articles[0]:
         return None
-    text = body.strip_code()
+    text = _discussion_text(body)
     period = _PERIOD.search(text)
     match = _SIGNATURE.match(text, period.end()) if period else None
     started = _timestamp(match) if match else None
-    if not started or started > closure["closed_at"]:
+    if not started or started > closed:
         return None
     return _row(
         articles[0],
-        "gan",
+        kind,
         review_url,
         started,
         closure | {"nominator": _opening_nominator(body, started)},
@@ -778,6 +915,111 @@ def _dyk_discussion(code: Wikicode, index: int) -> Wikicode:
     return mwparserfromhell.wikicode.Wikicode(nodes)
 
 
+def _project_heading(heading: str, kind: str) -> bool:
+    """Match one of the project's category-backed review headings.
+
+    Returns:
+        Whether the title identifies the requested project review type.
+    """
+    if pattern := _PROJECT_HEADINGS.get(kind):
+        return re.search(pattern, heading, re.IGNORECASE) is not None
+    return matches_review_heading(heading, kind)
+
+
+def _archive_name(template: Template) -> str:
+    """Normalize a discussion archive template's source name.
+
+    Returns:
+        The case-folded name without the standard template namespace.
+    """
+    name = " ".join(str(template.name).replace("_", " ").casefold().split())
+    namespace, _, title = name.partition(":")
+    return title.strip() if namespace in {"template", "模板"} else name
+
+
+def _project_closure(section: Wikicode) -> dict[str, str | None]:
+    """Read a paired archive that encloses the whole review section.
+
+    Returns:
+        The marked outcome and the unique signature in its result box.
+        A comment's signature cannot date an unsigned archive.
+    """
+    nodes = (
+        node
+        for node in section.nodes[1:]
+        if not isinstance(node, Comment)
+        and (not isinstance(node, Text) or str(node).strip())
+    )
+    top = next(nodes, None)
+    if not isinstance(top, Template) or _archive_name(top) not in _ARCHIVE_TOP:
+        return {}
+    bottom = None
+    for node in nodes:
+        if (
+            isinstance(node, Template)
+            and _archive_name(node) == "dykentry/archive"
+            and not node.has("nosection", ignore_empty=True)
+        ):
+            # This template supplies its own level-two heading.
+            break
+        bottom = node
+    if (
+        not isinstance(bottom, Template)
+        or _archive_name(bottom) not in _ARCHIVE_BOTTOM
+    ):
+        return {}
+    fields = {str(param.name).strip(): param.value for param in top.params}
+    status = str(fields.get("head", fields.get("status", ""))).strip()
+    box = next(
+        (
+            fields[name]
+            for name in ("body", "outcome", "reason", "result", "1")
+            if name in fields
+        ),
+        None,
+    )
+    signatures = _signed_comments(box) if box is not None else []
+    return {
+        "result": _ARCHIVE_OUTCOMES.get(status.casefold(), "ended"),
+        "closed_at": signatures[0][1] if len(signatures) == 1 else None,
+    }
+
+
+def archived_project_review(
+    section: Wikicode, title: str, review_url: str
+) -> dict | None:
+    """Read a closed project review directly from article talk.
+
+    Returns:
+        An archived round for the article that owns the talk page.
+    """
+    closure = _project_closure(section)
+    if not closure:
+        return None
+    heading = _plain_heading(section)
+    kind = next(
+        (
+            kind
+            for kind in PROJECT_CATEGORIES
+            if _project_heading(heading, kind)
+        ),
+        None,
+    )
+    if kind is None:
+        return None
+    opening = min(
+        _signed_comments(section), key=operator.itemgetter(1), default=None
+    )
+    started = opening[1] if opening else _started(section)
+    return _row(
+        title,
+        kind,
+        review_url,
+        started,
+        closure | {"nominator": opening[0] if opening else None},
+    )
+
+
 def talk_review(
     text: str,
     kind: str,
@@ -802,28 +1044,14 @@ def talk_review(
         replace that opening. An unsigned lead date remains a fallback.
         Repeated headings retain the selected section's exact anchor.
     """
-    heading = (
-        review_heading(text, kind) if kind not in _PROJECT_HEADINGS else None
-    )
-    if heading is not None:
-        heading = mwparserfromhell.parse(heading).strip_code().strip()
     code = mwparserfromhell.parse(text)
     sections = code.get_sections(levels=[2], include_lead=False)
-    if kind in _PROJECT_HEADINGS:
-        heading = next(
-            (
-                _plain_heading(section)
-                for section in reversed(sections)
-                if re.search(
-                    _PROJECT_HEADINGS[kind],
-                    _plain_heading(section),
-                    re.IGNORECASE,
-                )
-            ),
-            None,
-        )
     section = next(
-        (s for s in reversed(sections) if _plain_heading(s) == heading),
+        (
+            section
+            for section in reversed(sections)
+            if _project_heading(_plain_heading(section), kind)
+        ),
         None,
     )
     anchor = (
@@ -850,7 +1078,9 @@ def talk_review(
                 section,
                 started,
                 nominator=opening[0] if opening else None,
+                comments=comments,
             )
+            | _project_closure(section)
             if section is not None
             else None,
         ),
@@ -1117,7 +1347,7 @@ def retain_review_results(
     previous: dict[str, object] | None,
     now: dt.datetime,
 ) -> None:
-    """Keep closure dates and recent results as board cases change.
+    """Keep closure dates and recent results as review cases change.
 
     A current case takes precedence, including a reopened case with no
     result. Previously observed dates survive refreshes of an unchanged
@@ -1126,17 +1356,18 @@ def retain_review_results(
     previous = previous or {}
 
     def identity(row: dict) -> tuple:
-        """Match a GAR by subject and opening across its move to talk.
+        """Match a board round to its archive by subject and opening.
 
         Returns:
             A round identity, retaining the section for other workflows.
         """
-        moved = row.get("activity_kind") == "gar" and row["started_at"]
+        started = read_timestamp(row["started_at"])
+        moved = row["review_type"] in COMMUNITY_SOURCES and started is not None
         return (
             row["review_type"],
             row["title"],
             None if moved else row["review_url"],
-            row["started_at"],
+            started,
         )
 
     closed = {

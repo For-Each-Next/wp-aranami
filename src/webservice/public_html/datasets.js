@@ -1,7 +1,7 @@
 /** Open and paginate saved-file previews. */
 import {
     applyPageAtCurrentScroll, canLoadPageFragments, copyPageFragment, createAdjacentPageCache, fragmentPageKey,
-    fragmentPageWindow, fragmentURL, loadFragmentPage, showPageFailure, showPageProgress, updateLanguageLinks,
+    fragmentPageWindow, fragmentURL, loadFragmentPage, matchesFragmentPage, showPageFailure, showPageProgress, updateLanguageLinks,
 } from "./page_fragments.js";
 
 const datasetPath = "/data/";
@@ -18,15 +18,19 @@ async function readDatasetFragment(url, signal, speculative) {
     const page = await loadFragmentPage(url, signal, speculative);
     const viewer = page.querySelector("#dataset-viewer");
     const template = page.querySelector("#dataset-dialog-template");
-    if (!viewer?.querySelector(".dataset-preview-table .table-scroll") ||
+    const pager = viewer?.querySelector(".dataset-pagination");
+    if (!pager || !viewer.querySelector(".dataset-preview-table .table-scroll") ||
             template?.content?.firstElementChild?.nodeName !== "DIALOG" ||
             viewer.dataset.file !== url.searchParams.get("file") ||
             !Number.isSafeInteger(Number(viewer.dataset.page)) || Number(viewer.dataset.page) < 1 ||
             viewer.querySelector("script, iframe, object, embed")) {
         throw new Error("Invalid saved-data response");
     }
-    if (!speculative || viewer.dataset.page === url.searchParams.get("page"))
-        return datasetFragment(viewer, template);
+    if (!matchesFragmentPage(pager, url, viewer.dataset.page, speculative)) {
+        if (speculative) return;
+        throw new Error("Saved data returned the wrong page");
+    }
+    return datasetFragment(viewer, template);
 }
 
 function rememberDataset(pages, url, fragment) {

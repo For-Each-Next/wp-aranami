@@ -32,11 +32,11 @@
 {% endmacro %}
 {% macro pie_chart(rows, dimension, caption) %}
 {% set prose_articles_only = quality_analysis.grouped_grades %}
-{% set grouped = dimension == 'class' and prose_articles_only %}
+{% set share_format = t.quality_analysis.grouped_grade_share if prose_articles_only else none %}
 <figure class="analysis-pie-panel"><figcaption id="analysis-{{ dimension }}-pie-heading" class="visually-hidden">{{ caption }}</figcaption>
 <div data-quality-chart="{{ 'grades' if dimension == 'class' else 'importance' }}" data-chart-caption="{{ caption }}">{{ quality_analysis.charts.grades_svg if dimension == 'class' else quality_analysis.charts.importance_svg }}</div>
 <div class="table-scroll" tabindex="0" role="region" aria-labelledby="analysis-{{ dimension }}-pie-heading">
-<table class="analysis-pie-key" data-no-pagination{% if prose_articles_only %} data-prose-articles{% endif %}{% if grouped %} data-grade-share="{{ t.quality_analysis.grouped_grade_share }}"{% endif %}><caption class="visually-hidden">{{ caption }}</caption><thead><tr><th scope="col">{{ t.quality_authorship.grade if dimension == 'class' else t.quality_analysis.importance }}</th><th scope="col">{{ t.quality_analysis.count_column }}</th><th scope="col">
+<table class="analysis-pie-key" data-no-pagination{% if prose_articles_only %} data-prose-articles{% endif %}{% if share_format %} data-grade-share="{{ share_format }}"{% endif %}><caption class="visually-hidden">{{ caption }}</caption><thead><tr><th scope="col">{{ t.quality_authorship.grade if dimension == 'class' else t.quality_analysis.importance }}</th><th scope="col">{{ t.quality_analysis.count_column }}</th><th scope="col">
 {% if prose_articles_only %}<span class="analysis-prose-heading">{{ t.quality_analysis.length_distribution }}<span class="analysis-contribution-help" role="img" tabindex="0" aria-label="{{ t.quality_analysis.article_prose_hint }}"><svg width="16" height="16" viewBox="0 0 20 20" aria-hidden="true" focusable="false"><use href="{{ asset_url('assets/icons/report-icons.svg') }}#help-notice"></use></svg></span></span>
 {% else %}{{ t.quality_analysis.length_distribution }}{% endif %}</th></tr></thead><tbody>
 {% set group = 'grade' if dimension == 'class' else 'importance' %}
@@ -45,7 +45,7 @@
 {% set violin = quality_analysis.charts.lengths.get(group ~ ':' ~ value) %}
 <tr>
   <th scope="row"><span class="analysis-assessment-label">{{ assessment_swatch(category.color) }}<a href="{{ article_link }}" data-chart-group="{{ group }}" data-chart-value="{{ value }}" data-chart-label="{{ category.label }}" aria-haspopup="dialog" aria-controls="analysis-chart-articles">{{ category.label }}</a></span></th>
-  <td class="analysis-number"><span class="analysis-count"><span>{{ category.count_label }}</span><small>{{ t.quality_analysis.grouped_grade_share.format(share=category.share_label) if grouped else category.share_label }}</small></span></td>
+  <td class="analysis-number"><span class="analysis-count"><span>{{ category.count_label }}</span><small>{{ share_format.format(share=category.share_label) if share_format else category.share_label }}</small></span></td>
   <td class="analysis-mini-cell" data-quality-length="{{ group }}:{{ value }}">{% if violin %}{{ violin }}{% else %}<span class="analysis-violin-placeholder">—</span>{% endif %}</td>
 </tr>
 {% endfor %}

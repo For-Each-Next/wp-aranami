@@ -57,6 +57,7 @@ class DiscussionWindowTests(TestCase):
         rows = [
             {
                 "title": title,
+                "review_type": "discussion",
                 "source_title": "Talk:Game",
                 "source_revision": 12,
                 "review_url": article_url("Talk:Game") + "#" + title,

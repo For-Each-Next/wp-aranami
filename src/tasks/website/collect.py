@@ -298,7 +298,7 @@ def _report_plan(  # ruff: ignore[too-many-arguments]
     due = []
     for name in REPORT_KEYS:
         source_id = (
-            "nomination-sources:discussions:recent-outcomes:19:review-leads"
+            "nomination-sources:discussions:recent-outcomes:20:review-archives"
             if name == "reviews"
             else "zhwiki-project-alert-discussions-and-recent-closures:8"
             if name == "project_alerts"

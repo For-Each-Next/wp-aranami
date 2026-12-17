@@ -104,11 +104,11 @@ export function runQualityDirectoryRequest(read, signal) {
     return request;
 }
 
-function fetchPage(url, signal, speculative, accept = "text/html", waitForReader = false) {
+function fetchPage(url, signal, speculative, {accept = "text/html", waitForReader = false, cache = "default"} = {}) {
     const headers = {Accept: accept};
     if (waitForReader && !speculative) headers.Prefer = "wait=3";
     return fetch(url, {
-        credentials: "same-origin", redirect: "error", signal,
+        credentials: "same-origin", redirect: "error", signal, cache,
         priority: speculative ? "low" : "auto",
         headers,
     });
@@ -130,18 +130,18 @@ function waitForDirectory(milliseconds, signal) {
 }
 
 /** Let a foreground read retry a busy directory within its request deadline. */
-export function fetchQualityDirectory(url, signal, speculative, accept, waitForReader = false) {
-    const request = pageReadSignal(signal);
+export function fetchQualityDirectory(url, signal, speculative, accept, waitForReader = false, cache = "default") {
     return runQualityDirectoryRequest(async () => {
+        const request = pageReadSignal(signal);
         let delay = 125;
         while (true) {
-            const response = await fetchPage(url, request, speculative, accept, waitForReader);
+            const response = await fetchPage(url, request, speculative, {accept, waitForReader, cache});
             if (speculative || response.status !== 429) return response;
             await response.body?.cancel();
             await waitForDirectory(delay, request);
             delay = Math.min(delay * 2, 1000);
         }
-    }, request);
+    }, signal);
 }
 
 /**
@@ -302,6 +302,18 @@ export function qualityPageURL(path, options) {
 function directoryControls(url) {
     const bytes = atob(url.searchParams.get("q").replaceAll("-", "+").replaceAll("_", "/"));
     return JSON.parse(new TextDecoder().decode(Uint8Array.from(bytes, c => c.charCodeAt(0))));
+}
+
+/** Accept the requested fragment or a foreground read clamped to its last page. */
+export function matchesFragmentPage(pager, url, page, speculative) {
+    const directory = pager.closest("[data-standalone-authors]");
+    const requested = Number((directory ? directoryControls(url).page : url.searchParams.get("page")) || 1);
+    const actual = Number(page);
+    if (actual === requested) return true;
+    const pages = directory
+        ? Math.max(1, Math.ceil(Number(directory.dataset.total) / Number(directory.dataset.size)))
+        : Number(pager.querySelector("input[type=number]")?.max || pager.dataset.pages);
+    return !speculative && actual === pages && actual < requested;
 }
 
 /** Build sibling URLs from the native controls, including encoded directory selections. */

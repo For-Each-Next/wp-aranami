@@ -251,12 +251,13 @@ Legacy review and discussion rows may contain a section byte count.
 Readers discard the field on load. New parser caches and reports retain
 comment and participant counts and the recorded reply times.
 
-The private discussion parser cache can also hold a signed GAR decision
-alongside the topics from the same verified talk revision. Rebuild older
-discussion and alert parser caches on the next collection. Readers keep
-accepting existing dashboard snapshots. Publish recent GAR decisions in
-`reviews.closed_items` with `review_type=gan`, `activity_kind=gar`, a
-signed `closed_at` and a section permalink. Deletion alerts in
+The private discussion parser cache can also hold dated review decisions
+alongside topics from the same verified talk revision. Rebuild older
+review, discussion and alert parser caches on the next collection.
+Readers keep accepting existing dashboard snapshots. Publish recent
+archived decisions in `reviews.closed_items` with the original
+`review_type`, an `activity_kind` for reassessments when applicable,
+`closed_at` and a section permalink. Deletion alerts in
 `project_alerts.items` and `project_alerts.closed_items` can carry
 `relisted: true` when a verified log section has a relist notice.
 

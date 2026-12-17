@@ -209,13 +209,11 @@ def _recent_activity(day: str | None, now: dt.datetime) -> bool:
 
 
 def _review_status_key(item: Record, now: dt.datetime) -> str | None:
-    """Describe a completed vote on a review card.
+    """Describe an explicit review result or an expired vote.
 
     Returns:
-        The result or ended message key for a closed vote.
+        The result or ended message key for a closed review or vote.
     """
-    if item["review_type"] not in {"dykc", "gan", "fac", "flc"}:
-        return None
     result = item.get("result")
     if result in REVIEW_RESULTS:
         return (
@@ -223,6 +221,8 @@ def _review_status_key(item: Record, now: dt.datetime) -> str | None:
             if result in {"passed", "failed"}
             else "reviews.ended"
         )
+    if item["review_type"] not in {"dykc", "gan", "fac", "flc"}:
+        return None
     deadline = parse_aware_timestamp(item.get("ends_at"))
     if deadline is not None and now >= deadline:
         return "reviews.ended"

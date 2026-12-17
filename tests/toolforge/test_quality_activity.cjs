@@ -385,7 +385,8 @@ test("saved cohort summaries survive page eviction and live expressions bypass s
         return {
             ok: true,
             headers: {get: () => "application/json"},
-            json: async () => query.view === "summary" ? summary : {rows: [], page: query.page, total: 0},
+            json: async () => query.view === "summary" ? summary :
+                {rows: Array.from({length: query.size}, (_, index) => (query.page - 1) * query.size + index + 1), page: query.page, total: 40},
         };
     });
     const form = {dataset: {directoryUrl: "/article-list/directory/example"}};

@@ -323,10 +323,11 @@ async function checkInterface(assetRoot) {
             } catch { response.writeHead(400).end(); return; }
         }
         const directory = /^\/article-list\/resources\/(en|zh-hans|zh-hant)\/0\/current\/(directory-[0-9a-f]{64}\.json)$/.exec(pathname);
-        let pagingView;
+        let pagingView, directoryPage;
         if (directory) {
             try {
-                const {view, size, page, contribution_from: from, contribution_to: to, active_days: days} = JSON.parse(Buffer.from(requestURL.searchParams.get('q'), 'base64url'));
+                directoryPage = JSON.parse(Buffer.from(requestURL.searchParams.get('q'), 'base64url'));
+                const {view, size, page, contribution_from: from, contribution_to: to, active_days: days} = directoryPage;
                 if (['articles', 'authors'].includes(view) && [10, 20, 100].includes(size) && [1, 2].includes(page)) {
                     const day = view === 'authors' && from === '2026-01-02' && to === from;
                     if (((from || to) && !day) || days !== (day ? 0 : undefined)) { response.writeHead(400).end(); return; }
@@ -359,7 +360,7 @@ async function checkInterface(assetRoot) {
             const send = () => response.end(fs.readFileSync(filename));
             // A late preload after clearing the previous page's dates must
             // not acquire the simulated slot of the next navigation.
-            if (directory && busyDirectory && request.headers.referer?.endsWith(`?first-jump=${busyDirectory.target}`)) {
+            if (directory && busyDirectory && request.headers.referer?.endsWith(`?last-jump=${busyDirectory.target}`)) {
                 const slot = busyDirectory;
                 if (slot.active || pagingView === slot.target) {
                     response.writeHead(429).end(); return;
@@ -372,6 +373,11 @@ async function checkInterface(assetRoot) {
                         if (!response.destroyed) send();
                     };
                     slot.started();
+                    return;
+                }
+                if (directoryPage.view === slot.target && directoryPage.page === 2 && !slot.sentWrongPage) {
+                    slot.sentWrongPage = true;
+                    response.end(fs.readFileSync(filename.replace(/-2\.html$/, '-1.html')));
                     return;
                 }
             }
@@ -496,7 +502,7 @@ async function checkInterface(assetRoot) {
                     if (encoded) controls = JSON.parse(atob(encoded.replaceAll('-', '+').replaceAll('_', '/')));
                 }
                 const record = {url: url.href, path: url.pathname, page: url.searchParams.get('page'), controls,
-                    method: options?.method || 'GET', priority: options?.priority};
+                    method: options?.method || 'GET', priority: options?.priority, cache: options?.cache};
                 window.aranamiPagingReads.push(record);
                 return nativeFetch(resource, options).then(response => {
                     record.status = response.status;
@@ -1017,7 +1023,7 @@ async function checkInterface(assetRoot) {
             })()`);
             assert.ok(states.every(state => state.actual === state.expected), 'author detail ranges must match visible ordinals and eligible totals: ' + JSON.stringify(states));
         };
-        const checkDistributionLayout = async locale => {
+        const checkDistributionLayout = async (locale, chineseDirectory = true) => {
             assert.equal(await evaluate(`document.querySelectorAll('#analysis-distribution [data-column-settings], #analysis-years [data-column-settings]').length`),
                 0, 'distribution legends and year charts keep a fixed layout without table settings');
             assert.ok(await evaluate(`[...document.querySelectorAll('.analysis-mini-violin')].every(svg =>
@@ -1036,9 +1042,11 @@ async function checkInterface(assetRoot) {
             assert.ok(panels.length === 2 && panels.every(({heading, grade, count, plot, fits, centered}) =>
                 heading === interfaceMessages['quality_analysis.length_distribution'][locale] && centered && fits && plot > grade + count),
                 'The distribution tables center their headings and leave most of the width for the plot: ' + JSON.stringify(panels));
-            if (await evaluate(`Boolean(document.querySelector('[data-grade-share]'))`)) {
+            assert.equal(await evaluate(`document.querySelectorAll('.analysis-pie-key[data-grade-share]').length`),
+                chineseDirectory ? 2 : 0, 'Both Chinese distribution tables use parenthesized shares');
+            if (chineseDirectory) {
                 const grouped = await evaluate(`(() => {
-                    const table = document.querySelector('[data-grade-share]');
+                    const shareFormat = ${JSON.stringify(interfaceMessages['quality_analysis.grouped_grade_share'][locale])};
                     const previous = document.activeElement;
                     const hints = [...document.querySelectorAll('[data-prose-articles] .analysis-prose-heading [role="img"]')].map(help => {
                         help.focus({preventScroll: true});
@@ -1054,10 +1062,13 @@ async function checkInterface(assetRoot) {
                     });
                     if (previous === document.body) document.activeElement.blur();
                     else previous.focus({preventScroll: true});
-                    const sameLine = [...table.querySelectorAll('.analysis-count')].every(count => {
+                    const counts = [...document.querySelectorAll('[data-grade-share] .analysis-count')];
+                    const sameLine = counts.length > 0 && counts.every(count => {
                         const share = count.querySelector('small');
                         const countStyle = getComputedStyle(count), shareStyle = getComputedStyle(share);
-                        return countStyle.whiteSpace === 'nowrap' && ['(', '（'].includes(share.textContent.trim()[0]) &&
+                        const label = share.textContent.trim();
+                        const percentage = label.match(/\\d+\\.\\d%/)?.[0];
+                        return countStyle.whiteSpace === 'nowrap' && percentage && label === shareFormat.replace('{share}', percentage).trim() &&
                             parseFloat(shareStyle.fontSize) < parseFloat(countStyle.fontSize) && shareStyle.color !== countStyle.color;
                     });
                     return {hints, sameLine};
@@ -1859,7 +1870,7 @@ async function checkInterface(assetRoot) {
         };
         const checkEnglishDirectory = async (locale, width, scripting = true) => {
             if (scripting) await waitForQuality();
-            await checkDistributionLayout(locale);
+            await checkDistributionLayout(locale, false);
             const table = `document.querySelector('#enwiki-directory table.quality-article-directory')`;
             const form = `document.querySelector('[data-quality-matrix]')`;
             const until = expression => bounded(evaluate(`new Promise(resolve => {
@@ -4880,6 +4891,7 @@ async function checkInterface(assetRoot) {
                         assert.deepEqual(interaction, {articleDetails:true,attribution:true,expanded:true,unchangedUntilApply:true,applying:true,includesUnknown:true,exact:true,pagination:true,rowParity:true,freshRows:true,shortHeaders:true,compactUnits:true,chartPagination:true,chartSorting:true,chartSortReset:true,sharedChartDetails:true,titleFiltersEverything:true,chartFilters:true,unchangedUntilSearch:true,secondaryNotMain:true,secondarySignificant:true,creatorDraft:true,sameEditorRequired:true,significantCreator:true,mainCreator:true,primaryMatches:true,boundaryIncluded:true,pastEditorOutsideAttribution:true,participated:true,resetFilters:true,totalsOnly:true,yearSelection:true,listOnlyDistribution:true,quantileStates:true,emptySelection:true,requests:0});
                         await checkQualityPagination(locale);
                         await checkQualityDistributions('filtered');
+                        await checkDistributionLayout(locale);
                         await evaluate("document.querySelector('[data-chart-group]').dispatchEvent(new MouseEvent('click', {bubbles:true,cancelable:true}))");
                         await checkQualityOrdinals();
                         await checkQualityTableLayout(locale);
@@ -5481,7 +5493,7 @@ async function checkInterface(assetRoot) {
                         const spaceReleased = !spacer?.isConnected;
                         let userScrollReleased = true;
                         if (scrollSpace) {
-                            pager.querySelector('[data-page-action="next"]').click();
+                            pager.querySelector('[data-page-action="last"]').click();
                             await settle('11');
                             const newSpacer = document.body.querySelector(':scope > .table-pager-spacer');
                             scroll.scrollTop = naturalEnd - 1;
@@ -5694,25 +5706,25 @@ async function checkInterface(assetRoot) {
             ['articles', 'analysis-articles-heading', '[data-quality-analysis]'],
             ['authors', 'quality-authors', '[data-author-total]'],
         ]) {
-            const label = `zh-hant/article-list/${view}/first-page-jump`;
+            const label = `zh-hant/article-list/${view}/last-page-jump`;
             try {
                 const {promise, resolve} = Promise.withResolvers();
                 busyDirectory = {target: view, started: resolve};
                 const loaded = wait('Page.loadEventFired', sessionId);
-                await Promise.all([call('Page.navigate', {url: `${base}/zh-hant/quality-paging.html?first-jump=${view}#${anchor}`}, sessionId), loaded]);
+                await Promise.all([call('Page.navigate', {url: `${base}/zh-hant/quality-paging.html?last-jump=${view}#${anchor}`}, sessionId), loaded]);
                 await waitForQuality();
                 await bounded(promise, 'other directory table preload', 3000);
                 assert.equal(await evaluate('window.aranamiPagingReads[0]?.controls?.view'), view,
                     'the table addressed in the URL is warmed first');
                 const controls = `const host = document.querySelector(${JSON.stringify(host)});
                     const table = host.querySelector('table');
-                    const next = host.querySelector('[data-page-action="next"]');
+                    const last = host.querySelector('[data-page-action="last"]');
                     const first = () => table.tBodies[0].rows[0].cells[0].textContent;`;
-                await evaluate(`(() => {${controls} next.scrollIntoView({block: 'center'}); next.focus({preventScroll: true});})()`);
+                await evaluate(`(() => {${controls} last.scrollIntoView({block: 'center'}); last.focus({preventScroll: true});})()`);
                 await press('Enter', 13);
                 assert.deepEqual(await evaluate(`(() => {
                     ${controls}
-                    return [first(), table.getAttribute('aria-busy'), document.activeElement === next, location.hash];
+                    return [first(), table.getAttribute('aria-busy'), document.activeElement === last, location.hash];
                 })()`), ['1', 'true', true, `#${anchor}`]);
                 // A disconnected browser fetch leaves the simulated server slot held.
                 await new Promise(resolve => setTimeout(resolve, 700));
@@ -5721,14 +5733,14 @@ async function checkInterface(assetRoot) {
                     ${controls}
                     const deadline = performance.now() + 3000;
                     while (first() !== '11' || table.hasAttribute('aria-busy')) {
-                        if (performance.now() > deadline) throw Error('First directory jump did not settle');
+                        if (performance.now() > deadline) throw Error('Last directory jump did not settle');
                         await new Promise(resolve => requestAnimationFrame(resolve));
                     }
-                    const input = next.closest('.ui-table-pager').querySelector('input[type=number]');
+                    const input = last.closest('.ui-table-pager').querySelector('input[type=number]');
                     return [location.hash, document.activeElement === input, window.aranamiPagingReads.filter(read =>
                         read.controls?.view === ${JSON.stringify(view)} && read.priority === 'auto')
-                        .map(read => [read.controls.page, read.status])];
-                })()`), [`#${anchor}`, true, [[2, 200]]]);
+                        .map(read => [read.controls.page, read.status, read.cache])];
+                })()`), [`#${anchor}`, true, [[2, 200, 'default'], [2, 200, 'no-store']]]);
             } catch (error) {
                 failures.push({label, error: error.message});
                 console.error(label + ': ' + error.message);

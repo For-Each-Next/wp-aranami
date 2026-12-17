@@ -1,7 +1,7 @@
 /** Update report history, log filters, worklists and standalone contributor lists in place. */
 import {
     applyPageAtCurrentScroll, canLoadPageFragments, copyPageFragment, createAdjacentPageCache, fragmentPageKey,
-    fragmentPageWindow, fragmentURL, loadFragmentPage, showPageFailure, showPageProgress, updateLanguageLinks,
+    fragmentPageWindow, fragmentURL, loadFragmentPage, matchesFragmentPage, showPageFailure, showPageProgress, updateLanguageLinks,
 } from "./page_fragments.js";
 
 /** Capture the requested region and its matched language controls. */
@@ -43,8 +43,11 @@ function initializeRegion(selector, path, {stateSelector, filterSelector} = {}) 
                 replacement.querySelector("script, iframe, object, embed")) {
             throw new Error("Invalid report history response");
         }
-        const saved = historyFragment(page, replacement);
-        if (!speculative || fragmentPageKey(pageWindow(saved, url).current) === fragmentPageKey(url)) return saved;
+        if (paginated && !matchesFragmentPage(next.querySelector(pagerSelector), url, next.dataset.page, speculative)) {
+            if (speculative) return;
+            throw new Error("Report history returned the wrong page");
+        }
+        return historyFragment(page, replacement);
     }, {
         key: fragmentPageKey,
         identity: page => state(page.replacement).dataset.total,

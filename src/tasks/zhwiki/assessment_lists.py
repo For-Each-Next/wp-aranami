@@ -93,6 +93,20 @@ def _review_info(grade: str) -> ReviewInfo:
         raise ValueError(message) from error
 
 
+def matches_review_heading(title: str, grade: str) -> bool:
+    """Check the title against the project's review-heading rules.
+
+    Returns:
+        Whether the title matches the requested grade's review patterns.
+    """
+    title = title.replace("_", " ")
+    return any(
+        re.search(rf"{prefix}.*{suffix}", title, re.IGNORECASE)
+        for prefix in _review_info(grade).prefixes
+        for suffix in _REVIEW_SUFFIXES
+    )
+
+
 def review_heading(text: str, grade: str) -> str | None:
     """Find the latest matching level-two review heading.
 
@@ -103,17 +117,12 @@ def review_heading(text: str, grade: str) -> str | None:
     Returns:
         Last matching heading, or none to link the talk page itself.
     """
-    info = _review_info(grade)
-    patterns = tuple(
-        re.compile(rf".*{prefix}.*{suffix}.*", re.IGNORECASE)
-        for prefix in info.prefixes
-        for suffix in _REVIEW_SUFFIXES
-    )
+    _review_info(grade)
     headings = mwparserfromhell.parse(text).filter_headings(recursive=False)
     for heading in reversed(headings):
         title = str(heading.title).replace("_", " ").strip()
-        if heading.level == _REVIEW_HEADING_LEVEL and any(
-            pattern.search(title) for pattern in patterns
+        if heading.level == _REVIEW_HEADING_LEVEL and matches_review_heading(
+            title, grade
         ):
             return title
     return None

@@ -2,7 +2,7 @@
 const assert = require("node:assert/strict");
 const test = require("node:test");
 const {setImmediate: flush} = require("node:timers/promises");
-const {createAdjacentPageCache, fetchQualityDirectory, runQualityDirectoryRequest, siblingPageNumbers, tablePageWindow} = require("../../src/webservice/public_html/page_fragments.js");
+const {createAdjacentPageCache, fetchQualityDirectory, matchesFragmentPage, qualityPageURL, runQualityDirectoryRequest, siblingPageNumbers, tablePageWindow} = require("../../src/webservice/public_html/page_fragments.js");
 const {createQualityPager} = require("../../src/webservice/public_html/quality_matrix.js");
 
 function browserClock(t) {
@@ -11,6 +11,18 @@ function browserClock(t) {
         t.mock.timers.tick(milliseconds);
         await flush();
     };
+}
+
+function browserLocation(t) {
+    const record = Object.getOwnPropertyDescriptor(global, "location");
+    Object.defineProperty(global, "location", {
+        configurable: true,
+        value: new URL("https://aranami.example/article-list/"),
+    });
+    t.after(() => {
+        if (record) Object.defineProperty(global, "location", record);
+        else delete global.location;
+    });
 }
 
 test("each displayed table gets an immediate low-priority read before more distant pages", async t => {
@@ -162,6 +174,76 @@ test("busy directory retries outlast a canceled server read and stop with the na
     assert.deepEqual(requests.slice(4), [[875, "low"], [875, "auto"]]);
 });
 
+test("a directory page gets its read deadline after the background slot clears", async t => {
+    const advance = browserClock(t);
+    const deadlines = [];
+    t.mock.method(AbortSignal, "timeout", milliseconds => {
+        deadlines.push(Date.now());
+        const deadline = new AbortController();
+        setTimeout(() => deadline.abort(), milliseconds);
+        return deadline.signal;
+    });
+    t.mock.method(global, "fetch", async (_, {signal}) => {
+        signal.throwIfAborted();
+        return new Response(null, {status: 200});
+    });
+    const background = Promise.withResolvers();
+    const warming = runQualityDirectoryRequest(() => background.promise);
+    const page = fetchQualityDirectory(new URL("https://aranami.example/directory"), new AbortController().signal, false);
+    await advance(15000);
+    assert.deepEqual(deadlines, []);
+    background.resolve();
+    await warming;
+    assert.equal((await page).status, 200);
+    assert.deepEqual(deadlines, [15000]);
+});
+
+test("native table fragments can clamp to their last page but cannot replace it with a stale first page", t => {
+    const url = new URL("https://aranami.example/data/?page=5");
+    const input = {max: "5"};
+    const pager = {closest: () => null, querySelector: () => input};
+    assert.equal(matchesFragmentPage(pager, url, 1, false), false);
+    assert.equal(matchesFragmentPage(pager, url, 5, false), true);
+    input.max = "3";
+    assert.equal(matchesFragmentPage(pager, url, 3, false), true);
+    assert.equal(matchesFragmentPage(pager, url, 3, true), false);
+
+    browserLocation(t);
+    const directory = {dataset: {size: "10", total: "21"}};
+    const directoryPager = {closest: () => directory};
+    const contributorPage = qualityPageURL("/directory", {view: "authors", page: 5, size: 10});
+    assert.equal(matchesFragmentPage(directoryPager, contributorPage, 1, false), false);
+    assert.equal(matchesFragmentPage(directoryPager, contributorPage, 3, false), true);
+});
+
+test("directory last jumps retry an unexpected page and do not cache it", async t => {
+    browserLocation(t);
+    const requests = [];
+    let alwaysWrong = false;
+    t.mock.method(global, "fetch", async (url, {cache}) => {
+        const {view, page, size} = JSON.parse(Buffer.from(url.searchParams.get("q"), "base64url"));
+        requests.push({view, page, size, cache});
+        const actual = alwaysWrong || cache !== "no-store" ? 1 : 4;
+        return new Response(JSON.stringify({
+            page: actual, total: 32, rows: actual === 4 ? [31, 32] : Array.from({length: 10}, (_, index) => index + 1),
+        }), {headers: {"Content-Type": "application/json"}});
+    });
+    const form = {dataset: {directoryUrl: "/directory"}};
+    const pager = createQualityPager(form);
+    t.after(() => pager.clear());
+    const signal = new AbortController().signal;
+    const target = {view: "articles", page: 4, size: 10};
+    const {response, shown} = await pager.load(target, signal);
+    assert.deepEqual(response, {page: 4, total: 32, rows: [31, 32]});
+    shown();
+    assert.deepEqual((await pager.load(target, signal)).response, response);
+    assert.deepEqual(requests, [{...target, cache: "default"}, {...target, cache: "no-store"}]);
+
+    alwaysWrong = true;
+    await assert.rejects(pager.load({...target, view: "coverage"}, signal), /returned the wrong page/);
+    assert.equal(requests.length, 4);
+});
+
 test("the sibling window stops at the first and last available rows", () => {
     assert.deepEqual(siblingPageNumbers(3, 10, 57324), [4, 2, 5, 1, ...Array.from({length: 18}, (_, i) => i + 6)]);
     assert.deepEqual(siblingPageNumbers(5, 100, 415), [4, 3]);
@@ -200,15 +282,7 @@ test("the first two page turns can reuse small reads while wider batches load", 
 
 test("both directories warm the batches covering 200 results on each side of the visible page", async t => {
     const advance = browserClock(t);
-    const record = Object.getOwnPropertyDescriptor(global, "location");
-    Object.defineProperty(global, "location", {
-        configurable: true,
-        value: new URL("https://aranami.example/article-list/"),
-    });
-    t.after(() => {
-        if (record) Object.defineProperty(global, "location", record);
-        else delete global.location;
-    });
+    browserLocation(t);
     const requests = [];
     t.mock.method(global, "fetch", async (url, request) => {
         const query = JSON.parse(Buffer.from(url.searchParams.get("q"), "base64url"));

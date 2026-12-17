@@ -17,6 +17,7 @@ from unittest import TestCase
 from unittest.mock import Mock, patch
 from urllib.parse import unquote
 
+import mwparserfromhell
 import polars as pl
 from wiki_fixtures import article_url, offline_site
 
@@ -29,9 +30,11 @@ from tasks.zhwiki.review_milestones import retain_review_milestones
 from tasks.zhwiki.reviews import (
     COMMUNITY_SOURCES,
     PROJECT_CATEGORIES,
+    archived_review,
     collect_reviews,
     community_reviews,
     retain_review_results,
+    review_move_notices,
     talk_review,
 )
 
@@ -210,6 +213,80 @@ class ParserTests(TestCase):
                 assert open_["ends_at"] > _START
                 assert open_["board_kind"] is None
                 assert open_["result"] is None
+
+    def test_moved_board_decisions_use_the_result_signature(self) -> None:
+        """Resolve each board's outcomes from its archived review."""
+        for kind, closure, workflow, result in (
+            ("fac", "{{FANresult|type=FAC|FA=yes", "fac", "passed"),
+            ("fac", "{{FANresult|type=FAR|FA=no", "far", "failed"),
+            ("flc", "{{FANresult|type=FLC|FA=yesL", "flc", "passed"),
+            ("flc", "{{FANresult|type=FAR|FA=noL", "flrc", "failed"),
+            ("gan", "{{GANresult|GAC|4|0|0|yes", "gan", "passed"),
+            ("gan", "{{GANresult|GAR|4|0|0|yes", "gar", "passed"),
+        ):
+            with self.subTest(workflow=workflow):
+                source = COMMUNITY_SOURCES[kind]
+                wrapper = (
+                    '<div class="mw-archivedtalk">'
+                    if kind == "flc"
+                    else '<div style="clear: both; overflow: auto;">'
+                )
+                section = mwparserfromhell.parse(
+                    "== Archived review ==\n"
+                    f'<p class="metadata">移動自[[{source}]] '
+                    "[[U:Mover]] 2026年10月19日 00:00 (UTC)</p>\n"
+                    f"{wrapper}{{{{Article|Game}}}} 提名人："
+                    f"[[User:Proposer]] {_SIGNATURE}\n"
+                    f": <small>投票期：{_SIGNATURE}至"
+                    "2026年10月21日 (三) 03:04 (UTC)</small>\n"
+                    f"{closure}|sign=[[U:Closer]] "
+                    "2026年10月18日 12:01 (UTC)}}\n"
+                    "</div>\n"
+                    "Later reply [[U:Other]] 2026年10月20日 00:00 (UTC)\n"
+                )
+                target = article_url("Talk:Game") + "#Archived_review"
+                decision = archived_review(section, kind, target)
+                assert decision is not None
+                assert decision["title"] == "Game"
+                assert decision["review_type"] == kind
+                assert decision["board_kind"] == workflow
+                assert decision["review_url"] == target
+                assert decision["result"] == result
+                assert decision["nominator"] == "Proposer"
+                assert decision["started_at"] == _START
+                assert decision["closed_at"] == "2026-10-18T12:01:00+00:00"
+
+    @staticmethod
+    def test_moved_peer_review_uses_its_signed_archive_notice() -> None:
+        """Early archiving closes a peer review before its deadline."""
+        content = (
+            "== 同行評審 ==\n"
+            '<p class="metadata">本主題移動自'
+            "[[Wikipedia:同行评审/提案区]]。"
+            "[[U:Mover]] 2026年10月18日 12:01 (UTC)</p>\n"
+            '<div class="mw-archivedtalk">{{article|Game}}\n'
+            f": <small>评审期：{_SIGNATURE}至"
+            "2026年11月6日 (五) 03:04 (UTC)</small>\n"
+            f"Review requested. [[U:Proposer]] {_SIGNATURE}</div>\n"
+            "Later reply. [[U:Other]] 2026年10月20日 00:00 (UTC)\n"
+        )
+        section = mwparserfromhell.parse(content)
+        target = article_url("Talk:Game") + "#同行評審"
+        decision = archived_review(section, "pr", target)
+        assert decision is not None
+        assert decision["result"] == "ended"
+        assert decision["nominator"] == "Proposer"
+        assert decision["started_at"] == _START
+        assert decision["closed_at"] == "2026-10-18T12:01:00+00:00"
+        legacy = mwparserfromhell.parse(
+            content.replace("</p>", "").replace(
+                'class="mw-archivedtalk"', 'style="overflow: auto;"'
+            )
+        )
+        assert set(review_move_notices(legacy)) == {"pr"}
+        assert archived_review(legacy, "pr", target) == decision
+        unsigned = mwparserfromhell.parse(content.replace("[[U:Mover]]", ""))
+        assert archived_review(unsigned, "pr", target) is None
 
     @staticmethod
     def test_result_survives_board_removal_with_its_first_observation() -> (

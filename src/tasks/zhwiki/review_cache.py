@@ -22,6 +22,7 @@ from shared.review_sources import (
     COMMUNITY_SOURCES,
     DISCUSSION_TEXT_LIMIT,
     DISCUSSION_VARIANTS,
+    PROJECT_CATEGORIES,
 )
 from shared.sources.quarry.revisions import page_info
 from shared.sources.revisions import has_revision_cache, read_revision_contents
@@ -80,7 +81,7 @@ _SCHEMA = {
 }
 _CACHE = ParquetCache(
     schema=_SCHEMA,
-    contract="review-sources:15:signed-board-closures",
+    contract="review-sources:16:project-closures",
     observe=False,
     max_rows=_MAX_SOURCES,
     max_bytes=_MAX_BYTES,
@@ -93,7 +94,7 @@ DISCUSSION_SCHEMA = ITEM_SCHEMA | {
 _DISCUSSION_CACHE = replace(
     _CACHE,
     schema=_SCHEMA | {"items": pl.List(pl.Struct(DISCUSSION_SCHEMA))},
-    contract="review-sources:discussion-variants:4:autonumber",
+    contract="review-sources:discussion-variants:5:review-archives",
 )
 
 _LINK_SCHEMA = {
@@ -226,9 +227,10 @@ def _valid_items(frame: pl.DataFrame) -> bool:
     )
     if "title_variants" in items.columns:
         archive = (
-            (pl.col("review_type") == "gan")
-            & (pl.col("board_kind") == "gar")
-            & pl.col("started_at").is_not_null()
+            pl.col("review_type").is_in((
+                *COMMUNITY_SOURCES,
+                *PROJECT_CATEGORIES,
+            ))
             & pl.col("closed_at").is_not_null()
             & pl.col("result").is_not_null()
             & pl.col("replied_at").is_null()
@@ -246,7 +248,7 @@ def _valid_items(frame: pl.DataFrame) -> bool:
         items = items.with_columns(
             pl
             .when(archive)
-            .then(pl.lit("gan"))
+            .then(pl.col("review_type"))
             .otherwise("kind")
             .alias("kind")
         )
@@ -267,6 +269,7 @@ def _valid_items(frame: pl.DataFrame) -> bool:
                     "flrc": "flc",
                     "gan": "gan",
                     "gar": "gan",
+                    "pr": "pr",
                 },
                 default="",
             )
