@@ -104,7 +104,7 @@ def _confirmed_category(store: ReportStore, title: str) -> str | None:
 
 
 def saved_categories(runtime: Path) -> tuple[str, ...]:
-    """Select confirmed overrides for the next daily observation.
+    """Select confirmed overrides for the next project observation.
 
     Returns:
         Additional database keys from verified assessment reports.

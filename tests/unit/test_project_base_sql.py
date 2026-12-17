@@ -168,6 +168,23 @@ class TestProjectBaseSQL(TestCase):
         assert "JOIN page_props AS en_defaultsort" in sql
         assert "JOIN page_props AS en_displaytitle" in sql
 
+    def test_quarter_capture_includes_custom_categories(self) -> None:
+        """Reuse confirmed overrides in the shared Chinese capture."""
+        self.result.fetchmany.return_value = [self.heartbeat]
+        base = project_base.query_project_base(
+            "zhwiki", (_PROJECT,), _DAY, extra_categories=("Custom_lists",)
+        )
+        compiled = self.execute.call_args.args[0].compile(
+            dialect=mysql.dialect()
+        )
+        assert any(
+            "Custom_lists" in value
+            for value in compiled.params.values()
+            if isinstance(value, list)
+        )
+        assert base.extra_categories == ("Custom_lists",)
+        assert base.discovery.is_empty()
+
     def test_lag_and_incomplete_observations_fail_closed(self) -> None:
         """Keep prior results eligible on missing or stale inputs."""
         for lagging in (

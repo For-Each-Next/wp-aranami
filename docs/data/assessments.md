@@ -57,7 +57,8 @@ or importance. The first boundary and a missing adjacent snapshot start a new
 baseline. A gap cannot establish that nothing changed. The saved proposal and
 published baseline remain separate through failed saves.
 [Assessment lists](../../src/tasks/zhwiki/assessment_lists.py) take membership
-from talk categories and join grades by subject ID.
+from talk categories and join grades by subject ID from the current Chinese
+observation, independently of the daily log.
 
 For Chinese daily totals, count actual redirects separately first. Among
 remaining pages, mainspace pages count as articles unless the profile

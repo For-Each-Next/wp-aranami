@@ -706,16 +706,29 @@ class TestHandoff(_ServiceRuntime):
             assert phases.count(("fetch", PROJECT_REFRESH)) == 1
             assert phases.count(("analyze", PAGE_CACHE)) == 1
             assert phases.count(("analyze", "dyks")) == 1
+            cache = ("analyze", PAGE_CACHE)
+            fetch = ("fetch", "assessment_lists")
+            publish = ("analyze", "assessment_lists")
+            assert phases.count(fetch) == phases.count(publish) == 1
+            assert (
+                phases.index(cache)
+                < phases.index(fetch)
+                < phases.index(publish)
+            )
             assert ("fetch", WEBSITE_PAGEVIEWS) not in phases
             assert ("fetch", WEBSITE_BADGES) in phases
             assert ("fetch", "newsletter-history") in phases
             assert {name for _, name in phases}.isdisjoint(
-                TASK_DEFINITIONS.keys() - {"dyks"}
+                TASK_DEFINITIONS.keys() - {"dyks", "assessment_lists"}
             )
             assert completed(self.runtime, PROJECT_SNAPSHOT, self.cycle)
             assert completed(self.runtime, PAGE_CACHE, cycle)
+            assert completed(self.runtime, "fetch-assessment_lists", cycle)
+            assert completed(self.runtime, "assessment_lists", cycle)
             assert completed(self.runtime, REPORT_UPDATE, cycle)
             self.worker.reset_mock()
+            refresh.run_refresh()
+            self.worker.assert_not_called()
 
     def test_missing_pages_rebuild_from_current_receipts(self) -> None:
         """Rebuild the current slot after a restart or cache loss."""
@@ -783,15 +796,17 @@ class TestHandoff(_ServiceRuntime):
         """Retry cache generation without repeating successful work."""
         self.enable()
         previous = self.cycle - dt.timedelta(minutes=15)
-        for name in (PAGE_CACHE, "dyks"):
+        receipts = (PAGE_CACHE, "dyks", "assessment_lists")
+        for name in receipts:
             record_completion(self.runtime, name, previous)
 
         self.fail_dispatch("analyze", PAGE_CACHE)
-        for name in (PAGE_CACHE, "dyks"):
+        for name in receipts:
             assert completed(self.runtime, name, previous)
-        assert all(
-            call.args[1] != "dyks" for call in self.worker.call_args_list
-        )
+        assert {name for _, name in self.phases()}.isdisjoint({
+            "dyks",
+            "assessment_lists",
+        })
         assert completed(self.runtime, "assessment_log", self.cycle)
         self.worker.reset_mock(side_effect=True)
         refresh.run_refresh()
@@ -999,18 +1014,18 @@ class TestPublicationRecovery(_ServiceRuntime):
         """Retry failed daily output while preserving successes."""
         self.enable()
 
-        self.fail_dispatch("analyze", "assessment_lists")
-        assert not completed(self.runtime, "assessment_lists", self.cycle)
+        self.fail_dispatch("analyze", "enwp_key_articles")
+        assert not completed(self.runtime, "enwp_key_articles", self.cycle)
         assert completed(self.runtime, "assessment_log", self.cycle)
         assert not completed(
-            self.runtime, "fetch-assessment_lists", self.cycle
+            self.runtime, "fetch-enwp_key_articles", self.cycle
         )
         self.worker.reset_mock(side_effect=True)
         refresh.run_refresh()
         calls = self.phases()
         assert calls == [
-            ("fetch", "assessment_lists"),
-            ("analyze", "assessment_lists"),
+            ("fetch", "enwp_key_articles"),
+            ("analyze", "enwp_key_articles"),
         ]
 
     def test_failed_capture_blocks_every_consumer(self) -> None:
@@ -1167,6 +1182,16 @@ class TestPublicationRecovery(_ServiceRuntime):
         )
         assert plan["routines"][PAGEVIEWS]["next_run_at"] == (
             self.cycle.replace(hour=PAGEVIEWS_START_HOUR).isoformat()
+        )
+        quarter = self.cycle.replace(minute=15)
+        record_completion(self.runtime, "assessment_lists", quarter)
+        plan = read_status(self.runtime, as_of=self.now.replace(minute=19))[
+            "toolforge_schedules"
+        ]
+        assessment = plan["routines"]["assessment_lists"]
+        assert assessment["job_name"] == job_name(HUB)
+        assert (
+            assessment["next_run_at"] == quarter.replace(minute=30).isoformat()
         )
 
 

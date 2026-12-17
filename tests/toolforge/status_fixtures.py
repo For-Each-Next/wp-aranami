@@ -157,12 +157,24 @@ def report_card_snapshot() -> dict:
             "outcome": "succeeded",
             "report_date": "2026-10-17",
         }
-        if identifier == "dyks":
+        if identifier in {"assessment_lists", "dyks"}:
             run.update(
                 started_at="2026-10-18T11:00:00Z",
                 finished_at="2026-10-18T11:01:23Z",
                 duration_seconds=83,
-                report_date="2026-10-18",
+                report_date=None,
+                stages=[
+                    {
+                        "time": "2026-10-18T11:01:22Z",
+                        "kind": "database_updated",
+                        "title": "",
+                        "source": {
+                            "metadata": {
+                                "observed_at": "2026-10-18T11:00:18Z"
+                            },
+                        },
+                    },
+                ],
             )
         elif identifier == "new_pages":
             source = {
@@ -217,7 +229,7 @@ def report_card_snapshot() -> dict:
         },
         "assessment_lists": {
             "state": "scheduled",
-            "next_run_at": "2026-10-19T00:00:00Z",
+            "next_run_at": "2026-10-18T13:00:00Z",
         },
     })
     return status

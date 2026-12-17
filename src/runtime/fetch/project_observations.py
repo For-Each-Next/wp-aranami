@@ -32,7 +32,6 @@ if TYPE_CHECKING:
 
 DAILY_REPORTS = frozenset({
     "assessment_log",
-    "assessment_lists",
     "enwp_key_articles",
     "new_pages",
     "pageviews",

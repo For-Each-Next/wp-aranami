@@ -11,8 +11,8 @@ when deciding whether data is late.
 | Window | Work admitted by the service |
 | --- | --- |
 | Startup | The hub checks refresh and Pageviews immediately. It rounds the actual time down to a quarter hour and reuses confirmed work. |
-| Every hour at 00, 15, 30 and 45 minutes | Capture both projects, refresh website and article evidence, recognition history, badges, query indexes and prepared views. Check DYK publication. |
-| Midnight and later hourly checks | Use the first successful daily project capture. Check assessment lists, log, English comparisons, PexBot and newsletter until each daily result is confirmed. |
+| Every hour at 00, 15, 30 and 45 minutes | Capture both projects, refresh website and article evidence, recognition history, badges, query indexes and prepared views. Check DYK and the assessment lists. |
+| Midnight and later hourly checks | Use the first successful daily project capture. Check the assessment log, English comparisons, PexBot and newsletter until each daily result is confirmed. |
 | Each hour at minute 0 | Check eligible new-page dates and website traffic. The separate Pageviews report has a daily boundary at 19:00 and hourly retries. |
 | 11:00 and 23:00 | Advance the talk history sweep and establish a new sweep target for each configured private revision archive. Unfinished work resumes in later slices. |
 | Hourly at minute 38 | Maintenance audits coverage, also checking on startup during minutes 38 through 57. |
@@ -56,7 +56,7 @@ enough time to finish any transition.
 | Article List query indexes | Article statistics output, with both project bases for this cycle |
 | Website dashboard | Website fetch with successful reviews, project alerts, consistency, recognized content, DYK and news/history at the same Chinese project observation |
 | Prepared pages | Website dashboard and query indexes. Confirm withdrawals and the visibility of the saved article projections before selecting the HTTP generation. |
-| DYK report | Prepared pages, then a fresh report fetch |
+| DYK report and assessment lists | Prepared pages, then a fresh fetch for each report using the current Chinese project observation |
 | Daily newsletter | Successful newsletter history, then the daily source fetch and draft archive. Chart rendering runs on the wiki. |
 | Other scheduled wiki reports | Each report's own input bundle. Pageviews waits for the current project capture and daily snapshot outside worker slots. |
 
@@ -145,8 +145,10 @@ missing text can remain unresolved.
 
 Inspect the following files under `state/toolforge-jobs/` in the
 authorized runtime. A checkpoint belongs to the exact UTC cycle stored
-inside it. Most use schema 2. Daily wiki tasks and tasks marked for hourly
-retry use a cycle-only confirmation.
+inside it. Most use schema 2. DYK and assessment-list confirmations
+belong to their quarter; a confirmation cannot satisfy the next quarter.
+Daily wiki tasks and tasks marked for hourly retry use a cycle-only
+confirmation.
 
 | Evidence | What it establishes |
 | --- | --- |

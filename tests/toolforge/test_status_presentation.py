@@ -545,7 +545,6 @@ class StatusPresentationTests(unittest.TestCase):  # ruff: ignore[too-many-publi
         """Show source time independently of job and wiki save times."""
         run = self.status["executions"]["0" * 32]
         run.update(
-            task_id="dyks",
             updated_count=0,
             stages=[
                 {
@@ -561,20 +560,32 @@ class StatusPresentationTests(unittest.TestCase):  # ruff: ignore[too-many-publi
             ],
         )
 
-        def coverage() -> str | None:
+        def coverage(identifier: str) -> str | None:
             return next(
                 item["coverage"]
                 for item in self.report_context()["routines"]
-                if item["identifier"] == "dyks"
+                if item["identifier"] == identifier
             )
 
-        assert coverage() == "Data as of October 18, 2026, 11:45:12 UTC"
-        assert "数据截至2026年10月18日 11:45:12 UTC" in self.render("zh-hans")
-        assert "資料截至2026年10月18日 11:45:12 UTC" in self.render("zh-hant")
-        run["outcome"] = "failed"
-        assert coverage() is None
-        run.update(outcome="succeeded", stages=[])
-        assert coverage() is None
+        stages = run["stages"]
+        for identifier in ("assessment_lists", "dyks"):
+            with self.subTest(identifier=identifier):
+                run.update(
+                    task_id=identifier, outcome="succeeded", stages=stages
+                )
+                assert coverage(identifier) == (
+                    "Data as of October 18, 2026, 11:45:12 UTC"
+                )
+                assert "数据截至2026年10月18日 11:45:12 UTC" in self.render(
+                    "zh-hans"
+                )
+                assert "資料截至2026年10月18日 11:45:12 UTC" in self.render(
+                    "zh-hant"
+                )
+                run["outcome"] = "failed"
+                assert coverage(identifier) is None
+                run.update(outcome="succeeded", stages=[])
+                assert coverage(identifier) is None
 
     def test_history_status_links_have_plain_text_details(self) -> None:
         """Keep edit counts and failure reasons outside the links."""

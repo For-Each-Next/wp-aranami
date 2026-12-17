@@ -26,6 +26,7 @@ from updater.services.zhwiki import assessment_lists as service
 
 _ORIGINAL_REVISION = 101
 _PUBLISHED_REVISION = 102
+_OBSERVED = dt.datetime(2026, 11, 2, 15, 32, tzinfo=dt.UTC)
 _TEXT = (
     'Intro<section begin="count" /><!-- aranami begin="assessment-count" -->'
     '1<!-- aranami end="assessment-count" --><section end="count" />'
@@ -856,6 +857,9 @@ class TestAssessmentJob(TestCase):
         }
         with (
             patch.object(job, "job_run", return_value=nullcontext(context)),
+            patch.object(
+                job.project_base, "observed_at", return_value=_OBSERVED
+            ),
             patch.object(job, "load_membership", return_value={}),
             patch.object(job, "save_membership") as save,
             self.assertLogs(job.logger, level="ERROR"),
@@ -864,7 +868,7 @@ class TestAssessmentJob(TestCase):
             job.run(
                 lists=(("First", _A_CONFIG), ("Second", _A_CONFIG)),
                 context=context,
-                inputs=(self.assessments, observed),
+                inputs=(_OBSERVED, self.assessments, observed),
             )
         context.publish.assert_not_called()
         context.publish_unchanged.assert_called_once()
@@ -874,57 +878,18 @@ class TestAssessmentJob(TestCase):
             _PUBLISHED_REVISION,
             current,
         )
-        context.confirm_report_date.assert_not_called()
 
-    def test_daily_coverage_requires_every_destination(self) -> None:
-        """Confirm coverage after every destination succeeds."""
-        for outcomes in ((True, True), (True, False)):
-            context = MagicMock(dry=False)
-            context.site.dbName.return_value = "zhwiki"
-            context.report_attempt.side_effect = lambda _title: nullcontext()
-            with (
-                self.subTest(outcomes=outcomes),
-                patch.object(
-                    job,
-                    "job_run",
-                    return_value=nullcontext(context),
-                ),
-                patch.object(
-                    job,
-                    "read_pages",
-                    return_value=[
-                        MagicMock(
-                            text=_TEXT,
-                            latest_revision_id=_ORIGINAL_REVISION,
-                        ),
-                    ]
-                    * len(outcomes),
-                ),
-                patch.object(
-                    job,
-                    "read_assessments",
-                    return_value=pl.DataFrame(),
-                ),
-                patch.object(job, "_publish_list", side_effect=outcomes),
-                patch.object(
-                    job,
-                    "project_snapshot_references",
-                    return_value=[
-                        {
-                            "wiki": "zhwiki",
-                            "project": "电子游戏",
-                            "snapshot_date": "2026-11-02",
-                        },
-                    ],
-                ),
-            ):
-                job.run(
-                    lists=(("First", _A_CONFIG), ("Second", _ACC_CONFIG)),
-                    context=context,
-                )
-            if all(outcomes):
-                context.confirm_report_date.assert_called_once_with(
-                    dt.date(2026, 11, 2),
-                )
-            else:
-                context.confirm_report_date.assert_not_called()
+    def test_superseded_inputs_do_not_publish(self) -> None:
+        """Require fresh baselines and data after a newer capture."""
+        context = MagicMock(dry=False)
+        selected = _OBSERVED + dt.timedelta(minutes=15)
+        with (
+            patch.object(job, "job_run", return_value=nullcontext(context)),
+            patch.object(
+                job.project_base, "observed_at", return_value=selected
+            ),
+            self.assertRaisesRegex(ValueError, "Superseded"),
+        ):
+            job.run(context=context, inputs=(_OBSERVED, self.assessments, {}))
+        context.publish.assert_not_called()
+        context.publish_unchanged.assert_not_called()

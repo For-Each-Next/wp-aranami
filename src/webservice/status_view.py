@@ -163,7 +163,7 @@ def _report_coverage(
         Confirmed daily date or most recent successful source time, when
         one is available. Later failures do not erase earlier coverage.
     """
-    if identifier == "dyks":
+    if identifier in {"assessment_lists", "dyks"}:
         instant = max(
             (
                 source

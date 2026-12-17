@@ -194,13 +194,25 @@ Use the ordinary article link when the board evidence is missing,
 stale or ambiguous. Keep the article and discussion links together
 when reducing the summary to 255 UTF-8 bytes with attribution.
 
+`assessment_lists` checks six pages under `认证条目/` at the same
+quarter-hour cadence as `dyks`, after `page-cache`. The suffixes are
+`Bplus`, `BPAN`, `A`, `AL`, `ACC` and `PPR`. Each list uses its own
+`assessment-count` and `assessment-list` regions. The current Chinese
+project capture supplies the grades and known talk categories. The
+report retains the capture time recorded with the grade inputs. A newly
+configured category is read separately until a subsequent capture
+includes its confirmed key. Review anchors use public talk text.
+Missing current inputs do not fall back to the daily snapshot.
+
+An unchanged page is verified without editing. All six destinations
+must be confirmed before the run advances the source time on `/monitor/`.
+Each destination keeps its own outcome, so failures do not undo other
+confirmed results. The next quarter retries with fresh inputs.
+
 ### Daily from 00:00 UTC
 
 The hub checks unfinished daily work again at the top of each hour.
 
-- `assessment_lists` maintains six pages under `认证条目/` with suffixes
-  `Bplus`, `BPAN`, `A`, `AL`, `ACC` and `PPR`. Each category supplies
-  its own `assessment-count` and `assessment-list` regions.
 - `assessment_log` compares daily membership, grades, importance and
   renames in `评级/日志`. The first capture establishes a baseline.
   The `assessment-log` region retains 30 days by default.

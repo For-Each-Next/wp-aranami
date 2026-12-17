@@ -228,14 +228,7 @@ class TestMonitor(TestCase):
         expected = {
             "dyks": dt.datetime(2026, 10, 3, 0, 15, tzinfo=dt.UTC),
             "new_pages": dt.datetime(2026, 10, 3, 1, 0, tzinfo=dt.UTC),
-            "assessment_lists": dt.datetime(
-                2026,
-                10,
-                4,
-                0,
-                0,
-                tzinfo=dt.UTC,
-            ),
+            "assessment_lists": dt.datetime(2026, 10, 3, 0, 15, tzinfo=dt.UTC),
             "pageviews": dt.datetime(2026, 10, 3, 1, 0, tzinfo=dt.UTC),
             "assessment_log": dt.datetime(2026, 10, 4, 0, 0, tzinfo=dt.UTC),
             "enwp_key_articles": dt.datetime(
@@ -267,8 +260,9 @@ class TestMonitor(TestCase):
             assert previous is not None
             actual.append(previous)
         assert actual == [
-            dt.datetime(2026, 10, day, 0, 0, tzinfo=dt.UTC)
-            for day in range(4, 9)
+            dt.datetime(2026, 10, 3, 0, 15, tzinfo=dt.UTC)
+            + dt.timedelta(minutes=15 * quarter)
+            for quarter in range(5)
         ]
 
     @staticmethod

@@ -1,4 +1,0 @@
-<!-- [[Special:PermaLink/94685397#新進條目|2026-10/宣告 · 新進條目]]，中文維基百科貢獻者，CC BY-SA 4.0 -->
-{{#invoke:PJ:VG/NL/graph|new_articles|350px|thumb|right
-| data = {"GA": 1, "B": 12, "C": 33, "Start": 47, "Stub": 123}
-}}

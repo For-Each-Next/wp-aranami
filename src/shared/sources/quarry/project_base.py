@@ -343,9 +343,7 @@ def query_project_base(  # ruff: ignore[too-many-arguments] - Keep the selectors
         message = "Invalid project observation scope."
         raise ValueError(message)
     if extra_categories and (
-        database != "zhwiki"
-        or not daily
-        or len(extra_categories) > MAX_EXTRA_CATEGORIES
+        database != "zhwiki" or len(extra_categories) > MAX_EXTRA_CATEGORIES
     ):
         message = "Invalid assessment-list categories."
         raise ValueError(message)

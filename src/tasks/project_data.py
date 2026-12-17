@@ -53,7 +53,7 @@ def refresh(
             cycle.date(),
             daily=daily,
             extra_categories=assessment_lists.saved_categories(root)
-            if daily and wiki == "zhwiki"
+            if wiki == "zhwiki"
             else (),
             ids=query_index.relation_scope(root, wiki),
             activity_names=quality_authors.activity_names(root, wiki),

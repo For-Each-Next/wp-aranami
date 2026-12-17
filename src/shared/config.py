@@ -66,9 +66,7 @@ TASK_DEFINITIONS: dict[str, TaskDefinition] = {
             "ACC": "WikiProject:电子游戏/认证条目/ACC",
             "PPR": "WikiProject:电子游戏/认证条目/PPR",
         },
-        hour="0",
-        minute=0,
-        misfire_grace_time=None,
+        minute=REFRESH_MINUTE,
         idle=True,
     ),
     "assessment_log": TaskDefinition(

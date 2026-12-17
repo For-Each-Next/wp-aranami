@@ -411,8 +411,8 @@ def category_members(
     """Read direct category members from the selected observation.
 
     A changed assessment-list marker can first become known after
-    acquisition. Resolve that exact talk category once. The next daily
-    statement includes its confirmed database key.
+    acquisition. Resolve that exact talk category once. A later project
+    capture includes its confirmed database key.
 
     Returns:
         Page identities and, for talk pages, nullable subject IDs.

@@ -1,5 +1,8 @@
 """Exercise saved observations across consumers."""
 
+# Keep the offline suite's unittest exception assertions.
+# ruff: file-ignore[pytest-unittest-raises-assertion]
+
 import datetime as dt
 from contextlib import chdir
 from dataclasses import replace
@@ -16,7 +19,8 @@ from data import assessment_lists, project_base
 from data.articles import current_assessments
 from data.observations import membership_observed_at
 from data.reports import ReportResult, ReportStore, report_key
-from runtime.fetch.project_observations import project_cycle
+from runtime.fetch.project_observations import DAILY_REPORTS, project_cycle
+from runtime.reporting import assessment_lists as assessment_job
 from shared.alert_sources import SPLIT_CATEGORY
 from shared.config import TASK_DEFINITIONS
 from shared.project_base import (
@@ -141,6 +145,39 @@ class RefreshObservationTests(TestCase):
             assert not current_assessments.DEFAULT_PATH.exists()
             replica.assert_not_called()
 
+    def test_assessment_lists_use_current_capture(self) -> None:
+        """Require the current capture instead of the daily baseline."""
+        site = OfflineSite("zh", "wikipedia")
+        midnight = _NOW.replace(minute=0)
+        now = _NOW + dt.timedelta(minutes=1)
+        base = _base()
+        first_base = replace(
+            base,
+            observed_at=midnight + dt.timedelta(seconds=5),
+            members=base.members.with_columns(pl.lit("A").alias("pa_class")),
+        )
+        with (
+            TemporaryDirectory() as directory,
+            chdir(directory),
+            patch.object(assessment_job, "ASSESSMENT_LISTS", ()),
+            patch.object(
+                assessment_job, "read_current_pages", return_value=[]
+            ) as pages,
+        ):
+            project_base.capture("zhwiki", midnight, lambda: first_base)
+            daily = "assessment_lists" in DAILY_REPORTS
+            with (
+                project_cycle(now=_NOW, daily=daily),
+                self.assertRaisesRegex(ValueError, "No committed"),
+            ):
+                assessment_job.fetch(site, now)
+            project_base.capture("zhwiki", _NOW, lambda: base)
+            with project_cycle(now=_NOW, daily=daily):
+                observed_at, grades, _ = assessment_job.fetch(site, now)
+            assert observed_at == _CAPTURED
+            assert grades.get_column("pa_class").item() == "B"
+            pages.assert_called_once_with(site, [])
+
     @staticmethod
     def test_empty_custom_and_dated_categories_reuse_coverage() -> None:
         """Retain confirmed settings and empty categories."""
@@ -188,7 +225,7 @@ class RefreshObservationTests(TestCase):
                 _base(), extra_categories=names, categories=categories
             )
             project_base.capture("zhwiki", _NOW, lambda: base)
-            with project_cycle(now=_NOW, daily=True):
+            with project_cycle(now=_NOW):
                 assert projects.category_members(
                     site, "Custom list", namespace=1
                 ).is_empty()

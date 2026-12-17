@@ -34,6 +34,8 @@ from shared.config import TASK_DEFINITIONS
 from shared.sources import wiki
 from shared.sources.revisions import revision_text_cache
 
+_ASSESSMENT_OBSERVED = dt.datetime(2026, 10, 20, 4, 16, tzinfo=dt.UTC)
+
 
 def _context(*, dry: bool = False) -> JobContext:
     """Create a publication context with explicit offline wiki identity.
@@ -169,16 +171,9 @@ class TestReportLifecycle(TestCase):
             ),
         )
         self.enterContext(
-            patch.object(
-                assessment_lists,
-                "project_snapshot_references",
-                return_value=[
-                    {
-                        "wiki": "zhwiki",
-                        "project": "电子游戏",
-                        "snapshot_date": "2026-10-19",
-                    }
-                ],
+            patch(
+                "data.project_base.observed_at",
+                return_value=_ASSESSMENT_OBSERVED,
             ),
         )
 
@@ -204,6 +199,7 @@ class TestReportLifecycle(TestCase):
 
         context.site.preloadpages.side_effect = preload
         return (
+            _ASSESSMENT_OBSERVED,
             pl.DataFrame(),
             {
                 title: (text, revision, (config, {}, {}, ""))
@@ -230,7 +226,10 @@ class TestReportLifecycle(TestCase):
             bundle = ReportStore().read(key)
             assert bundle is not None
             assert bundle.manifest["publication"]["state"] == "unchanged"
-        assert context.tasks[0].report_date == dt.date(2026, 10, 19)
+            assert bundle.manifest["provenance"]["observed_at"] == (
+                _ASSESSMENT_OBSERVED.isoformat()
+            )
+        assert context.tasks[0].report_date is None
 
     def test_assessment_list_conflict_falls_back_and_retries(self) -> None:
         """Recheck a changed head and preserve other lists' receipts."""
@@ -260,14 +259,14 @@ class TestReportLifecycle(TestCase):
         retry = _context()
         retry.site = context.site
         changed.latest_revision_id += 1
-        changed.get.return_value = inputs[1][title][0]
+        changed.get.return_value = inputs[2][title][0]
         assessment_lists.run(context=retry, inputs=inputs)
         attempts = 2
         assert changed.get.call_count == attempts
         assert retry.site.preloadpages.call_count == attempts
         changed.save.assert_not_called()
         assert self._status(title)["outcome"] == "unchanged"
-        assert retry.tasks[0].report_date == dt.date(2026, 10, 19)
+        assert retry.tasks[0].report_date is None
 
     def test_assessment_list_dry_run_skips_batched_queries(self) -> None:
         """Retain preview bundles without querying destinations."""
