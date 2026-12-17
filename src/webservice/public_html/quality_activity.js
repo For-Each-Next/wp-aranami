@@ -78,11 +78,11 @@ async function fetchHistory(url, directory) {
 
 function decodeHistory(result) {
     if (!Array.isArray(result?.spans)) throw new Error("Invalid assessment history");
-    const spans = result.spans.map(({start, end, grade, tooltip}) => {
+    const spans = result.spans.map(({start, end, grade, tooltip, observation}) => {
         const startTime = Date.parse(start), endTime = Date.parse(end);
         if (!utcTimestamp.test(start) || !utcTimestamp.test(end) || !(startTime <= endTime) ||
                 typeof grade !== "string" || !grade) throw new Error("Invalid assessment period");
-        return {start, end, grade, tooltip, startTime, endTime};
+        return {start, end, grade, tooltip, observation: observation === true, startTime, endTime};
     });
     spans.sort((left, right) => left.startTime - right.startTime);
     const prose = (result.prose ?? []).map(({at, count}) => {
@@ -130,12 +130,14 @@ function assessmentTrack(svg, x, history, language, baseline) {
     const date = new Intl.DateTimeFormat(language, {
         dateStyle: "long", timeZone: "UTC",
     });
-    for (const {start, end, grade, tooltip, startTime, endTime} of history.spans) {
+    for (const {start, end, grade, tooltip, observation, startTime, endTime} of history.spans) {
         const label = history.labels?.[grade] || grade;
         const color = history.colors?.[grade];
         const fill = grade === "not-listed" ? "transparent" : /^#[\da-f]{6}$/i.test(color) ? color : "#72989c";
-        const period = mark("rect", {
-            x: x(startTime), y: baseline, width: x(endTime) - x(startTime), height: 10,
+        const period = mark(observation ? "circle" : "rect", {
+            ...(observation
+                ? {cx: x(startTime), cy: baseline + 5, r: 3, "data-assessment-observation": ""}
+                : {x: x(startTime), y: baseline, width: x(endTime) - x(startTime), height: 10}),
             fill,
             "data-assessment-grade": grade, "data-assessment-start": start, "data-assessment-end": end,
         });
@@ -245,8 +247,11 @@ function drawActivity(host, series, language, history = {}) {
     const observedStart = Math.min(Number.isFinite(created) ? created : Infinity,
         prose[0]?.time ?? Infinity, spans[0]?.startTime ?? Infinity);
     const start = Math.min(observedStart, series ? yearStart(series.first) : Infinity);
-    const end = Math.max(start, prose.at(-1)?.time ?? start,
-        spans.length ? spans.at(-1).endTime - 1 : start, series ? yearStart(series.last) : start);
+    const lastAssessment = spans.at(-1);
+    const assessmentEnd = lastAssessment
+        ? lastAssessment.endTime - Number(!lastAssessment.observation) : start;
+    const end = Math.max(start, prose.at(-1)?.time ?? start, assessmentEnd,
+        series ? yearStart(series.last) : start);
     const first = utcYear(start), last = utcYear(end);
     const from = yearStart(first), until = yearStart(last + 1);
     const left = series ? 84 : 32, right = prose.length ? 270 : 350;

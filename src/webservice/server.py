@@ -3004,7 +3004,7 @@ class _PublicViews:
         )
 
     def _article_history(self, page_id: int, locale: str) -> Asset:
-        """Get the same chart data for the detail and the JSON resource.
+        """Get the standalone assessment-history JSON resource.
 
         Returns:
             An asset keyed to saved history and visibility inputs.
@@ -3092,25 +3092,6 @@ class _PublicViews:
         finally:
             self.directory_lock.release()
         if "controls" in result:
-            controls = result["controls"]
-            if (
-                controls["view"] == "article"
-                and controls["value"] == "details"
-            ):
-                history = None
-                with suppress(
-                    OSError,
-                    ValueError,
-                    RecursionError,
-                    PolarsError,
-                ):
-                    history = json.loads(
-                        self._article_history(
-                            controls["page_id"],
-                            locale,
-                        ).content,
-                    )
-                result["article"]["details"]["history"] = history
             parameters = {"lang": locale}
             if cohort == "0":
                 parameters["all_grades"] = "0"
@@ -3261,7 +3242,11 @@ class _PublicViews:
             **selection,
             "view": "author",
             "value": f"quality-author-user-{user_id}",
-            "significant": kind == "significant",
+            **(
+                {"significant_only": True}
+                if kind == "significant-articles"
+                else {"significant": kind == "significant"}
+            ),
         })
         return self._quality_directory_response(match, encoded, html=True)
 
@@ -3272,6 +3257,8 @@ class _PublicViews:
             Negotiated bytes, an unchanged response, or a missing error.
         """
         path = request.scope["path"].lstrip("/")
+        if path == "consistency-repair.user.js":
+            path = "aranami-helper.user.js"
         relative = Path(path)
         if (
             path.startswith("api/")

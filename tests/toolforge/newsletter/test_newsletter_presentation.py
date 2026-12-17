@@ -4,8 +4,11 @@ from __future__ import annotations
 
 import re
 import unittest
+from base64 import b64decode
 from copy import deepcopy
+from gzip import decompress
 from html import escape, unescape
+from json import loads
 from urllib.parse import parse_qs, unquote, urlsplit
 
 from shared.newsletter import Issue
@@ -318,6 +321,50 @@ class NewsletterPresentationTests(unittest.TestCase):
                 assert "data-newsletter-edit=" not in output
                 assert "newsletter-destination" not in output
                 assert "built-in method" not in unescape(output)
+
+    def test_editor_handoff_carries_the_selected_draft(self) -> None:
+        """Keep the editor link and its draft packet in agreement."""
+        value = _issue()
+        value["draft_history"] = {"selected_date": "2026-12-12"}
+        value["pages"][0]["text"] += "\r\n<!-- native newline -->\r"
+        output = render_newsletter(value, "zh-hant")
+        assert 'href="/aranami-helper.user.js"' in output
+        links = re.findall(
+            r'data-newsletter-open="([^"]+)" data-newsletter-packet="([^"]+)"',
+            output,
+        )
+        for (url, encoded), draft in zip(
+            links,
+            self._display_pages(value),
+            strict=True,
+        ):
+            packet = loads(decompress(b64decode(encoded)))
+            schema = 2
+            assert packet["schema"] == schema
+            action = packet["action"]
+            query = parse_qs(urlsplit(unescape(url)).query)
+            assert query == {
+                "title": [draft["title"]],
+                "aranami-action-id": [action["id"]],
+                "useskin": ["monobook"],
+                "safemode": ["1"],
+                "action": ["edit"],
+            }
+            assert action["type"] == "edit_newsletter"
+            assert action["title"] == draft["title"]
+            assert action["text"] == draft["text"].replace(
+                "\r\n", "\n"
+            ).replace(
+                "\r",
+                "\n",
+            )
+            assert action["edit_summary"] == (
+                "[[toolforge:aranami/newsletter/|2026年12月12日资料]] "
+                "[[toolforge:aranami|🌀]]"
+            )
+        value["pages"][0]["title"] = "WikiProject:電子遊戲/簡訊/2027-04"
+        mismatched = render_newsletter(value, "zh-hant")
+        assert mismatched.count("data-newsletter-packet=") == len(links) - 1
 
     def test_edit_summaries_use_selected_or_draft_data_dates(
         self,

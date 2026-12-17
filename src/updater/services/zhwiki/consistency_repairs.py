@@ -52,7 +52,7 @@ def section0_edit_summary(record: dict) -> str:
         summary.append("Clean up {{WikiProject Video games}} parameters.")
     if _banners_reordered(record):
         summary.append("Reorder the banners per [[WP:TALKORDER]].")
-    return EditSummary.with_attribution(summary.render())
+    return EditSummary.with_attribution(summary.render(), userscript=True)
 
 
 def _history_edit_summary(record: dict) -> str:

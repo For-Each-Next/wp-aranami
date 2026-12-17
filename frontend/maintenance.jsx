@@ -89,7 +89,7 @@ export function Maintenance(context) {
                 </form>
                 <div class="consistency-worklist" data-worklist-page="" data-page={context.worklist_page} data-total={context.worklist_total} tabindex="-1">
                     {display(context.findings_html)}
-                    {MaintenancePagination(context)}
+                    <div class="ui-table__footer">{MaintenancePagination(context)}</div>
                 </div>
             </div>
         </>

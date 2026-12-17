@@ -1,5 +1,29 @@
 # Aranami changelog
 
+## 2026.1217.0 · 17 December 2026
+
+- Remove discussion sizes from dashboard and discussion collection. Add
+  previous, index and next links to the English newsletter translations.
+- Put column controls and repair suggestions in the table header. Move
+  pagination to the footer with compact controls and use short dates in
+  paginated data tables.
+- Rank Chinese contributor results by weighted prose in thousands of
+  characters. Add significant contributions, public edit counts and
+  edited-article counts. Reset the contributor form without applying it.
+- Prepare article details and contributor profiles with saved data. Link
+  article timestamps to their source revisions when those IDs are known.
+- Combine equivalent article and list grades in quality and creation-year
+  figures. Use article prose for the grade distributions.
+- Rebuild Chinese assessment histories with legacy grade aliases and saved
+  automatic grades. Omit confirmed text-hidden revisions from authorship
+  replay and keep restricted actors out of editor counts.
+- Install Aranami Helper for repair and newsletter draft diffs. Mark its
+  edit summaries with 🌀.
+- Use compact summaries for project-list repairs. Include discussion links
+  when retained evidence identifies the relevant review or DYKN nomination.
+- End shortened English nomination lists with `and N more` while keeping
+  links and counts within the edit-summary limit.
+
 ## 2026.1216.11 · 16 December 2026
 
 - Show contributor list totals in 萬 or 万 in Chinese and k in English.

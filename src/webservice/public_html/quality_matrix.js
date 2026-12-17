@@ -266,6 +266,21 @@ export function selectedAuthorTotals(contributions, ids, weights) {
     return {prose, bytes, weighted};
 }
 
+function selectedEditCounts(byPage, ids) {
+    const counts = new Map();
+    const articles = new Map();
+    let observed = 0;
+    for (const id of ids) {
+        if (!Object.hasOwn(byPage, id)) continue;
+        for (const [name, count] of Object.entries(byPage[id])) {
+            counts.set(name, (counts.get(name) ?? 0) + count);
+            articles.set(name, (articles.get(name) ?? 0) + 1);
+        }
+        observed++;
+    }
+    return {counts, articles, observed, partial: observed < ids.size};
+}
+
 function measurementUnit(label, joined = false) {
     const unit = label.trim();
     const small = node("small", joined ? unit : " " + unit, "analysis-unit");
@@ -295,8 +310,8 @@ function renderAuthorTotals(row, {prose, bytes, weighted}, labels) {
     if (bytes !== null) sizeCell.append(measurementUnit("kB"));
     const weightedCell = row.querySelector("[data-weighted-contribution]");
     if (weightedCell) {
-        const truncated = Math.floor(weighted / 1000) * 1000;
-        contribution(weightedCell, weighted, truncated, chinese ? 1 : 0, labels.weighted_unit);
+        weightedCell.dataset.sort = weighted ?? "";
+        weightedCell.textContent = weighted == null ? "—" : groupedNumber(Math.floor(weighted / 1000));
     }
 }
 
@@ -447,13 +462,14 @@ export function violinSummary(statistics, template, labels = {}) {
 }
 
 /** Keep year-table columns selected and the legend limited to plotted categories. */
-export function qualityYearSummary(selected, grades, firstYear, lastYear) {
+export function qualityYearSummary(selected, grades, firstYear, lastYear, gradeGroups = {}) {
     const counts = new Map();
     for (const { year, grade, pages } of selected) {
         if (year === null) continue;
         if (!counts.has(year)) counts.set(year, new Map());
         const byGrade = counts.get(year);
-        byGrade.set(grade, (byGrade.get(grade) ?? 0) + pages);
+        const group = gradeGroups[grade] ?? grade;
+        byGrade.set(group, (byGrade.get(group) ?? 0) + pages);
     }
     const years = [];
     for (let year = firstYear; year <= lastYear; year++) {
@@ -513,8 +529,8 @@ function pieFigure(entries, group, total, caption) {
     if (!total) svg.append(svgNode("circle", {...center, class: "analysis-pie-empty"}));
     let angle = -Math.PI / 2;
     const point = theta => [120 + center.r * Math.cos(theta), 120 + center.r * Math.sin(theta)].join(" ");
-    for (const {option, summary} of entries) {
-        const share = summary.pages / total;
+    for (const {option, pages} of entries) {
+        const share = pages / total;
         const next = angle + 2 * Math.PI * share;
         const style = {class: "analysis-pie-slice", fill: option.color};
         const mark = share === 1
@@ -523,7 +539,7 @@ function pieFigure(entries, group, total, caption) {
                 ...style,
                 d: `M 120 120 L ${point(angle)} A 112 112 0 ${share > .5 ? 1 : 0} 1 ${point(next)} Z`,
             });
-        const description = `${option.label} · ${format(summary.pages)} (${(share * 100).toFixed(1)}%)`;
+        const description = `${option.label} · ${format(pages)} (${(share * 100).toFixed(1)}%)`;
         svg.append(plotLink(group, option, mark, description));
         angle = next;
     }
@@ -833,7 +849,12 @@ export function articleElement(record, chart = false) {
     const article = record.article, metadata = record.metadata, row = node("tr");
     const labels = metadata.labels;
     row.setAttribute("data-analysis-row", ""); Object.assign(row.dataset, record.dataset);
-    for (const cell of record.cells) {const item = node("td", cell.textContent); Object.assign(item.dataset, cell.dataset); row.append(item);}
+    for (const [index, cell] of Array.from(record.cells).entries()) {
+        const item = node(index === 0 ? "th" : "td", cell.textContent);
+        if (index === 0) item.scope = "row";
+        Object.assign(item.dataset, cell.dataset);
+        row.append(item);
+    }
     row.cells[1].replaceChildren(articleLink(article));
     for (const [column, options, value] of [[2, metadata.grades, article.grade], [3, metadata.importance, article.importance]]) {
         const assessment = options.find(item => item.value === value);
@@ -868,7 +889,7 @@ export function articleElement(record, chart = false) {
             ? labels.daily_views_unit_one : labels.daily_views_unit));
         for (const [index, date] of [[9, info.created], [10, info.latest]]) {
             if (date) {
-                const time = node("time", date.label);
+                const time = node("time", date.table_label ?? date.label);
                 time.dateTime = date.value;
                 row.cells[index].replaceChildren(time);
             } else row.cells[index].textContent = "—";
@@ -1006,15 +1027,20 @@ function fillArticleDialog(dialog, link, article, labels, more, comparison) {
         proof.append(node("h4", labels.significant_contributors));
         body.append(proof);
     }
-    renderAuthorshipDetails(proof, article.authorship, labels);
+    renderAuthorshipDetails(proof, article.authorship, labels, more);
     dialog.replaceChildren(header, body);
     return body;
 }
 
 function detailTime(stamp, unknown) {
-    const time = stamp ? node("time", stamp.label) : node("span", unknown);
-    if (stamp) time.dateTime = stamp.value;
-    return time;
+    if (!stamp) return node("span", unknown);
+    const time = node("time", stamp.label);
+    time.dateTime = stamp.value;
+    if (!stamp.url) return time;
+    const link = node("a");
+    link.href = stamp.url;
+    link.append(time);
+    return link;
 }
 
 function detailField(fields, label, content) {
@@ -1039,7 +1065,7 @@ function renderArticleDetails(body, article, labels) {
     detailField(fields, labels.source_size, size);
     grid.append(fields);
     const english = article.source_wiki === "enwiki" || document.querySelector("[data-quality-matrix]")?.dataset.querySite === "en";
-    if (details.activity || details.history || details.history_url || (!english && article.page_id)) {
+    if (details.activity || details.history || details.history_url) {
         const activity = node("div", undefined, "analysis-activity");
         activity.setAttribute("data-quality-edit-activity", "");
         activity.qualityEditActivity = details.activity;
@@ -1047,7 +1073,8 @@ function renderArticleDetails(body, article, labels) {
         if (labels.edit_tooltip) activity.dataset.editTooltip = labels.edit_tooltip;
         if (details.history_url) activity.dataset.historyUrl = details.history_url;
         if (!english && article.page_id) activity.dataset.pageId = String(article.page_id);
-        if (details.history) activity.dataset.qualityHistory = JSON.stringify(details.history);
+        if (!english || details.history !== undefined)
+            activity.dataset.qualityHistory = JSON.stringify(details.history ?? null);
         if (labels.assessment_history) activity.dataset.assessmentLabel = labels.assessment_history;
         if (labels.prose_axis) activity.dataset.proseLabel = labels.prose_axis;
         if (labels.prose_unit) activity.dataset.proseUnit = labels.prose_unit;
@@ -1060,11 +1087,6 @@ function renderArticleDetails(body, article, labels) {
         const talk = node("a", labels.talk);
         talk.href = article.talk_url;
         links.append(talk);
-        if (article.revision_url) {
-            const revision = node("a", labels.revision.replace("{value}", article.revision_id));
-            revision.href = article.revision_url;
-            links.append(" · ", revision);
-        }
         body.append(links);
     }
 }
@@ -1095,12 +1117,12 @@ export function renderMainContributors(cell, article, labels) {
 }
 
 /** Distinguish unavailable evidence from a saved result with no qualifying editor. */
-export function renderAuthorshipDetails(body, proof, labels) {
+export function renderAuthorshipDetails(body, proof, labels, showRevision = true) {
     if (proof?.available !== true) {
         body.append(node("p", labels.authorship_unavailable, "notice"));
         return;
     }
-    if (proof.range_end?.url) {
+    if (showRevision && proof.range_end?.url) {
         const evidence = node("p", undefined, "analysis-authorship-evidence");
         const revision = node("a", labels.attributed_revision);
         revision.href = proof.range_end.url;
@@ -1109,6 +1131,7 @@ export function renderAuthorshipDetails(body, proof, labels) {
     }
     const table = node("table", undefined, "analysis-editor-table");
     table.setAttribute("data-no-pagination", "");
+    table.append(node("caption", labels.significant_contributors, "visually-hidden"));
     const head = node("thead"), headRow = node("tr"), tbody = node("tbody");
     for (const [label, hint] of [
         ["#"], [labels.author_filter || "Contributor"],
@@ -1238,6 +1261,7 @@ export function initializeQualityMatrix() {
     const spinner = status.querySelector("[data-matrix-spinner]");
     const results = document.querySelector("[data-quality-results]");
     const grades = data.grades;
+    const gradeGroups = data.grade_groups ?? {};
     const weights = remote ? null : new Map(rows.map(row => [
         row.dataset.pageId, data.contribution_weights?.[row.dataset.grade],
     ]));
@@ -1259,9 +1283,11 @@ export function initializeQualityMatrix() {
     });
 
     function distributionEntries(group, options, selected, lengths) {
+        const grouped = group === "grade" && data.grade_groups;
         const groups = new Map();
         for (const cell of selected) {
-            const code = cell[group];
+            const value = cell[group];
+            const code = grouped ? gradeGroups[value] ?? value : value;
             if (!groups.has(code)) groups.set(code, []);
             groups.get(code).push(cell);
         }
@@ -1269,36 +1295,42 @@ export function initializeQualityMatrix() {
         for (const option of options) {
             const cells = groups.get(option.value);
             if (!cells) continue;
+            const pages = cells.reduce((sum, cell) => sum + cell.pages, 0);
+            const samples = grouped ? cells.filter(cell => cell.grade === option.value) : cells;
             const summary = lengths ? {
-                pages: cells.reduce((sum, cell) => sum + cell.pages, 0),
-                measured: cells.reduce((sum, cell) => sum + cell.measured, 0),
+                pages: samples.reduce((sum, cell) => sum + cell.pages, 0),
+                measured: samples.reduce((sum, cell) => sum + cell.measured, 0),
                 minimum: null, maximum: null, mean: null,
                 quartiles: [null, null], quantiles: [null, null, null], density: [],
                 ...lengths[option.value],
-            } : combineCells(cells);
-            entries.push({option, summary: {...summary, density: violinHeightDensity(summary)}});
+            } : combineCells(samples);
+            entries.push({option, pages, summary: {...summary, density: violinHeightDensity(summary)}});
         }
         return entries;
     }
 
     function renderDistribution(host, group, entries, total, maximumMeasured) {
         if (!host) return;
-        const body = host.closest("figure").querySelector("tbody");
-        const tableRows = entries.map(({option, summary}) => {
+        const table = host.closest("figure").querySelector("table");
+        const sharePattern = table.dataset.gradeShare ?? "{share}";
+        const tableRows = entries.map(({option, pages, summary}) => {
             const row = node("tr"), heading = node("th");
             heading.scope = "row";
             heading.append(assessmentLabel(option.color, chartLink(group, option.value, option.label)));
             const count = node("span", undefined, "analysis-count");
-            count.append(node("span", format(summary.pages)), node("small", (summary.pages / total * 100).toFixed(1) + "%"));
+            const share = (pages / total * 100).toFixed(1) + "%";
+            count.append(node("span", format(pages)), node("small", sharePattern.replace("{share}", share)));
             const countCell = node("td", undefined, "analysis-number");
             countCell.append(count);
             const length = node("td", undefined, "analysis-mini-cell");
             length.dataset.qualityLength = key(group, option.value);
-            length.append(violinFigure(summary, option, data.labels, maximum, maximumMeasured, linearMaximum));
+            length.append(summary.measured
+                ? violinFigure(summary, option, data.labels, maximum, maximumMeasured, linearMaximum)
+                : node("span", "—", "analysis-violin-placeholder"));
             row.append(heading, countCell, length);
             return row;
         });
-        body.replaceChildren(...tableRows);
+        table.tBodies[0].replaceChildren(...tableRows);
         host.replaceChildren(pieFigure(entries, group, total, chartCaption(host)));
     }
 
@@ -1308,7 +1340,7 @@ export function initializeQualityMatrix() {
 
     function renderYears(selected, selectedGrades) {
         if (!yearHost) return;
-        const {years, legend} = qualityYearSummary(selected, selectedGrades, data.first_year ?? 2009, data.last_year);
+        const {years, legend} = qualityYearSummary(selected, selectedGrades, data.first_year ?? 2009, data.last_year, gradeGroups);
         const legendList = document.querySelector(".analysis-legend");
         if (legendList) legendList.replaceChildren(...legend.map(grade => {
             const item = node("li");
@@ -1318,7 +1350,7 @@ export function initializeQualityMatrix() {
         yearHost.replaceChildren(annualFigure(years, selectedGrades, chartCaption(yearHost)));
     }
 
-    const distributionGrades = [...grades].sort((left, right) =>
+    const distributionGrades = data.distribution_grades ?? [...grades].sort((left, right) =>
         (left.distribution_order ?? left.order) - (right.distribution_order ?? right.order));
     function render(selection, summary, drawFigures = true) {
         const ids = new Set();
@@ -1349,7 +1381,8 @@ export function initializeQualityMatrix() {
             const maximumMeasured = Math.max(0, ...[...gradeEntries, ...importanceEntries].map(({summary}) => summary.measured));
             renderDistribution(gradeHost, "grade", gradeEntries, total, maximumMeasured);
             renderDistribution(importanceHost, "importance", importanceEntries, total, maximumMeasured);
-            renderYears(selected, grades.filter(grade => selection.grades.has(grade.value)));
+            const selectedGroups = new Set([...selection.grades].map(code => gradeGroups[code] ?? code));
+            renderYears(selected, (data.distribution_grades ?? grades).filter(grade => selectedGroups.has(grade.value)));
             const undated = summary?.undated ?? selected.reduce((count, cell) =>
                 count + (cell.year === null ? cell.pages : 0), 0);
             const undatedLabel = document.querySelector("[data-undated-count]");
@@ -1359,6 +1392,9 @@ export function initializeQualityMatrix() {
             }
         }
 
+        const edits = !summary && authorRows.length && data.edit_counts
+            ? selectedEditCounts(data.edit_counts, ids)
+            : null;
         for (const {row, link, unit, pages, contributions} of authorRows) {
             const dialog = pages ? null : document.getElementById(link.getAttribute("aria-controls"));
             const name = row.dataset.matrixAuthor;
@@ -1370,10 +1406,33 @@ export function initializeQualityMatrix() {
             originalCells(row)[2].dataset.sort = String(count);
             const countUnit = data.labels[count === 1 ? "article_count_unit_one" : "article_count_unit"] ?? unit;
             link.replaceChildren(document.createTextNode(groupedNumber(count)), measurementUnit(countUnit));
+            const significant = summary ? null : row.querySelector("[data-significant-count]");
+            const significantLink = significant?.querySelector("a");
+            if (significantLink) {
+                const matching = new Set();
+                for (const [id] of contributions) {
+                    if (ids.has(String(id))) matching.add(id);
+                }
+                const significantUnit = data.labels[matching.size === 1 ? "article_count_unit_one" : "article_count_unit"] ?? unit;
+                significant.dataset.sort = String(matching.size);
+                significantLink.replaceChildren(document.createTextNode(groupedNumber(matching.size)), measurementUnit(significantUnit));
+            }
             const totals = summary
                 ? (Object.hasOwn(summary.author_totals || {}, name) ? summary.author_totals[name] : null)
                 : selectedAuthorTotals(contributions, ids, weights);
             if (totals) renderAuthorTotals(row, totals, data.labels);
+            if (edits) {
+                for (const [field, counts] of [
+                    ["[data-author-edit-count]", edits.counts],
+                    ["[data-author-edited-articles]", edits.articles],
+                ]) {
+                    const cell = row.querySelector(field);
+                    if (!cell) continue;
+                    const count = edits.observed ? counts.get(name) ?? 0 : null;
+                    cell.dataset.sort = count ?? "";
+                    cell.textContent = count == null ? "—" : (edits.partial ? "≥" : "") + groupedNumber(count);
+                }
+            }
         }
         const totalNode = document.querySelector("[data-matrix-total]");
         if (totalNode) totalNode.textContent = format(total);

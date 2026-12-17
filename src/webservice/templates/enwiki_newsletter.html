@@ -15,6 +15,13 @@
 {% macro status(item) -%}
   {% if item.status != 'published' %}<span class="metadata"> · {{ copy[item.status] }}</span>{% endif %}
 {%- endmacro %}
+{% macro issue_navigation() -%}
+  <nav class="translation-nav" aria-label="{{ copy.navigation }}">
+    {% if previous_issue %}<a href="/newsletter-enwiki/{{ previous_issue.date }}/" rel="prev">{{ copy.previous }}</a>{% endif %}
+    <a href="/newsletter-enwiki/#issue-{{ issue.date }}">{{ copy.directory }}</a>
+    {% if next_issue %}<a href="/newsletter-enwiki/{{ next_issue.date }}/" rel="next">{{ copy.next }}</a>{% endif %}
+  </nav>
+{%- endmacro %}
 {% block assets %}
 <link rel="stylesheet" href="{{ asset_url('enwiki_newsletter.css') }}">
 {% endblock %}
@@ -32,7 +39,8 @@
 {% block content %}
 {% if issue %}
   <article class="translation">
-    <p><a href="/newsletter-enwiki/#issue-{{ issue.date }}">{{ copy.back }}</a>{{ status(issue) }}</p>
+    {{ issue_navigation() }}
+    {% if issue.status != 'published' %}<p class="metadata">{{ copy[issue.status] }}</p>{% endif %}
     <p class="page-description">{{ credit }} <a href="{{ source }}{{ issue.date }}?action=history" hreflang="en">{{ copy.history }}</a></p>
     {% for section in issue.sections %}
       <section class="section-flat" aria-labelledby="{{ section.anchor }}" lang="{{ text_language }}">
@@ -56,7 +64,7 @@
         {% endfor %}
       </section>
     {% endfor %}
-    <a href="/newsletter-enwiki/#issue-{{ issue.date }}">{{ copy.back }}</a>
+    {{ issue_navigation() }}
   </article>
 {% else %}
   <p class="page-description">{{ copy.intro }} <a href="{{ source }}Index?oldid={{ archive.index_revision }}" hreflang="en">{{ copy.index }}</a></p>

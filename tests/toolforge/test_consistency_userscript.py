@@ -62,7 +62,7 @@ class TestConsistencyUserscript(TestCase):
             assert packet["action"]["original_text"] == repair["original_text"]
             assert packet["action"]["text"] == repair["text"]
             assert packet["action"]["edit_summary"].endswith(
-                " [[toolforge:aranami|🌊]]"
+                " [[toolforge:aranami|🌀]]"
             )
         assert repair_link(None, Interface("en")) is None
 
@@ -80,7 +80,7 @@ class TestConsistencyUserscript(TestCase):
             assert interface.text("consistency.userscript_note") in unescape(
                 output,
             )
-            assert 'href="/consistency-repair.user.js"' in output
+            assert 'href="/aranami-helper.user.js"' in output
             assert output.count(' consistency-review-action"') == 1
             table, dialog = output.split("</table>", 1)
             assert "cdx-message--block cdx-message--notice" in table
@@ -123,12 +123,12 @@ class TestConsistencyUserscript(TestCase):
                 None,
                 locale,
             )
-            assert 'href="/consistency-repair.user.js"' in checks
+            assert 'href="/aranami-helper.user.js"' in checks
         snapshot["consistency"]["section0_repairs"] = {}
         pending = render_consistency_checks(snapshot, None, None, "en")
         assert "consistency-review-action" not in pending
         assert "consistency-repair-diff" not in pending
-        assert 'href="/consistency-repair.user.js"' in pending
+        assert 'href="/aranami-helper.user.js"' in pending
 
     @staticmethod
     def test_legacy_only_cleanup_keeps_a_standalone_edit_action() -> None:
@@ -170,7 +170,7 @@ class TestConsistencyUserscript(TestCase):
         expected = review_repair(result, repair_id)
         assert expected is not None
         legacy_summary = expected["edit_summary"]
-        attributed = f"{legacy_summary} [[toolforge:aranami|🌊]]"
+        attributed = f"{legacy_summary} [[toolforge:aranami|🌀]]"
         selector = {"aranami-action-id": repair_id}
         with TemporaryDirectory() as directory:
             runtime = Path(directory) / "missing"
@@ -214,14 +214,18 @@ class TestConsistencyUserscript(TestCase):
                 )
                 assert denied.status_code == HTTPStatus.METHOD_NOT_ALLOWED
                 assert saved.call_count == 2
-                retained["edit_summary"] = attributed
-                assert (
-                    client.get(
-                        "/api/consistency-repair",
-                        params=selector,
-                    ).json()
-                    == action
-                )
+                for summary in (
+                    f"{legacy_summary} [[toolforge:aranami|🌊]]",
+                    attributed,
+                ):
+                    retained["edit_summary"] = summary
+                    assert (
+                        client.get(
+                            "/api/consistency-repair",
+                            params=selector,
+                        ).json()
+                        == action
+                    )
             assert not runtime.exists()
 
     @staticmethod
@@ -287,11 +291,15 @@ class TestConsistencyUserscript(TestCase):
 
     @staticmethod
     def test_install_asset_is_fixed_readable_and_uses_no_save_action() -> None:
-        """Serve the same complete userscript from its install URL."""
+        """Serve current code to both install and update URLs."""
         with TemporaryDirectory() as directory:
             client = TestClient(server.create_app(Path(directory)))
-            response = client.get("/consistency-repair.user.js")
+            response = client.get("/aranami-helper.user.js")
+            legacy = client.get("/consistency-repair.user.js")
             assert response.status_code == HTTPStatus.OK
+            assert legacy.status_code == HTTPStatus.OK
+            assert legacy.content == response.content
+            assert legacy.headers["ETag"] == response.headers["ETag"]
             assert response.headers["Content-Type"].startswith(
                 "text/javascript",
             )
@@ -302,8 +310,27 @@ class TestConsistencyUserscript(TestCase):
                 re.MULTILINE,
             )
             assert versions == [project_version()]
+            assert re.findall(
+                r"^// @name[ \t]+(\S+)$", response.text, re.MULTILINE
+            ) == ["aranami-helper"]
+            assert re.findall(
+                r"^// @namespace[ \t]+(\S+)$", response.text, re.MULTILINE
+            ) == ["https://aranami.toolforge.org/"]
+            assert (
+                re.findall(
+                    r"^// @(?:download|update)URL[ \t]+(\S+)$",
+                    response.text,
+                    re.MULTILINE,
+                )
+                == ["https://aranami.toolforge.org/aranami-helper.user.js"] * 2
+            )
             assert re.search(
                 r"^// @match[ \t]+https://aranami\.toolforge\.org/checks/\*$",
+                response.text,
+                re.MULTILINE,
+            )
+            assert re.search(
+                r"^// @match[ \t]+https://aranami\.toolforge\.org/newsletter/\*$",
                 response.text,
                 re.MULTILINE,
             )

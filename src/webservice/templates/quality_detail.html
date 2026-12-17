@@ -32,9 +32,10 @@
         · {{ t.quality_authorship.period_hint }}
       </p>
     {% endif %}
-    {% if controls is defined %}<div data-quality-page="author" data-page="{{ page }}" data-total="{{ total }}" data-size="{{ size }}" data-controls='{{ controls | tojson }}' data-path="{{ path }}" data-loading-page="{{ t.quality_analysis.loading_page }}" data-failed="{{ t.quality_analysis.page_failed }}">{{ native_quality_pager(dialog_title) }}{% endif %}
-    {{ author_statistics(articles, dialog_title, dialog_id, unfiltered=author_info) }}
-    {% if controls is defined %}</div>{% endif %}
+    {% set list_title = t.quality_authorship.significant_article_list if author_info else dialog_title %}
+    {% if controls is defined %}<div data-quality-page="author" data-page="{{ page }}" data-total="{{ total }}" data-size="{{ size }}" data-controls='{{ controls | tojson }}' data-path="{{ path }}" data-loading-page="{{ t.quality_analysis.loading_page }}" data-failed="{{ t.quality_analysis.page_failed }}">{% endif %}
+    {{ author_statistics(articles, list_title, dialog_id, unfiltered=author_info) }}
+    {% if controls is defined %}<div class="ui-table__footer">{{ native_quality_pager(list_title) }}</div></div>{% endif %}
   {% endcall %}
   {% endif %}
 </main>

@@ -5,9 +5,9 @@
     {{ info_chip(card.review_status) }}
   </header>
   {% if section.is_review %}
-    {% if card.review_link or card.review_dates or card.review_counts or card.review_section_size %}
+    {% if card.review_link or card.review_dates or card.review_counts %}
     <ul class="reader-metadata" role="list">
-      {% with size_class="review-section-size" %}{% include "includes/review_indicators.html" %}{% endwith %}
+      {% include "includes/review_indicators.html" %}
     </ul>
     {% endif %}
   {% elif card.rankings %}

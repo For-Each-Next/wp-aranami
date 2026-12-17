@@ -247,6 +247,10 @@ the topic and `extract` holds the default excerpt. Older rows without
 either map remain readable. HTML and intermediate opening text stay out
 of both reports.
 
+Legacy review and discussion rows may contain a section byte count.
+Readers discard the field on load. New parser caches and reports retain
+comment and participant counts and the recorded reply times.
+
 The private discussion parser cache can also hold a signed GAR decision
 alongside the topics from the same verified talk revision. Rebuild older
 discussion and alert parser caches on the next collection. Readers keep
@@ -328,6 +332,40 @@ separate creator observation for the exact article head. Never infer
 an editor from the order of the public contributor list. Missing or
 restricted actors remain unknown. Existing reports without the optional
 editor field stay readable until refreshed.
+
+The same Chinese projection saves annual counts and prose samples through
+the selected article head. It reads each timeline and prose shard once per
+refresh. Grade spans use the selected talk page and head, a matching
+visibility version and an observation no newer than the article cohort.
+Store the grade codes and UTC span boundaries only. Unavailable series
+leave the other detail fields usable. Replacing or withdrawing the report
+also replaces or withdraws the embedded chart evidence.
+
+The Chinese current-authorship `editors` table binds each public
+editor list to an exact article page and revision ID. Keep its
+names-only Parquet schema readable by prior source generations.
+The separate `state/article-editor-counts/` checkpoint holds
+`edit_counts` as a list of positive integers in the same order as
+`public_editors`. Count only revisions with public text and a public
+actor, including publicly named anonymous edits. This private state
+path stays outside the public dataset preview and activity namespaces,
+including after code rollback. The paired empty lists confirm zero
+publicly named edits.
+
+Publish the primary editor names and count checkpoint under the same
+primary writer lock. Bind counts to the selected primary report
+generation and a settled revision restriction epoch. Accept only
+counts for matching exact heads and editor names. An unavailable or
+superseded checkpoint leaves counts null while the collector retries.
+Keep only the latest count checkpoint. An older source can continue
+writing the primary report, and selecting a new primary generation
+expires counts retained before the rollback.
+
+The [current quality projection](../../src/data/articles/current_quality.py)
+matches the article head before publishing `public_editors` and the
+`edit_counts` map in the article's metadata. An empty map confirms
+zero publicly named edits. An absent map leaves counts unknown. A
+changed head or a visibility withdrawal retires the matching facts.
 
 ### Daily contributions in the Chinese directory
 
@@ -426,13 +464,23 @@ Verify coverage from the tables. A cursor alone only records progress.
 For both projects, a hidden, missing or blank actor has null `user` and
 `user_id`. Readers verify the saved digest before normalizing blank names.
 The revision remains in the history with its original timestamp, parent
-and text visibility. Creator and editor lookups apply the same rule when
-reading the Replica directly. A known history without public actors has
-an empty editor list. Missing history leaves the editor list unknown.
+and text visibility. Schema 2 records `user_hidden` from the public
+Replica's suppression flag. Schema 1 remains readable. Preserve its
+public actor observations and recheck ambiguous histories in the bounded
+reconciliation sweep or when replay needs them. Creator and editor lookups
+apply the same public-name rule when reading the Replica directly. A known
+history without public actors has an empty editor list. Missing history
+leaves the editor list unknown. During rollback an earlier source rebuilds
+a schema 2 page cache on demand through the existing recovery path.
 
 [Attribution checkpoints](../../src/data/articles/attribution_checkpoints.py)
 use `data/attribution-checkpoints/<wiki>/<shard>/<page_id>.zst`. Both shard by
-the low byte of the page ID in lowercase hex.
+the low byte of the page ID in lowercase hex. Replay reuses the unchanged
+public token prefix and drops omitted revisions from new checkpoints. Its
+virtual owner has a reserved key with a null public name. Keep the existing
+scoring contract and retained reports while new and retried targets use the
+updated replay. Ordinary reconciliation retires affected history proofs a
+page at a time.
 
 ### Daily edit counts
 

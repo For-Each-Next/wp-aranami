@@ -21,7 +21,11 @@ from sqlalchemy.exc import SQLAlchemyError
 from data.articles import rating_history as store
 from data.articles.assessment_facts import BannerFacts
 from data.revisions import RevisionStore
-from shared.assessment_profiles import assessment_profile
+from shared.assessment_profiles import (
+    ZHWIKI_WPBS_REFORM,
+    assessment_profile,
+    video_games_history_grade,
+)
 from shared.sources.assessment_history import (
     HistoryBudget,
     read_talk_revision_batches,
@@ -53,6 +57,7 @@ if TYPE_CHECKING:
     from shared.sources.assessment_history import HistoricalRevision
 
 _LOG = logging.getLogger(__name__)
+_AUTOMATIC_CLASSES = {"列表", "小作品", "未评"}
 
 
 def _members(
@@ -69,11 +74,7 @@ def _members(
     return (
         membership
         .with_columns(
-            profile.expression(
-                "pa_class",
-                "class",
-                preserve_unknown=False,
-            ).alias("grade"),
+            video_games_history_grade().alias("grade"),
         )
         .filter(
             (pl.col("page_namespace") == 0)
@@ -137,32 +138,51 @@ def _advance_revision(
     revision: HistoricalRevision,
     title: str,
     grade: str | None,
+    *,
+    observed_at: dt.datetime,
 ) -> EntryProgress:
-    """Advance the proof and explain an automatic List mismatch.
+    """Advance the proof while retaining uncertain automatic dates.
 
     Returns:
         The proof state after applying title-specific rules.
     """
+    at_head = state.cursor_revision is None
+    automatic = (
+        state.target in _AUTOMATIC_CLASSES
+        and grade is not None
+        and not grade
+        and (observed_at if at_head else revision.timestamp)
+        >= ZHWIKI_WPBS_REFORM
+    )
     state = advance(
         state,
         AssessmentRevision(
             revision.revision_id,
             revision.parent_id,
             revision.timestamp,
-            resolved_class(grade),
+            None if automatic else resolved_class(grade),
         ),
     )
+    if automatic and state.reason == "unknown_interval":
+        if not at_head:
+            return replace(state, reason="automatic_interval")
+        return replace(
+            state,
+            status="unavailable",
+            reason=(
+                "automatic_grade"
+                if state.target != "列表"
+                else "automatic_list"
+                if re.search(LIST_TITLE_PATTERN, title)
+                else "cohort_mismatch"
+            ),
+        )
     if (
         state.reason == "cohort_mismatch"
         and state.target == "列表"
         and re.search(LIST_TITLE_PATTERN, title)
     ):
-        return replace(
-            state,
-            reason="automatic_list"
-            if grade is not None and not grade
-            else "list_cohort_mismatch",
-        )
+        return replace(state, reason="list_cohort_mismatch")
     return state
 
 
@@ -193,6 +213,7 @@ def _attempt(
             revision,
             member["title"],
             parse(member["talk_page_id"], revision),
+            observed_at=member["observed_at"],
         )
         if state.stopped:
             break
@@ -331,6 +352,7 @@ def _scan(
                     revision,
                     member["title"],
                     parse(page, revision),
+                    observed_at=member["observed_at"],
                 )
     except OSError, ValueError, SQLAlchemyError:
         if attempted or selected_base(site.dbName()) is not None:
@@ -453,6 +475,8 @@ def refresh_rating_history(  # ruff: ignore[too-many-arguments] - Explicit sourc
                         "cohort_mismatch",
                         "list_cohort_mismatch",
                         "automatic_list",
+                        "automatic_grade",
+                        "automatic_interval",
                     ])
                 ).fill_null(value=True)
                 & pl.col("talk_page_id").is_not_null()

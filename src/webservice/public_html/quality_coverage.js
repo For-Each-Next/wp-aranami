@@ -46,6 +46,8 @@ export function initializeQualityCoverage() {
     const loading = dialog.querySelector("[data-coverage-loading]");
     const table = body.closest("table");
     const tableRegion = table.closest(".table-scroll") || table;
+    const tableHeader = dialog.querySelector(".ui-table__header");
+    const tableTitle = tableHeader.querySelector(".ui-table__header__caption");
     const lookupColumn = table.querySelector("[data-coverage-status-column], [data-coverage-date-column]");
     const headings = Array.from(table.tHead?.rows[0].cells ?? []);
     let columnSettings;
@@ -122,7 +124,8 @@ export function initializeQualityCoverage() {
             const link = node("a", label);
             link.href = `https://zh.wikipedia.org/wiki/${encodeURIComponent(title.replaceAll(" ", "_"))}`;
             titleCell.append(link);
-            const ordinal = node("td", groupedNumber(range.start + index + 1));
+            const ordinal = node("th", groupedNumber(range.start + index + 1));
+            ordinal.scope = "row";
             ordinal.className = "analysis-number";
             row.append(ordinal, titleCell);
             if (kind === "total") {
@@ -152,10 +155,10 @@ export function initializeQualityCoverage() {
         if (headings.length && columnSettings?.dataset.columnSettings !== "coverage-" + kind) {
             for (const heading of dialog.querySelectorAll("[data-coverage-comparison-column]")) heading.hidden = kind !== "total";
             if (lookupColumn) lookupColumn.hidden = kind === "total";
-            columnSettings = initializeDetailColumns(table, "coverage-" + kind, nav,
+            columnSettings = initializeDetailColumns(table, "coverage-" + kind, tableHeader,
                 headings.filter((heading, index) => index < 2 || !heading.hidden));
         }
-        if (columnSettings) columnSettings.hidden = !total;
+        tableHeader.hidden = total === 0;
         empty.hidden = total > 0;
         empty.textContent = labels.no_missing;
         if (kind === "total") {
@@ -184,7 +187,7 @@ export function initializeQualityCoverage() {
             pager.setLoading(true, button);
         } else {
             tableRegion.hidden = true;
-            if (columnSettings) columnSettings.hidden = true;
+            tableHeader.hidden = true;
             nav.hidden = true;
             empty.hidden = true;
             loading.hidden = false;
@@ -237,6 +240,8 @@ export function initializeQualityCoverage() {
                 opener = control;
                 committed = undefined;
                 dialog.querySelector(".ui-dialog__header__title").textContent = title;
+                tableTitle.textContent = table.caption.textContent = title;
+                nav.setAttribute("aria-label", title);
                 chooseRows();
                 page = 1;
                 dialog.showModal();

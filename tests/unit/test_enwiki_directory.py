@@ -14,6 +14,7 @@ from wiki_fixtures import OfflineSite
 
 from data import project_data
 from data.articles import assessment_comparison, enwiki_directory as store
+from data.articles.authorship_store import HIDDEN_EDITOR
 from shared.sources import revisions
 from shared.sources.quarry.revisions import ArticleRevision
 from shared.sources.revisions import RevisionContent
@@ -94,6 +95,57 @@ def _replay_history() -> tuple[
 
 class EnglishDirectoryCollectionTests(TestCase):
     """Verify the path from saved English members to published facts."""
+
+    def test_hidden_editor_bytes_keep_complete_proof(self) -> None:
+        """Count measured work apart from known editors."""
+        runtime = Path(self.enterContext(TemporaryDirectory()))
+        history, _ = _replay_history()
+        local = local_authorship.LocalAuthorship(
+            pl.DataFrame(
+                [
+                    ("83", _STAMP.date(), 9, "Public"),
+                    (HIDDEN_EDITOR, _STAMP.date(), 11, "hidden"),
+                    (HIDDEN_EDITOR, _STAMP.date(), 11, "text"),
+                ],
+                schema=local_authorship.TOKEN_SCHEMA,
+                orient="row",
+            ),
+            "Public hidden text",
+            {"83": "Arcade Lead"},
+            history[0],
+            history[-1],
+        )
+        proof = directory._authorship(  # ruff: ignore[private-member-access]
+            OfflineSite("en", "wikipedia"), {"list_prose": False}, local
+        )
+        row = {
+            **proof,
+            "page_id": 17,
+            "rev_id": 28,
+            "list_prose": False,
+            "scope_at": _STAMP,
+            "checked_at": _STAMP,
+        }
+        store.checkpoint(
+            runtime,
+            "attribution",
+            pl.DataFrame([row], schema=store.empty("attribution").schema),
+        )
+        saved = store.read(runtime, "attribution").row(0, named=True)
+        assert saved["total"] == {
+            "editors": 1,
+            "words": 3,
+            "bytes": 16,
+            "raw_bytes": 16,
+        }
+        assert saved["other"] == {
+            "editors": 0,
+            "words": 2,
+            "bytes": 10,
+            "raw_bytes": 10,
+        }
+        assert [row["editor"] for row in saved["contributors"]] == ["83"]
+        assert [row["editor"] for row in saved["contribution_days"]] == ["83"]
 
     def test_collect_and_reuse_public_revision(self) -> None:
         """Resume stored history and credit the editor who wrote it."""

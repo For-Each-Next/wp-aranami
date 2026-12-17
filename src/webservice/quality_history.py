@@ -545,7 +545,7 @@ def _event_table(
                     article_title(row["title"], interface),
                 ),
                 "date": row["date"],
-                "date_label": interface.date(row["date"], compact=True)
+                "date_label": interface.table_date(row["date"])
                 if row["date"]
                 else interface.text("quality_history.unknown_date"),
                 "action": interface.text(f"quality_history.{row['action']}"),
@@ -647,7 +647,7 @@ def _article_entry(
         else importance_label(importance, interface),
         "importance_color": assessment_color(importance, "importance"),
         "listed_date": date,
-        "listed_date_label": interface.date(date, compact=True)
+        "listed_date_label": interface.table_date(date)
         if date
         else interface.text("quality_history.unknown_date"),
         "workgroups": [groups[key] for key in row["workgroups"]],

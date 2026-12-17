@@ -55,6 +55,22 @@ export function formatPageRange(template, start, end, total) {
         .replace("{total}", groupedNumber(total));
 }
 
+function pageIcon(action) {
+    const sheet = document.body?.dataset.tablePageIcons || "/assets/icons/report-icons.svg";
+    const namespace = "http://www.w3.org/2000/svg";
+    const wrapper = document.createElement("span");
+    wrapper.className = "ui-icon";
+    wrapper.setAttribute("aria-hidden", "true");
+    const icon = document.createElementNS(namespace, "svg");
+    icon.setAttribute("viewBox", "0 0 20 20");
+    icon.setAttribute("focusable", "false");
+    const use = document.createElementNS(namespace, "use");
+    use.setAttribute("href", sheet + "#page-" + action);
+    icon.append(use);
+    wrapper.append(icon);
+    return wrapper;
+}
+
 /** Create the standard browser pager with localized labels and size options. */
 export function createLocalPager(title, sizes, labels) {
     const nav = document.createElement("nav");
@@ -81,10 +97,12 @@ export function createLocalPager(title, sizes, labels) {
     actions.className = "ui-table-pager__end";
     for (const action of pageActions) {
         const button = document.createElement("button");
-        button.className = "ui-button";
+        button.className = "ui-button ui-button--icon-only";
         button.type = "button";
         button.dataset.pageAction = action;
-        button.textContent = labels[action];
+        button.setAttribute("aria-label", labels[action]);
+        button.title = labels[action];
+        button.append(pageIcon(action));
         actions.append(button);
         if (action === "previous") actions.append(createPageNumber(labels.pageNumber, labels.goToPage));
     }
@@ -191,7 +209,13 @@ function attachPager(table, labels) {
     function render() {
         if (!nav.isConnected) {
             const wrapper = table.closest(".table-scroll, .ui-table__table-wrapper") || table;
-            wrapper.before(nav);
+            if (table.matches(".operations-table, .publication-table")) wrapper.before(nav);
+            else {
+                const footer = document.createElement("div");
+                footer.className = "ui-table__footer";
+                footer.append(nav);
+                wrapper.after(footer);
+            }
         }
         const rows = [...table.tBodies].flatMap(body => [...body.rows]);
         const range = pageWindow(page, Number(pager.size.value), rows.length);
@@ -252,7 +276,7 @@ export function initializeTablePagers() {
             for (const node of record.removedNodes) {
                 if (node.nodeType !== 1) continue;
                 if (!node.isConnected) watchPagers(node, "unobserve");
-                if (node.classList.contains("ui-table-pager")) {
+                if (node.matches(".ui-table-pager, .ui-table__footer")) {
                     const table = record.target.querySelector("table");
                     if (table) dirty.add(table);
                 }

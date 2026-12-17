@@ -98,10 +98,20 @@ available. Each link opens the latest available data for its issue.
 **Get explicit maintainer authorization before any live change.** Use
 **View page** to compare the target and **Copy code** to copy its whole draft.
 If clipboard access fails, the browser selects the source for Ctrl+C or
-Command+C. **Edit page** opens the wiki editor with an attributed summary.
-Paste and merge the reviewed changes manually. Preview and inspect the
-diff before saving. Updating `Module:PJ:VG/NL/data` is a
-separate editorial action.
+Command+C. With [aranami-helper](https://aranami.toolforge.org/aranami-helper.user.js)
+installed in Tampermonkey, choose **Edit page** to put the selected issue, subpage and
+data date's complete draft into the matching Chinese Wikipedia source editor
+and open its native diff. The prepared summary attributes the draft's data
+date and ends with `[[toolforge:aranami|🌀]]`.
+
+The helper transfers the exact displayed draft, including its displayed line
+breaks, in a short-lived, single-use browser ticket. It checks the title, namespace, native full-page
+source form, current revision and untouched editor fields. An existing
+editor draft, conflict or mismatched target stops the handoff. Review and
+merge the changes in the diff before choosing whether to save. The helper
+only opens the diff. Without the helper, **Edit page** opens the normal
+editor with an attributed summary for manual pasting. Updating
+`Module:PJ:VG/NL/data` is a separate editorial action.
 
 ## If the preview fails
 

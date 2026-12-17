@@ -165,6 +165,7 @@ def _advance_heads(
             None,
             row["page_minor"],
             None if row["page_deleted"] & 1 else row["page_length"],
+            user_hidden=bool(row["page_deleted"] & 4),
         )
         revision_history.update(
             runtime, wiki, page_id, partial(_apply_head, head)

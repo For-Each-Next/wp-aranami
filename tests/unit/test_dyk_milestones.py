@@ -159,6 +159,9 @@ class DykMilestoneTests(TestCase):
                 return_value=[TalkPage(11, 100, _TEXT)],
             ) as download,
             patch.object(
+                dyks, "current_title_revisions", return_value={}
+            ) as board_lookup,
+            patch.object(
                 Replica, "query", side_effect=AssertionError("extra SQL")
             ) as query,
         ):
@@ -205,6 +208,9 @@ class DykMilestoneTests(TestCase):
         assert second.content_unchanged
         assert second.result.provenance["observed_at"] == later.isoformat()
         download.assert_called_once_with(self.site, [11])
+        board_lookup.assert_called_once_with(
+            self.site, [dyks._NOMINATION_BOARD]
+        )
         query.assert_not_called()
 
     def test_preview_keeps_production_bytes_unchanged(self) -> None:

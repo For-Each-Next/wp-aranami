@@ -2,6 +2,7 @@
 const tableColumns = new WeakMap();
 const sourceCells = new WeakMap();
 const tabColumns = new Map();
+let columnDialogNumber = 0;
 
 /** Recover canonical field positions even when a cached row was cloned after a move. */
 export function originalCells(row) {
@@ -17,13 +18,18 @@ function validColumns(selection, fields) {
         new Set(selection).size === selection.length && selection.every(index => fields.includes(index));
 }
 
-function readColumns(key, fields, defaults) {
-    let saved = tabColumns.get(key);
-    if (!saved) {
-        try {saved = JSON.parse(sessionStorage.getItem(key));}
-        catch {return defaults;}
-    }
-    return validColumns(saved, fields) ? saved : defaults;
+function readColumns(key, fields, defaults, legacyKey) {
+    try {
+        const preference = name => tabColumns.get(name) ?? JSON.parse(sessionStorage.getItem(name));
+        const saved = preference(key);
+        if (validColumns(saved, fields)) return saved;
+        if (saved === null && legacyKey) {
+            const legacy = preference(legacyKey);
+            // Carry customized Chinese contributor selections across newly added fields.
+            if (validColumns(legacy, fields.slice(0, 6)) && legacy.join(" ") !== "1 2 3 5 6") return legacy;
+        }
+    } catch { /* Keep the panel usable without session storage. */ }
+    return defaults;
 }
 
 /** Keep hidden cells in their slots and reorder the actual visible cells for assistive technology. */
@@ -74,9 +80,35 @@ function fieldList(parent, title) {
     return list;
 }
 
+function tableHeader(panel, table) {
+    const wrapper = table.closest(".ui-table__table-wrapper, .table-scroll");
+    const before = wrapper || table;
+    let header = panel.closest(".ui-table__header");
+    if (!header && before.previousElementSibling?.matches(".ui-table__header"))
+        header = before.previousElementSibling;
+    if (!header) {
+        header = element("div", "ui-table__header");
+        before.before(header);
+    }
+    let caption = header.querySelector(".ui-table__header__caption");
+    const name = table.caption?.textContent.trim() || caption?.textContent.trim() ||
+        table.getAttribute("aria-label") || wrapper?.getAttribute("aria-label");
+    if (name && !table.caption) {
+        const tableCaption = table.createCaption();
+        tableCaption.className = "visually-hidden";
+        tableCaption.textContent = name;
+    }
+    if (name && !caption) {
+        caption = element("span", "ui-table__header__caption", name);
+        caption.setAttribute("aria-hidden", "true");
+        header.prepend(caption);
+    }
+    if (!header.contains(panel)) header.append(panel);
+    return caption;
+}
+
 const columnIcons = {
-    top: "page-first", up: "arrow-up", down: "arrow-down", bottom: "page-last",
-    remove: "page-next", add: "page-previous",
+    up: "arrow-up", down: "arrow-down", remove: "page-next", add: "page-previous",
 };
 
 function columnIcon(sheet, symbol) {
@@ -93,23 +125,93 @@ function columnIcon(sheet, symbol) {
 }
 
 /** Keep the ordinal out of the movable list and preserve every other field's relative order. */
-function moveColumn(visible, index, action) {
+function moveColumn(visible, index, action, target) {
     const position = visible.indexOf(index);
     if (action === "add") return [...visible, index];
     if (action === "remove") return visible.filter(field => field !== index);
-    const targets = {top: 0, up: position - 1, down: position + 1, bottom: visible.length - 1};
-    const target = targets[action];
-    if (position < 0 || target < 0 || target >= visible.length || target === undefined) return visible;
+    if (action === "up") target = position - 1;
+    if (action === "down") target = position + 1;
+    if (!Number.isInteger(target) || position < 0 || target < 0 || target >= visible.length || target === position)
+        return visible;
     const next = visible.slice();
     next.splice(position, 1);
     next.splice(target, 0, index);
     return next;
 }
 
+/** Show the drop position and save the order only when the pointer finishes inside the visible list. */
+function initializeColumnDrag(list, change) {
+    let active, marker;
+
+    function clearMarker() {
+        marker?.removeAttribute("data-column-drop");
+        marker = undefined;
+    }
+
+    function cancel() {
+        if (!active) return;
+        const {handle, pointerId} = active;
+        active = undefined;
+        handle.removeAttribute("data-column-dragging");
+        clearMarker();
+        if (handle.hasPointerCapture(pointerId)) handle.releasePointerCapture(pointerId);
+    }
+
+    function destination({clientX, clientY}) {
+        const bounds = list.getBoundingClientRect();
+        if (clientX < bounds.left || clientX > bounds.right || clientY < bounds.top || clientY > bounds.bottom) return;
+        const rows = [...list.children].filter(row => row !== active.row);
+        const before = rows.findIndex(row => {
+            const box = row.getBoundingClientRect();
+            return clientY < box.top + box.height / 2;
+        });
+        const position = before < 0 ? rows.length : before;
+        if (list.children[position] === active.row) return;
+        return {position, row: rows[before] ?? rows.at(-1), side: before < 0 ? "after" : "before"};
+    }
+
+    list.addEventListener("pointerdown", event => {
+        const handle = event.target.closest("[data-column-drag]");
+        if (!handle || handle.hidden || !event.isPrimary || event.button !== 0 || active) return;
+        event.preventDefault();
+        handle.setPointerCapture(event.pointerId);
+        handle.setAttribute("data-column-dragging", "");
+        active = {handle, row: handle.closest("li"), pointerId: event.pointerId};
+    });
+    list.addEventListener("pointermove", event => {
+        if (event.pointerId !== active?.pointerId) return;
+        clearMarker();
+        const drop = destination(event);
+        if (drop) {
+            marker = drop.row;
+            marker.setAttribute("data-column-drop", drop.side);
+        }
+    });
+    list.addEventListener("pointerup", event => {
+        if (event.pointerId !== active?.pointerId) return;
+        const index = Number(active.handle.dataset.columnDrag);
+        const drop = destination(event);
+        cancel();
+        if (drop) change(index, "drag", drop.position);
+    });
+    for (const type of ["pointercancel", "lostpointercapture"]) {
+        list.addEventListener(type, event => {
+            if (event.pointerId === active?.pointerId) cancel();
+        });
+    }
+    return cancel;
+}
+
 function columnChoice(index, heading, labels, sheet, change) {
     const item = element("li");
     const name = heading.textContent.trim();
     const label = element("span", "column-name", name);
+    const handle = element("span", "column-drag-handle");
+    handle.dataset.columnDrag = index;
+    handle.setAttribute("aria-hidden", "true");
+    if (labels.drag) handle.title = labels.drag.replace("{column}", name);
+    handle.append(columnIcon(sheet, "drag-vertical"));
+    label.prepend(handle);
     if (heading.title) {
         const help = element("span", "analysis-contribution-help");
         help.dataset.columnHelp = index;
@@ -132,16 +234,17 @@ function columnChoice(index, heading, labels, sheet, change) {
         button.addEventListener("click", () => change(index, action));
         buttons[action] = button;
     }
-    const {add, remove, top, up, down, bottom} = buttons;
+    const {add, remove, up, down} = buttons;
     function update(position, total) {
+        handle.hidden = position < 0 || total < 2;
         if (position < 0) {
             actions.replaceChildren(add);
             return;
         }
         remove.disabled = total === 1;
-        top.disabled = up.disabled = position === 0;
-        down.disabled = bottom.disabled = position === total - 1;
-        actions.replaceChildren(top, up, down, bottom, remove);
+        up.disabled = position === 0;
+        down.disabled = position === total - 1;
+        actions.replaceChildren(up, down, remove);
     }
     function focus(action) {
         if (action === "remove") add.focus();
@@ -159,7 +262,7 @@ export function initializeTableColumns(panel, table, headings) {
     const id = panel.dataset.columnSettings;
     if (previous?.id === id) return;
     previous?.observer.disconnect();
-    headings ??= Array.from(table.tHead.rows[0].cells);
+    headings ??= Array.from(originalCells(table.tHead.rows[0]));
     const names = headings.map(heading => heading.textContent.trim());
     const numbered = names[0] === "#";
     const fields = names.map((_, index) => index).slice(Number(numbered));
@@ -167,15 +270,28 @@ export function initializeTableColumns(panel, table, headings) {
     initializeTableTooltips();
     const raw = panel.dataset.columnDefaults?.trim() ? panel.dataset.columnDefaults.split(/\s+/).map(Number) : undefined;
     const defaults = validColumns(raw, fields) ? raw : fields;
-    const key = ["aranami-columns", location.pathname.split(/\/(?:directory|resources)\//)[0], id, fields.length].join(":");
-    let visible = readColumns(key, fields, defaults);
+    const path = panel.dataset.columnPath || location.pathname.split(/\/(?:directory|resources)\//)[0];
+    const prefix = ["aranami-columns", path, id].join(":");
+    const key = `${prefix}:${fields.length}`;
+    const legacyKey = id === "contributors" && /^\/article-list\/?$/.test(path) && fields.length > 6
+        ? `${prefix}:6`
+        : null;
+    let visible = readColumns(key, fields, defaults, legacyKey);
     const labels = JSON.parse(panel.dataset.columnLabels);
-    const accordion = element("details", "cdx-accordion cdx-accordion--separation-outline");
-    const summary = element("summary");
-    const header = element("strong", "cdx-accordion__header");
-    header.append(element("span", "cdx-accordion__header__title", labels.title));
-    summary.append(header);
-    const content = element("div", "cdx-accordion__content");
+    const dialog = element("dialog", "ui-dialog table-columns-dialog");
+    if (typeof dialog.showModal !== "function") return;
+    dialog.id = `table-columns-${++columnDialogNumber}`;
+    dialog.dataset.columnDialog = "";
+    const heading = element("h2", "ui-dialog__header__title", labels.title);
+    heading.id = dialog.id + "-heading";
+    dialog.setAttribute("aria-labelledby", heading.id);
+    const header = element("header", "ui-dialog__header");
+    const close = element("button", "ui-button ui-dialog__header__close-button", "×");
+    close.type = "button";
+    close.autofocus = true;
+    close.setAttribute("aria-label", labels.close || "Close");
+    header.append(heading, close);
+    const content = element("div", "ui-dialog__body");
     const groups = element("div", "column-groups");
     const selected = fieldList(groups, labels.visible);
     const hidden = fieldList(groups, labels.hidden);
@@ -185,9 +301,32 @@ export function initializeTableColumns(panel, table, headings) {
     const status = element("span", "visually-hidden");
     status.setAttribute("role", "status");
     content.append(groups, reset, status);
-    accordion.append(summary, content);
+    dialog.append(header, content);
+    const adjust = element("button", "cdx-button", labels.adjust || labels.title);
+    adjust.type = "button";
+    adjust.dataset.columnAdjust = "";
+    adjust.setAttribute("aria-haspopup", "dialog");
+    adjust.setAttribute("aria-controls", dialog.id);
+    const caption = tableHeader(panel, table);
+    if (caption) {
+        caption.id ||= dialog.id + "-caption";
+        adjust.setAttribute("aria-describedby", caption.id);
+    }
     const choices = new Map(fields.map(index =>
         [index, columnChoice(index, headings[index], labels, panel.dataset.columnIcons, change)]));
+    const cancelDrag = initializeColumnDrag(selected, change);
+    adjust.addEventListener("click", () => {
+        adjust.focus({preventScroll: true});
+        dialog.showModal();
+    });
+    close.addEventListener("click", () => dialog.close());
+    dialog.addEventListener("close", () => {
+        if (dialog.open) return;
+        cancelDrag();
+        const focused = document.activeElement;
+        if (focused === document.body || dialog.contains(focused))
+            adjust.focus({preventScroll: true});
+    });
     const apply = () => displayColumns(table, headings, visible, numbered);
 
     function render() {
@@ -201,18 +340,25 @@ export function initializeTableColumns(panel, table, headings) {
     }
 
     function save() {
+        cancelDrag();
         tabColumns.set(key, visible);
         try {sessionStorage.setItem(key, JSON.stringify(visible));}
         catch { /* Keep the current document usable with storage disabled. */ }
         render();
     }
 
-    function change(index, action) {
-        const updated = moveColumn(visible, index, action);
-        if (!validColumns(updated, fields)) return;
+    function change(index, action, target) {
+        const updated = moveColumn(visible, index, action, target);
+        if (updated === visible || !validColumns(updated, fields)) return;
+        const focused = selected.contains(document.activeElement) ? document.activeElement : null;
         visible = updated;
         save();
-        choices.get(index).focus(action);
+        if (action === "drag") {
+            const focusTarget = focused?.disabled
+                ? focused.closest("li").querySelector(".column-actions button:not(:disabled)")
+                : focused;
+            focusTarget?.focus({preventScroll: true});
+        } else choices.get(index).focus(action);
         const place = visible.indexOf(index);
         status.textContent = (place < 0 ? labels.removed : labels.position)
             .replace("{column}", names[index]).replace("{position}", place + 1).replace("{total}", visible.length);
@@ -223,7 +369,7 @@ export function initializeTableColumns(panel, table, headings) {
         save();
         status.textContent = labels.restored;
     });
-    panel.replaceChildren(accordion);
+    panel.replaceChildren(adjust, dialog);
     panel.hidden = false;
     render();
     const observer = new MutationObserver(apply);
@@ -238,7 +384,7 @@ export function refreshTableColumns(table) {
 }
 
 /** Share labels between related detail views and avoid embedding them in every row. */
-export function initializeDetailColumns(table, key, before, headings) {
+export function initializeDetailColumns(table, key, before, headings, defaults) {
     if (!table?.tHead || !before) return;
     const source = document.querySelector("[data-column-labels][data-column-icons]");
     if (!source) return;
@@ -246,7 +392,12 @@ export function initializeDetailColumns(table, key, before, headings) {
     panel.dataset.columnLabels = source.dataset.columnLabels;
     panel.dataset.columnIcons = source.dataset.columnIcons;
     panel.dataset.columnSettings = key;
-    if (!panel.parentNode) before.before(panel);
+    if (defaults) panel.dataset.columnDefaults = defaults;
+    else delete panel.dataset.columnDefaults;
+    if (!panel.parentNode) {
+        if (before.matches?.(".ui-table__header")) before.append(panel);
+        else before.before(panel);
+    }
     initializeTableColumns(panel, table, headings);
     return panel;
 }
@@ -270,7 +421,9 @@ function resetDateTooltip(event) {
     if (note.hasAttribute("data-column-help")) {
         const bounds = note.getBoundingClientRect();
         const height = parseFloat(getComputedStyle(note, "::after").height);
-        note.toggleAttribute("data-tooltip-below", bounds.top < height && innerHeight - bounds.bottom > bounds.top);
+        const body = note.closest(".ui-dialog__body")?.getBoundingClientRect();
+        note.toggleAttribute("data-tooltip-below",
+            bounds.top - (body?.top ?? 0) < height && (body?.bottom ?? innerHeight) - bounds.bottom > height);
     }
 }
 

@@ -9,12 +9,17 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
-from dataclasses import dataclass
+import re
+from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, timedelta
+from functools import partial
+from pathlib import Path
 from typing import TYPE_CHECKING
+from urllib.parse import quote, unquote
 
 import mwparserfromhell
 import polars as pl
+from sqlalchemy.exc import SQLAlchemyError
 
 from data.dyk import TALK_SCHEMA, DykChanges, PreparedDyk, previous_report
 from data.observations import membership_observed_at
@@ -24,15 +29,21 @@ from data.runtime.report_membership import (
     membership_changes,
     save_membership,
 )
+from shared.review_sources import COMMUNITY_SOURCES
 from shared.sources.dyk import read_talk_pages
+from shared.sources.quarry.heads import current_heads
 from shared.sources.quarry.projects import (
     query_pages_by_wikiproject,
     query_tags,
 )
+from shared.sources.quarry.revisions import current_title_revisions
+from shared.sources.revisions import read_retained_revision_contents
 from shared.sources.wiki import template_aliases
 from shared.support.regions import region_content
-from shared.support.titles import title_sort_key
+from shared.support.titles import page_url, title_sort_key
 from tasks.zhwiki import dyk_milestones
+from tasks.zhwiki.review_cache import cached_community
+lazy from tasks.zhwiki.reviews import community_reviews
 
 if TYPE_CHECKING:
     from collections.abc import Iterator, Mapping
@@ -52,6 +63,8 @@ _STATUS_SCHEMA = {
 
 
 _PARSER_VERSION = "zhwiki-dyk:1"
+_NOMINATION_BOARD = COMMUNITY_SOURCES["dykc"]
+_AMBIGUOUS_ANCHOR = re.compile(r"[\x00-\x20\x7f#<>\[\]{}|\\]")
 
 
 def _dated_pages(
@@ -526,6 +539,102 @@ def compare_reports(
     )
 
 
+def _discussion_targets(
+    changes: DykChanges, rows: list[dict[str, object]], board_url: str
+) -> tuple[tuple[str, str, str], ...]:
+    """Match changed nominees to unambiguous sections on the board.
+
+    Returns:
+        Validated local section targets by outcome and article title.
+    """
+    by_title: dict[str, list[dict[str, object]]] = {}
+    for row in rows:
+        if isinstance(title := row.get("title"), str):
+            by_title.setdefault(title, []).append(row)
+    targets = []
+    prefix = board_url + "#"
+    for kind, titles, result in (
+        ("new", changes.new, None),
+        ("passed", changes.passed, "passed"),
+        ("failed", changes.failed, "failed"),
+    ):
+        for title in titles:
+            candidates = by_title.get(title, ())
+            if len(candidates) != 1 or candidates[0].get("result") != result:
+                continue
+            link = candidates[0].get("review_url")
+            if not isinstance(link, str) or not link.startswith(prefix):
+                continue
+            fragment = link.removeprefix(prefix)
+            try:
+                anchor = unquote(fragment, errors="strict")
+            except UnicodeDecodeError:
+                continue
+            if (
+                anchor
+                and not _AMBIGUOUS_ANCHOR.search(anchor)
+                and quote(anchor, safe="") == fragment
+            ):
+                targets.append((kind, title, "WP:DYKN#" + anchor))
+    return tuple(targets)
+
+
+def _nomination_board(
+    site: BaseSite,
+) -> tuple[int, list[dict[str, object]]] | None:
+    """Reuse a checked parse or read the board's saved public text.
+
+    Returns:
+        A pinned revision and candidates when checked evidence exists.
+    """
+    if current_heads(site) is None:
+        return None
+    head = current_title_revisions(site, [_NOMINATION_BOARD]).get(
+        _NOMINATION_BOARD
+    )
+    if not head or not head["text_visible"] or head["redirect"]:
+        return None
+    revision = head["revision_id"]
+    saved = cached_community(site, Path("data/parsed"), datetime.now(UTC))
+    cached = saved.get("dykc")
+    if cached is not None and cached[0] == revision:
+        return cached
+    body = read_retained_revision_contents(site, {revision: head}).get(
+        revision
+    )
+    if body is None:
+        return None
+    return revision, community_reviews(
+        body.text, "dykc", url=partial(page_url, site)
+    )
+
+
+def _nomination_discussions(site: BaseSite, changes: DykChanges) -> DykChanges:
+    """Attach exact discussion fragments from the retained board.
+
+    Returns:
+        Changes with links supported by the pinned public board.
+    """
+    if site.dbName() != "zhwiki" or not (
+        changes.new or changes.passed or changes.failed
+    ):
+        return changes
+    try:
+        board = _nomination_board(site)
+        if board is None:
+            return changes
+        revision, rows = board
+        targets = _discussion_targets(
+            changes, rows, page_url(site, _NOMINATION_BOARD)
+        )
+    except OSError, SQLAlchemyError, ValueError, pl.exceptions.PolarsError:
+        _LOGGER.warning("DYK discussion links unavailable.", exc_info=True)
+        return changes
+    if not targets:
+        return changes
+    return replace(changes, discussions=targets, discussion_revision=revision)
+
+
 def _facts(
     completed: pl.DataFrame,
     nominations: pl.DataFrame,
@@ -718,7 +827,7 @@ def prepare_report(  # ruff: ignore[too-many-arguments] - Preserve caller inputs
         else _published_statuses_match(original_text, completed, nominations)
     )
     current = _facts(completed, nominations)
-    changes = _compare_states(baseline, current)
+    changes = _nomination_discussions(site, _compare_states(baseline, current))
     _LOGGER.info(
         "Prepared DYK data: %d completed articles, %d active nominees; "
         "%d new, %d passed and %d failed nominees.",
@@ -753,6 +862,11 @@ def prepare_report(  # ruff: ignore[too-many-arguments] - Preserve caller inputs
                 "category-membership",
                 "talk-revisions",
             ],
+            **(
+                {"nomination_board_revision": changes.discussion_revision}
+                if changes.discussion_revision is not None
+                else {}
+            ),
         },
         calculated_at=datetime.now(UTC),
     )

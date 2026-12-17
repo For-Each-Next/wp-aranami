@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "includes/reader_components.html" import table_header with context %}
 {% block contents_links %}{% if dataset %}<li><a href="#dataset-metadata">{{ t.data.metadata }}</a></li><li><a href="#dataset-schema">{{ t.data.schema }}</a></li><li><a href="#dataset-preview">{{ t.data.preview }}</a></li>{% endif %}{% endblock %}
 {% block scripts %}<script type="module" src="{{ asset_url('components.js') }}"></script>{% endblock %}
 {% block content %}
@@ -13,17 +14,20 @@
 </section>
 <section class="section-flat" aria-labelledby="dataset-preview"><h2 id="dataset-preview">{{ t.data.preview }}</h2>
 {% from "includes/table_pager.html" import pager with context %}
-{{ pager(dataset, '/data/', {'file': dataset.file, 'lang': language_tag}, t.data.preview, 'dataset-pagination', dataset=true) }}
-<div class="ui-table dataset-preview-table"><div class="ui-table__table-wrapper table-scroll" tabindex="0" role="region" aria-label="{{ t.data.preview }}">
+<div class="ui-table dataset-preview-table" data-fragment-table-columns>
+{{ table_header(dataset.name, 'dataset:' ~ dataset.file, path='/data/') }}
+<div class="ui-table__table-wrapper table-scroll" tabindex="0" role="region" aria-label="{{ t.data.preview }}">
 <table class="ui-table__table numbered-table">
   <caption class="visually-hidden">{{ dataset.name }}</caption>
   <thead><tr><th scope="col" class="row-number">#</th>{% for name in dataset.columns %}<th scope="col"><code>{{ name }}</code></th>{% endfor %}</tr></thead>
   <tbody>{% for row in dataset.cells %}<tr>
-    <td class="row-number">{{ (dataset.offset + loop.index) | grouped_number }}</td>
-    {% for cell in row %}<td>{% if cell.value is none %}<span class="context">{{ t.data.null }}</span>{% else %}{{ cell.value }}{% endif %}</td>{% endfor %}
+    <th scope="row" class="row-number">{{ (dataset.offset + loop.index) | grouped_number }}</th>
+    {% for cell in row %}<td>{% if cell.value is none %}<span class="context">{{ t.data.null }}</span>{% elif cell.datetime %}<time datetime="{{ cell.datetime }}">{{ cell.value }}</time>{% else %}{{ cell.value }}{% endif %}</td>{% endfor %}
   </tr>{% endfor %}</tbody>
 </table>
-</div></div>
+</div>
+<div class="ui-table__footer">{{ pager(dataset, '/data/', {'file': dataset.file, 'lang': language_tag}, t.data.preview, 'dataset-pagination', dataset=true) }}</div>
+</div>
 </section>
 </div>
 <template id="dataset-dialog-template">{% from "includes/popup_dialog.html" import popup with context %}{% call popup("dataset-dialog", dataset.name, "#dataset-viewer") %}<div data-dataset-content></div>{% endcall %}</template>

@@ -218,7 +218,11 @@ def _save_authorship(runtime: Path, articles: pl.DataFrame) -> None:
             pl.col("observed_at").alias("attempted_at"),
         ),
         editors=pl.DataFrame(
-            [(1, 101, ["Editor"]), (2, 92, ["Stale editor"]), (5, 105, [])],
+            [
+                (1, 101, ["Editor"], [3]),
+                (2, 92, ["Stale editor"], [1]),
+                (5, 105, [], []),
+            ],
             schema=current_authorship.EDITOR_SCHEMA,
             orient="row",
         ),

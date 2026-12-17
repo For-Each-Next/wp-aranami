@@ -1,13 +1,14 @@
 /** Render shared dialogs, timestamps and editor article tables. */
-import { jsx, attribute, display, format, hasContent } from "./rendering.js";
+import { jsx, attribute, display, format, hasContent, iconHref } from "./rendering.js";
 import { CdxAccordion } from "@wikimedia/codex";
 import { Fragment, h } from "@vue/runtime-dom";
 import { groupedNumber } from "../src/webservice/public_html/number_format.js";
 
 /** Render the same borderless disclosures as the Jinja pages. */
-export function Accordion({ label, headingLevel, separation = "none", expanded }, { slots }) {
+export function Accordion({ label, headingLevel, separation = "none", expanded, filterPanel }, { slots }) {
+    const filterDisclosure = filterPanel ? "" : undefined;
     if (!headingLevel) return (
-        <details class={`cdx-accordion cdx-accordion--separation-${separation}`} open={expanded}>
+        <details class={`cdx-accordion cdx-accordion--separation-${separation}`} open={expanded} data-filter-disclosure={filterDisclosure}>
             <summary>
                 <strong class="cdx-accordion__header"><span class="cdx-accordion__header__title">{label}</span></strong>
             </summary>
@@ -17,6 +18,7 @@ export function Accordion({ label, headingLevel, separation = "none", expanded }
     return h(CdxAccordion, {
         headingLevel,
         separation,
+        "data-filter-disclosure": filterDisclosure,
         ...(expanded ? { open: true } : {}),
     }, {
         title: () => label,
@@ -49,6 +51,12 @@ function pageActionLabels(t) {
     ];
 }
 
+export function PagerIcon({ name, assets = {} }) {
+    return <span class="ui-icon" aria-hidden="true"><svg viewBox="0 0 20 20" focusable="false">
+        <use href={iconHref({ assets }, "page-" + name)}></use>
+    </svg></span>;
+}
+
 /** Keep the range the same width across pages of the current selection. */
 function PageRange({ label, total, t }) {
     const count = total === undefined ? undefined : groupedNumber(total);
@@ -61,7 +69,7 @@ function PageRange({ label, total, t }) {
 }
 
 /** Render the browser-managed pager. */
-export function LocalTablePager({ name, title, sizes, allLabel, hidden, t }) {
+export function LocalTablePager({ name, title, sizes, allLabel, hidden, t, assets }) {
     return (
         <nav class="ui-table-pager" aria-label={title} data-table-pager={name}
             data-page-status={t.reports.page_status} hidden={hidden}>
@@ -76,7 +84,9 @@ export function LocalTablePager({ name, title, sizes, allLabel, hidden, t }) {
             <div class="ui-table-pager__end">
                 {pageActionLabels(t).map(([key, label]) => (
                     <Fragment key={key}>
-                        <button type="button" class="ui-button" data-page-action={key}>{label}</button>
+                        <button type="button" class="ui-button ui-button--icon-only" data-page-action={key} aria-label={label} title={label}>
+                            <PagerIcon name={key} assets={assets} />
+                        </button>
                         {key === "previous" ? <PageNumber t={t} /> : null}
                     </Fragment>
                 ))}
@@ -86,7 +96,7 @@ export function LocalTablePager({ name, title, sizes, allLabel, hidden, t }) {
 }
 
 /** Present bounded server pages with the same controls as local tables. */
-export function TablePager({ paging, action, fields, title, css, dataset, t }) {
+export function TablePager({ paging, action, fields, title, css, dataset, t, assets }) {
     return (
         <nav class={`ui-table-pager ${css}`} aria-label={title} data-size={paging.size} data-failed={t.reports.page_failed}>
             <form class="page-size ui-table-pager__start" action={action} method="get">
@@ -105,12 +115,14 @@ export function TablePager({ paging, action, fields, title, css, dataset, t }) {
                 {pageActionLabels(t).map(([key, label]) => (
                     <Fragment key={key}>
                         {paging?.[key] ? (
-                            <a href={attribute(paging[key])} aria-label={label}
-                               class="ui-button ui-button--fake-button ui-button--fake-button--enabled"
+                            <a href={attribute(paging[key])} aria-label={label} title={label}
+                               class="ui-button ui-button--icon-only ui-button--fake-button ui-button--fake-button--enabled"
                                rel={key === "previous" ? "prev" : key === "next" ? "next" : undefined}
-                               data-dataset-page={dataset ? "" : undefined}>{label}</a>
+                               data-dataset-page={dataset ? "" : undefined}><PagerIcon name={key} assets={assets} /></a>
                         ) : (
-                            <button type="button" class="ui-button" disabled>{label}</button>
+                            <button type="button" class="ui-button ui-button--icon-only" aria-label={label} title={label} disabled>
+                                <PagerIcon name={key} assets={assets} />
+                            </button>
                         )}
                         {key === "previous" ? (
                             <form action={action} method="get">

@@ -182,7 +182,7 @@ class AnalysisWorkerTests(TestCase):
                 authorship_sources,
                 "editor_observations",
                 return_value=pl.DataFrame(
-                    [(1, 21, ["Minor editor"])],
+                    [(1, 21, ["Minor editor"], [3])],
                     schema=current_authorship.EDITOR_SCHEMA,
                     orient="row",
                 ),
@@ -211,7 +211,9 @@ class AnalysisWorkerTests(TestCase):
                 TimeoutError,
             ]
             source.assert_called_once_with(site, {1: 21}, runtime=runtime)
-            editors.assert_called_once_with(site, {1: 21}, runtime=runtime)
+            editors.assert_called_once_with(
+                site, {1: 21}, runtime=runtime, include_edit_counts=True
+            )
             assert versions.call_args.kwargs["collect_creators"] is False
             assert current_authorship.load_creators(runtime)[
                 "creator"
@@ -222,6 +224,7 @@ class AnalysisWorkerTests(TestCase):
             )["analysis"]["article_metadata"]
             assert projected["1"]["creator"] == "Original"
             assert projected["1"]["public_editors"] == ["Minor editor"]
+            assert projected["1"]["edit_counts"] == {"Minor editor": 3}
 
     @staticmethod
     def test_yield_before_or_after_creators_stops_later_reads() -> None:

@@ -16,16 +16,12 @@
     </fieldset>
     <div class="form-actions">
       <button type="submit" class="cdx-button cdx-button--action-progressive cdx-button--weight-primary">{{ t.quality_analysis.apply_filters }}</button>
-      {% if section.findings | selectattr("repair_preview.action") | list %}
-      <button type="button" class="cdx-button cdx-button--action-progressive" data-consistency-open-page aria-describedby="consistency-userscript" data-requires-script>{{ t.consistency.repair.open_page }}</button>
-      <span class="consistency-action-status" data-consistency-open-failure="{{ t.consistency.repair.open_page_failed }}" role="status"></span>
-      {% endif %}
     </div>
   </form>
-  {% with findings=section.findings, table_label=section.label, first_ordinal=section.offset + 1 %}{% include "includes/consistency_table.html" %}{% endwith %}
+  {% with findings=section.findings, table_label=section.label, first_ordinal=section.offset + 1, table_key='checks-history', page_repair=section.findings | selectattr("repair_preview.action") | list %}{% include "includes/consistency_table.html" %}{% endwith %}
   {% if not section.findings %}<p class="context">{{ t.consistency.history_no_matches }}</p>{% endif %}
   {% set count = section.total_count | grouped_number %}
-  {{ pager(section.pagination, section.action, section.fields, section.label, 'consistency-history-pagination', range_width=t.backlog.range.format(start=count, end=count, count=count)) }}
+  <div class="ui-table__footer">{{ pager(section.pagination, section.action, section.fields, section.label, 'consistency-history-pagination', range_width=t.backlog.range.format(start=count, end=count, count=count)) }}</div>
 </section>
 {% if history_fragment %}
 <div class="language-switcher" hidden>

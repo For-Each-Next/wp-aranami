@@ -23,10 +23,11 @@ totals with the [daily assessments](../data/assessments.md).
 
 ## Choose columns
 
-Open **Table settings** above a table. The first four buttons move a
-visible field to the top, up one place, down one place or to the bottom.
-Use **›** after these buttons to hide the field. Use **‹** in **Hidden
-columns** to return it to the end of **Visible columns**.
+Select **Adjust columns** beside the table name to open **Choose columns**.
+Drag the handle before a visible field to move it, or use the up and
+down buttons to move it one place.
+Use **›** to hide the field and **‹** in **Hidden columns** to return
+it to the end of **Visible columns**.
 At least one field stays visible. **Restore defaults**
 restores the original fields and order for that table. Changes apply
 immediately and stay in the current browser tab.
@@ -36,9 +37,11 @@ Focus or hover over the help icon next to **Main contributors**,
 The contributor threshold follows the wiki being viewed. Press Escape
 to dismiss the explanation.
 
-The Chinese article directory starts with title, grade, importance,
-main contributors, prose length and daily views. The English directory
-uses the Chinese counterpart in place of daily views. Both contributor
+The Chinese article directory starts with title, grade, prose length,
+daily views and main contributors. The English directory starts with
+title, grade, prose length, main contributors and the Chinese counterpart.
+Open **Adjust columns** to show importance or move the counterpart.
+Both contributor
 tables show the contributor's name, main article count, prose length
 and latest activity. The Chinese table also includes weighted contribution.
 The underlying sort still applies when you hide its column.
@@ -56,6 +59,12 @@ The underlying sort still applies when you hide its column.
 4.  Select **Search**. The overview, article table and contributor list use the
    applied filters before pagination. Select a pie slice, category name
    or year bar to inspect its articles. **Reset** clears the controls.
+
+The Chinese **Quality distribution** and **Creation year** group each
+list grade with its corresponding article grade. The Chinese quality
+table counts both forms. Hover or focus the help icon next to the prose
+column to see why its plots use only article-form pages. The assessment
+grid can still filter any grade separately.
 
 In both directories the article table starts with the largest page ID.
 The **#** column numbers rows in the current results. Choose a heading
@@ -141,7 +150,7 @@ work can fill gaps later.
 -  **Content distribution** counts selected pages by grade and importance.
   Each chart legend keeps the category, count and length plot together
   in a fixed order. Select a category to open its article list with
-  **Table settings**. On narrow screens the share appears below the count.
+  **Adjust columns**. On narrow screens the share appears below the count.
   **Prose length distribution** uses measured pages, including zeros.
   [Length plots](../../src/data/articles/quality_selection.py) show the range,
   quartiles, median and mean. Move the pointer over a violin plot to read
@@ -162,6 +171,9 @@ work can fill gaps later.
   A tick of `8k` means 8,000. Chart tooltips show exact counts.
   Within the recorded edit history, years with no observed edits show zero.
   Chinese grade bands show known banner periods and confirmed absences.
+  A dot marks a captured automatic grade. Historical D and Substub
+  codes count as Start and Stub. An unrecognized literal class counts
+  as explicit Unassessed.
   English details can show the current grade from its supported entry date.
 -  The **Daily views** column in the Chinese directory shows the rounded mean
   for [measured days](../../src/data/pageviews.py) in the latest 60-day window.
@@ -194,22 +206,30 @@ nobody qualifies.
 The contributor list counts each qualifying page once per registered main
 contributor. Coauthors can each receive credit. Prose and byte totals include
 measured significant contributions within the selection. An anonymous editor
-may appear on an article. **Latest active date** reports the latest public edit
-observed for that account anywhere on the source wiki.
+may appear on an article. Surviving work from a revision with a hidden editor
+stays in the article totals and carries no editor count or named contribution.
+**Latest active date** reports the latest public edit observed for that account
+anywhere on the source wiki.
 
 In the Chinese directory, **Weighted contribution** multiplies the
-editor's surviving prose on each selected article by its current
+editor's surviving prose in thousands on each selected article by its current
 [grade weight](../data/assessments.md#measure-surviving-contributions)
-and adds the results. Select the heading to show the highest scores
-first. Select it again to reverse the order. Sorting uses the full
-totals across the selection before paging. The same article and
+and adds the results. The directory opens with the highest scores first.
+Use **Choose columns** to show either **Weighted contribution** or
+**Edit count**. Sorting uses the full totals across the selection before
+paging. The same article and
 contribution period filters apply as for prose. A dash means no
 measured prose was available.
 
-In the contributor list, the Chinese interfaces show prose and weighted
-totals in 萬 or 万, for example 45.28萬字 and 240.0萬. The English
-interface uses k. Source size always uses kB. The English project counts
-words and the Chinese project counts characters.
+**Edit count** shows public edits through the saved revision of each
+selected article, including minor edits and edits later reverted.
+**Articles edited** counts the selected pages with at least one such
+edit from the editor. A lower bound marks incomplete history coverage.
+
+In the contributor list, the Chinese interfaces show prose in 萬 or 万,
+for example 45.28萬字. The English interface uses k. Source size uses
+kB. The English project counts words and the Chinese project counts
+characters.
 
 Open the information button next to a contributor's name to see their
 project-wide profile. The Chinese project profile lists significant
@@ -217,14 +237,21 @@ contributions in descending order of weighted contribution per article.
 It uses only that editor's surviving prose on each article. The main
 article count opens a separate list for the current selection.
 
+In the Chinese directory, enable **Significant contributions** in
+**Choose columns** to count selected articles on which the editor
+contributed at least 10% of assigned bytes. Open the count for the
+matching articles. When a contribution period is applied, the count
+requires surviving work from that period and the article list shows
+the matching prose and source bytes.
+
 ### Filter contributions by date
 
 In either project directory, apply the article search first. Under
 **Contributors**, expand **Filters**, enter a **Contribution period** and
 choose **Filter**. Both dates are inclusive in UTC. Leave either date
-blank for an open end. **Clear** removes both dates and restores the
-contributors for the current article selection. The article table,
-charts and overview stay in place.
+blank for an open end. **Reset form** empties both date fields and
+restores **Any time**. Select **Filter** to apply those inputs.
+The article table, charts and overview stay in place.
 
 The period refers to the edit that introduced content still present in
 the analyzed revision. Restored text keeps its original date. Main and
@@ -232,8 +259,8 @@ significant contributor thresholds still use the whole revision. Each
 main article counts once if the contributor has surviving content from
 the period on that page. Open the count to see those pages. With a
 period applied, the table displays and sorts each page by the editor's
-surviving prose and source bytes from that period. Clearing the period
-restores whole-article measurements. **Article details** always shows
+surviving prose and source bytes from that period. Applying an empty
+date range restores whole-article measurements. **Article details** always shows
 the full article.
 
 The contributor list sums work from the selected dates across every
@@ -252,7 +279,8 @@ Under **Contribution period**, choose **Recent activity** and select
 edit. Choose 1, 7, 30, 90 or 365 days, or enter a nonnegative whole
 number. Zero means today in UTC. One includes today and yesterday.
 The limit uses the editor's last public edit anywhere on that wiki.
-You can combine it with a contribution period. **Clear** resets both.
+You can combine it with a contribution period. **Reset form** restores
+the default inputs for both controls.
 
 ## Trace recognition history
 
@@ -266,7 +294,7 @@ input. You can also filter by grade, listing date or task force. Listing
 dates refer to recorded review outcomes. A different banner assessment date
 can appear in the project directory.
 
-Each history table has its own **Table settings**. The current list starts
+Each history table has its own **Adjust columns** button. The current list starts
 with article, grade, importance, listing date and task forces. On the
 English page it also shows the Chinese counterpart. Select **Notes** to
 see article annotations. Event records show article, grade, action, date
@@ -312,7 +340,7 @@ group yields no matches. Selecting every option leaves the group unrestricted
 and preserves topics with zero foreign badges in the default view.
 
 The badge table starts with the topic, the number of matching editions
-and their links. Enable **QID** in **Table settings** to open a topic on
+and their links. Enable **QID** under **Adjust columns** to open a topic on
 Wikidata. Changing the columns leaves any unfinished filter choices intact.
 
 A language filter selects topics. For each topic, the count

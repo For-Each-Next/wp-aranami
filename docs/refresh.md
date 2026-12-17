@@ -261,6 +261,13 @@ A checked target can still lack a measurement. The completion flag
 requires a nonempty current cohort and zero pending counts across
 groups. Maintenance results become visible through later projections.
 
+The assessment-history group revisits every current article and list
+when the banner parser contract changes. It restarts from the selected
+talk head using the usual bounded batches, leases and checkpoints.
+Completed histories are replaced one page at a time. Confirmed
+automatic grades use captured project observations within blank
+banner periods, with time gaps where the grade could not be observed.
+
 The Toolforge article worker checks for cancellation and an expired
 deadline at every checkpoint and again after each status poll. It
 reuses the poll result for one second after the poll finishes. The
@@ -279,6 +286,15 @@ in progress can overrun its share. If rating history exhausts the window,
 the worker still saves the matching cutoff cohort and defers the lookup.
 A later pass resumes unfinished work from saved evidence and replay
 checkpoints.
+
+The public editor stage retains edit counts and names together through
+the exact Chinese article heads. It reuses matching saved revision
+histories or reads bounded editor aggregates from the Replica.
+Both sources count only revisions with public text and a public editor.
+Retained names without counts stay eligible under the same retry ledger
+and maintenance coverage check. Hidden and missing heads stay unavailable
+until they can be verified. If revision visibility changes during
+collection, the next pass acquires fresh editor observations.
 
 Both directories [interleave](../src/tasks/articles/authorship.py) due
 revisions that already have full-period credit but lack daily figures

@@ -17,7 +17,10 @@ from data.articles import (
     enwiki_directory as store,
     prose_measurements,
 )
-from data.articles.authorship_store import SIGNIFICANT_SHARE_THRESHOLD
+from data.articles.authorship_store import (
+    HIDDEN_EDITOR,
+    SIGNIFICANT_SHARE_THRESHOLD,
+)
 from data.revisions import RevisionStore
 from shared.assessment_profiles import assessment_profile
 from shared.config import ARTICLE_REFRESH_MINUTES
@@ -66,7 +69,8 @@ def _totals(counts: pl.DataFrame) -> dict:
         Observed contributor count, words, and recorded byte quantities.
     """
     return counts.select(
-        pl.len().alias("editors"), pl.col(*_TOTAL_FIELDS).cast(pl.UInt64).sum()
+        pl.col("editor").ne(HIDDEN_EDITOR).sum().alias("editors"),
+        pl.col(*_TOTAL_FIELDS).cast(pl.UInt64).sum(),
     ).row(0, named=True)
 
 
@@ -111,6 +115,7 @@ def _authorship(
     total = _totals(counts)
     assigned = total["bytes"]
     significant = counts.filter(
+        pl.col("editor").ne(HIDDEN_EDITOR),
         pl.col("bytes") > 0,
         pl.col("bytes") >= assigned * SIGNIFICANT_SHARE_THRESHOLD,
     ).sort("words", "editor", descending=[True, False])

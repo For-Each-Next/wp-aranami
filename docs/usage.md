@@ -110,6 +110,8 @@ Open [English Wikipedia newsletter](https://aranami.toolforge.org/newsletter-enw
 Select a month to read the issue in Chinese or a title on its row to go
 straight to that section. For example, [July 2008](https://aranami.toolforge.org/newsletter-enwiki/20080709/)
 includes [writing about reception](https://aranami.toolforge.org/newsletter-enwiki/20080709/#feature).
+Use **Previous** or **Next** to move between issues. **Index** returns
+to the current issue's row in the archive.
 The original links beside each title lead to English Wikipedia. The issue
 pages identify the AI translation, original contributors and license.
 These historical accounts reflect project practice at the time of writing.

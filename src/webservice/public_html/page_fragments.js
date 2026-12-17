@@ -42,8 +42,8 @@ export function tablePageWindow(page, size, total, batchSize, initial) {
     return {neighbors, keep: nearby};
 }
 
-/** Keep a visible pager in place when a short page would clamp the current scroll offset. */
-export function applyPageAtCurrentScroll(pager, apply) {
+/** Keep a visible pager in place as the table changes height. */
+export function applyPageAtCurrentScroll(pager, apply, replacement = pager) {
     const documentScroll = document.scrollingElement;
     if (!pager || !documentScroll) return apply();
     const dialog = pager.closest("dialog");
@@ -55,11 +55,14 @@ export function applyPageAtCurrentScroll(pager, apply) {
 
     const top = scroll.scrollTop;
     const height = scroll.clientHeight;
+    const footer = pager.closest(".ui-table__footer");
     pageScrollSpace.get(scroll)?.();
     apply();
+    const next = footer && replacement?.isConnected && replacement.getBoundingClientRect();
+    const target = next?.width ? Math.max(0, scroll.scrollTop + next.top - bounds.top) : top;
     const end = scroll.scrollHeight - scroll.clientHeight;
-    if (top <= end) {
-        if (scroll.scrollTop !== top) scroll.scrollTop = top;
+    if (target <= end) {
+        if (scroll.scrollTop !== target) scroll.scrollTop = target;
         return;
     }
 
@@ -67,9 +70,9 @@ export function applyPageAtCurrentScroll(pager, apply) {
     spacer.className = "table-pager-spacer";
     spacer.setAttribute("aria-hidden", "true");
     const growth = Math.max(0, height - scroll.clientHeight);
-    spacer.style.blockSize = `${top - end + growth}px`;
+    spacer.style.blockSize = `${target - end + growth}px`;
     (dialogBody || document.body).append(spacer);
-    scroll.scrollTop = top;
+    scroll.scrollTop = target;
     const controller = new AbortController();
     const release = () => {
         controller.abort();

@@ -370,6 +370,19 @@ class Interface:
             else f"{month} {day.day}, {day.year}"
         )
 
+    def table_date(self, value: str) -> str:
+        """Format a saved ISO calendar day for a paged data table.
+
+        Returns:
+            A short date in the selected interface language.
+        """
+        day = dt.date.fromisoformat(value)
+        return (
+            f"{day.day} {calendar.month_abbr[day.month]} {day.year}"
+            if self.message_locale == "en"
+            else day.isoformat()
+        )
+
     def label(self, value: object, fallback: str) -> str:
         """Resolve configured labels without changing source text.
 

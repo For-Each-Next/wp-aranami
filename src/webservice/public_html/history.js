@@ -105,7 +105,7 @@ function initializeRegion(selector, path, {stateSelector, filterSelector} = {}) 
                     form.append(...replacement.querySelector(filterSelector).querySelectorAll("input[type=hidden]"));
                     state(root).replaceWith(state(replacement));
                 } else root.replaceChildren(...replacement.childNodes);
-            });
+            }, replacement.querySelector(pagerSelector));
             window.aranamiComponents?.enhance(root);
             if (root.querySelector("pre[data-wikitext]"))
                 void import("./wikitext.js").then(({initializeWikitext}) => initializeWikitext(root)).catch(() => {});

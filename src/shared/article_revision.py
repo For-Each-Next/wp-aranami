@@ -35,9 +35,10 @@ class ArticleRevision:
     comment: str | None
     minor: bool
     source_bytes: int | None = None
+    user_hidden: bool | None = False
 
     def __post_init__(self) -> None:
         """Keep anonymous names and clear unidentified actor fields."""
-        if self.user is None or not self.user.strip():
+        if self.user_hidden or self.user is None or not self.user.strip():
             object.__setattr__(self, "user", None)
             object.__setattr__(self, "user_id", None)

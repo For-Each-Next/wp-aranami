@@ -408,8 +408,11 @@ export function initializeQualityAnalysis(extraRows = []) {
 }
 
 /** Select a chart mark within the applied article cohort. */
-export function chartArticleMatches(row, selection) {
-    return row.dataset.cohort !== "0" && row.dataset[selection.chartGroup] === selection.chartValue &&
+export function chartArticleMatches(row, selection, gradeGroups) {
+    const {chartGroup, chartValue} = selection;
+    const grade = row.dataset[chartGroup];
+    const grouped = chartGroup === "grade" && gradeGroups?.[grade] === chartValue;
+    return row.dataset.cohort !== "0" && (grade === chartValue || grouped) &&
         (!selection.chartYear || row.dataset.year === selection.chartYear);
 }
 
@@ -533,7 +536,7 @@ function initializeChartArticles(rows, form) {
         page = 1;
         void render(button);
     });
-    initializeDetailColumns(table, "chart-articles", nav);
+    initializeDetailColumns(table, "chart-articles", results.querySelector(".ui-table__header"));
     const openChart = event => {
         if (!dialog.isConnected) {
             document.removeEventListener("click", openChart);
@@ -546,7 +549,7 @@ function initializeChartArticles(rows, form) {
         chart = link.dataset;
         if (remote) results.hidden = true;
         else {
-            selected = rows.filter(row => chartArticleMatches(row, chart));
+            selected = rows.filter(row => chartArticleMatches(row, chart, qualityMetadata(form)?.grade_groups));
             total = selected.length;
         }
         page = 1;
@@ -569,7 +572,7 @@ function initializeChartArticles(rows, form) {
     watchQualityCohort(dialog, () => {
         if (!dialog.open) return;
         if (!remote) {
-            selected = rows.filter(row => chartArticleMatches(row, chart));
+            selected = rows.filter(row => chartArticleMatches(row, chart, qualityMetadata(form)?.grade_groups));
             total = selected.length;
         }
         page = 1;

@@ -71,10 +71,25 @@ summary can leave article importance unknown when only marginal totals survive.
 reading to the wiki, talk page, revision, text digest and parser context.
 Chinese [banner rules](../../src/tasks/zhwiki/assessment_banner.py) prefer an
 explicit project class, allow a blank class to inherit a header shell class and
-select the highest recognized project grade. A blank banner on a title ending
-in `列表` can explain an automatic list classification without establishing its
-date. The [English parser](../../src/tasks/enwiki/assessment_dates.py) checks
+select the highest recognized project grade. In Video games history,
+legacy `D` or `丁` maps to Start and `Substub` or `小小作品` maps to Stub.
+An unrecognized literal class is explicit Unassessed. A dynamic or
+ambiguous parameter and an inaccessible revision still leave the class
+unknown. These rules preserve the original values in source snapshots.
+
+After the [WPBS inheritance reform][wpbs-reform], a verified blank effective
+class can be auto-assessed. The project observation can confirm a current
+automatic grade, including List when the title ends in `列表`. The
+[automatic rules][pjbs-class] can also derive a grade from article
+content or recognition. A grade observed in PageAssessments comes with
+its actual observation time. Recover changes from retained observations
+and keep periods without supporting evidence unknown. Use dated
+historical evidence to establish a past transition.
+The [English parser](../../src/tasks/enwiki/assessment_dates.py) checks
 the active lead and leaves conflicting direct and inherited grades unknown.
+
+[wpbs-reform]: https://zh.wikipedia.org/wiki/Wikipedia:公告欄/存檔/2024年
+[pjbs-class]: https://zh.wikipedia.org/wiki/Module:PJBSClass/main
 
 -  Chinese [assessment spans](../../src/tasks/articles/assessment_history.py)
   cover half-open UTC intervals. Adjacent equal states merge. The newest edit
@@ -131,10 +146,16 @@ region. A moved run can retain its origin once. Exact text reverts recover the
 earlier sequence. Partial restorations can reuse deleted runs or a single token
 of at least four characters.
 
-Repeated text can have several plausible origins. Edits with a hidden or
-blank actor receive no personal credit, even when a numeric ID is present.
-New material after a hidden body or missing parent can lack an owner. This
-estimates survival within one page's recorded history. It cannot establish who
+Repeated text can have several plausible origins. Skip a historical edit
+when the public Replica confirms its text is hidden. Use the preceding
+public body across this gap only when the recorded parent IDs connect
+them through the omitted edits. When the omitted chain reaches creation,
+the first public body starts the replay. An absent or unverified public
+body still defers replay. New material with no verified predecessor can
+lack an owner. When a public edit has a confirmed hidden actor, give its
+surviving contribution to one virtual owner. A missing or blank actor
+without that confirmation leaves material uncredited. This estimates
+survival within one page's recorded history. It cannot establish who
 wrote imported text, performed research or proposed a review.
 
 [Byte scoring](../../src/tasks/articles/authorship_text.py) aligns surviving
@@ -143,7 +164,9 @@ references. Eligible bytes exclude recognized reference tags, citations,
 reference lists and reference sections through their next peer or higher
 heading. Comments and other markup can still count. Whitespace has no token
 owner. Chinese stored shares use all eligible source bytes including unassigned
-bytes. Public directory shares divide by the sum assigned to editors.
+bytes. Public directory shares divide by the sum assigned to editors and the
+virtual owner. Its bytes and prose stay in the article totals. Exclude it
+from editor counts, named contributions and account activity.
 [English attribution](../../src/tasks/enwiki/directory.py) requires aligned
 prose and an owner for every eligible nonspace byte.
 
@@ -174,8 +197,9 @@ daily breakdown cannot establish a period match. Unfiltered credit and
 account activity remain independent of these dates.
 
 The Chinese directory calculates **Weighted contribution** from those
-same measured prose units. For each selected page, multiply the editor's
-units by the current project grade's weight, then add the products. Use
+same measured prose counts. For each selected page, divide the editor's
+prose by 1,000 and multiply by the current grade's weight. Add the
+products. For example, 10,000 characters of B-class prose score 60. Use
 the saved grade even when a contribution period is set. Lists share their
 article group's weight.
 
@@ -184,22 +208,30 @@ article group's weight.
 | Unassessed, Stub, SL, Start, List | 1 |
 | C, CL | 3 |
 | B, BL | 6 |
-| Bplus | 10 |
-| GA | 15 |
-| A, AL | 21 |
-| FA, FL | 28 |
+| Bplus | 9 |
+| GA | 11 |
+| A, AL | 16 |
+| FA, FL | 20 |
 
 Skip missing measurements. A total with no measured prose is unknown.
 Keep a measured zero. Recalculate from saved evidence for each selection
 without changing the underlying credit or storing a new source fact.
+
+The [public editor history](../../src/shared/sources/quarry/revisions.py)
+also counts public revisions per editor through each selected Chinese
+article head. This includes minor edits and reverted changes. Sum these
+counts across the selected articles. The contribution period limits
+surviving prose and source bytes. The edit count covers the full public
+history of those articles through their saved heads.
 
 ## Retain and withdraw evidence
 
 [History acquisition](../../src/tasks/articles/source_history.py)
 reuses the selected revision prefix or appends a verified chain from
 the saved anchor. A changed anchor or broken parent chain can require
-another full history read. Each replay checks the target's identity
-and visibility. It works through groups of 50 revisions and can fetch
+another full history read. Replay keeps the original revision and parent
+IDs for body verification. A target with confirmed hidden text remains
+unavailable. Replay works through groups of 50 revisions and can fetch
 at most two batches of missing bodies per replay. Exhausting the budget
 defers credit. A later pass can resume from a verified checkpoint.
 Tests cover

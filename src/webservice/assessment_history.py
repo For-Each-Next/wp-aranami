@@ -7,8 +7,12 @@ from typing import TYPE_CHECKING
 
 from dateutil.relativedelta import relativedelta
 
-from data.articles import assessment_history, revision_timeline
-from shared.assessment_profiles import assessment_profile
+from data.articles import (
+    assessment_history,
+    quality_details,
+    revision_timeline,
+)
+from shared.assessment_profiles import ZHWIKI_VIDEO_GAMES
 from shared.support.files import encode_json
 from webservice.presentation import Interface, catalog
 from webservice.quality_analysis import assessment_color
@@ -16,11 +20,9 @@ from webservice.quality_analysis import assessment_color
 if TYPE_CHECKING:
     from pathlib import Path
 
-_PROFILE = assessment_profile("zhwiki", "电子游戏")
-
 
 def _tooltip(
-    span: dict[str, str],
+    span: dict,
     label: str,
     observed: str,
     interface: Interface,
@@ -31,6 +33,12 @@ def _tooltip(
         The localized assessment period and its duration.
     """
     start = datetime.fromisoformat(span["start"])
+    if span.get("observation"):
+        return interface.text(
+            "quality_analysis.assessment_observed",
+            grade=label,
+            date=interface.date(start.date().isoformat(), compact=True),
+        )
     end = datetime.fromisoformat(span["end"])
     elapsed = relativedelta(end, start)
     units = (
@@ -58,75 +66,61 @@ def _tooltip(
     )
 
 
-def chart_data(runtime: Path, page_id: int, locale: str) -> bytes:
-    """Encode saved talk-page grades and article revision trends.
-
-    Args:
-        runtime: Existing Toolforge data home.
-        page_id: Positive subject page identifier.
-        locale: Selected interface language for the grade labels.
+def chart_presentation(
+    timeline: dict, trend: dict, interface: Interface
+) -> dict:
+    """Localize saved revision and grade observations.
 
     Returns:
-        Saved grade periods, annual edits and measured prose lengths.
+        Chart data with localized grade names and descriptions.
     """
-    history = assessment_history.load_current(runtime, page_id)
-    timeline = revision_timeline.load(runtime, page_id) or {}
-    timeline.pop("sizes", None)
     spans = []
     colors = {}
     labels = {}
-    interface = Interface(locale)
-    kind = "class" if locale == "en" else "description.class"
-    for span in history.spans if history else ():
-        if span.status not in {"listed", "not-listed"}:
-            continue
-        grade = (
-            _PROFILE.resolve(span.raw_class, "class")
-            if span.status == "listed"
-            else None
-        )
-        if grade is not None:
-            code = grade.code
-        elif span.status == "not-listed":
-            code = span.status
-        else:
-            continue
-        start_text = span.started_at.isoformat()
-        end_text = span.ended_at.isoformat()
-        if (
-            spans
-            and spans[-1]["grade"] == code
-            and spans[-1]["end"] == start_text
-        ):
-            spans[-1]["end"] = end_text
-        else:
-            spans.append({"start": start_text, "end": end_text, "grade": code})
-        if code in colors:
-            continue
-        if grade is None:
-            colors[code] = "transparent"
-            labels[code] = interface.text("quality_analysis.no_project_banner")
-            continue
-        colors[code] = assessment_color(code, "class") or assessment_color(
-            "Unassessed",
-            "class",
-        )
-        key = f"assessment.{kind}.{code}"
-        labels[code] = (
-            interface.text(key) if key in catalog() else grade.long_name
-        )
-    if history is not None:
-        observed = history.observed_at.isoformat()
-        for span in spans:
-            span["tooltip"] = _tooltip(
-                span,
-                labels[span["grade"]],
-                observed,
-                interface,
-            )
-    return encode_json({
+    kind = "class" if interface.locale == "en" else "description.class"
+    for span in trend.get("spans", []):
+        code = span["grade"]
+        if code not in colors:
+            if code == "not-listed":
+                colors[code] = "transparent"
+                labels[code] = interface.text(
+                    "quality_analysis.no_project_banner"
+                )
+            else:
+                colors[code] = assessment_color(
+                    code, "class"
+                ) or assessment_color("Unassessed", "class")
+                key = f"assessment.{kind}.{code}"
+                grade = ZHWIKI_VIDEO_GAMES.resolve(code, "class")
+                labels[code] = (
+                    interface.text(key)
+                    if key in catalog()
+                    else grade.long_name
+                    if grade
+                    else code
+                )
+        spans.append({
+            **span,
+            "tooltip": _tooltip(
+                span, labels[code], trend["observed_at"], interface
+            ),
+        })
+    return {
         **timeline,
         "spans": spans,
         "colors": colors,
         "labels": labels,
-    })
+    }
+
+
+def chart_data(runtime: Path, page_id: int, locale: str) -> bytes:
+    """Encode the standalone assessment chart from saved observations.
+
+    Returns:
+        JSON containing saved grade periods, edits and prose lengths.
+    """
+    history = assessment_history.load_current(runtime, page_id)
+    trend = quality_details.assessment_trend(history) if history else {}
+    timeline = revision_timeline.load(runtime, page_id) or {}
+    timeline.pop("sizes", None)
+    return encode_json(chart_presentation(timeline, trend, Interface(locale)))

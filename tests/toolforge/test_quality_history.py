@@ -162,7 +162,9 @@ def _titles(directory: str) -> list[str]:
     return [
         unescape(re.sub(r"<[^>]+>", "", title)).strip()
         for title in re.findall(
-            r'<th scope="row"[^>]*>(.*?)</th>', directory, flags=re.DOTALL
+            r'<th scope="row"(?! class="row-number")[^>]*>(.*?)</th>',
+            directory,
+            flags=re.DOTALL,
         )
     ]
 
@@ -550,6 +552,7 @@ class QualityHistoryTests(TestCase):
             ]
             page = TestClient(create_app(runtime)).get(ENGLISH_ROUTE)
             assert page.status_code == HTTPStatus.OK
+            assert '<time datetime="2026-12-01">1 Dec 2026</time>' in page.text
             chart = page.text.split('data-quality-history-chart=""', 1)[1]
             trend = chart.split("</svg>", 1)[0]
             assert set(
@@ -939,7 +942,7 @@ class QualityHistoryTests(TestCase):
             assert 'datetime="1999-01-01"' in first
             assert 'datetime="2026-04-01"' not in first
             assert 'datetime="2026-04-01"' in second
-            indexes = r'<td class="row-number">(\d+)</td>'
+            indexes = r'<th scope="row" class="row-number">(\d+)</th>'
             assert re.findall(
                 indexes, _section(first, "quality-history-events")
             ) == list(map(str, range(1, 11)))
@@ -1097,7 +1100,7 @@ class QualityHistoryDirectoryTests(TestCase):
                 listed_to="2026-09-04",
             )
             assert _titles(narrowed) == titles[:1]
-            assert 'datetime="2026-09-04"' in narrowed
+            assert '<time datetime="2026-09-04">4 Sep 2026</time>' in narrowed
             assert "zh.wikipedia.org/wiki/寶可夢_Arcade" in unquote(narrowed)
             for tag in ("vital", "needs-screenshot"):
                 assert (

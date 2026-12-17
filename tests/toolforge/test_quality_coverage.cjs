@@ -36,14 +36,17 @@ test("comparison includes either side's selected grade and keeps multiple catego
 
 test("remote coverage replaces the table with progress until its rows arrive", async () => {
     const events = {};
-    const table = {hidden: false, querySelector: () => null, closest: () => null};
+    const caption = {};
+    const table = {caption, hidden: true, querySelector: () => null, closest: () => null};
+    const visibleCaption = {};
+    const header = {hidden: true, querySelector: () => visibleCaption};
     const body = {
         closest: () => table,
         replaceChildren(...rows) { this.rows = rows; },
     };
     const loading = {hidden: true};
     const empty = {hidden: true};
-    const nav = {};
+    const nav = {setAttribute(name, value) { this[name] = value; }};
     const status = {};
     const title = {};
     const dialog = {
@@ -53,6 +56,7 @@ test("remote coverage replaces the table with progress until its rows arrive", a
             "[data-coverage-empty]": empty,
             "[data-coverage-loading]": loading,
             '[data-table-pager="coverage"]': nav,
+            ".ui-table__header": header,
             ".ui-dialog__header__title": title,
         })[selector],
         querySelectorAll: () => [],
@@ -73,7 +77,11 @@ test("remote coverage replaces the table with progress until its rows arrive", a
         getElementById: () => dialog,
         querySelector: selector => selector === "[data-quality-coverage]" ? host : form,
         addEventListener() {},
-        createElement: () => ({append() {}}),
+        createElement: tagName => ({
+            tagName,
+            children: [],
+            append(...nodes) { this.children.push(...nodes); },
+        }),
     };
     let resolve;
     const response = new Promise(settle => { resolve = settle; });
@@ -95,14 +103,21 @@ test("remote coverage replaces the table with progress until its rows arrive", a
     assert.equal(opener.title, "Missing contributors");
     events.click();
     assert.equal(title.textContent, opener.title);
+    assert.equal(caption.textContent, "Missing contributors");
+    assert.equal(visibleCaption.textContent, caption.textContent);
+    assert.equal(nav["aria-label"], caption.textContent);
     assert.equal(loading.hidden, false);
     assert.equal(table.hidden, true);
+    assert.equal(header.hidden, true);
     assert.equal(nav.hidden, true);
     assert.equal(status.textContent, "Loading");
     resolve({rows: [{title: "Example"}], total: 1, page: 1});
     await new Promise(setImmediate);
     assert.equal(loading.hidden, true);
     assert.equal(table.hidden, false);
+    assert.equal(header.hidden, false);
     assert.equal(nav.hidden, false);
     assert.equal(body.rows.length, 1);
+    assert.equal(body.rows[0].children[0].tagName, "th");
+    assert.equal(body.rows[0].children[0].scope, "row");
 });

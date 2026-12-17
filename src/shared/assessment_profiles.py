@@ -7,6 +7,7 @@ read-time aliases, display labels, and legacy presentation vocabulary.
 
 from __future__ import annotations
 
+import datetime as dt
 import json
 import re
 from copy import deepcopy
@@ -621,6 +622,39 @@ def _configuration_label(label: AssessmentLabel) -> dict:
 
 
 ZHWIKI_VIDEO_GAMES = assessment_profile("zhwiki", "电子游戏")
+_ZH_VIDEO_GAMES_LEGACY = {"D": "Start", "Substub": "Stub"}
+# Approval of project banners inheriting WPBS grades. Captured grades
+# carry the actual observation time.
+ZHWIKI_WPBS_REFORM = dt.datetime(2024, 2, 5, 13, 7, tzinfo=dt.UTC)
+
+
+def video_games_history_class(value: str) -> AssessmentLabel:
+    """Resolve a literal Chinese Video games banner class for history.
+
+    Returns:
+        A project grade, with explicit Unassessed for unknown literals.
+    """
+    profile = ZHWIKI_VIDEO_GAMES
+    code = profile.code(value, "class", preserve_unknown=False)
+    normalized = (
+        _ZH_VIDEO_GAMES_LEGACY.get(code, code) if code else "Unassessed"
+    )
+    return next(
+        label for label in profile.labels("class") if label.code == normalized
+    )
+
+
+def video_games_history_grade(column: str = "pa_class") -> pl.Expr:
+    """Normalize captured Chinese Video games classes for Article List.
+
+    Returns:
+        Known grade codes with the legacy groups mapped to their current
+        equivalents. Absent or unrecognized capture fields stay null.
+    """
+    return ZHWIKI_VIDEO_GAMES.expression(
+        column, "class", preserve_unknown=False
+    ).replace(_ZH_VIDEO_GAMES_LEGACY)
+
 
 # Article history candidates from the Chinese project workflow.
 HISTORY_CATEGORY_CANDIDATES = (

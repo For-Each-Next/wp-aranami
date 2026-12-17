@@ -12,6 +12,7 @@ from unittest.mock import Mock, patch
 import polars as pl
 from pywikibot.page import Revision
 
+from data.dyk import DykChanges
 from data.reports import ReportResult
 from data.runtime.report_membership import MembershipReport
 from runtime.reporting import (
@@ -179,11 +180,9 @@ class TestJobDestinations(TestCase):
         context = _context()
         target = "User:Example/DYK report"
         original = "Existing DYK content"
-        changes = Mock(
+        changes = DykChanges(
             articles=1,
             nominees=0,
-            added_articles=None,
-            removed_nominees=None,
             new=(),
             passed=(),
             failed=(),

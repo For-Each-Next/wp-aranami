@@ -72,22 +72,22 @@ class QualityAuthorshipPresentationTests(unittest.TestCase):
         """Use shared whole-unit thresholds for the last public edit."""
         for days, english, simplified, traditional in (
             (0, "today", "今日", "今日"),
-            (1, "1 day ago", "1日前", "1日前"),
-            (6, "6 days ago", "6日前", "6日前"),
-            (7, "7 days ago", "7日前", "7日前"),
-            (13, "13 days ago", "13日前", "13日前"),
-            (14, "14 days ago", "14日前", "14日前"),
-            (30, "30 days ago", "30日前", "30日前"),
-            (31, "1 month ago", "1个月前", "1個月前"),
-            (365, "11 months ago", "11个月前", "11個月前"),
-            (366, "1 year ago", "1年前", "1年前"),
-            (731, "2 years ago", "2年前", "2年前"),
-            (4582, "12 years ago", "12年前", "12年前"),
-            (-1, "in 1 day", "1日后", "1日後"),
-            (-7, "in 7 days", "7日后", "7日後"),
-            (-14, "in 14 days", "14日后", "14日後"),
-            (-31, "in 1 month", "1个月后", "1個月後"),
-            (-366, "in 1 year", "1年后", "1年後"),
+            (1, "1d ago", "1日前", "1日前"),
+            (6, "6d ago", "6日前", "6日前"),
+            (7, "7d ago", "7日前", "7日前"),
+            (13, "13d ago", "13日前", "13日前"),
+            (14, "14d ago", "14日前", "14日前"),
+            (30, "30d ago", "30日前", "30日前"),
+            (31, "1mo ago", "1个月前", "1個月前"),
+            (365, "11mo ago", "11个月前", "11個月前"),
+            (366, "1yr ago", "1年前", "1年前"),
+            (731, "2yr ago", "2年前", "2年前"),
+            (4582, "12yr ago", "12年前", "12年前"),
+            (-1, "in 1d", "1日后", "1日後"),
+            (-7, "in 7d", "7日后", "7日後"),
+            (-14, "in 14d", "14日后", "14日後"),
+            (-31, "in 1mo", "1个月后", "1個月後"),
+            (-366, "in 1yr", "1年后", "1年後"),
         ):
             source = _directory()
             author = source["authors"][0]
@@ -119,6 +119,7 @@ class QualityAuthorshipPresentationTests(unittest.TestCase):
         active = context["quality_authorship"]["authors"][0]["last_active"]
         assert active["value"] == "2026-11-09T16:30:42+00:00"
         assert active["title"] == "2026-11-09 16:30:42 UTC"
+        assert active["label"] == "2026-11-09"
         assert active["age"] == "1日前"
 
     @staticmethod

@@ -6,6 +6,7 @@ These helpers preserve source evidence from validated observations.
 from __future__ import annotations
 
 import re
+from collections import defaultdict
 from dataclasses import dataclass, field as dataclass_field
 from functools import lru_cache
 from hashlib import sha256
@@ -25,6 +26,7 @@ from data.consistency import (
 from shared.support.files import encode_json
 from webservice.consistency_preview import project_list_preview, repair_preview
 from webservice.consistency_review import (
+    project_list_review,
     repair_is_retired,
     repair_source_unavailable,
 )
@@ -288,10 +290,25 @@ class ChecksWorklists:
         result = (snapshot or {}).get("consistency")
         plans = (result or {}).get("repair_inputs", {})
         if result is not None:
+            review_data = (snapshot or {}).get("reviews") or {}
+            reviews = defaultdict(list)
+            for review in chain(
+                review_data.get("items", ()),
+                review_data.get("closed_items", ()),
+            ):
+                if review.get("closed_at"):
+                    reviews[review["title"]].append(review)
             result = {
                 **result,
                 "items": [
-                    finding
+                    {
+                        **finding,
+                        "list_review": project_list_review(
+                            finding, reviews.get(finding["title"], ())
+                        ),
+                    }
+                    if "list_repair" in finding
+                    else finding
                     for finding in result["items"]
                     if not _saved_dyk_alias_only(finding, plans)
                 ],

@@ -16,7 +16,7 @@ import {
 
 const root = new URL("../", import.meta.url);
 const assets = new URL("src/webservice/public_html/", root);
-const userscriptName = "consistency-repair.user.js";
+const userscriptName = "aranami-helper.user.js";
 const {
     values: { check, "sync-version": syncVersion },
     positionals: [requestedVersion, ...extraArgs],
@@ -33,7 +33,7 @@ if (extraArgs.length || (syncVersion ? !requestedVersion || check : requestedVer
 const pyproject = new URL("pyproject.toml", root);
 const [manifest, userscript] = await Promise.all([
     readFile(pyproject, "utf8"),
-    readFile(new URL("frontend/consistency-repair.js", root), "utf8"),
+    readFile(new URL("frontend/aranami-helper.js", root), "utf8"),
 ]);
 const sections = manifest.split(/(?=^[ \t]*\[)/m);
 const projectIndex = sections.findIndex(section =>
@@ -65,11 +65,12 @@ if (!syncVersion) await checkVersion();
 const toolOrigin = "https://aranami.toolforge.org/";
 const installation = new URL(userscriptName, toolOrigin).href;
 const versionedUserscript = renderUserscript([
-    ["name", "Aranami consistency corrections"],
+    ["name", "aranami-helper"],
     ["namespace", toolOrigin],
     ["version", version],
-    ["description", "Open the native wiki diff using a repair prepared on Aranami."],
+    ["description", "Open the native wiki diff for a repair or newsletter draft prepared on Aranami."],
     ["match", "https://aranami.toolforge.org/checks/*"],
+    ["match", "https://aranami.toolforge.org/newsletter/*"],
     ["match", "https://zh.wikipedia.org/w/index.php*"],
     ["grant", "GM.setValue"],
     ["grant", "GM.getValue"],

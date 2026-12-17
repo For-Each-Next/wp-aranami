@@ -33,6 +33,16 @@ function enhance(root) {
         void import("./table_columns.js").then(({initializeTableColumns}) =>
             initializeTableColumns(document.querySelector('[data-column-settings="contributors"]'), authors));
     }
+    const fragmentTables = root.querySelectorAll("[data-fragment-table-columns]");
+    if (fragmentTables.length) {
+        void import("./table_columns.js").then(({initializeTableColumns}) => {
+            for (const region of fragmentTables) {
+                if (region.isConnected) initializeTableColumns(
+                    region.querySelector("[data-column-settings]"), region.querySelector("table"),
+                );
+            }
+        });
+    }
     for (const form of root.querySelectorAll(
         ".page-size:not([data-auto-submit])",
     )) {

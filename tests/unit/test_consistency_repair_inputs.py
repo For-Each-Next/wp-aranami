@@ -358,7 +358,7 @@ class TestSection0Inputs(TestCase):
         assert (
             repair["edit_summary"]
             == "Clean up {{WikiProject Video games}} parameters. "
-            "[[toolforge:aranami|🌊]]"
+            "[[toolforge:aranami|🌀]]"
         )
 
     @staticmethod

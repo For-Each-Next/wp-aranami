@@ -229,7 +229,31 @@ def _quality_documents(
         Quality-analysis pages with production resource links.
     """
     article_metadata = analysis["analysis"]["article_metadata"]
-    article_metadata["1"]["creator"] = "Author_B"
+    article_metadata["1"].update(
+        creator="Author_B",
+        years=[{"year": 2007, "edits": 15}, {"year": 2008, "edits": 77}],
+        prose=[
+            {"at": "2007-05-06T00:00:00Z", "count": 1700},
+            {"at": "2008-10-12T00:00:00Z", "count": 10845},
+            {"at": "2026-11-21T01:00:00Z", "count": 33720},
+        ],
+        assessment_trend={
+            "observed_at": "2026-11-21T00:00:00Z",
+            "spans": [
+                {
+                    "start": f"{start}T00:00:00Z",
+                    "end": f"{end}T00:00:00Z",
+                    "grade": grade,
+                }
+                for start, end, grade in (
+                    ("2007-05-06", "2007-09-01", "not-listed"),
+                    ("2007-09-01", "2008-02-01", "Unassessed"),
+                    ("2008-02-01", "2012-05-06", "GA"),
+                    ("2014-03-06", "2026-11-21", "FA"),
+                )
+            ],
+        },
+    )
     article_metadata["2"]["creator"] = "Author_A"
     documents = {}
     resources = {}
@@ -434,7 +458,6 @@ def _browser_discussions(snapshot: dict, now: dt.datetime) -> dict:
             "replied_at": replied_at,
             "participant_count": participants,
             "comment_count": comments,
-            "section_bytes": 540 if comments == 1 else 35_000,
             "extract": "An observed opening comment.",
             "extract_zh": "已觀察到的開場留言。",
             "extract_hant": "已觀察到的開場留言。",
@@ -1108,7 +1131,6 @@ def write_interface_fixtures(
                 else "2026-10-18T10:00:00Z",
                 "participant_count": 1 if kind == "fac" else 3,
                 "comment_count": 1 if kind == "fac" else 5,
-                "section_bytes": 35_000 if kind == "fac" else 1000,
                 "nominator": {
                     "fac": "OpeningEditor",
                     "dykc": "NominationEditor",
@@ -1150,7 +1172,6 @@ def write_interface_fixtures(
             "subject_url": "https://zh.wikipedia.org/wiki/WikiProject:电子游戏",
             "assessment_class": "Project",
             "assessment_importance": "NA",
-            "section_bytes": 35_000,
             "source_title": "WikiProject talk:电子游戏/"
             + "LongSourcePageIdentifier" * 5,
             "source_revision": 95405188,
@@ -1733,7 +1754,6 @@ class ReviewPresentationTests(unittest.TestCase):
                     "started_at": "2026-02-05T14:15:00Z",
                     "replied_at": "2026-10-17T11:30:00Z",
                     "participant_count": 3,
-                    "section_bytes": 67_000,
                 },
             ],
         }
@@ -1757,7 +1777,7 @@ class ReviewPresentationTests(unittest.TestCase):
                     metadata[1],
                     re.DOTALL,
                 )
-                assert len(items) == 5
+                assert len(items) == 4
                 assert "#Review" in items[0]
                 started, replied = read_review_times(metadata[1])
                 assert started[2] == interface.text(
@@ -1768,9 +1788,6 @@ class ReviewPresentationTests(unittest.TestCase):
                 )
                 assert items[3] == interface.text(
                     "reviews.participant_count", count=3
-                )
-                assert items[4] == interface.text(
-                    "reviews.section_size", size="67\u00a0kB"
                 )
 
     def test_review_ages_keep_fixed_units_and_exact_timestamps(
@@ -3058,7 +3075,7 @@ class PresentationTests(unittest.TestCase):
         assert not list(root.rglob("*.php"))
         assert set(root.rglob("*.js")) == {
             root / "public_html" / "app.js",
-            root / "public_html" / "consistency-repair.user.js",
+            root / "public_html" / "aranami-helper.user.js",
             root / "public_html" / "components.js",
             root / "public_html" / "live.js",
             root / "public_html" / "newsletter.js",

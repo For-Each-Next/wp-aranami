@@ -109,12 +109,13 @@ function updateAction(control, url) {
     const action = control.dataset.nativeAction;
     if (Boolean(url) !== control.matches("a")) {
         const next = document.createElement(url ? "a" : "button");
-        next.textContent = control.textContent;
+        next.append(...control.childNodes);
+        next.setAttribute("aria-label", control.getAttribute("aria-label"));
+        next.title = control.title;
         next.dataset.nativeAction = action;
-        next.className = "ui-button";
+        next.className = "ui-button ui-button--icon-only";
         if (url) {
             next.classList.add("ui-button--fake-button", "ui-button--fake-button--enabled");
-            next.setAttribute("aria-label", next.textContent);
             if (action === "previous") next.rel = "prev";
             if (action === "next") next.rel = "next";
         } else {

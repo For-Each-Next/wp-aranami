@@ -54,9 +54,13 @@ from webservice.quality_analysis import (
     cohort_year,
     comparison_details,
     contribution_weights,
+    contributor_edit_totals,
     contributor_names,
     coverage_diagnostic_url,
+    edit_count_measurement,
     prose_label,
+    quality_grade_group,
+    significant_count_measurement,
     weighted_measurement,
     weighted_page_score,
 )
@@ -64,7 +68,7 @@ from webservice.quality_authorship import article_count_label
 from webservice.quality_site import article_title, source_wiki
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Sequence
     from datetime import datetime
     from pathlib import Path
 
@@ -109,6 +113,7 @@ _FIELD_TYPES = {
             "query_redirects",
             "query_variants",
             "significant",
+            "significant_only",
             "author_totals",
         ),
         bool,
@@ -149,7 +154,16 @@ _AUTHOR_COLUMNS = (
     "contributed_bytes",
     "last_active",
 )
-_CHINESE_AUTHOR_COLUMNS = (*_AUTHOR_COLUMNS, "weighted_contribution")
+_CHINESE_AUTHOR_COLUMNS = (
+    *_AUTHOR_COLUMNS,
+    "weighted_contribution",
+    "edit_count",
+    "significant_count",
+    "edited_article_count",
+)
+_CHINESE_AUTHOR_SORT_COLUMN = _CHINESE_AUTHOR_COLUMNS.index(
+    "weighted_contribution"
+)
 _CHINESE_PROFILE_COLUMNS = (*_COLUMNS, "weighted_contribution")
 _CONTRIBUTORS_COLUMN = _COLUMNS.index("authors")
 _EDIT_COLUMNS = ("created", "last_edit", "creator", "last_editor")
@@ -212,12 +226,21 @@ def default_selection(matrix: dict) -> dict:
     }
 
 
+def author_article_dialog_id(author: dict, query: dict) -> str:
+    """Return the anchor for the requested contributor article list."""
+    if query.get("significant_only"):
+        return f"{author['significant_popup_id']}-articles"
+    return author[
+        "significant_popup_id" if query.get("significant") else "popup_id"
+    ]
+
+
 def link_author(author: dict, path: str, selection: dict) -> dict:
     """Attach native links to one contributor's article tables.
 
     Returns:
-        The row with links to selected main contributions and the
-        complete project profile.
+        The row with links to selected contributions and the complete
+        project profile.
     """
     options = {
         "view": "author",
@@ -226,7 +249,7 @@ def link_author(author: dict, path: str, selection: dict) -> dict:
     selected = {
         key: selection[key] for key in _COHORT_FILTERS if key in selection
     }
-    return {
+    linked = {
         **author,
         "detail_url": directory_url(path, {**selected, **options})
         + "#"
@@ -238,6 +261,14 @@ def link_author(author: dict, path: str, selection: dict) -> dict:
         + "#"
         + author["significant_popup_id"],
     }
+    if "significant_count" in author:
+        significant = {**selected, **options, "significant_only": True}
+        linked["selected_significant_detail_url"] = (
+            directory_url(path, significant)
+            + "#"
+            + author_article_dialog_id(author, significant)
+        )
+    return linked
 
 
 def link_article(article: dict, path: str) -> dict:
@@ -387,6 +418,11 @@ def _validate_query(value: object, *, counterpart: bool = False) -> dict:
         value["view"] != "authors" or value["active_days"] < 0
     ):
         message = "Invalid recent activity filter."
+        raise ValueError(message)
+    if "significant_only" in value and (
+        counterpart or value["view"] != "author" or value.get("significant")
+    ):
+        message = "Invalid significant contribution scope."
         raise ValueError(message)
     if any(key in value for key in _PERIOD_FIELDS) and (
         value["view"] not in {"authors", "author"}
@@ -792,7 +828,9 @@ def _sort_rows(
     return [row for _, row in observed] + missing
 
 
-def _chart_articles(rows: list[dict], query: dict, saved: dict) -> list[dict]:
+def _chart_articles(
+    rows: list[dict], query: dict, saved: dict, *, grouped: bool = False
+) -> list[dict]:
     """Choose the chart mark within the applied article cohort.
 
     Returns:
@@ -803,14 +841,23 @@ def _chart_articles(rows: list[dict], query: dict, saved: dict) -> list[dict]:
     """
     group, value = query.get("group"), query.get("value")
     options = {"grade": saved["grades"], "importance": saved["importance"]}
-    if value not in options.get(group, []):
+    combine = (
+        grouped
+        and group == "grade"
+        and value in {quality_grade_group(code) for code in saved["grades"]}
+    )
+    if not combine and value not in options.get(group, []):
         message = "Unknown chart group."
         raise ValueError(message)
+    field = itemgetter("grade") if group == "grade" else _importance
     year = query.get("year")
     return [
         row
         for row in rows
-        if (row["grade"] if group == "grade" else _importance(row)) == value
+        if (
+            (quality_grade_group(field(row)) if combine else field(row))
+            == value
+        )
         and (year is None or cohort_year(row) == year)
         and (
             not query.get("measured")
@@ -819,7 +866,7 @@ def _chart_articles(rows: list[dict], query: dict, saved: dict) -> list[dict]:
     ]
 
 
-def _page(rows: list, query: dict) -> dict:
+def _page(rows: Sequence, query: dict) -> dict:
     """Return one valid result page and the total row count."""
     size = query.get("size", ARTICLE_PAGE_SIZE)
     page = min(query.get("page", 1), max(1, (len(rows) + size - 1) // size))
@@ -952,6 +999,11 @@ def _authors_page(
         raise LookupError(message)
     ids = {row["page_id"] for row in cohort}
     weights = contribution_weights(cohort, interface)
+    edits = (
+        contributor_edit_totals(saved.get("article_metadata", {}), ids)
+        if weights is not None
+        else None
+    )
     authors = []
     incomplete = False
     for author in _active_contributors(summaries, query.get("active_days")):
@@ -966,11 +1018,22 @@ def _authors_page(
                 weights,
                 ten_thousands=interface.message_locale != "en",
             )
+            if edits is not None:
+                measurements.update(
+                    edit_count_measurement(author["name"], edits, len(ids)),
+                    **significant_count_measurement(
+                        contributions, ids, interface
+                    ),
+                )
             authors.append(
                 _author_totals(author, len(main), measurements, interface)
             )
-    columns = _AUTHOR_COLUMNS if weights is None else _CHINESE_AUTHOR_COLUMNS
-    key = columns[query.get("column", 3)]
+    columns = _directory_columns(query, counterpart=weights is None)
+    key = columns[
+        query.get(
+            "column", 3 if weights is None else _CHINESE_AUTHOR_SORT_COLUMN
+        )
+    ]
     keys = {
         "name": lambda author: author["name"].casefold(),
         "last_active": lambda author: (author["last_active"] or {}).get(
@@ -1009,18 +1072,20 @@ def _author_page(
     if author is None:
         message = "The contributor is unavailable."
         raise LookupError(message)
+    significant = query.get("significant", False)
+    include_significant = significant or query.get("significant_only")
+    if significant and author["name"] in saved.get("author_details", {}):
+        return _prepared_profile_page(record, query, author, interface)
     ids = {row["page_id"] for row in cohort}
     main, measurements, _ = _selected_contributions(
         saved, author["name"], ids, query
     )
-    significant = query.get("significant")
     weights = contribution_weights(cohort, interface)
-    contributions = {}
-    if significant or any(field in query for field in _PERIOD_FIELDS):
+    if include_significant or any(field in query for field in _PERIOD_FIELDS):
         contributions = {
             page_id: (prose, size)
             for page_id, prose, size in measurements
-            if significant or page_id in main
+            if include_significant or page_id in main
         }
         measured = [
             {
@@ -1037,7 +1102,79 @@ def _author_page(
         for row in measured:
             row["weighted_contribution"] = weighted_page_score(row, weights)
     result = _page(_sort_articles(measured, record, query, interface), query)
-    dialog = author["significant_popup_id" if significant else "popup_id"]
+    return _localize_author_page(
+        result,
+        record,
+        _author_totals(
+            author,
+            len(main),
+            author_contribution_measurements(measurements, ids, weights),
+            interface,
+        ),
+        interface,
+        query,
+    )
+
+
+def _prepared_profile_page(
+    record: dict, query: dict, author: dict, interface: Interface
+) -> dict:
+    """Read the presorted profile or apply an explicit sort.
+
+    Returns:
+        Saved article measurements and the prepared project totals.
+    """
+    saved = record["data"]
+    name = author["name"]
+    contributions = saved["contributions"][name]
+    profile = saved["author_details"][name]
+
+    def measured_row(index: int) -> dict:
+        page_id, prose, size = contributions[index]
+        return {
+            **record["articles_by_id"][page_id],
+            "prose_characters": prose,
+            "source_bytes": size,
+            "weighted_contribution": profile["scores"][index],
+        }
+
+    indices = range(len(contributions))
+    weighted = _CHINESE_PROFILE_COLUMNS.index("weighted_contribution")
+    if query.get("column", weighted) == weighted and query.get(
+        "descending", True
+    ):
+        result = _page(indices, query)
+        result["rows"] = [measured_row(index) for index in result["rows"]]
+    else:
+        ordered = _sort_articles(
+            [measured_row(index) for index in indices],
+            record,
+            query,
+            interface,
+        )
+        result = _page(ordered, query)
+    return _localize_author_page(
+        result,
+        record,
+        {**author, **profile["totals"]},
+        interface,
+        query,
+    )
+
+
+def _localize_author_page(
+    result: dict,
+    record: dict,
+    author: dict,
+    interface: Interface,
+    query: dict,
+) -> dict:
+    """Label article results using their requested measurements.
+
+    Returns:
+        Localized rows with whole-article evidence for their popups.
+    """
+    dialog_id = author_article_dialog_id(author, query)
     # Build dialogs from the original rows before labeling the table.
     articles = article_rows(
         {
@@ -1045,7 +1182,7 @@ def _author_page(
                 record["articles_by_id"][row["page_id"]]
                 for row in result["rows"]
             ],
-            "article_metadata": saved.get("article_metadata", {}),
+            "article_metadata": record["data"].get("article_metadata", {}),
         },
         interface,
     )
@@ -1055,25 +1192,15 @@ def _author_page(
             article.update(weighted_measurement(row["weighted_contribution"]))
         if source_wiki(interface) == "zhwiki":
             article["article_popup_id"] = (
-                f"{dialog}-{article['article_popup_id']}"
+                f"{dialog_id}-{article['article_popup_id']}"
             )
-        if contributions:
-            article.update(
-                characters_label=prose_label(row["prose_characters"]),
-                prose_characters=row["prose_characters"],
-                source_label=kilobyte_label(row["source_bytes"]),
-                source_bytes=row["source_bytes"],
-            )
-    return {
-        **result,
-        "rows": articles,
-        "author": _author_totals(
-            author,
-            len(main),
-            author_contribution_measurements(measurements, ids, weights),
-            interface,
-        ),
-    }
+        article.update(
+            characters_label=prose_label(row.get("prose_characters")),
+            prose_characters=row.get("prose_characters"),
+            source_label=kilobyte_label(row.get("source_bytes")),
+            source_bytes=row.get("source_bytes"),
+        )
+    return {**result, "rows": articles, "author": author}
 
 
 def _coverage(
@@ -1610,7 +1737,9 @@ def _read_filtered_directory(
             "controls": query,
         }
     if view == "chart":
-        cohort = _chart_articles(cohort, query, saved)
+        cohort = _chart_articles(
+            cohort, query, saved, grouped=source_wiki(interface) == "zhwiki"
+        )
     page = _page(_sort_articles(cohort, record, query, interface), query)
     metadata = saved.get("article_metadata", {})
     if advanced and source_wiki(interface) == "zhwiki":

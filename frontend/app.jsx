@@ -226,6 +226,7 @@ async function start() {
         headingPermalinkLabel: nav.section_permalink,
         headingPagePermalinkLabel: nav.page_permalink,
         headingCopyClose: ops.close,
+        tablePageIcons: assetUrl(context, "assets/icons/report-icons.svg"),
         tablePageLabels: JSON.stringify([
             reports.page_size, reports.page_status, reports.first,
             backlog.previous, backlog.next, reports.last,

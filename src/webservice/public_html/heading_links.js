@@ -120,6 +120,7 @@ function initializeHeadingLinks() {
         for (const heading of headings) {
             if (
                 !heading.matches(eligibleHeading) ||
+                heading.closest("[data-filter-disclosure] > summary") ||
                 (heading.tagName !== "H1" &&
                     !stableFragment.test(headingFragment(heading))) ||
                 (heading.closest("dialog, .ui-card, .article-card") && !heading.matches(detailHeading))

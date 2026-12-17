@@ -20,7 +20,10 @@ from pywikibot import Page
 from pywikibot.exceptions import InvalidTitleError
 from pywikibot.site import Namespace
 
-from shared.assessment_profiles import ZHWIKI_VIDEO_GAMES
+from shared.assessment_profiles import (
+    ZHWIKI_VIDEO_GAMES,
+    video_games_history_class,
+)
 from shared.sources.cycle import selected_base
 from shared.template_sources import BANNER_SHELL, VIDEO_GAMES_BANNER
 
@@ -33,13 +36,14 @@ if TYPE_CHECKING:
 
 CONTRACT = (
     "zh-vg-b-listing:92848131:92848137:95173241:91444890:"
-    "95284439:95173400:95173398:7"
+    "95284439:95173400:95173398:8"
 )
 BANNER_TEMPLATE = f"Template:{VIDEO_GAMES_BANNER}"
 SHELL_TEMPLATE = f"Template:{BANNER_SHELL}"
 _DEFAULT_SHELL = (SHELL_TEMPLATE,)
 _CLASS_ORDER = ZHWIKI_VIDEO_GAMES.sort_ranks("class")
 LIST_TITLE_PATTERN = r".列表$"
+_UNASSESSED = "未评"
 
 
 def _legacy_check_suffix(name: Wikicode) -> bool:
@@ -282,7 +286,7 @@ def banner_class(
 
     Returns:
         The highest canonical raw class, not-listed for an absent
-        banner, or none when all evidence is unsupported or ambiguous.
+        banner, or none when all evidence is nonliteral or ambiguous.
         A missing or blank project class inherits one literal header
         shell class, or resolves to Unassessed when no class is present.
     """
@@ -298,13 +302,9 @@ def banner_class(
     ):
         return ""
     grades = (
-        label
+        video_games_history_class(value)
         for value in values
         if value is not None
-        if (
-            label := ZHWIKI_VIDEO_GAMES.resolve(value or "Unassessed", "class")
-        )
-        is not None
     )
     highest = max(
         grades,
@@ -316,10 +316,7 @@ def banner_class(
 
 def resolved_class(grade: str | None) -> str | None:
     """Return the explicit grade or the default for a blank banner."""
-    if grade is not None and not grade:
-        default = ZHWIKI_VIDEO_GAMES.resolve("Unassessed", "class")
-        return default.raw_value if default is not None else None
-    return grade
+    return _UNASSESSED if grade is not None and not grade else grade
 
 
 def parser_identity(

@@ -9,7 +9,7 @@ presentation values without acquiring sources or recalculating metrics.
 
 from __future__ import annotations
 
-from collections import defaultdict
+from collections import Counter, defaultdict
 from heapq import nlargest
 from ipaddress import ip_address
 from math import floor, log, log10
@@ -47,6 +47,7 @@ from webservice.quality_site import (
     project_url,
     source_wiki,
 )
+lazy from webservice.assessment_history import chart_presentation
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -87,10 +88,10 @@ _GROUP_WEIGHTS = {
     "Start": 1,
     "C": 3,
     "B": 6,
-    "Bplus": 10,
-    "GA": 15,
-    "A": 21,
-    "FA": 28,
+    "Bplus": 9,
+    "GA": 11,
+    "A": 16,
+    "FA": 20,
 }
 _GRADE_WEIGHTS = {
     code: _GROUP_WEIGHTS[group] for code, group in _GRADE_GROUPS.items()
@@ -234,6 +235,50 @@ def _pie(
     return categories
 
 
+def quality_grade_group(code: str) -> str:
+    """Find the article grade shared by its corresponding lists.
+
+    Returns:
+        The group code, or the supplied code without a known group.
+    """
+    return _GRADE_GROUPS.get(code, code)
+
+
+def _chart_grade_counts(rows: list[dict], *, grouped: bool) -> list[dict]:
+    """Group chart counts independently of filters.
+
+    Returns:
+        Chart totals for each visible grade or combined group.
+    """
+    if not grouped:
+        return rows
+    counts: Counter[str] = Counter()
+    for row in rows:
+        counts[quality_grade_group(row["grade"])] += row["pages"]
+    return [{"grade": code, "pages": pages} for code, pages in counts.items()]
+
+
+def _chart_grade_options(
+    codes: list[str] | tuple[str, ...], interface: Interface
+) -> list[dict]:
+    """Build chart labels from the article grade in each group.
+
+    Returns:
+        Ordered chart labels and colors for the selected grades.
+    """
+    grouped = source_wiki(interface) == "zhwiki"
+    return [
+        {
+            "value": code,
+            "label": grade_label(code, interface),
+            "color": assessment_color(code, "class"),
+        }
+        for code in dict.fromkeys(
+            quality_grade_group(code) if grouped else code for code in codes
+        )
+    ]
+
+
 def _years(data: dict, interface: Interface) -> dict:
     """Prepare exact annual plot values and compact legends.
 
@@ -241,42 +286,45 @@ def _years(data: dict, interface: Interface) -> dict:
         Annual chart values and the selected nonempty legend categories.
     """
     coverage = data.get("coverage", {})
-    grades = data.get("grade_codes", _GRADES)
+    raw_grades = data.get("grade_codes", _GRADES)
+    grouped = source_wiki(interface) == "zhwiki"
+    grades = _chart_grade_options(raw_grades, interface)
     missing = coverage.get("total", 0) - coverage.get(
         "created",
         coverage.get("dated", 0),
     )
-    years = [
-        {
+    years = []
+    for row in sorted(data.get("years", []), key=itemgetter("year")):
+        original = row.get("grades", {})
+        counts: Counter[str] = Counter()
+        for code in raw_grades:
+            group = quality_grade_group(code) if grouped else code
+            counts[group] += original.get(code, 0)
+        years.append({
             **row,
+            "grades": dict(counts),
             "segments": [
                 {
-                    "grade": code,
-                    "count": row.get("grades", {}).get(code, 0),
-                    "color": assessment_color(code, "class"),
-                    "label": grade_label(code, interface),
+                    "grade": grade["value"],
+                    "count": counts[grade["value"]],
+                    "color": grade["color"],
+                    "label": grade["label"],
                 }
-                for code in grades
-                if row.get("grades", {}).get(code, 0)
+                for grade in grades
+                if counts[grade["value"]]
             ],
-        }
-        for row in sorted(data.get("years", []), key=itemgetter("year"))
-    ]
+        })
     return {
         "years": years,
         "unknown_dates": _number(missing) if missing > 0 else None,
         "year_legend": [
             {
-                "grade": code,
-                "label": grade_label(code, interface),
-                "color": assessment_color(code, "class"),
+                "grade": grade["value"],
+                "label": grade["label"],
+                "color": grade["color"],
             }
-            for code in grades
-            if any(
-                segment["grade"] == code
-                for year in years
-                for segment in year["segments"]
-            )
+            for grade in grades
+            if any(year["grades"][grade["value"]] for year in years)
         ],
     }
 
@@ -527,7 +575,10 @@ def coverage_diagnostic_url(
         if row.get("source_wiki") == "enwiki"
         else "zh.wikipedia.org"
     )
-    if kind == "dates":
+    if kind == "dates" and saved.get("date_status") not in {
+        "automatic_list",
+        "automatic_grade",
+    }:
         revision = saved.get("date_failure_revision")
         if type(revision) is int and revision > 0:
             return f"https://{host}/wiki/Special:Diff/{revision}"
@@ -611,9 +662,9 @@ def _article_dates(row: dict, saved: dict, interface: Interface) -> dict:
         "assessment_date": date,
         "assessment_year": cohort_date[:4] if cohort_date else None,
         "listed_date_source": source,
-        "date_label": interface.date(date) if date else None,
+        "date_label": interface.table_date(date) if date else None,
         "milestone_date": milestone,
-        "milestone_date_label": interface.date(milestone)
+        "milestone_date_label": interface.table_date(milestone)
         if milestone
         else None,
         "review_url": None
@@ -769,11 +820,6 @@ def article_rows(
                 ),
                 source_url=_revision_url(row.get("article_revision_id"), wiki),
             )
-            if wiki == "enwiki":
-                article.update(
-                    revision_id=row.get("article_revision_id"),
-                    revision_url=article["source_url"],
-                )
         else:
             article["popup"] = _page_popup(row, saved, authorship, interface)
             article["authorship"] = {
@@ -792,7 +838,7 @@ def _page_popup(
     Returns:
         The data shared by both detail links, or none if unmeasured.
     """
-    popup = _detail_measurements(row, saved)
+    popup = _detail_measurements(row, saved, interface)
     if not proof["available"] and all(item is None for item in popup.values()):
         return None
     if proof["available"]:
@@ -816,12 +862,10 @@ def _page_popup(
             "summary_rows": proof["summary_rows"],
         }
     if source_wiki(interface) == "enwiki":
-        revision = row.get("article_revision_id")
         popup.update(
             source_wiki="enwiki",
             talk_url=title_url("Talk:" + row["title"], "enwiki"),
-            revision_id=revision,
-            revision_url=_revision_url(revision, "enwiki"),
+            revision_id=row.get("article_revision_id"),
         )
     return popup
 
@@ -868,30 +912,69 @@ def article_edit_times(
     return created, latest
 
 
-def _edit_timestamp(value: str | None) -> dict | None:
+def _edit_timestamp(
+    value: str | None, url: str | None, interface: Interface
+) -> dict | None:
     """Keep the source instant and a comparable UTC key for the browser.
 
     Returns:
-        A minute label and full sort key, or no time when unavailable.
+        Minute labels and a full sort key, or no time when unavailable.
     """
     if (instant := timestamp(value)) is None:
         return None
     return {
         "value": value,
         "label": utc_time(value),
+        "table_label": (
+            f"{interface.table_date(instant.date().isoformat())} "
+            f"{instant:%H:%M}"
+        ),
         "sort": instant.isoformat(),
+        **({"url": url} if url else {}),
     }
 
 
-def _detail_measurements(row: dict, saved: dict) -> dict:
+def _detail_measurements(row: dict, saved: dict, interface: Interface) -> dict:
     """Return the measured fields shared by inline and paged dialogs."""
     created, latest = article_edit_times(row, saved)
+    wiki = source_wiki(interface)
+    proof = row.get("authorship") or {}
+    start_time = proof.get("range_start_timestamp") or row.get(
+        "authorship_start_timestamp"
+    )
+    start_revision = proof.get("range_start_revision") or row.get(
+        "authorship_start_revision"
+    )
+    creation_link = (
+        _revision_url(start_revision, wiki)
+        if created
+        and start_time
+        and timestamp(created) == timestamp(start_time)
+        else None
+    )
+    trend = saved.get("assessment_trend") or {}
+    prose = saved.get("prose") or []
     return {
-        "created": _edit_timestamp(created),
-        "latest": _edit_timestamp(latest),
+        "created": _edit_timestamp(created, creation_link, interface),
+        "latest": _edit_timestamp(
+            latest,
+            _revision_url(row.get("article_revision_id"), wiki),
+            interface,
+        ),
         "activity": _edit_activity(saved.get("years", [])),
         "prose_characters": row.get("prose_characters"),
         "source_bytes": row.get("source_bytes"),
+        **(
+            {
+                "history": chart_presentation(
+                    {"created_at": created, "prose": prose}, trend, interface
+                )
+                if prose or trend
+                else None,
+            }
+            if wiki == "zhwiki"
+            else {}
+        ),
     }
 
 
@@ -902,7 +985,7 @@ def _article_details(row: dict, saved: dict, interface: Interface) -> dict:
         Available timestamps, lengths, and editing activity.
     """
     return {
-        **_detail_measurements(row, saved),
+        **_detail_measurements(row, saved, interface),
         "date_status": saved.get("date_status"),
         "date_diagnostic_url": coverage_diagnostic_url(row, saved, "dates"),
         "authorship_status": saved.get("authorship_status"),
@@ -1026,7 +1109,8 @@ def _authorship_summary(source: dict, interface: Interface) -> list[dict]:
     eligible = source.get("eligible_bytes")
     for role in ("other", "total"):
         data = summary[role]
-        if role == "other" and data["editors"] == 0:
+        hidden = role == "other" and data["editors"] == 0
+        if hidden and not data["raw_bytes"]:
             continue
         share = (
             data["bytes"] / eligible
@@ -1039,7 +1123,9 @@ def _authorship_summary(source: dict, interface: Interface) -> list[dict]:
             else interface.text("quality_analysis.editor_total"),
             "total": role == "total",
             "label": interface.text(
-                f"quality_analysis.editors_{role}",
+                "quality_analysis.editors_hidden"
+                if hidden
+                else f"quality_analysis.editors_{role}",
                 count=data["editors"],
             ),
             "prose_characters": data["prose_characters"],
@@ -1352,22 +1438,16 @@ def weighted_page_score(row: dict, weights: dict[int, int]) -> int | None:
     return None if prose is None else prose * weights[row["page_id"]]
 
 
-def weighted_measurement(
-    score: int | None, *, ten_thousands: bool = False
-) -> dict:
+def weighted_measurement(score: int | None) -> dict:
     """Format a contributor's score for one page or a selection.
 
     Returns:
-        The exact ordering key and a label truncated to whole thousands.
+        Exact thousandths of a point and the displayed whole points.
     """
     thousands = None if score is None else score // 1000
     return {
         "weighted_contribution": score,
-        "weighted_contribution_label": (
-            grouped_number(thousands / 10, decimals=1)
-            if ten_thousands and thousands is not None
-            else _number(thousands)
-        ),
+        "weighted_contribution_label": _number(thousands),
     }
 
 
@@ -1393,12 +1473,71 @@ def author_contribution_measurements(
         "contributed_bytes_label": kilobyte_label(totals["bytes"]),
     }
     if weights is not None:
-        measurements.update(
-            weighted_measurement(
-                totals["weighted"], ten_thousands=ten_thousands
-            )
-        )
+        measurements.update(weighted_measurement(totals["weighted"]))
     return measurements
+
+
+def significant_count_measurement(
+    contributions: list[tuple[int, int | None, int | None]],
+    page_ids: set[int] | None,
+    interface: Interface,
+) -> dict:
+    """Count significant contributions within the selected articles.
+
+    Returns:
+        The sortable article count and its localized display fields.
+    """
+    count = len({
+        page_id
+        for page_id, _, _ in contributions
+        if page_ids is None or page_id in page_ids
+    })
+    return {
+        "significant_count": count,
+        "significant_count_display": article_count_label(count, interface),
+    }
+
+
+def contributor_edit_totals(
+    metadata: dict, page_ids: set[int]
+) -> tuple[Counter[str], Counter[str], int]:
+    """Sum public edit counts for the selected exact article heads.
+
+    Returns:
+        Edits and pages by editor, and the count of measured histories.
+    """
+    totals: Counter[str] = Counter()
+    edited: Counter[str] = Counter()
+    observed = 0
+    for page_id in page_ids:
+        counts = metadata.get(str(page_id), {}).get("edit_counts")
+        if counts is not None:
+            totals.update(counts)
+            edited.update(counts.keys())
+            observed += 1
+    return totals, edited, observed
+
+
+def edit_count_measurement(
+    name: str,
+    totals: tuple[Counter[str], Counter[str], int],
+    selected: int,
+) -> dict:
+    """Format a contributor's public edits and history coverage.
+
+    Returns:
+        Counts for edits and edited articles, with partial labels.
+    """
+    counts, pages, observed = totals
+    count = counts[name] if observed else None
+    articles = pages[name] if observed else None
+    prefix = "≥" if 0 < observed < selected else ""
+    return {
+        "edit_count": count,
+        "edit_count_label": prefix + _number(count),
+        "edited_article_count": articles,
+        "edited_article_count_label": prefix + _number(articles),
+    }
 
 
 def _author_article(article: dict, prefix: str) -> dict:
@@ -1420,7 +1559,7 @@ def prepare_author_summaries(
     interface: Interface,
     weights: dict[int, int] | None = None,
 ) -> None:
-    """Label profiles and rank contributors by attributed prose."""
+    """Label profiles and apply the directory's default score order."""
     for author in authors:
         name = author["name"]
         prefix = (
@@ -1441,10 +1580,17 @@ def prepare_author_summaries(
                 ten_thousands=interface.message_locale != "en",
             ),
         )
+        if weights is not None:
+            author.update(
+                significant_count_measurement(
+                    author["contributions"], selected_ids, interface
+                )
+            )
+    score = "contributed_prose" if weights is None else "weighted_contribution"
     authors.sort(
         key=lambda author: (
-            author["contributed_prose"] is not None,
-            author["contributed_prose"] or 0,
+            author[score] is not None,
+            author[score] or 0,
         ),
         reverse=True,
     )
@@ -1520,6 +1666,23 @@ def prepare_author_articles(
             for page_id, prose, size in author["contributions"]
         ]
         if weights is not None:
+            author["selected_significant_articles"] = [
+                {
+                    **_author_article(
+                        catalog[row["page_id"]], f"{significant_id}-articles"
+                    ),
+                    **{
+                        key: row[key]
+                        for key in (
+                            "prose_characters",
+                            "characters_label",
+                            "source_bytes",
+                            "source_label",
+                        )
+                    },
+                }
+                for row in author["significant_articles"]
+            ]
             for row in author["significant_articles"]:
                 row.update(
                     weighted_measurement(weighted_page_score(row, weights))
@@ -1639,8 +1802,9 @@ def quality_analysis_context(
     coverage = data.get("coverage", {})
     total = coverage.get("total", 0)
     importance_codes = data.get("importance_codes", _IMPORTANCE)
+    grouped = source_wiki(interface) == "zhwiki"
     grades = _pie(
-        data.get("grade_totals", []),
+        _chart_grade_counts(data.get("grade_totals", []), grouped=grouped),
         "class",
         total,
         interface,
@@ -1697,6 +1861,16 @@ def quality_analysis_context(
             "assessment_comparison": comparison,
             "length_scale_maximum": length_maximum,
             **(
+                {
+                    "grade_groups": _GRADE_GROUPS,
+                    "distribution_grades": _chart_grade_options(
+                        codes, interface
+                    ),
+                }
+                if grouped
+                else {}
+            ),
+            **(
                 {"prose_linear_maximum": data["prose_linear_maximum"]}
                 if "prose_linear_maximum" in data
                 else {}
@@ -1704,6 +1878,14 @@ def quality_analysis_context(
             **(
                 {
                     "contribution_weights": _GRADE_WEIGHTS,
+                    "edit_counts": {
+                        key: row["edit_counts"]
+                        for key, row in data.get(
+                            "article_metadata",
+                            {},
+                        ).items()
+                        if "edit_counts" in row
+                    },
                     "public_editors": {
                         key: row["public_editors"]
                         for key, row in data.get(
@@ -1787,12 +1969,8 @@ def quality_analysis_context(
                     )
                 },
                 "unknown": interface.text("data.unknown"),
-                "weighted_unit": interface.text(
-                    "quality_authorship.weighted_unit"
-                ),
                 "article": interface.text("quality_authorship.article"),
                 "talk": interface.text("activity.link.talk"),
-                "revision": interface.text("reports.source.revision"),
                 "close": interface.text("ops.close"),
                 "article_count_unit": interface.text(
                     "quality_authorship.articles",
@@ -1870,6 +2048,7 @@ def quality_analysis_context(
                     "date_pending",
                     "date_failed",
                     "date_automatic_list",
+                    "date_automatic_grade",
                     "date_unassessed",
                     "date_diagnostic",
                     "date_no_talk",
@@ -1902,6 +2081,7 @@ def quality_analysis_context(
             "median": _number(coverage.get("median_characters")),
             "all_grades": bool(data.get("all_grades")),
             "locale": interface.locale,
+            "grouped_grades": grouped,
             "project_url": project_url(interface),
             "length_scale_maximum": length_maximum,
             "prose_linear_maximum": data.get(
@@ -1911,18 +2091,16 @@ def quality_analysis_context(
             "importance_totals": importance,
             "importance_available": data.get("importance_available", True),
             **_years(data, interface),
-            "year_chart_grades": [
-                grade for grade in matrix["grades"] if grade["checked"]
-            ]
-            if matrix
-            else [
-                {"value": code, "label": grade_label(code, interface)}
-                for code in _GRADES
-                if any(
-                    row["grade"] == code
-                    for row in data.get("grade_totals", [])
-                )
-            ],
+            "year_chart_grades": _chart_grade_options(
+                [
+                    grade["value"]
+                    for grade in matrix["grades"]
+                    if grade["checked"]
+                ]
+                if matrix
+                else [row["grade"] for row in grades],
+                interface,
+            ),
             "lengths": lengths,
             "lengths_available": data.get("lengths_available", True),
             "grade_lengths": [

@@ -30,6 +30,7 @@ from wiki_fixtures import OfflineSite
 
 from data import revision_invalidations
 from data.articles import (
+    assessment_history,
     quality_details,
     revision_history,
     revision_timeline as store,
@@ -198,6 +199,7 @@ class ArticleRevisionSelectionTests(_TimelineFixture):
             (11, 7, b"20260101000001", 4, 110),
             (12, 7, b"20260101000001", 0, 120),
             (13, 7, b"20260101000001", 0, 130),
+            (14, 7, b"20260101000001", 0, 140),
         ])
         with self.engine.begin() as connection:
             connection.execute(
@@ -209,7 +211,7 @@ class ArticleRevisionSelectionTests(_TimelineFixture):
                     )
                 ],
             )
-            for revision, actor in [(11, 2), (12, 3), (13, 4)]:
+            for revision, actor in [(11, 2), (12, 1), (13, 3), (14, 4)]:
                 connection.execute(
                     update(self.revision)
                     .where(
@@ -220,12 +222,27 @@ class ArticleRevisionSelectionTests(_TimelineFixture):
                     )
                 )
         editors = revisions.article_revision_editors(
-            self.site, {7: 12, 39: 10}
+            self.site, {7: 13, 39: 10}
         )
-        assert editors.rows() == [(7, 12, ["Original", "Recent"])]
-        history = revisions.article_replay_history(self.site, 7, 12)
-        assert [row.revision_id for row in history] == [10, 11, 12]
-        assert [row.user for row in history] == ["Original", None, "Recent"]
+        assert editors.rows() == [(7, 13, ["Original", "Recent"])]
+        counts = revisions.article_revision_editors(
+            self.site, {7: 13, 39: 10}, include_edit_counts=True
+        )
+        assert counts.rows() == [(7, 13, ["Original", "Recent"], [2, 1])]
+        history = revisions.article_replay_history(self.site, 7, 13)
+        assert [row.revision_id for row in history] == [10, 11, 12, 13]
+        assert [row.user_hidden for row in history] == [
+            False,
+            True,
+            False,
+            False,
+        ]
+        assert [row.user for row in history] == [
+            "Original",
+            None,
+            "Original",
+            "Recent",
+        ]
 
     def test_blank_actor_is_uncredited_in_history_and_fallback(self) -> None:
         """Clear both actor fields without dropping public edits."""
@@ -233,6 +250,7 @@ class ArticleRevisionSelectionTests(_TimelineFixture):
             (10, 7, b"20260101000000", 0, 100),
             (11, 7, b"20260101000001", 0, 110),
             (20, 39, b"20260101000000", 0, 120),
+            (21, 39, b"20260101000001", 1, 125),
         ])
         with self.engine.begin() as connection:
             connection.execute(
@@ -244,19 +262,22 @@ class ArticleRevisionSelectionTests(_TimelineFixture):
             )
             connection.execute(
                 update(self.revision)
-                .where(self.revision.c.rev_id == 11)
+                .where(self.revision.c.rev_id.in_([11, 21]))
                 .values(rev_actor=2)
             )
-        heads = {7: 11, 39: 20}
+        heads = {7: 11, 39: 21}
         assert revisions.article_revision_editors(self.site, heads).rows() == [
             (7, 11, ["~123"]),
-            (39, 20, []),
+            (39, 21, ["~123"]),
         ]
+        assert revisions.article_revision_editors(
+            self.site, heads, include_edit_counts=True
+        ).rows() == [(7, 11, ["~123"], [1]), (39, 21, [], [])]
         assert revisions.article_revision_creators(
             self.site, heads
         ).rows() == [
             (7, 11, None),
-            (39, 20, None),
+            (39, 21, None),
         ]
         history = revisions.article_replay_history(self.site, 7, 11)
         assert [(row.user_id, row.user) for row in history] == [
@@ -1121,6 +1142,80 @@ class ArticleRevisionTimelineTests(_TimelineFixture):
         assert store.load(self.runtime, 7)["years"] == [
             {"year": 2011, "edits": 1},
         ]
+
+
+class ArticleDetailProjectionTests(_TimelineFixture):
+    """Check the saved history in Article List details."""
+
+    def test_detail_trends_are_prepared_for_matching_article_and_talk(
+        self,
+    ) -> None:
+        """Keep saved prose and grade spans only at matching heads."""
+        self._append([
+            (15, 7, b"20110102000000", 0, 50),
+            (21, 39, b"20230502000000", 0, 60),
+        ])
+        self._refresh(15)
+        stamp = dt.datetime(2011, 1, 2, tzinfo=dt.UTC)
+        next_stamp = dt.datetime(2023, 5, 2, tzinfo=dt.UTC)
+        observed = dt.datetime(2025, 1, 1, tzinfo=dt.UTC)
+        store.commit_prose(
+            self.runtime,
+            pl.DataFrame(
+                [
+                    (7, 15, stamp, False, observed, 10),
+                    (39, 21, next_stamp, False, observed, 25),
+                ],
+                schema=store.PROSE_SCHEMA,
+                orient="row",
+            ),
+            wiki="zhwiki",
+        )
+        assessment_history.commit(
+            self.runtime,
+            assessment_history.AssessmentHistory(
+                7,
+                100,
+                101,
+                stamp,
+                observed,
+                "b" * 64,
+                (
+                    assessment_history.AssessmentSpan(
+                        stamp, observed, "优良", "listed"
+                    ),
+                ),
+            ),
+        )
+        articles = pl.DataFrame({
+            "page_id": [7, 39],
+            "article_revision_id": [15, 21],
+            "talk_page_id": [100, None],
+            "talk_revision_id": [101, None],
+        })
+        details, _ = quality_details.presentation(
+            self.runtime, articles, observed_at=observed
+        )
+        assert details["7"]["prose"] == [
+            {"at": stamp.isoformat(), "count": 10}
+        ]
+        assert details["39"]["prose"] == [
+            {"at": next_stamp.isoformat(), "count": 25}
+        ]
+        assert details["7"]["assessment_trend"]["spans"] == [
+            {
+                "start": stamp.isoformat(),
+                "end": observed.isoformat(),
+                "grade": "GA",
+            }
+        ]
+        changed, _ = quality_details.presentation(
+            self.runtime,
+            articles.with_columns(pl.lit(102).alias("talk_revision_id")),
+            observed_at=observed,
+        )
+        assert "assessment_trend" not in changed["7"]
+        assert changed["7"]["prose"] == details["7"]["prose"]
 
 
 class ArticleTimelineSchedulingTests(_TimelineFixture):

@@ -28,11 +28,10 @@ function InfoChip({ status, activity }) {
     );
 }
 
-function ReviewMetadata({ card, heading, sizeClass }) {
+function ReviewMetadata({ card, heading }) {
     const dates = card.review_dates ?? [];
     const counts = card.review_counts;
-    const size = card.review_section_size;
-    if (!(card.review_link || dates.length || counts || size)) return null;
+    if (!(card.review_link || dates.length || counts)) return null;
     return (
         <ul class="reader-metadata" role="list">
             {card.review_link ? <li class="review-source">{display(card.review_link)}</li> : null}
@@ -51,7 +50,6 @@ function ReviewMetadata({ card, heading, sizeClass }) {
             })}
             {counts?.participants ? <li class="review-participants">{display(counts.participants)}</li> : null}
             {counts?.comments ? <li class="review-comments">{display(counts.comments)}</li> : null}
-            {size ? <li class={sizeClass}>{display(size)}</li> : null}
         </ul>
     );
 }
@@ -91,7 +89,7 @@ function ArticleEntry({ card, heading, review }) {
                 <h3 id={heading} class={card.long_title ? "article-summary long-title" : "article-summary"}><bdi lang={attribute(card.title_language)}>{display(card.link)}</bdi></h3>
                 <InfoChip status={card.review_status} />
             </header>
-            {review ? <ReviewMetadata card={card} heading={heading} sizeClass="review-section-size" /> : <HighlightMetadata card={card} />}
+            {review ? <ReviewMetadata card={card} heading={heading} /> : <HighlightMetadata card={card} />}
             <ArticleExtract card={card} />
         </article>
     );
@@ -108,7 +106,7 @@ function DiscussionEntry({ card, heading, topicId, topicHeading: Heading = "h3" 
                 </Heading>
                 <InfoChip status={card.discussion_activity} activity={true} />
             </header>
-            <ReviewMetadata card={card} heading={heading} sizeClass="discussion-size" />
+            <ReviewMetadata card={card} heading={heading} />
             <ArticleExtract card={card} discussion={true} />
         </article>
     );

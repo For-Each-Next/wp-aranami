@@ -103,7 +103,7 @@ export function ReportDetails({ report_detail, t }) {
     );
 }
 
-export function ReportLog({ events, history_offset, history_pagination, language_tag, t }) {
+export function ReportLog({ events, history_offset, history_pagination, language_tag, t, assets }) {
     return (
         <section class="section-flat" aria-labelledby="recent-events">
             <h3 id="recent-events" data-heading-link="">{t.reports.log}</h3>
@@ -114,7 +114,7 @@ export function ReportLog({ events, history_offset, history_pagination, language
             <div data-execution-history="" data-page={history_pagination.page} data-total={history_pagination.total}>
                 <TablePager paging={history_pagination} action="/monitor/#recent-events"
                             fields={{ lang: language_tag }} css="history-pagination"
-                            title={t.reports.log} t={t} />
+                            title={t.reports.log} t={t} assets={assets} />
                 <div class="ui-table">
                     <div class="ui-table__table-wrapper table-scroll" tabindex="0" role="region" aria-label={t.reports.log}>
                         <table class="ui-table__table operations-table history-table numbered-table">

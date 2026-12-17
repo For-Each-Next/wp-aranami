@@ -61,13 +61,22 @@ def _content_summary(changes: data.DykChanges) -> str:
         f"{'nominee' if nominees == 1 else 'nominees'}{nominee_delta}."
     )
     summary = EditSummary(base)
-    for label, titles in (
-        ("Add nominee ", changes.new),
-        ("Record pass for ", changes.passed),
-        ("Record failure for ", changes.failed),
-        ("Remove ", changes.removed),
+    discussions = {
+        (kind, title): target for kind, title, target in changes.discussions
+    }
+    for kind, label, titles in (
+        ("new", "Add nominee ", changes.new),
+        ("passed", "Record pass for ", changes.passed),
+        ("failed", "Record failure for ", changes.failed),
+        ("removed", "Remove ", changes.removed),
     ):
-        summary.add_group(label, [article_mention(title) for title in titles])
+        items = []
+        for title in titles:
+            item = article_mention(title)
+            if target := discussions.get((kind, title)):
+                item += f" ([[{target}|talk]])"
+            items.append(item)
+        summary.add_group(label, items)
     return summary.render()
 
 

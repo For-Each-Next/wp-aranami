@@ -2,19 +2,33 @@
 
 from __future__ import annotations
 
+import re
 from base64 import b64encode
 from gzip import compress
 from typing import TYPE_CHECKING
-from urllib.parse import urlencode
+from urllib.parse import unquote, urlencode, urlsplit
 
 import polars as pl
 
+from shared.support.dates import parse_iso_date
 from shared.support.files import encode_json
+from shared.support.timestamps import parse_utc_timestamp
 lazy from updater.edit_summary import EditSummary
 
 if TYPE_CHECKING:
+    from collections.abc import Iterable
+
     from data.caching.repair_metadata import RepairMetadata
     from webservice.presentation import Interface
+
+_LIST_REVIEWS = {
+    ("FA", "add"): ("fac", None, "passed", "FAC"),
+    ("FA", "remove"): ("fac", "far", "failed", "FAR"),
+    ("FL", "add"): ("flc", None, "passed", "FLC"),
+    ("FL", "remove"): ("flc", "flrc", "failed", "FLR"),
+    ("GA", "add"): ("gan", None, "passed", "GAN"),
+    ("GA", "remove"): ("gan", "gar", "failed", "GAR"),
+}
 
 
 def repair_is_retired(
@@ -148,7 +162,7 @@ def repair_payload(repair: dict) -> dict:
             "section": 0,
             **repair,
             "edit_summary": EditSummary.with_attribution(
-                repair["edit_summary"],
+                repair["edit_summary"], userscript=True
             ),
         },
     }
@@ -166,31 +180,110 @@ def repair_link(repair: dict | None, interface: Interface) -> dict | None:
     """
     if repair is None:
         return None
-    return _editor_link(
+    return editor_link(
         repair_payload(repair),
         interface.text("consistency.review_diff"),
     )
 
 
-def _project_list_summary(finding: dict, plan: dict) -> str:
-    """Name the operation and keep whole title links within the budget.
+def _review_target(url: object) -> str | None:
+    """Read a revision-pinned section as a wiki link target.
 
     Returns:
-        An attributed summary using a stable page link for long titles.
+        The saved local target if it can be written as a wikilink.
     """
-    article = finding["title"]
-    listed = plan["listed_title"]
-    verb, links = {
-        "add": ("新增清單項目", f"[[{article}]]"),
-        "remove": ("移除清單項目", f"[[{listed}]]"),
-        "redirect": ("修正重定向", f"[[{listed}]] → [[{article}]]"),
+    if not isinstance(url, str):
+        return None
+    parts = urlsplit(url)
+    target = re.fullmatch(
+        r"/wiki/(Special:PermanentLink/[1-9][0-9]{0,19})",
+        unquote(parts.path),
+    )
+    anchor = unquote(parts.fragment)
+    if (
+        (parts.scheme, parts.netloc) != ("https", "zh.wikipedia.org")
+        or parts.query
+        or target is None
+        or anchor.strip().casefold() in {"", "top"}
+        or re.search(r"[#<>\[\]{}|\x00-\x1f\x7f]", anchor)
+    ):
+        return None
+    return f"{target[1]}#{anchor}"
+
+
+def project_list_review(finding: dict, reviews: Iterable[dict]) -> str | None:
+    """Match a signed promotion or removal within a finding's scope.
+
+    Returns:
+        One wikilink for the latest unambiguous matching decision.
+    """
+    plan = finding.get("list_repair")
+    if plan is None:
+        return None
+    operation = plan["operation"]
+    rule = _LIST_REVIEWS.get((plan["grade"], operation))
+    observed = parse_utc_timestamp(finding["observed_at"])
+    if rule is None or observed is None:
+        return None
+    entry = parse_iso_date(plan["date"])
+    kind, activity, outcome, label = rule
+    matches = []
+    for review in reviews:
+        if (
+            review.get("title") != finding["title"]
+            or review.get("review_type") != kind
+            or review.get("activity_kind") != activity
+            or review.get("result") != outcome
+        ):
+            continue
+        closed = parse_utc_timestamp(review.get("closed_at"))
+        if (
+            closed is None
+            or closed > observed
+            or (
+                entry is not None
+                and (
+                    closed.date() <= entry
+                    if operation == "remove"
+                    else closed.date() != entry
+                )
+            )
+        ):
+            continue
+        if target := _review_target(review.get("source_url")):
+            matches.append((closed, target))
+    if not matches:
+        return None
+    latest = max(time for time, _ in matches)
+    links = {target for time, target in matches if time == latest}
+    return f"[[{links.pop()}|{label}]]" if len(links) == 1 else None
+
+
+def _project_list_summary(finding: dict, plan: dict) -> str:
+    """Describe the change and link its confirmed decision when it fits.
+
+    Returns:
+        An attributed summary with whole article and review links.
+    """
+    article = f"[[{finding['title']}]]"
+    listed = f"[[{plan['listed_title']}]]"
+    short = f"[[Special:Redirect/page/{finding['page_id']}]]"
+    body, fallback = {
+        "add": (f"+{article}", f"+{short}"),
+        "remove": (f"-{listed}", f"-{short}"),
+        "redirect": (f"{listed} → {article}", f"→ {short}"),
     }[plan["operation"]]
-    body = f"{verb} {links}"
-    summary = EditSummary.with_attribution(body)
-    if summary.startswith(body):
-        return summary
-    return EditSummary.with_attribution(
-        f"{verb} [[Special:Redirect/page/{finding['page_id']}]]"
+    if review := finding.get("list_review"):
+        for title in (body, fallback):
+            reviewed = f"{title} ({review})"
+            summary = EditSummary.with_attribution(reviewed, userscript=True)
+            if summary.startswith(reviewed):
+                return summary
+    summary = EditSummary.with_attribution(body, userscript=True)
+    return (
+        summary
+        if summary.startswith(body)
+        else EditSummary.with_attribution(fallback, userscript=True)
     )
 
 
@@ -211,7 +304,7 @@ def project_list_link(finding: dict, interface: Interface) -> dict:
         "edit_summary": _project_list_summary(finding, plan),
     }
     return {
-        **_editor_link(
+        **editor_link(
             {"schema": 2, "action": action},
             interface.text(f"consistency.repair.list_{plan['operation']}"),
         ),
@@ -219,8 +312,12 @@ def project_list_link(finding: dict, interface: Interface) -> dict:
     }
 
 
-def _editor_link(packet: dict, label: str) -> dict:
-    """Return the editor URL and compressed action for one button."""
+def editor_link(packet: dict, label: str) -> dict:
+    """Build a native editor handoff for a trusted local action.
+
+    Returns:
+        The editor URL, action label and compressed browser packet.
+    """
     action = packet["action"]
     return {
         "url": "https://zh.wikipedia.org/w/index.php?"

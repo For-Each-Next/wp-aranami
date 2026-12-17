@@ -28,7 +28,7 @@ authorization before any live review or edit.
 
 For implementation work trace [collection](../../../src/tasks/zhwiki/consistency.py),
 [rendering](../../../src/updater/services/zhwiki/consistency_repairs.py)
-and the [browser script](../../../frontend/consistency-repair.js).
+and [aranami-helper](../../../frontend/aranami-helper.js).
 Test expired, stale, ambiguous and edited cases with
 [offline browser fixtures](../../../tests/toolforge/test_consistency_userscript.cjs).
 Run [verification](../../../docs/development.md) after rebuilding.

@@ -402,7 +402,7 @@ class TestSourcePayload(TestCase):
         } == {
             "src/webservice/public_html/app.js",
             "src/webservice/public_html/components.js",
-            "src/webservice/public_html/consistency-repair.user.js",
+            "src/webservice/public_html/aranami-helper.user.js",
             "src/webservice/public_html/live.js",
             "src/webservice/public_html/navigation.js",
             "src/webservice/public_html/newsletter.js",

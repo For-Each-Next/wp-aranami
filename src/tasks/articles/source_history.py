@@ -46,7 +46,21 @@ def article_history(
 
     def build(previous: list[ArticleRevision]) -> list[ArticleRevision]:
         if previous:
-            if any(row.revision_id == revision_id for row in previous):
+            contains_target = any(
+                row.revision_id == revision_id for row in previous
+            )
+            if any(row.user_hidden is None for row in previous):
+                head = (
+                    previous[-1].revision_id
+                    if contains_target
+                    else revision_id
+                )
+                fresh = article_replay_history(site, page_id, head)
+                if any(row.revision_id == revision_id for row in fresh):
+                    return fresh
+                message = "The requested revision is absent from this page."
+                raise ValueError(message)
+            if contains_target:
                 return previous
             anchor = previous[-1]
             tail = article_histories(
@@ -178,11 +192,13 @@ def editor_observations(
     heads: Mapping[int, int],
     *,
     runtime: Path = Path(),
+    include_edit_counts: bool = False,
 ) -> pl.DataFrame:
     """Observe public editors, querying only uncovered histories.
 
     Returns:
-        Exact page and revision IDs with distinct public editors.
+        Exact page and revision IDs with distinct public editors and
+        optional parallel counts of revisions with public text.
     """
     wiki = site.dbName()
     known, missing = _partition(runtime, wiki, heads)
@@ -196,24 +212,35 @@ def editor_observations(
             if page in oversized
             or not revision_history.read(runtime, wiki, page).is_empty()
         }
-    rows = pl.DataFrame(
-        [
-            (
-                page,
-                heads[page],
-                history["user"].drop_nulls().unique().sort().to_list(),
-            )
-            for page, history in known.items()
-        ],
-        schema={
-            "page_id": pl.Int64,
-            "revision_id": pl.Int64,
-            "public_editors": pl.List(pl.String),
-        },
-        orient="row",
-    )
+    schema = {
+        "page_id": pl.Int64,
+        "revision_id": pl.Int64,
+        "public_editors": pl.List(pl.String),
+    }
+    if include_edit_counts:
+        schema["edit_counts"] = pl.List(pl.UInt32)
+    observations = []
+    for page, history in known.items():
+        public_history = (
+            history.filter(pl.col("text_visible"))
+            if include_edit_counts
+            else history
+        )
+        names = public_history["user"].drop_nulls()
+        if include_edit_counts:
+            counts = names.value_counts(name="edits").sort("user")
+            public = (counts["user"].to_list(), counts["edits"].to_list())
+        else:
+            public = (names.unique().sort().to_list(),)
+        observations.append((page, heads[page], *public))
+    rows = pl.DataFrame(observations, schema=schema, orient="row")
     if missing:
-        rows = pl.concat([rows, article_revision_editors(site, missing)])
+        rows = pl.concat([
+            rows,
+            article_revision_editors(
+                site, missing, include_edit_counts=include_edit_counts
+            ),
+        ])
     return rows.sort("page_id")
 
 

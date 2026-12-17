@@ -518,7 +518,7 @@ class TestAssessmentJob(TestCase):
         assert edit.original_text == _TEXT
         assert edit.tags == ("assessment-lists",)
         assert edit.summary == (
-            "2 articles (+2/-1). Add «[[Another]]», «[[New]]». "
+            "2 articles (+2/-1). Add «[[Another]]» and «[[New]]». "
             "Remove «[[Old]]»."
         )
         save.assert_called_once_with(

@@ -25,7 +25,7 @@ and its test suites requires the full checkout.
 | --- | --- |
 | `app.js` | Vite bundles [app.jsx](app.jsx), the page components, [JSX helpers](rendering.js) and their imports with Vue. |
 | `codex.css` | Wikimedia UI tokens and selected Codex styles, with compatible class names and [local SVG icons](../src/webservice/public_html/assets/icons/). |
-| `consistency-repair.user.js` | [Repair userscript](consistency-repair.js) with the installer metadata and project version. |
+| `aranami-helper.user.js` | [Aranami helper](aranami-helper.js) with the installer metadata and project version. |
 
 In a checkout, run `npm run check:web` **before** rebuilding to detect stale
 outputs. It compares bytes without rewriting files and checks version agreement

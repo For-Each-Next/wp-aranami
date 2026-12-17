@@ -36,7 +36,8 @@ from data.website import (
 from shared.assessment_profiles import assessment_profile
 from shared.config import HOMEPAGE_FORECAST_DAYS, routine_configuration
 from shared.deployment import project_version, resource_root
-from shared.newsletter import DRAFT_HEADINGS, Issue
+from shared.newsletter import DRAFT_HEADINGS, ROOT as NEWSLETTER_ROOT, Issue
+from shared.support.files import encode_json
 from shared.support.timestamps import parse_aware_timestamp
 from updater.edit_summary import EditSummary
 from webservice import browser
@@ -48,6 +49,7 @@ from webservice.consistency import (
     history_selection,
 )
 from webservice.consistency_preview import complete_repair_view
+from webservice.consistency_review import editor_link
 from webservice.job_history import (
     REPORTS_PAGE_SIZE,
     REPORTS_PAGE_SIZES,
@@ -61,7 +63,6 @@ from webservice.presentation import (
     display_title,
     grouped_number,
     homepage_sections,
-    kilobyte_label,
     local_url,
     maintenance_filter,
     maintenance_items,
@@ -80,7 +81,10 @@ from webservice.presentation import (
 )
 from webservice.quality_analysis import (
     ARTICLE_PAGE_SIZE,
+    author_contribution_measurements,
     contribution_weights,
+    contributor_edit_totals,
+    edit_count_measurement,
     main_author_directory,
     prepare_author_articles,
     prepare_author_summaries,
@@ -92,6 +96,7 @@ from webservice.quality_authorship import (
     quality_authorship_context,
 )
 from webservice.quality_directory import (
+    author_article_dialog_id,
     default_selection,
     directory_url,
     link_article,
@@ -545,19 +550,6 @@ def _english_ordinal(value: int) -> str:
 
 _DISCUSSION_HOT_PARTICIPANTS = 3
 _DISCUSSION_HOT_COMMENTS = 10
-_BYTES_PER_KILOBYTE = 1000
-
-
-def _section_size(value: object, interface: Interface) -> str | None:
-    """Format observed topic bytes as a decimal-kilobyte label.
-
-    Returns:
-        The localized size, using a half-kilobyte label below one kB.
-    """
-    if type(value) is not int or value <= 0:
-        return None
-    size = "0.5" if value < _BYTES_PER_KILOBYTE else kilobyte_label(value)
-    return interface.text("reviews.section_size", size=f"{size}\u00a0kB")
 
 
 def _discussion_subject(item: Record) -> tuple[str | None, str | None]:
@@ -1307,9 +1299,6 @@ class _Page:
                     discussion=discussion,
                 ),
                 review_counts=self._review_counts(item),
-                review_section_size=_section_size(
-                    item.get("section_bytes"), self.interface
-                ),
             )
             cards.append(card)
         section = {
@@ -2070,7 +2059,6 @@ def _dashboard_card_height(card: Record, columns: int) -> int:
             for date in card.get("review_dates", ())
         ),
         *(card.get("review_counts") or {}).values(),
-        card.get("review_section_size"),
         (card.get("showcase_type") or {}).get("description")
         or card.get("kind"),
         (card.get("date") or {}).get("label"),
@@ -2757,6 +2745,20 @@ def _quality_analysis_view(  # ruff: ignore[too-many-arguments]
             analysis,
             page.interface,
         )
+    if authors:
+        ids = set(
+            context["quality_analysis"].get(
+                "selected_page_ids",
+                (row["page_id"] for row in analysis.get("articles", ())),
+            )
+        )
+        edits = contributor_edit_totals(
+            analysis.get("article_metadata", {}), ids
+        )
+        for author in authors:
+            author.update(
+                edit_count_measurement(author["name"], edits, len(ids))
+            )
     return context
 
 
@@ -2777,6 +2779,7 @@ def _quality_resources(
             context["quality_authorship"]["authors"],
             set(selected_ids or []),
             Interface(analysis["locale"]),
+            directory,
         )
         saved = {
             "articles": [
@@ -2820,6 +2823,8 @@ def _quality_resources(
             key: matrix[key]
             for key in (
                 "grades",
+                "grade_groups",
+                "distribution_grades",
                 "importance",
                 "labels",
                 "first_year",
@@ -2851,20 +2856,50 @@ def _paged_author_profiles(
     authors: list[dict],
     selected_ids: set[int],
     interface: Interface,
+    directory: list[dict],
 ) -> dict:
     """Retain saved contributor profiles for page requests.
 
     Returns:
-        Private profiles, article memberships and exact measurements.
+        Private profiles, article memberships and ranked measurements.
     """
     memberships = {}
     contributions = {}
     profiles = {}
+    details = {}
+    weights = contribution_weights(directory, interface)
+    order = {row["page_id"]: index for index, row in enumerate(directory)}
     for author in authors:
         name = author["name"]
         page_ids = [row["page_id"] for row in author["articles"]]
         memberships[name] = page_ids
-        contributions[name] = author["contributions"]
+        recorded = author["contributions"]
+        if weights is not None:
+            scored = [
+                (
+                    (page_id, prose, size),
+                    None if prose is None else prose * weights[page_id],
+                )
+                for page_id, prose, size in recorded
+            ]
+            scored.sort(
+                key=lambda entry: (
+                    entry[1] is not None,
+                    entry[1] or 0,
+                    -order[entry[0][0]],
+                ),
+                reverse=True,
+            )
+            recorded = [row for row, _ in scored]
+            details[name] = {
+                "scores": [score for _, score in scored],
+                "totals": {
+                    "credit": len(page_ids),
+                    **article_count_label(len(page_ids), interface),
+                    **author_contribution_measurements(recorded, None),
+                },
+            }
+        contributions[name] = recorded
         credit = len(selected_ids.intersection(page_ids))
         popup = (
             f"quality-author-user-{author['user_id']}"
@@ -2885,6 +2920,7 @@ def _paged_author_profiles(
         "authors": memberships,
         "contributions": contributions,
         "author_profiles": profiles,
+        "author_details": details,
     }
 
 
@@ -2902,6 +2938,28 @@ def _initial_author_page(context: dict, profiles: dict) -> None:
         total=len(authors),
         url=directory_url(path, options),
     )
+
+
+def _author_dialog_context(
+    author: dict, controls: dict, interface: Interface
+) -> dict:
+    """Localize the title and identify the selected article-list dialog.
+
+    Returns:
+        The popup anchor, title and any project-wide profile.
+    """
+    profile = controls.get("significant")
+    title = author["info_title" if profile else "dialog_title"]
+    if controls.get("significant_only"):
+        title = interface.text(
+            "quality_authorship.author_significant_articles",
+            name=author["name"],
+        )
+    return {
+        "dialog_id": author_article_dialog_id(author, controls),
+        "dialog_title": title,
+        "author_info": author if profile else None,
+    }
 
 
 def render_quality_table_page(  # ruff: ignore[complex-structure, too-many-arguments] - Shared native response modes.
@@ -2975,8 +3033,6 @@ def render_quality_table_page(  # ruff: ignore[complex-structure, too-many-argum
             },
         )
     if view == "author":
-        author = result["author"]
-        kind = "significant_" if controls.get("significant") else ""
         for number, row in enumerate(rows, start + 1):
             row["display_number"] = number
         if english_directory:
@@ -2988,9 +3044,7 @@ def render_quality_table_page(  # ruff: ignore[complex-structure, too-many-argum
                 "project_url": project_url(interface),
             },
             articles=rows,
-            dialog_id=author[f"{kind}popup_id"],
-            dialog_title=author["info_title" if kind else "dialog_title"],
-            author_info=author if kind else None,
+            **_author_dialog_context(result["author"], controls, interface),
         )
         return _render("quality_detail.html", context)
     if view == "authors":
@@ -3130,20 +3184,26 @@ def _quality_author_resources(
         user_id = author["user_id"]
         if user_id:
             author["popup_id"] = f"quality-author-user-{user_id}"
-        for significant in (False, True):
-            kind = "significant_" if significant else ""
-            filename, content = _quality_author_detail(
+        detail_scopes = {
+            "main": "detail_url",
+            "profile": "significant_detail_url",
+        }
+        if "selected_significant_articles" in author:
+            detail_scopes["selected_significant"] = (
+                "selected_significant_detail_url"
+            )
+        for scope, field in detail_scopes.items():
+            filename, content, dialog_id = _quality_author_detail(
                 context,
                 author,
                 return_url,
-                significant=significant,
+                scope=scope,
             )
             resources[filename] = content
-            author[f"{kind}detail_url"] = (
-                prefix + filename + "#" + author[f"{kind}popup_id"]
-            )
+            author[field] = prefix + filename + "#" + dialog_id
         author.pop("articles")
         author.pop("significant_articles")
+        author.pop("selected_significant_articles", None)
         author.pop("project_totals")
 
 
@@ -3152,34 +3212,40 @@ def _quality_author_detail(
     author: dict,
     return_url: str,
     *,
-    significant: bool,
-) -> tuple[str, str]:
+    scope: str,
+) -> tuple[str, str, str]:
     """Render the chosen article list as a standalone detail page.
 
     Returns:
-        The resource filename and its complete native HTML.
+        The resource filename, its native HTML and the dialog anchor.
     """
-    kind = "significant_" if significant else ""
-    dialog_id = author[f"{kind}popup_id"]
+    kind, suffix, controls = {
+        "main": ("", "", {}),
+        "profile": ("significant_", "-significant", {"significant": True}),
+        "selected_significant": (
+            "selected_significant_",
+            "-significant-articles",
+            {"significant_only": True},
+        ),
+    }[scope]
+    dialog = _author_dialog_context(
+        author, controls, Interface(context["quality_analysis"]["locale"])
+    )
+    dialog_id = dialog["dialog_id"]
     content = _render(
         "quality_detail.html",
         {
             **context,
             "articles": author[f"{kind}articles"],
-            "dialog_id": dialog_id,
-            "dialog_title": author[
-                "info_title" if significant else "dialog_title"
-            ],
-            "author_info": author if significant else None,
+            **dialog,
             "return_url": return_url,
         },
     )
     user_id = author["user_id"]
     if user_id:
-        suffix = "-significant" if significant else ""
-        return f"author-{user_id}{suffix}.html", content
+        return f"author-{user_id}{suffix}.html", content, dialog_id
     digest = sha256(content.encode()).hexdigest()
-    return f"author-{dialog_id}-{digest}.html", content
+    return f"author-{dialog_id}-{digest}.html", content, dialog_id
 
 
 def render_live_update(
@@ -3545,25 +3611,60 @@ def render_maintenance(  # ruff: ignore[too-many-arguments]
     return _render("maintenance.html", context)
 
 
-def _newsletter_edit_url(title: str, data_through: str | None) -> str:
-    """Link to the wiki editor with dated Chinese source attribution.
+def _newsletter_edit(
+    draft: Record,
+    issue: Issue,
+    data_through: str | None,
+    label: str,
+) -> Record:
+    """Prepare review actions for the displayed newsletter draft.
 
     Args:
-        title: Newsletter page receiving the reviewed draft.
+        draft: Newsletter page and its reviewed source text.
+        issue: Managed publication issue.
         data_through: Inclusive date of the draft's saved observations.
+        label: Localized editor action title.
 
     Returns:
-        Edit-form URL with an attributed summary for manual review.
+        Manual editor URL and, for managed pages, the browser handoff.
     """
+    title = draft["title"]
+    text = draft["text"].replace("\r\n", "\n").replace("\r", "\n")
     day = dt.date.fromisoformat(data_through) if data_through else None
-    label = f"{day.year}年{day.month}月{day.day}日资料" if day else "简讯资料"
+    reference = (
+        f"{day.year}年{day.month}月{day.day}日资料" if day else "简讯资料"
+    )
+    summary = f"[[toolforge:aranami/newsletter/|{reference}]]"
     query = urlencode({
         "action": "edit",
-        "summary": EditSummary.with_attribution(
-            f"[[toolforge:aranami/newsletter/|{label}]]",
-        ),
+        "summary": EditSummary.with_attribution(summary),
     })
-    return f"{title_url(title)}?{query}"
+    edit: Record = {
+        "edit_url": f"{title_url(title)}?{query}",
+        "edit_handoff": None,
+    }
+    suffix = draft["label"].lstrip("/")
+    suffix = "" if suffix == "主頁" else suffix
+    expected = f"{NEWSLETTER_ROOT}/{issue.value}"
+    if suffix:
+        expected += f"/{suffix}"
+    if title != expected or suffix not in issue.draft_suffixes:
+        return edit
+    if (
+        not text.strip()
+        or len(text.encode("utf-8")) > 1024 * 1024
+        or "\0" in text
+    ):
+        return edit
+    action = {
+        "type": "edit_newsletter",
+        "title": title,
+        "text": text,
+        "edit_summary": EditSummary.with_attribution(summary, userscript=True),
+    }
+    action["id"] = sha256(encode_json(action)).hexdigest()
+    edit["edit_handoff"] = editor_link({"schema": 2, "action": action}, label)
+    return edit
 
 
 def render_newsletter(  # ruff: ignore[too-many-arguments]
@@ -3608,6 +3709,29 @@ def render_newsletter(  # ruff: ignore[too-many-arguments]
     issue = Issue.parse(str(value["issue"]))
     dates = sorted(history.get("dates") or [])
     data_through = history.get("selected_date") or value.get("data_through")
+    drafts = [
+        {
+            **draft,
+            "heading_id": DRAFT_HEADINGS[draft["label"].lstrip("/") or "主頁"],
+            "heading": page.text(
+                "newsletter.page."
+                + labels[draft["label"].lstrip("/") or "主頁"],
+            ),
+            **_newsletter_edit(
+                draft,
+                issue,
+                draft.get("data_through") or data_through,
+                page.text("newsletter.edit_page"),
+            ),
+        }
+        for draft in sorted(
+            value["pages"],
+            key=lambda draft: draft_order[
+                draft["label"].lstrip("/") or "主頁"
+            ],
+        )
+        if value["available"]
+    ]
     context.update(
         introduction=escape(page.text("newsletter.intro")).format(
             newsletter=wiki_link(
@@ -3659,29 +3783,8 @@ def render_newsletter(  # ruff: ignore[too-many-arguments]
             }
             for choice in choices
         ],
-        drafts=[
-            {
-                **draft,
-                "heading_id": DRAFT_HEADINGS[
-                    draft["label"].lstrip("/") or "主頁"
-                ],
-                "heading": page.text(
-                    "newsletter.page."
-                    + labels[draft["label"].lstrip("/") or "主頁"],
-                ),
-                "edit_url": _newsletter_edit_url(
-                    draft["title"],
-                    draft.get("data_through") or data_through,
-                ),
-            }
-            for draft in sorted(
-                value["pages"],
-                key=lambda draft: draft_order[
-                    draft["label"].lstrip("/") or "主頁"
-                ],
-            )
-            if value["available"]
-        ],
+        drafts=drafts,
+        newsletter_helper=any(draft["edit_handoff"] for draft in drafts),
     )
     return _render("newsletter.html", context)
 
@@ -3729,17 +3832,22 @@ def render_enwiki_newsletter(
         ),
     )
     if issue:
-        context["credit"] = escape(
-            page.text("enwiki_newsletter.credit")
-        ).format(
-            model=archive.model,
-            original=wiki_link(
-                f"{source}{issue.date}?oldid={issue.revision}",
-                page.text("enwiki_newsletter.original"),
-            ),
-            license=Markup(
-                '<a href="https://creativecommons.org/licenses/by-sa/4.0/"'
-                ' rel="license">CC BY-SA 4.0</a>'
+        position = archive.issues.index(issue)
+        context.update(
+            previous_issue=archive.issues[position - 1] if position else None,
+            next_issue=archive.issues[position + 1]
+            if position + 1 < len(archive.issues)
+            else None,
+            credit=escape(page.text("enwiki_newsletter.credit")).format(
+                model=archive.model,
+                original=wiki_link(
+                    f"{source}{issue.date}?oldid={issue.revision}",
+                    page.text("enwiki_newsletter.original"),
+                ),
+                license=Markup(
+                    '<a href="https://creativecommons.org/licenses/by-sa/4.0/"'
+                    ' rel="license">CC BY-SA 4.0</a>'
+                ),
             ),
         )
     return _render("enwiki_newsletter.html", context)
@@ -3852,6 +3960,28 @@ def render_attribution(  # ruff: ignore[too-many-arguments]
         document_template=f"attribution/{document}.html",
     )
     return _render("attribution.html", context)
+
+
+def _dataset_cell(item: object, interface: Interface) -> Record:
+    """Project a saved value for display in a preview row.
+
+    Returns:
+        A display cell with a machine-readable value for typed dates.
+    """
+    if isinstance(item, dt.datetime):
+        day, _, time = str(item).partition(" ")
+        return {
+            "value": f"{interface.table_date(day)} {time}",
+            "datetime": item.isoformat(),
+        }
+    if isinstance(item, dt.date):
+        day = item.isoformat()
+        return {"value": interface.table_date(day), "datetime": day}
+    return {
+        "value": json.dumps(item, ensure_ascii=False, default=str)
+        if isinstance(item, list | dict)
+        else item,
+    }
 
 
 def render_dataset(
@@ -3985,16 +4115,8 @@ def render_dataset(
             else None,
             "cells": [
                 [
-                    {
-                        "value": json.dumps(
-                            item,
-                            ensure_ascii=False,
-                            default=str,
-                        )
-                        if isinstance(item, list | dict)
-                        else item,
-                    }
-                    for item in (row[name] for name in data["columns"])
+                    _dataset_cell(row[name], page.interface)
+                    for name in data["columns"]
                 ]
                 for row in data["rows"]
             ],

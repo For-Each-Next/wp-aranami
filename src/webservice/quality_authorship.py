@@ -159,7 +159,7 @@ def quality_authorship_context(
             "last_active": (
                 {
                     "value": active.isoformat(),
-                    "label": interface.date(active.date().isoformat()),
+                    "label": interface.table_date(active.date().isoformat()),
                     "title": utc_time(active.isoformat(), seconds=True)
                     + " UTC",
                     "age": _age((today - active.date()).days, interface),

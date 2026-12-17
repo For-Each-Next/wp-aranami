@@ -1,7 +1,7 @@
 /** Render native GET pagination for the maintenance worklist. */
-import { jsx, iconHref, attribute, display, hasContent } from "./rendering.js";
+import { jsx, attribute, display, hasContent } from "./rendering.js";
 import { Fragment } from "@vue/runtime-dom";
-import { HiddenFields } from "./shared.jsx";
+import { HiddenFields, PagerIcon } from "./shared.jsx";
 
 export function MaintenancePagination(context) {
     const { first, following, last, previous, range_label, selection, t, worklist_path } = context;
@@ -50,11 +50,7 @@ export function MaintenancePagination(context) {
                                 aria-label={attribute(label)}
                                 title={attribute(label)}
                             >
-                                <span class="ui-icon ui-icon--medium">
-                                    <svg viewBox="0 0 20 20" aria-hidden="true">
-                                        <use href={iconHref(context, "page-") + attribute(name)}></use>
-                                    </svg>
-                                </span>
+                                <PagerIcon name={name} assets={context.assets} />
                             </a>
                         ) : (
                             <button
@@ -65,11 +61,7 @@ export function MaintenancePagination(context) {
                                 title={attribute(label)}
                                 disabled
                             >
-                                <span class="ui-icon ui-icon--medium">
-                                    <svg viewBox="0 0 20 20" aria-hidden="true">
-                                        <use href={iconHref(context, "page-") + attribute(name)}></use>
-                                    </svg>
-                                </span>
+                                <PagerIcon name={name} assets={context.assets} />
                             </button>
                         )}
                     </Fragment>

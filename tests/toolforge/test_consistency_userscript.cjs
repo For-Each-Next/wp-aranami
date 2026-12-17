@@ -9,8 +9,9 @@ const test = require("node:test");
 const vm = require("node:vm");
 const { gzipSync } = require("node:zlib");
 
-const source = fs.readFileSync(path.join(__dirname, "../../src/webservice/public_html/consistency-repair.user.js"), "utf8");
+const source = fs.readFileSync(path.join(__dirname, "../../src/webservice/public_html/aranami-helper.user.js"), "utf8");
 const checks = "https://aranami.toolforge.org/checks/";
+const newsletter = "https://aranami.toolforge.org/newsletter/?issue=2027-01&date=2026-12-12";
 const wiki = "https://zh.wikipedia.org/w/index.php";
 const id = "e9".repeat(32);
 const selector = "aranami-action-id";
@@ -26,25 +27,32 @@ const fixed = original.replace("|currentstatus=GA", "|currentstatus=GA|maindateG
 const payload = (changes = {}) => ({schema: 2, action: {
     id, type: "edit_section", section: 0, title: "Talk:Game", revision_id: 201, talk_page_id: 2,
     timestamp: "2026-11-02T14:00:00+00:00", original_text: original,
-    text: fixed, edit_summary: "Update recorded homepage appearances. [[toolforge:aranami|🌊]]", ...changes,
+    text: fixed, edit_summary: "Update recorded homepage appearances. [[toolforge:aranami|🌀]]", ...changes,
 }});
 
-async function openFromChecks({
+async function openFromTool({
     url = editorURL(), packet = payload(), expected = packet, trusted = true, fail = false, choices = {},
+    sourceURL = checks, clickOptions = {},
 } = {}) {
     const expired = "repair:1000000000000-" + uuid;
     const store = new Map([[expired, {}]]);
     const calls = {prevented: false, tabs: []};
-    const feedback = {textContent: "", dataset: {consistencyOpenFailure: "Repair could not be opened."}};
+    const feedback = {textContent: "", dataset: {
+        consistencyOpenFailure: "Repair could not be opened.",
+        newsletterOpenFailure: "Draft could not be opened.",
+    }};
+    const encoded = gzipSync(JSON.stringify(packet)).toString("base64");
     const button = {dataset: {
         consistencyOpen: url,
-        consistencyPacket: gzipSync(JSON.stringify(packet)).toString("base64"),
+        consistencyPacket: encoded,
+        newsletterOpen: url,
+        newsletterPacket: encoded,
     }, nextElementSibling: feedback, closest: selector => selector === "[data-project-list-repair]" ? {
         querySelector: field => ({value: choices[field], reportValidity: () => Boolean(choices[field])}),
     } : null};
     let click;
     vm.runInNewContext(source, {
-        location: {href: checks},
+        location: {href: sourceURL},
         URL, TextEncoder, Uint8Array, Blob, Response, DecompressionStream, atob,
         crypto: {randomUUID: () => uuid},
         document: {addEventListener: (_type, listener) => {click = listener;}},
@@ -62,9 +70,12 @@ async function openFromChecks({
             return {};
         },
     });
-    click({isTrusted: trusted, target: {closest: () => button}, preventDefault() {calls.prevented = true;}});
+    click({isTrusted: trusted, button: 0, target: {closest: () => button},
+        preventDefault() {calls.prevented = true;}, ...clickOptions});
     const deadline = Date.now() + 1000;
-    while (button.disabled && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 5));
+    while (calls.prevented && !calls.tabs.length && !feedback.textContent && Date.now() < deadline) {
+        await new Promise(resolve => setTimeout(resolve, 5));
+    }
     await new Promise(resolve => setImmediate(resolve));
     assert.ok(!button.disabled, "the repair control becomes available again");
     assert.equal(store.has(expired), false);
@@ -80,11 +91,14 @@ async function run(options = {}) {
     const control = value => ({form, value, dispatchEvent: event => calls.changes.push(event.type)});
     const controls = {
         editform: form, wpTextbox1: control(options.initialText ?? original), wpSummary: control(options.initialSummary ?? "/* */ "),
-        wpDiff: {form, disabled: false, click: () => {calls.diff++;}},
+        wpDiff: {form, name: "wpDiff", type: "submit", disabled: false,
+            hasAttribute: name => name === "formaction" && Boolean(options.diffTarget), click: () => {calls.diff++;}},
         wpPreview: {form, click: () => {calls.preview++;}},
         wpSave: {form, click: () => {calls.save++;}},
     };
+    controls.wpTextbox1.tagName = "TEXTAREA";
     controls.wpTextbox1.defaultValue = options.defaultText ?? controls.wpTextbox1.value;
+    controls.wpSummary.defaultValue = options.defaultSummary ?? controls.wpSummary.value;
     Object.assign(fields, options.fields);
     if (options.formAction) form.action = options.formAction;
     if (options.wrongForm) controls.wpTextbox1.form = {};
@@ -140,7 +154,7 @@ async function run(options = {}) {
 }
 
 test("the clicked proposal opens a new MonoBook tab with a locally stored, single-use repair", async () => {
-    const {calls: opened, store} = await openFromChecks();
+    const {calls: opened, store} = await openFromTool();
     assert.equal(opened.prevented, true);
     assert.equal(opened.tabs.length, 1);
     assert.equal(opened.tabs[0].active, true);
@@ -177,10 +191,98 @@ test("an invalid or untrusted launch does not transfer a proposal", async () => 
         {url: editorURL().replace("zh.wikipedia.org", "example.com")},
         {packet: payload({type: "move"})},
     ]) {
-        const {calls, store, feedback} = await openFromChecks(options);
+        const {calls, store, feedback} = await openFromTool(options);
         assert.equal(store.size, 0);
         assert.equal(calls.tabs.length, 0);
         assert.equal(Boolean(feedback.textContent), options.trusted !== false);
+    }
+});
+
+const draftTitle = "WikiProject:電子遊戲/簡訊/2027-01/特優內容";
+const draftText = "\n{{模板|內容}}\n<!-- draft -->\n\n";
+const draftSummary = "[[toolforge:aranami/newsletter/|2026年12月12日资料]] [[toolforge:aranami|🌀]]";
+const draftPacket = {schema: 2, action: {
+    id, type: "edit_newsletter", title: draftTitle, text: draftText, edit_summary: draftSummary,
+}};
+const draftEditor = (title = draftTitle) => wiki + "?" + new URLSearchParams({
+    title, [selector]: id, useskin: "monobook", safemode: "1", action: "edit",
+});
+const draftSubmit = (title = draftTitle) => wiki + "?" + new URLSearchParams({title, action: "submit"});
+
+function runDraft({fields, config, ...options} = {}) {
+    return run({
+        url: draftEditor() + "#aranami-repair=" + ticket,
+        packet: draftPacket,
+        formAction: draftSubmit(),
+        initialSummary: "",
+        fields: {wpSection: {value: ""}, ...fields},
+        config: {wgNamespaceNumber: 102, wgPageName: draftTitle, wgContentModel: "wikitext",
+            wgAction: "edit", ...config},
+        ...options,
+    });
+}
+
+test("newsletter Edit page opens the native diff with the exact prepared draft", async () => {
+    const {calls: opened, store} = await openFromTool({
+        sourceURL: newsletter, url: draftEditor(), packet: draftPacket,
+    });
+    assert.equal(opened.prevented, true);
+    assert.equal(opened.tabs.length, 1);
+    const [{target, active}] = opened.tabs;
+    assert.equal(active, true);
+    assert.equal(new URL(target).searchParams.get("title"), draftTitle);
+    assert.equal(new URL(target).searchParams.has("section"), false);
+    const {calls, controls} = await runDraft({url: target, store, textSelection: true});
+    assert.equal(store.size, 0);
+    assert.equal(calls.diff, 1);
+    assert.equal(calls.preview + calls.save, 0);
+    assert.equal(controls.wpTextbox1.value, draftText);
+    assert.equal(controls.wpSummary.value, draftSummary);
+    assert.equal((await runDraft({url: target, store})).calls.diff, 0);
+});
+
+test("newsletter launches respect a normal link gesture and their appointed page", async () => {
+    for (const options of [
+        {sourceURL: newsletter, trusted: false},
+        {sourceURL: newsletter, clickOptions: {ctrlKey: true}},
+        {sourceURL: newsletter, clickOptions: {button: 1}},
+        {sourceURL: newsletter, url: draftEditor(draftTitle.replace("2027-01", "2027-04"))},
+        {sourceURL: newsletter, url: draftEditor("WikiProject:電子遊戲/簡訊/2027-01/其他")},
+        {sourceURL: newsletter, url: draftEditor().replace("safemode=1", "safemode=0")},
+        {sourceURL: checks},
+        {sourceURL: newsletter, packet: {schema: 2, action: {...draftPacket.action,
+            edit_summary: draftSummary.replace("🌀", "🌊")}}},
+    ]) {
+        const {calls, store} = await openFromTool({url: draftEditor(), packet: draftPacket, ...options});
+        assert.equal(calls.tabs.length, 0);
+        assert.equal(store.size, 0);
+        if (options.trusted === false || options.clickOptions) assert.equal(calls.prevented, false);
+    }
+});
+
+test("newsletter diffs accept empty creation forms and preserve changed or mismatched editors", async () => {
+    const fresh = await runDraft({
+        config: {wgCurRevisionId: 0, wgArticleId: 0},
+        fields: {editRevId: {value: "0"}, wpEdittime: {value: ""}},
+        initialText: "",
+    });
+    assert.equal(fresh.calls.diff, 1);
+    assert.equal(fresh.controls.wpTextbox1.value, draftText);
+    for (const options of [
+        {config: {wgPageName: draftTitle.replace("2027-01", "2027-04")}},
+        {config: {wgCurRevisionId: 202}}, {config: {wgContentModel: "json"}},
+        {config: {wgAction: "submit"}}, {config: {wgNamespaceNumber: 1}},
+        {fields: {wpTextbox2: {value: ""}}}, {fields: {mode: {value: "conflict"}}},
+        {formAction: draftSubmit() + "&mode=conflict"}, {diffTarget: true},
+        {formAction: draftSubmit(draftTitle.replace("特優內容", "宣告"))},
+        {initialText: "My unsaved draft", defaultText: original},
+        {initialSummary: "My summary", defaultSummary: ""},
+        {beforeRead: controls => {controls.wpTextbox1.value += "draft";}},
+    ]) {
+        const {calls, controls} = await runDraft(options);
+        assert.equal(calls.changes.length + calls.diff + calls.preview + calls.save, 0);
+        assert.notEqual(controls.wpTextbox1.value, draftText);
+        assert.notEqual(controls.wpSummary.value, draftSummary);
     }
 });
 
@@ -268,7 +370,7 @@ const listPacket = (text, changes = {}) => ({schema: 2, action: {
     revision_id: 201, page_id: 2, timestamp: "2026-11-02T14:00:00+00:00",
     article: "Game", listed_title: null, date: "2026-05-10", sections: [],
     sha256: createHash("sha256").update(text.replaceAll("\r\n", "\n")).digest("hex"),
-    edit_summary: "添加 [[:Game]]。[[toolforge:aranami|🌊]]", ...changes,
+    edit_summary: "添加 [[:Game]]。[[toolforge:aranami|🌀]]", ...changes,
 }});
 
 function listEditor(text, changes, options = {}) {
@@ -290,7 +392,7 @@ test("a list ticket carries the editor's date and subsection into one full-page 
     const packet = listPacket(text, {...plan, date: null});
     const expected = listPacket(text, {...plan, subsection: "2020年代"});
     const choices = {"[data-project-list-date]": "2026-05-10", "[data-project-list-section]": "2020年代"};
-    const {calls: opened, store} = await openFromChecks({packet, expected, choices, url});
+    const {calls: opened, store} = await openFromTool({packet, expected, choices, url});
     assert.equal(opened.tabs.length, 1);
     const {target} = opened.tabs[0];
     assert.equal(new URL(target).searchParams.has("section"), false);
@@ -305,7 +407,7 @@ test("a list ticket carries the editor's date and subsection into one full-page 
     assert.equal(new URL(controls.editform.action).searchParams.has("section"), false);
     for (const invalid of [{}, {...choices, "[data-project-list-date]": "2026-02-29"},
         {...choices, "[data-project-list-section]": "撤销内容"}]) {
-        const result = await openFromChecks({url, packet, choices: invalid});
+        const result = await openFromTool({url, packet, choices: invalid});
         assert.equal(result.store.size + result.calls.tabs.length, 0);
         assert.ok(result.feedback.textContent);
     }
@@ -316,7 +418,7 @@ test("redirect and removal preserve other entries, variant labels and dates", as
     const old = "BanG Dream! 少女樂團派對";
     const redirected = await listEditor(fa, {
         title: project + "典范内容", grade: "FA", operation: "redirect", listed_title: old, date: "2025-05-13",
-        edit_summary: "修復重定向 [[:" + old + "]] → [[:Game]]。[[toolforge:aranami|🌊]]",
+        edit_summary: "修復重定向 [[:" + old + "]] → [[:Game]]。[[toolforge:aranami|🌀]]",
     });
     assert.equal(redirected.calls.diff, 1);
     assert.equal(redirected.controls.wpTextbox1.value, fa.replace("[[:" + old + "|", "[[:Game|"));
@@ -325,7 +427,7 @@ test("redirect and removal preserve other entries, variant labels and dates", as
     const removed = await listEditor(bp, {
         title: project + "乙上级条目", grade: "Bplus", operation: "remove",
         article: "哥倫比婭", listed_title: "哥倫比婭", date: "2026-03-13",
-        edit_summary: "移除 [[:哥倫比婭]]。[[toolforge:aranami|🌊]]",
+        edit_summary: "移除 [[:哥倫比婭]]。[[toolforge:aranami|🌀]]",
     });
     assert.equal(removed.calls.diff, 1);
     assert.equal(removed.controls.wpTextbox1.value, bp.replace("# {{class/icon|bplus}} [[:哥倫比婭]]<small>（2026-03-13）</small>\n", ""));

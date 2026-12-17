@@ -38,10 +38,10 @@
     "frontend/README.md",
     "frontend/about.jsx",
     "frontend/app.jsx",
+    "frontend/aranami-helper.js",
     "frontend/articles.jsx",
     "frontend/attribution.jsx",
     "frontend/checks.jsx",
-    "frontend/consistency-repair.js",
     "frontend/consistency.jsx",
     "frontend/dashboard.jsx",
     "frontend/dataset.jsx",
@@ -78,7 +78,7 @@
   "frontend_outputs": [
     "src/webservice/public_html/app.js",
     "src/webservice/public_html/codex.css",
-    "src/webservice/public_html/consistency-repair.user.js"
+    "src/webservice/public_html/aranami-helper.user.js"
   ],
   "private_names": [
     "user-config.py",

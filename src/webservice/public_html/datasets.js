@@ -43,7 +43,11 @@ function replaceDatasetViewer(previous, viewer, scroll, control) {
     const top = scroll.scrollTop;
     const left = previous.querySelector(table).scrollLeft;
     const label = control.getAttribute("aria-label");
-    applyPageAtCurrentScroll(previous.querySelector(".dataset-pagination"), () => previous.replaceWith(viewer));
+    const pager = ".dataset-pagination";
+    applyPageAtCurrentScroll(previous.querySelector(pager), () => {
+        previous.replaceWith(viewer);
+        scroll.scrollTop = top;
+    }, viewer.querySelector(pager));
     window.aranamiComponents?.enhance(viewer);
     const next = [...viewer.querySelectorAll("a[data-dataset-page]")].find(
         link => link.getAttribute("aria-label") === label,
@@ -52,7 +56,6 @@ function replaceDatasetViewer(previous, viewer, scroll, control) {
         ? ".page-size select" : "input[name=page]");
     focus?.focus({preventScroll: true});
     viewer.querySelector(table).scrollLeft = left;
-    scroll.scrollTop = top;
 }
 /** Load a selected preview and release its saved pages on dialog close. */
 function initializeDatasets() {

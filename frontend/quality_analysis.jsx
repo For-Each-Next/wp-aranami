@@ -14,6 +14,7 @@ function articleCohortYear(article) {
 export function DistributionPanel(context, rows, dimension, caption) {
     const { t } = context;
     const heading = "analysis-" + dimension + "-pie-heading";
+    const grouped = dimension === "class" && context.quality_analysis.grouped_grades;
     return (
         <figure class="analysis-pie-panel">
             <figcaption id={attribute(heading)} class="visually-hidden">
@@ -21,7 +22,7 @@ export function DistributionPanel(context, rows, dimension, caption) {
             </figcaption>
             <div data-quality-chart={dimension === "class" ? "grades" : "importance"} data-chart-caption={caption} />
             <div class="table-scroll" tabindex="0" role="region" aria-labelledby={attribute(heading)}>
-                <table class="analysis-pie-key" data-no-pagination="">
+                <table class="analysis-pie-key" data-no-pagination="" data-grade-share={grouped ? t.quality_analysis.grouped_grade_share : undefined}>
                     <caption class="visually-hidden">{display(caption)}</caption>
                     <thead>
                         <tr>
@@ -33,7 +34,14 @@ export function DistributionPanel(context, rows, dimension, caption) {
                                 )}
                             </th>
                             <th scope="col">{t.quality_analysis.count_column}</th>
-                            <th scope="col">{display(t.quality_analysis.length_distribution)}</th>
+                            <th scope="col">{grouped ? (
+                                <span class="analysis-prose-heading">
+                                    {display(t.quality_analysis.length_distribution)}
+                                    <span class="analysis-contribution-help" role="img" tabindex="0" aria-label={t.quality_analysis.article_prose_hint}>
+                                        <svg width="16" height="16" viewBox="0 0 20 20" aria-hidden="true" focusable="false"><use href={iconHref(context, "help-notice")} /></svg>
+                                    </span>
+                                </span>
+                            ) : display(t.quality_analysis.length_distribution)}</th>
                         </tr>
                     </thead>
                     <tbody>
@@ -66,7 +74,7 @@ export function DistributionPanel(context, rows, dimension, caption) {
                                 <td class="analysis-number">
                                     <span class="analysis-count">
                                         <span>{display(category?.count_label)}</span>
-                                        <small>{display(category?.share_label)}</small>
+                                        <small>{display(grouped ? format(t.quality_analysis.grouped_grade_share, {share: category?.share_label}) : category?.share_label)}</small>
                                     </span>
                                 </td>
                                 <td
@@ -225,7 +233,7 @@ function AssessmentMatrix(context) {
     const { t, quality_analysis } = context;
     return hasContent(quality_analysis?.matrix) ? (
         <>
-          <Accordion label={t.quality_analysis.filters} headingLevel="h2" separation="outline" expanded>
+          <Accordion label={t.quality_analysis.filters} headingLevel="h2" separation="outline" expanded filterPanel>
             <form
                 action="/article-list/"
                 method="get"
@@ -415,15 +423,18 @@ function QualityOverview(context) {
                                     <div class="cdx-progress-bar__bar"></div>
                                 </div>
                             </div>
-                            <LocalTablePager name="coverage" title={t.quality_analysis.articles}
-                                sizes={quality_analysis.page_sizes} t={t} />
+                            <div class="ui-table__header" hidden>
+                                <span class="ui-table__header__caption" aria-hidden="true">{t.quality_coverage.comparison}</span>
+                            </div>
                             <div
                                 class="table-scroll"
                                 tabindex="0"
                                 role="region"
                                 aria-labelledby="analysis-coverage-dialog-heading"
+                                hidden
                             >
                                 <table class="analysis-editor-table">
+                                    <caption class="visually-hidden">{t.quality_coverage.comparison}</caption>
                                     <thead>
                                         <tr>
                                             <th scope="col">{"#"}</th>
@@ -442,6 +453,10 @@ function QualityOverview(context) {
                                     </thead>
                                     <tbody data-coverage-rows={""}></tbody>
                                 </table>
+                            </div>
+                            <div class="ui-table__footer">
+                                <LocalTablePager name="coverage" title={t.quality_coverage.comparison}
+                                    sizes={quality_analysis.page_sizes} t={t} assets={context.assets} hidden />
                             </div>
                         </>,
                         "analysis-coverage-dialog",
@@ -655,6 +670,21 @@ function AuthorArticleCount(author) {
     return <>{display(author.article_count_label)}{MeasurementUnit(author.article_count_unit)}</>;
 }
 
+function AuthorCountCell(context, count, label, id, url, significant = false) {
+    const { t } = context;
+    return <td data-sort={attribute(count ?? "")} class="analysis-number" data-significant-count={significant ? "" : undefined}>
+        {count == null ? display(t.data.unknown) : (
+            <a href={attribute(url || "#" + id)}
+                data-quality-detail={hasContent(url) ? attribute(id) : undefined}
+                data-loading={hasContent(url) ? attribute(t.quality_analysis.loading_details) : undefined}
+                data-load-failed={hasContent(url) ? attribute(t.quality_analysis.details_failed) : undefined}
+                aria-controls={attribute(id)} aria-haspopup="dialog">
+                {AuthorArticleCount(label)}
+            </a>
+        )}
+    </td>;
+}
+
 function AssessmentSwatch({ color, grade }) {
     return (
         <span class="analysis-swatch-prefix">
@@ -699,10 +729,10 @@ function AssessmentDate(context, article, date) {
     );
 }
 
-function WeightedCell(row, unit) {
+function WeightedCell(row) {
     if (row.weighted_contribution === undefined) return null;
     return <td data-weighted-contribution="" data-sort={attribute(row.weighted_contribution ?? "")} class="analysis-number">
-        {ContributionMeasurement(row.weighted_contribution_label, row.weighted_contribution, unit)}
+        {display(row.weighted_contribution_label)}
     </td>;
 }
 
@@ -713,7 +743,7 @@ function ArticleCells(context, article, number, showContributors = true, showDai
     const details = article.details || article.popup;
     return (
         <>
-            <td class="analysis-number">{number}</td>
+            <th scope="row" class="analysis-number">{number}</th>
             <td data-sort={attribute(article.title_label)}>
                 <a href={attribute(article.url)}>{display(article.title_label)}</a>
                 {DetailInfo(context, article.article_popup_id, article.article_popup_title, article.article_detail_url)}
@@ -766,7 +796,9 @@ function ArticleCells(context, article, number, showContributors = true, showDai
             </td> : null}
             {showContributors ? ["created", "latest"].map(key => (
                 <td key={key} data-sort={attribute(details?.[key]?.sort ?? details?.[key]?.value ?? "")}>
-                    <DetailTime value={details?.[key]} unknown="—" />
+                    {details?.[key] ? <time datetime={attribute(details[key].value)}>
+                        {display(details[key].table_label ?? details[key].label)}
+                    </time> : "—"}
                 </td>
             )) : null}
             {showContributors ? ["creator", "last_editor"].map(key => (
@@ -791,19 +823,20 @@ function EditorRow(context, editor, index) {
     </tr>;
 }
 
-function ArticleAuthorship(context, authorship, title) {
+function ArticleAuthorship(context, authorship, title, showRevision = true) {
     const { t } = context;
     return (
         <>
             {authorship.available ? (
                 <>
-                    {authorship.range_end?.url ? (
+                    {showRevision && authorship.range_end?.url ? (
                         <p class="analysis-authorship-evidence">
                             <a href={attribute(authorship.range_end.url)}>{t.quality_analysis.attributed_revision}</a>
                         </p>
                     ) : null}
                     <div class="table-scroll" tabindex="0" role="region" aria-label={attribute(title)}>
                         <table class="analysis-editor-table" data-no-pagination="">
+                            <caption class="visually-hidden">{display(title)}</caption>
                             <thead>
                                 <tr>
                                     <th scope="col">{"#"}</th>
@@ -848,10 +881,11 @@ function ArticleAuthorshipDialog(context, article, returnTo) {
     ) : null;
 }
 
-function EditActivity({ chart, labels, pageId }) {
-    return chart || pageId ? (
+function EditActivity({ chart, history, labels, pageId }) {
+    return chart || history ? (
         <div class="analysis-activity" data-quality-edit-activity="" data-activity-label={labels.edit_history}
             data-edit-tooltip={labels.edit_tooltip}
+            data-quality-history={JSON.stringify(history ?? null)}
             data-page-id={pageId} data-assessment-label={pageId ? labels.assessment_history : undefined}
             data-prose-label={pageId ? labels.prose_axis : undefined}
             data-prose-unit={pageId ? labels.prose_unit : undefined}
@@ -863,7 +897,9 @@ function EditActivity({ chart, labels, pageId }) {
 }
 
 function DetailTime({ value, unknown }) {
-    return value ? <time datetime={attribute(value.value)}>{display(value.label)}</time> : display(unknown);
+    if (!value) return display(unknown);
+    const time = <time datetime={attribute(value.value)}>{display(value.label)}</time>;
+    return value.url ? <a href={attribute(value.url)}>{time}</a> : time;
 }
 
 function ArticleDetailsDialog(context, article, returnTo) {
@@ -883,11 +919,11 @@ function ArticleDetailsDialog(context, article, returnTo) {
                     <dt>{labels.prose}</dt><dd>{ProseMeasurement(context, details.characters_label, details.prose_characters)}</dd>
                     <dt>{labels.source_size}</dt><dd>{SizeMeasurement(details.source_label, details.source_bytes)}</dd>
                 </dl>
-                <EditActivity chart={details.activity} labels={labels} pageId={article.page_id} />
+                <EditActivity chart={details.activity} history={details.history} labels={labels} pageId={article.page_id} />
             </div>
             <section class="analysis-article-contributors">
                 <h4>{labels.significant_contributors}</h4>
-                {ArticleAuthorship(context, article.authorship, article.authorship_popup_title)}
+                {ArticleAuthorship(context, article.authorship, article.authorship_popup_title, false)}
             </section>
         </>,
         id,
@@ -929,7 +965,6 @@ function AuthorProfile(context, author) {
             </dl>
           </section>
         </div>
-        <h4>{display(labels.significant_article_list)}</h4>
     </>;
 }
 
@@ -975,22 +1010,22 @@ function ArticleDirectory(context) {
     const { t, quality_analysis } = context;
     return (
         <section id="analysis-articles" aria-labelledby="analysis-articles-heading">
-            <h2 id="analysis-articles-heading">{t.quality_analysis.articles}</h2>
             {hasContent(quality_analysis?.available) ? (
                 <>
-                    <div data-column-settings="articles" data-column-defaults="1 2 3 5 6 8"
-                        data-column-icons={assetUrl(context, "assets/icons/report-icons.svg")}
-                        data-column-labels={JSON.stringify(t.table_settings)} hidden />
                     <div
                         class="analysis-directory"
                         data-quality-analysis={""}
                         data-sort-caption={attribute(t.quality_authorship.sort_caption)}
                     >
-                        <p class="quality-page-status" role="status" data-analysis-page-status={""}></p>
-                        <LocalTablePager name="articles" title={t.quality_analysis.articles}
-                            sizes={quality_analysis.page_sizes} t={t} hidden
-                            allLabel={quality_analysis.directory_url ? undefined : t.quality_analysis.all_rows} />
                         <div class="ui-table">
+                            <div class="ui-table__header">
+                                <h2 id="analysis-articles-heading"><span class="ui-table__header__caption">{t.quality_analysis.articles}</span></h2>
+                                <span class="cdx-button table-columns-placeholder" aria-hidden="true">{t.table_settings.adjust}</span>
+                                <div data-column-settings="articles" data-column-defaults="1 2 6 8 5"
+                                    data-column-icons={assetUrl(context, "assets/icons/report-icons.svg")}
+                                    data-column-labels={JSON.stringify(t.table_settings)} hidden />
+                            </div>
+                            <p class="quality-page-status" role="status" data-analysis-page-status=""></p>
                             <div
                                 class="ui-table__table-wrapper table-scroll"
                                 tabindex="0"
@@ -1053,10 +1088,13 @@ function ArticleDirectory(context) {
                                     </tbody>
                                 </table>
                             </div>
+                            <p data-analysis-no-matches="" hidden>{t.quality_analysis.no_matches}</p>
+                            <div class="ui-table__footer">
+                                <LocalTablePager name="articles" title={t.quality_analysis.articles}
+                                    sizes={quality_analysis.page_sizes} t={t} assets={context.assets} hidden
+                                    allLabel={quality_analysis.directory_url ? undefined : t.quality_analysis.all_rows} />
+                            </div>
                         </div>
-                        <p data-analysis-no-matches={""} hidden>
-                            {t.quality_analysis.no_matches}
-                        </p>
                     </div>
                     {popup(
                         context,
@@ -1071,8 +1109,9 @@ function ArticleDirectory(context) {
                             <div data-chart-results="" hidden>
                                 <p role="status" data-chart-article-count=""
                                     data-label={attribute(t.quality_analysis.chart_article_count)}></p>
-                                <LocalTablePager name="chart" title={t.quality_analysis.articles}
-                                    sizes={quality_analysis.page_sizes} t={t} />
+                                <div class="ui-table__header">
+                                    <span class="ui-table__header__caption" aria-hidden="true">{t.quality_analysis.articles}</span>
+                                </div>
                                 <div
                                     class="table-scroll"
                                     tabindex="0"
@@ -1083,6 +1122,10 @@ function ArticleDirectory(context) {
                                         {ArticleHeaders(context, t.quality_analysis.articles, false)}
                                         <tbody data-chart-article-rows={""}></tbody>
                                     </table>
+                                </div>
+                                <div class="ui-table__footer">
+                                    <LocalTablePager name="chart" title={t.quality_analysis.articles}
+                                        sizes={quality_analysis.page_sizes} t={t} assets={context.assets} />
                                 </div>
                                 <div data-chart-page-dialogs=""></div>
                             </div>
@@ -1101,7 +1144,10 @@ function ArticleDirectory(context) {
                     </div>
                 </>
             ) : (
-                <p class="notice">{t.quality_analysis.unavailable}</p>
+                <>
+                    <h2 id="analysis-articles-heading">{t.quality_analysis.articles}</h2>
+                    <p class="notice">{t.quality_analysis.unavailable}</p>
+                </>
             )}
         </section>
     );
@@ -1110,8 +1156,7 @@ function ArticleDirectory(context) {
 function RecentActivity({labels}) {
     const [before, after] = labels.activity_days.split("{days}");
     return (
-        <fieldset class="form-fieldset" data-recent-activity="" data-days={labels.activity_days}
-            data-one={labels.activity_one} aria-describedby="active-days-hint">
+        <fieldset class="form-fieldset" data-recent-activity="" aria-describedby="active-days-hint">
             <legend>{labels.recent_activity}</legend>
             <div class="contribution-activity-options">
                 {["any", "1", "7", "30", "90", "365", "custom"].map(value => {
@@ -1152,11 +1197,11 @@ function ContributionFilters({ t }) {
     );
     return (
         <div class="contribution-filters" hidden>
-            <Accordion label={t.quality_analysis.filters} headingLevel="h3" separation="outline">
+            <Accordion label={t.quality_analysis.filters} headingLevel="h3" separation="outline" filterPanel>
                 <form action="/article-list/#quality-authors" method="get" class="form-layout" data-contribution-period=""
                     data-incomplete={labels.period_incomplete} data-empty={labels.period_empty}
-                    data-loading={labels.period_loading} data-failed={labels.period_failed}
-                    data-showing={labels.period_showing} data-all-dates={labels.period_all_dates}>
+                    data-loading={labels.period_loading} data-failed={labels.period_failed}>
+                    <p class="context">{labels.filter_scope}</p>
                     <fieldset class="form-fieldset" aria-describedby="contribution-period-hint">
                         <legend>{labels.period}</legend>
                         <div class="quality-history-date-fields">
@@ -1170,11 +1215,11 @@ function ContributionFilters({ t }) {
                     {RecentActivity({labels})}
                     <div class="form-actions">
                         <button type="submit" class="cdx-button cdx-button--action-progressive">{labels.filter}</button>
-                        <button type="button" class="cdx-button" data-contribution-clear="">{labels.clear}</button>
+                        <button type="reset" class="cdx-button">{labels.reset_form}</button>
+                        <span class="table-filter-error" data-contribution-failed="" role="status"></span>
                     </div>
                 </form>
             </Accordion>
-            <p class="context" data-contribution-applied="" role="status" hidden></p>
         </div>
     );
 }
@@ -1187,9 +1232,13 @@ function QualityContributors(context) {
             <p class="section-description">{t.quality_authorship.description}</p>
             {quality_authorship?.available && quality_authorship.total !== undefined && <ContributionFilters t={t} />}
             {quality_authorship?.available && (quality_authorship.total !== undefined || hasContent(quality_authorship.authors)) &&
-                <div data-column-settings="contributors" data-column-defaults="1 2 3 5 6"
-                    data-column-icons={assetUrl(context, "assets/icons/report-icons.svg")}
-                    data-column-labels={JSON.stringify(t.table_settings)} hidden />}
+                <div class="ui-table__header">
+                    <span class="ui-table__header__caption" aria-hidden="true">{display(t.quality_authorship.authors)}</span>
+                    <span class="cdx-button table-columns-placeholder" aria-hidden="true">{display(t.table_settings.adjust)}</span>
+                    <div data-column-settings="contributors" data-column-defaults="1 2 3 5"
+                        data-column-icons={assetUrl(context, "assets/icons/report-icons.svg")}
+                        data-column-labels={JSON.stringify(t.table_settings)} hidden />
+                </div>}
             {!hasContent(quality_authorship?.available) ? (
                 <p class="context">{t.quality_authorship.unavailable}</p>
             ) : !hasContent(quality_authorship?.authors) && quality_authorship.total === undefined ? (
@@ -1198,7 +1247,7 @@ function QualityContributors(context) {
                 <div
                     class="quality-authorship-table"
                     {...table_labels(context)}
-                    data-default-sort="column3"
+                    data-default-sort="column6"
                     data-author-total={quality_authorship.total}
                     data-author-empty={quality_authorship.total !== undefined ? t.quality_authorship.empty : undefined}
                 >
@@ -1221,6 +1270,9 @@ function QualityContributors(context) {
                                     <col class="quality-column-size" />
                                     <col class="quality-column-active" />
                                     <col class="quality-column-weighted" />
+                                    <col />
+                                    <col class="quality-column-count" />
+                                    <col />
                                 </colgroup>
                                 <thead>
                                     <tr>
@@ -1231,13 +1283,22 @@ function QualityContributors(context) {
                                         <th scope="col" data-sort-type="number">
                                             {display(t.quality_authorship.main_article_count)}
                                         </th>
-                                        <th scope="col" data-sort-type="number" aria-sort="descending">{display(t.quality_analysis.prose)}</th>
+                                        <th scope="col" data-sort-type="number">{display(t.quality_analysis.prose)}</th>
                                         <th scope="col" data-sort-type="number">{display(t.quality_analysis.source_size)}</th>
                                         <th scope="col" data-sort-type="date">
                                             {display(t.quality_authorship.latest_active)}
                                         </th>
-                                        <th scope="col" data-sort-type="number" data-first-sort="descending" title={attribute(t.quality_authorship.weighted_hint)}>
+                                        <th scope="col" data-sort-type="number" data-first-sort="descending" aria-sort="descending" title={attribute(t.quality_authorship.weighted_hint)}>
                                             {display(t.quality_authorship.weighted_contribution)}
+                                        </th>
+                                        <th scope="col" data-sort-type="number" data-first-sort="descending" title={attribute(t.quality_authorship.edit_count_hint)}>
+                                            {display(t.quality_authorship.edit_count)}
+                                        </th>
+                                        <th scope="col" data-sort-type="number" data-first-sort="descending">
+                                            {display(t.quality_authorship.significant_article_count)}
+                                        </th>
+                                        <th scope="col" data-sort-type="number" data-first-sort="descending" title={attribute(t.quality_authorship.edited_article_count_hint)}>
+                                            {display(t.quality_authorship.edited_article_count)}
                                         </th>
                                     </tr>
                                 </thead>
@@ -1262,9 +1323,9 @@ function QualityContributors(context) {
                                                   }
                                                 : {})}
                                         >
-                                            <td class="ui-table__table__cell--align-number">
+                                            <th scope="row" class="ui-table__table__cell--align-number">
                                                 {display(author?.number)}
-                                            </td>
+                                            </th>
                                             <td data-sort={attribute(author?.name)}>
                                                 <a href={attribute(author?.url)}>
                                                     {display(author?.name)}
@@ -1274,31 +1335,7 @@ function QualityContributors(context) {
                                                     author.significant_detail_url, {significant: true},
                                                 )}
                                             </td>
-                                            <td data-sort={attribute(author?.credit)} class="analysis-number">
-                                                <a
-                                                    href={attribute(
-                                                        author?.detail_url ||
-                                                            attribute("#") + attribute(author?.popup_id),
-                                                    )}
-                                                    {...(hasContent(author?.detail_url)
-                                                        ? {
-                                                              "data-quality-detail": attribute(
-                                                                  author?.popup_id,
-                                                              ),
-                                                              "data-loading": attribute(
-                                                                  t.quality_analysis.loading_details,
-                                                              ),
-                                                              "data-load-failed": attribute(
-                                                                  t.quality_analysis.details_failed,
-                                                              ),
-                                                          }
-                                                        : {})}
-                                                    aria-controls={attribute(author?.popup_id)}
-                                                    aria-haspopup="dialog"
-                                                >
-                                                    {AuthorArticleCount(author)}
-                                                </a>
-                                            </td>
+                                            {AuthorCountCell(context, author.credit, author, author.popup_id, author.detail_url)}
                                             <td data-contributed-prose="" data-sort={attribute(author.contributed_prose ?? "")} class="analysis-number">
                                                 {ContributionMeasurement(author.contributed_prose_label, author.contributed_prose, t.quality_analysis.contribution_unit)}
                                             </td>
@@ -1334,7 +1371,15 @@ function QualityContributors(context) {
                                                     </span>
                                                 )}
                                             </td>
-                                            {WeightedCell(author, t.quality_authorship.weighted_unit)}
+                                            {WeightedCell(author)}
+                                            <td data-author-edit-count="" data-sort={attribute(author.edit_count ?? "")} class="analysis-number">
+                                                {display(author.edit_count_label ?? "—")}
+                                            </td>
+                                            {AuthorCountCell(context, author.significant_count, author.significant_count_display,
+                                                author.significant_popup_id + "-articles", author.selected_significant_detail_url, true)}
+                                            <td data-author-edited-articles="" data-sort={attribute(author.edited_article_count ?? "")} class="analysis-number">
+                                                {display(author.edited_article_count_label ?? "—")}
+                                            </td>
                                         </tr>
                                     ))}
                                 </tbody>
@@ -1364,6 +1409,9 @@ export function QualityAnalysis(context) {
                             ? <>
                                   {AuthorStatistics(context, author.articles, author.popup_id, author.dialog_title)}
                                   {AuthorStatistics(context, author.significant_articles, author.significant_popup_id, author.info_title, author)}
+                                  {author.selected_significant_articles && AuthorStatistics(context, author.selected_significant_articles,
+                                      author.significant_popup_id + "-articles",
+                                      format(t.quality_authorship.author_significant_articles, {name: author.name}))}
                               </>
                             : null}
                     </Fragment>

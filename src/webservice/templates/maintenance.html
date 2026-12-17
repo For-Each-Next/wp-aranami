@@ -35,7 +35,7 @@
 </form>
 <div class="consistency-worklist" data-worklist-page data-page="{{ worklist_page }}" data-total="{{ worklist_total }}" tabindex="-1">
 {% include "includes/consistency.html" %}
-{% include "includes/maintenance_pagination.html" %}
+<div class="ui-table__footer">{% include "includes/maintenance_pagination.html" %}</div>
 </div>
 </div>
 {% endblock %}

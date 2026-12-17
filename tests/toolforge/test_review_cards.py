@@ -44,7 +44,6 @@ def _row(**changes: object) -> dict:
         "replied_url": None,
         "participant_count": 1,
         "comment_count": 1,
-        "section_bytes": 35_000,
         **changes,
     }
 
@@ -183,16 +182,11 @@ class ReviewCardTests(TestCase):
                 )
                 person = interface.text("reviews.participant_count", count=1)
                 comment = interface.text("reviews.comments", count=1)
-                size = interface.text(
-                    "reviews.section_size", size="35\u00a0kB"
-                )
                 assert (
                     f'<li class="review-participants">{person}</li>' in section
                 )
                 assert f'<li class="review-comments">{comment}</li>' in section
-                assert (
-                    f'<li class="review-section-size">{size}</li>' in section
-                )
+                assert "review-section-size" not in section
 
     @staticmethod
     def test_project_review_shows_labels_with_separate_controls() -> None:
@@ -204,7 +198,6 @@ class ReviewCardTests(TestCase):
                 latest_comment_at="2026-06-07T00:00:00Z",
                 participant_count=5,
                 comment_count=48,
-                section_bytes=67_000,
             ),
             "zh-hant",
         )
@@ -220,20 +213,6 @@ class ReviewCardTests(TestCase):
         ]
         assert ">參與者\uff1a5人</li>" in section
         assert ">留言數\uff1a48條</li>" in section
-        assert ">討論大小\uff1a67\u00a0kB</li>" in section
-
-    def test_discussion_sizes_use_half_kb_below_one_kb(self) -> None:
-        """Keep sub-kilobyte sizes distinct from full kilobytes."""
-        for size, expected in (
-            (1, "0.5"),
-            (540, "0.5"),
-            (999, "0.5"),
-            (1000, "1"),
-            (1001, "2"),
-        ):
-            with self.subTest(size=size):
-                section = _section(_row(section_bytes=size))
-                assert f"Discussion size: {expected}\u00a0kB" in section
 
     @staticmethod
     def test_latest_nominator_comment_is_distinct_from_response() -> None:
@@ -299,8 +278,8 @@ class ReviewCardTests(TestCase):
         assert "Comments: 3" in unknown
 
     @staticmethod
-    def test_counts_and_size_survive_unknown_times() -> None:
-        """Retain known counts and bytes without guessing any date."""
+    def test_counts_survive_unknown_times() -> None:
+        """Retain known counts without guessing any date."""
         row = _row(
             started_at=None,
             latest_comment_at=None,
@@ -310,7 +289,6 @@ class ReviewCardTests(TestCase):
         assert not read_review_times(section)
         assert "Participants: 1" in section
         assert "Comments: 1" in section
-        assert "35\u00a0kB" in section
         comments_only = _section(
             _row(
                 started_at=None,
@@ -318,7 +296,6 @@ class ReviewCardTests(TestCase):
                 latest_comment_by=None,
                 participant_count=None,
                 comment_count=3,
-                section_bytes=None,
             ),
         )
         assert not read_review_times(comments_only)

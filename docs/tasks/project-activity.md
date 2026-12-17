@@ -186,6 +186,13 @@ the day supplies the daily snapshot, even after a delay.
 public revisions supply completed Did You Know entries and nominees.
 The cumulative chart counts each article once at its earliest known date.
 The managed regions are `dyk`, `dykn`, `dyk-chart-x` and `dyk-chart-y`.
+For a changed nominee, append a **talk** link to the edit summary when
+the retained parse or source text matches the pinned public board
+revision and identifies one discussion for the article and outcome.
+Save that board revision in the proposal's source provenance.
+Use the ordinary article link when the board evidence is missing,
+stale or ambiguous. Keep the article and discussion links together
+when reducing the summary to 255 UTF-8 bytes with attribution.
 
 ### Daily from 00:00 UTC
 
@@ -208,6 +215,10 @@ The hub checks unfinished daily work again at the top of each hour.
   A successful refresh replaces invalid nomination records even when
   the result is empty. Check each page's `body`, `count_all` and
   per-group counters.
+  English edit summaries join the last two items in a group with `and`.
+  A shortened group with visible titles ends with `and N more`. If no
+  title fits, show the group label and omission count. Keep complete
+  article links and the attribution within the 255-byte UTF-8 limit.
 - `pexbot` selects pages in `Category:PexBot数据库报告订阅` at or below
   `数据库报告`. A PexBot edit within 24 hours or a successful delegation
   that UTC day prevents another request. **The refresh GET can write

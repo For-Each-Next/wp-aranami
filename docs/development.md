@@ -60,7 +60,7 @@ npm run verify:interface
 ```
 
 Rebuild after changing browser inputs. Review the generated `app.js`,
-`codex.css` and `consistency-repair.user.js` alongside those inputs.
+`codex.css` and `aranami-helper.user.js` alongside those inputs.
 Inspect relevant screenshots under `test-results/aranami-interface/`.
 [Frontend development](webservice/frontend.md) explains the rendering
 paths and [reproduction](../frontend/README.md) covers the downloadable
@@ -139,7 +139,7 @@ npm run verify:distribution
 [Distribution verification](../scripts/verify_distribution.sh) requires
 a clean checkout. It verifies committed HEAD, runs the interface checks,
 unpacks and validates the source archive, then writes `dist/` with
-`aranami-source.tar.gz`, the standalone userscript, license, manifest
+`aranami-source.tar.gz`, `aranami-helper.user.js`, license, manifest
 and checksums. Confirm the recorded version and revision before using
 any existing artifact. Packaging ends locally. Follow the
 [Toolforge runbook](administration.md) for authorized uploads.

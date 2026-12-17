@@ -25,7 +25,10 @@ from data.articles import (
     quality_analysis as store,
 )
 from data.articles.storage import HISTORY_PATH
-from shared.assessment_profiles import assessment_profile
+from shared.assessment_profiles import (
+    assessment_profile,
+    video_games_history_grade,
+)
 from tasks import prose
 lazy from tasks.articles.source_history import listing_observations
 
@@ -212,11 +215,7 @@ def prepare_membership(
     members = (
         membership
         .with_columns(
-            profile.expression(
-                "pa_class",
-                "class",
-                preserve_unknown=False,
-            ).alias("grade"),
+            video_games_history_grade().alias("grade"),
             profile
             .expression("pa_importance", "importance", preserve_unknown=False)
             .fill_null("Unknown")

@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% from "includes/popup_dialog.html" import popup with context %}
 {% from "includes/quality_authorship_tables.html" import assessment_swatch %}
-{% from "includes/reader_components.html" import accordion, table_settings with context %}
+{% from "includes/reader_components.html" import accordion, table_header with context %}
 {% macro choices(name, heading, options, selected, titles={}) -%}
   <fieldset class="form-fieldset">
     <legend>{{ heading }}</legend>
@@ -40,7 +40,7 @@
 <p class="notice">{{ t.article_badges.unavailable }}</p>
 {% else %}
 <p class="context"><time datetime="{{ badges.observed_at }}">{{ badges.observed_label }}</time> · <a id="badge-rules-link" href="#badge-rules" aria-haspopup="dialog" aria-controls="badge-rules">{{ t.article_badges.rules }}</a></p>
-{% call accordion(t.quality_analysis.filters, 'badge-filter-panel', 'h2', 'outline', expanded=true) %}
+{% call accordion(t.quality_analysis.filters, 'badge-filter-panel', 'h2', 'outline', expanded=true, filter_panel=true) %}
   <form class="form-layout" action="{{ badges.url }}" method="get" role="search" aria-label="{{ t.quality_analysis.filters }}" data-paged-search="badge zh_status edition">
     {{ pager_fields({'lang': badges.fields.lang, 'size': badges.paging.size}) }}
     <div class="form-fields badge-filters">
@@ -58,12 +58,11 @@
     <div class="cdx-progress-bar" role="progressbar" aria-label="{{ t.quality_analysis.loading_page }}" data-paged-search-progress hidden><div class="cdx-progress-bar__bar"></div></div>
   </div>
   <div data-paged-table="page" data-total="{{ badges.paging.total }}" data-generation="{{ badges.observed_at }}">
-  {{ table_settings('badges', '1 3 4') }}
-  <div data-paged-results{% if not badges.paging.total %} hidden{% endif %}>
-  {{ pager(badges.paging, badges.url, badges.fields, t.article_badges.topics) }}
+  <div class="ui-table" data-paged-results{% if not badges.paging.total %} hidden{% endif %}>
+  {{ table_header(t.article_badges.topics, 'badges', '1 3 4') }}
   <div class="ui-table__table-wrapper" tabindex="0" role="region" aria-labelledby="badge-results">
     <table class="ui-table__table article-badges-table numbered-table" data-no-pagination data-no-sort>
-      <caption class="visually-hidden">{{ t.article_badges.ordering }}</caption>
+      <caption class="visually-hidden">{{ t.article_badges.topics }}</caption>
       <thead><tr>
         <th scope="col" class="row-number">#</th>
         <th scope="col">{{ t.article_badges.subject }}</th>
@@ -74,7 +73,7 @@
       <tbody>
       {% for row in badges.paging['items'] %}
       <tr>
-        <td class="row-number">{{ (badges.paging.offset + loop.index) | grouped_number }}</td>
+        <th scope="row" class="row-number">{{ (badges.paging.offset + loop.index) | grouped_number }}</th>
         <th scope="row">
           {% if row.zh_status == 'Missing' %}
             <bdi lang="{{ row.subject.lang }}">{{ row.subject.title }}</bdi>
@@ -95,6 +94,7 @@
       </tbody>
     </table>
   </div>
+  <div class="ui-table__footer">{{ pager(badges.paging, badges.url, badges.fields, t.article_badges.topics) }}</div>
   </div>
   <p class="notice" data-paged-empty role="status"{% if badges.paging.total %} hidden{% endif %}>{{ t.article_badges.empty }}</p>
   </div>

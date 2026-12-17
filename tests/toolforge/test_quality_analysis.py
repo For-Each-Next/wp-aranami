@@ -248,9 +248,7 @@ class QualityAnalysisPresentationTests(unittest.TestCase):
         assert row["date_label"] is None
         assert row["review_url"] is None
         assert row["milestone_date"] == "2026-01-01"
-        assert row["milestone_date_label"] == Interface("en").date(
-            "2026-01-01",
-        )
+        assert row["milestone_date_label"] == "1 Jan 2026"
         proof = row["authorship"]
         assert proof["range_start"]["url"].endswith("oldid=11")
         assert proof["range_end"]["url"].endswith("oldid=22")
@@ -347,12 +345,10 @@ class QualityAnalysisPresentationTests(unittest.TestCase):
             assert "analysis-review" not in output
 
     @staticmethod
-    def test_distribution_groups_articles_before_lists_and_unassessed() -> (
-        None
-    ):
-        """Keep class counts in the requested order for every locale."""
+    def test_distribution_combines_articles_and_lists() -> None:
+        """Use each article grade's label and count both forms."""
         source = analysis_fixture()
-        expected = [
+        codes = [
             "FA",
             "A",
             "GA",
@@ -371,17 +367,56 @@ class QualityAnalysisPresentationTests(unittest.TestCase):
         ]
         source["grade_totals"] = [
             {**source["grade_totals"][0], "grade": code, "pages": index + 1}
-            for index, code in enumerate(reversed(expected))
+            for index, code in enumerate(reversed(codes))
         ]
-        counts = {row["grade"]: row["pages"] for row in source["grade_totals"]}
+        counts = {
+            "FA": 22,
+            "A": 20,
+            "GA": 13,
+            "Bplus": 12,
+            "B": 16,
+            "C": 14,
+            "Start": 12,
+            "Stub": 10,
+            "Unassessed": 1,
+        }
         for locale in ("en", "zh-hans", "zh-hant"):
             context = quality_analysis_context(source, Interface(locale))[
                 "quality_analysis"
             ]
-            assert [row["grade"] for row in context["grades"]] == expected
+            assert [row["grade"] for row in context["grades"]] == list(counts)
             assert {
                 row["grade"]: row["pages"] for row in context["grades"]
             } == counts
+
+    @staticmethod
+    def test_list_distribution_keeps_counts_without_prose() -> None:
+        """Retain list counts and use only article-form measurements."""
+        source = analysis_fixture()
+        article_total = source["grade_totals"][0]
+        article_length = source["lengths"][0]
+        source["grade_totals"] = [
+            article_total,
+            {**article_total, "grade": "FL"},
+        ]
+        source["lengths"] = [article_length, {**article_length, "grade": "FL"}]
+        interface = Interface("zh-hant")
+        [mixed] = quality_analysis_context(source, interface)[
+            "quality_analysis"
+        ]["grades"]
+        assert mixed["pages"] == 4
+        assert mixed["length"]["pages"] == 2
+        source["grade_totals"].pop(0)
+        source["lengths"].pop(0)
+        [lists] = quality_analysis_context(source, interface)[
+            "quality_analysis"
+        ]["grades"]
+        assert (
+            lists["grade"],
+            lists["label"],
+            lists["pages"],
+            lists["length"],
+        ) == ("FA", "典範", 2, None)
 
     @staticmethod
     def test_year_and_prose_chart_inputs() -> None:

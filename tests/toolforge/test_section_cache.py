@@ -244,6 +244,34 @@ class DashboardFixture(TestCase):
 class TestDashboardReportCache(DashboardFixture):
     """Select due reports and isolate refresh failures."""
 
+    def test_review_readers_discard_legacy_byte_counts(self) -> None:
+        """Retain saved activity after dropping old section sizes."""
+        report = {
+            "title": "Game",
+            "url": "https://zh.wikipedia.org/wiki/Game",
+            "review_type": "fac",
+            "review_url": "https://zh.wikipedia.org/wiki/Talk:Game#Review",
+            "started_at": self.clock.isoformat(),
+            "participant_count": 2,
+            "comment_count": 3,
+        }
+        self.reviews.return_value = {"items": [report]}
+        name = "reviews"
+        snapshot = self._collect(only_reports=frozenset({name}))
+        private = self.cache / f"{name}.json"
+        public = self.cache / "dashboard.json"
+        record = read_snapshot(private)
+        original = record["data"]
+        legacy = {
+            **original,
+            "items": [dict(original["items"][0], section_bytes=540)],
+        }
+        save_snapshot(private, {**record, "data": legacy})
+        save_snapshot(public, {**snapshot, name: legacy})
+        retained = read_report_cache(private, name, 1, self.clock)
+        assert retained["data"] == original
+        assert read_dashboard(public)[name] == original
+
     def test_saved_project_alerts_refresh_and_retain_previous_results(
         self,
     ) -> None:

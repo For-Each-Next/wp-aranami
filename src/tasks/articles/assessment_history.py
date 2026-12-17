@@ -44,7 +44,6 @@ from tasks.zhwiki.assessment_banner import (
     banner_class,
     inventory_identity,
     parser_identity,
-    resolved_class,
 )
 
 if TYPE_CHECKING:
@@ -109,12 +108,13 @@ def _state(
     )
     if revision.text is None:
         return "hidden", None
-    raw_class = resolved_class(grade)
-    if raw_class is None:
+    if grade is None:
         return "unparseable", None
-    if raw_class == "not-listed":
+    if not grade:
+        return "blank", None
+    if grade == "not-listed":
         return "not-listed", None
-    return "listed", raw_class
+    return "listed", grade
 
 
 @dataclass(slots=True)
@@ -432,7 +432,7 @@ def _checkpoint_scans(
         )
         if history is not None:
             completed[key] = any(
-                span.status == "listed" for span in history.spans
+                span.status in {"listed", "blank"} for span in history.spans
             )
         elif exhausted and not scan.reverse_spans:
             completed[key] = False
@@ -477,7 +477,7 @@ def _collect_group(  # ruff: ignore[too-many-arguments] - Explicit source/parse 
             scans[selected.talk_page_id] = selected
         elif backfill is not None and selected is not None:
             completed[member] = any(
-                span.status == "listed" for span in selected.spans
+                span.status in {"listed", "blank"} for span in selected.spans
             )
     missing: set[int] = set()
     received_batch = False

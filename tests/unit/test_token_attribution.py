@@ -15,6 +15,7 @@ from unittest import TestCase
 from unittest.mock import Mock, patch
 
 from data.articles import attribution_checkpoints as store
+from data.articles.authorship_store import HIDDEN_EDITOR
 from data.revisions import RevisionStore
 from shared.sources.assessment_history import HistoryBudget
 from shared.sources.quarry.revisions import ArticleRevision
@@ -229,7 +230,7 @@ class IncrementalReplayTests(TestCase):
                     self.texts[key - 1].encode(), usedforsecurity=False
                 ).hexdigest(),
                 self.texts[key - 1],
-                key - 1,
+                self.history[key - 1].parent_id,
                 read_started_ns=time_ns(),
             )
             for key in keys
@@ -332,13 +333,94 @@ class IncrementalReplayTests(TestCase):
         ]
         self.history[1] = replace(self.history[1], text_visible=False)
         hidden = self._read(3)
-        assert hidden.tokens["editor"].to_list() == [None] * 4
+        assert hidden.tokens["editor"].to_list() == [None, "3", None, None]
         archive = RevisionStore.for_wiki(self.runtime, "zhwiki")
         assert archive.verified_text(2) is None
         self.history[1] = _revision(2)
         assert self._read(3).tokens.equals(observed.tokens)
         assert self.download.call_args.args[1] == [2]
         assert self._read(4).tokens["origin"].to_list() == [1, 1, 1]
+
+    def test_omit_only_confirmed_hidden_text_from_an_exact_chain(self) -> None:
+        """Verify excluded bodies against the original parent chain."""
+        self.history[1] = replace(self.history[1], text_visible=False)
+        self.history[2] = replace(
+            self.history[2], text_visible=False, user_hidden=True
+        )
+        self.texts[-1] = "one 續寫 原文"
+        replay = self._read(4)
+        assert replay.tokens["editor"].to_list() == ["1", "4", "4", "1", "1"]
+        self.download.assert_called_once()
+        assert self.download.call_args.args[1] == [1, 4]
+        hidden_parent = self.history[2].revision_id
+        assert (
+            self.download.call_args.kwargs["metadata"][4]["parent_id"]
+            == hidden_parent
+        )
+        assert replay.target.parent_id == hidden_parent
+        assert replay.creation.revision_id == 1
+
+        with self.assertRaisesRegex(ValueError, "exact saved target"):
+            self._read(3)
+        self.download.assert_called_once()
+
+        self.history[1] = replace(self.history[1], parent_id=70)
+        replay = self._read(4)
+        assert replay.tokens["editor"].to_list() == ["1", None, None, "1", "1"]
+
+    def test_confirmed_hidden_editors_share_one_owner(self) -> None:
+        """Keep public IPs separate from suppressed actors."""
+        self.texts = ["one", "one 二", "one 二 三", "one 二 三 四"]
+        self.history[1] = replace(self.history[1], user_hidden=True)
+        self.history[2] = replace(self.history[2], user_hidden=True)
+        self.history[3] = replace(
+            self.history[3], user_id=None, user="192.0.2.1"
+        )
+        replay = self._read(4)
+        assert replay.tokens["editor"].to_list() == [
+            "1",
+            HIDDEN_EDITOR,
+            HIDDEN_EDITOR,
+            "0|192.0.2.1",
+        ]
+        assert replay.editors == {"1": "Writer 1", "0|192.0.2.1": "192.0.2.1"}
+
+    def test_confirmed_hidden_creation_uses_first_public_body(self) -> None:
+        """Start the replay at a verified public baseline."""
+        self.history[0] = replace(self.history[0], text_visible=False)
+        self.history[1] = replace(self.history[1], text_visible=False)
+        replay = self._read(3)
+        assert replay.tokens["editor"].to_list() == ["3"] * 4
+        assert replay.creation == self.history[0]
+        assert replay.target == self.history[2]
+        self.download.assert_called_once()
+        assert self.download.call_args.args[1] == [3]
+
+        self.history[0] = replace(self.history[0], parent_id=70)
+        assert self._read(3).tokens["editor"].to_list() == [None] * 4
+
+    def test_hidden_head_withdraws_retained_tokens_and_text(self) -> None:
+        """Remove the public suffix at the newly hidden revision."""
+        self._read(2)
+        self.history[1] = replace(self.history[1], text_visible=False)
+        with self.assertRaisesRegex(ValueError, "exact saved target"):
+            self._read(2)
+        archive = RevisionStore.for_wiki(self.runtime, "zhwiki")
+        assert archive.verified_text(2) is None
+        sources = [
+            (row.revision_id, row.timestamp.isoformat(), row.parent_id, True)
+            for row in self.history[:2]
+        ]
+        with store.checkpoint(self.runtime, "zhwiki", 10, sources) as state:
+            assert [edit.source[0] for edit in state.edits] == [1]
+
+    def test_unverified_public_body_blocks_replay(self) -> None:
+        """Leave the revision pending after an unconfirmed gap."""
+        self.download.side_effect = lambda site, keys, **options: (
+            self._download(site, keys, **options) | dict.fromkeys({2})
+        )
+        with self.assertRaisesRegex(ValueError, "selected history"):
+            self._read(4)
 
     def test_deleted_parent_leaves_uncertain_tokens_uncredited(self) -> None:
         """Preserve only known text ownership across a missing edit."""

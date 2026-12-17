@@ -11,15 +11,21 @@ from __future__ import annotations
 
 import datetime as dt
 import hashlib
+import logging
 import re
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal, cast
 
 import polars as pl
 
+from data import project_data
 from data.articles.storage import DEFAULT_ROOT
 from data.paths import storage_path
 from data.revisions import RevisionStore
+from shared.assessment_profiles import (
+    ZHWIKI_WPBS_REFORM,
+    video_games_history_grade,
+)
 from shared.support.cache import ParquetCache
 from shared.support.files import atomic_json, encode_json, read_json_object
 from shared.support.timestamps import parse_utc_timestamp
@@ -30,12 +36,15 @@ if TYPE_CHECKING:
 
 type AssessmentStatus = Literal[
     "listed",
+    "blank",
     "not-listed",
     "hidden",
     "unparseable",
     "gap",
 ]
+type GradeObservation = tuple[dt.datetime, int, str]
 
+_LOG = logging.getLogger(__name__)
 _SCHEMA = 1
 _MAX_BYTES = 1024 * 1024
 _CURSOR_BYTES = 256
@@ -58,7 +67,7 @@ _BACKFILL_CACHE = ParquetCache(
     max_rows=100_000,
     max_bytes=8 * 1024 * 1024,
 )
-_STATUSES = {"listed", "not-listed", "hidden", "unparseable", "gap"}
+_STATUSES = {"listed", "blank", "not-listed", "hidden", "unparseable", "gap"}
 _FIELDS = {
     "schema",
     "page_id",
@@ -80,8 +89,8 @@ class AssessmentSpan:
         started_at: Inclusive UTC start.
         ended_at: Exclusive UTC end.
         raw_class: Raw project class when listed.
-        status: Listed, absent, unavailable content, unparseable class,
-            or a gap in exact parent links.
+        status: Listed, blank effective class, absent banner,
+            unavailable content, unparseable class, or a link gap.
         source_revision_id: First exact talk revision for this span.
     """
 
@@ -435,6 +444,72 @@ def load_current(
         )
     current = visibility_versions.get(history.talk_page_id)
     return history if current == history.visibility_version else None
+
+
+def grade_observations(
+    runtime: Path,
+    talks: Mapping[int, int],
+    through: dt.datetime,
+) -> dict[int, list[GradeObservation]]:
+    """Read retained effective grades for matching subject and talk IDs.
+
+    Returns:
+        Captured UTC times, exact talk heads and grades. Repeated
+        observations of the same grade and talk head share one point.
+    """
+    if not talks:
+        return {}
+    subject_talks = pl.DataFrame(
+        list(talks.items()),
+        schema={"page_id": pl.Int64, "talk_page_id": pl.Int64},
+        orient="row",
+    )
+    observations: dict[int, list[GradeObservation]] = {}
+    for day in project_data.snapshot_dates(
+        "zhwiki", "电子游戏", through.date(), runtime
+    ):
+        if day < ZHWIKI_WPBS_REFORM.date():
+            continue
+        try:
+            snapshot = project_data.read_snapshot(
+                "zhwiki", "电子游戏", day, runtime=runtime
+            )
+        except OSError, ValueError:
+            _LOG.warning(
+                "Cannot read automatic assessment observations for %s.",
+                day,
+                exc_info=True,
+            )
+            continue
+        if snapshot is None:
+            continue
+        captured_at = parse_utc_timestamp(snapshot.manifest["calculated_at"])
+        if captured_at is None or not (
+            ZHWIKI_WPBS_REFORM <= captured_at <= through
+        ):
+            continue
+        grades = (
+            snapshot
+            .tables["members"]
+            .join(subject_talks, on=["page_id", "talk_page_id"], how="semi")
+            .filter(
+                (pl.col("page_namespace") == 0)
+                & (pl.col("page_is_redirect") == 0)
+                & (pl.col("rev_id") > 0)
+                & (pl.col("talk_page_rev") > 0),
+            )
+            .select(
+                "page_id",
+                "talk_page_rev",
+                video_games_history_grade().alias("grade"),
+            )
+            .drop_nulls("grade")
+        )
+        for page, head, grade in grades.iter_rows():
+            points = observations.setdefault(page, [])
+            if not points or points[-1][1:] != (head, grade):
+                points.append((captured_at, head, grade))
+    return observations
 
 
 def _valid_checkpoint(checkpoint: ScanCheckpoint) -> bool:

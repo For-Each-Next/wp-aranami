@@ -32,7 +32,7 @@ _SITE = OfflineSite("zh", "wikipedia")
 _ALIASES = ("Template:Article history", "Template:ArticleHistory")
 _DYK = ("Template:DYKtalk",)
 _ITN = ("Template:ITNtalk",)
-_SUMMARY_ATTRIBUTION = " [[toolforge:aranami|🌊]]"
+_SUMMARY_ATTRIBUTION = " [[toolforge:aranami|🌀]]"
 _BANNER_ALIASES = {
     "WikiProject Video games": ("Template:電子遊戲專題",),
     "WikiProject banner shell": ("Template:WPBS",),

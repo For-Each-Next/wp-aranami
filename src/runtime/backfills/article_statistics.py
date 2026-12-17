@@ -97,7 +97,9 @@ def _contributor_coverage(
         .select(current_authorship.KEY)
     )
     editor_missing = editor_targets.join(
-        tables["editors"].select(current_authorship.KEY),
+        tables["editors"]
+        .drop_nulls("edit_counts")
+        .select(current_authorship.KEY),
         on=current_authorship.KEY,
         how="anti",
     )
@@ -137,6 +139,10 @@ def authorship_coverage(runtime: Path) -> dict[str, int]:
             "cohort_mismatch",
             "unknown_interval",
             "history_gap",
+            "list_cohort_mismatch",
+            "automatic_list",
+            "automatic_grade",
+            "automatic_interval",
         })
         .fill_null(value=False),
     )

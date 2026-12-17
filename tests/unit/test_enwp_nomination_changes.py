@@ -310,6 +310,46 @@ class TestNominationChanges(TestCase):
         assert "GAN " in summary
         assert "more" in summary
 
+    @staticmethod
+    def test_summary_joins_omitted_nominees_with_and() -> None:
+        """Join retained titles and omissions within the save limit."""
+        titles = (
+            "A.K.I.",
+            "Fei-Yen",
+            "Remy (Street Fighter)",
+            "Rockstar Toronto",
+            "Another good article candidate",
+            "A sixth good article candidate",
+        )
+        nominees = tuple(
+            OldArticle(title, item_id, en_class="B")
+            for item_id, title in enumerate(titles, start=1)
+        )
+        changes = ArticleChanges(
+            current_total=3066,
+            added=(),
+            removed=(),
+            quality_changes=(),
+            quality_counts=(("FA", 302), ("FL", 102), ("GA", 2662)),
+            nominations=(NominationChanges("GAN", nominees, ()),),
+        )
+        summary = EditSummary.with_attribution(
+            reports.build_edit_summary(
+                changes,
+                {4: "Rockstar Toronto"},
+                quality=True,
+                new_nominees=81,
+            ),
+        )
+        assert summary == (
+            "3\u202f066 articles: FA 302, FL 102, GA 2\u202f662. "
+            "81 new nominees. GAN «[[:en:A.K.I.]]», «[[:en:Fei-Yen]]», "
+            "«[[:en:Remy (Street Fighter)]]», «[[:en:Rockstar Toronto]]» "
+            "&#91;[[Rockstar Toronto]]&#93;, and 2 more. "
+            "[[toolforge:aranami|🌊]]"
+        )
+        assert len(summary.encode()) <= reports.MAX_EDIT_SUMMARY_BYTES
+
     def test_nominee_groups_yield_before_quality_links(self) -> None:
         """Keep quality links by shortening nominee details first."""
         prepared = _prepare(

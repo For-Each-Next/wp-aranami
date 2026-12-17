@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% from "includes/quality_authorship_tables.html" import assessment_label, chinese_article_link %}
-{% from "includes/reader_components.html" import accordion, dates, table_settings with context %}
+{% from "includes/reader_components.html" import accordion, dates, table_header, table_sort_icon with context %}
 {% from "includes/table_pager.html" import pager, pager_fields with context %}
 {% set directory = history.directory | default({}) %}
 {% set list_separator = '、' if language_tag.startswith('zh') else ', ' %}
@@ -83,7 +83,7 @@
 <section class="section-flat" aria-labelledby="quality-history-articles">
   <h2 id="quality-history-articles">{{ t.quality_history.article_list }}</h2>
   {% if directory.available %}
-  {% call accordion(t.quality_analysis.filters, 'quality-history-article-filter', 'h3', 'outline', expanded=true) %}
+  {% call accordion(t.quality_analysis.filters, 'quality-history-article-filter', 'h3', 'outline', expanded=true, filter_panel=true) %}
     <form class="quality-history-article-controls" action="{{ directory.url }}" method="get" role="search" aria-labelledby="quality-history-articles" data-paged-article-search="title case_sensitive script_sensitive regex article_grade workgroup listed_from listed_to">
       {{ pager_fields(directory.filter_fields) }}
       <div class="form-fields">
@@ -124,9 +124,8 @@
     <div class="cdx-progress-bar" role="progressbar" aria-label="{{ t.quality_analysis.loading_page }}" data-paged-article-progress hidden><div class="cdx-progress-bar__bar"></div></div>
   </div>
   <div data-paged-table="article_page" data-total="{{ directory.pagination.total }}">
-  {{ table_settings('history-articles-en' if directory.english else 'history-articles', '1 2 3 4 5 7' if directory.english else '1 2 3 4 5') }}
-  <div data-paged-results{% if not directory.articles %} hidden{% endif %}>
-  {{ pager(directory.pagination, directory.url, directory.pager_fields, t.quality_history.article_list, size_name='article_size') }}
+  <div class="ui-table" data-paged-results{% if not directory.articles %} hidden{% endif %}>
+  {{ table_header(t.quality_history.article_list, 'history-articles-en' if directory.english else 'history-articles', '1 2 3 4 5 7' if directory.english else '1 2 3 4 5') }}
   <div class="table-scroll" tabindex="0" role="region" aria-labelledby="quality-history-articles">
     <table class="ui-table__table quality-history-article-table numbered-table" data-no-pagination data-no-sort>
       <caption class="visually-hidden">{{ t.quality_history.article_list }}</caption>
@@ -143,7 +142,7 @@
       <tbody>
         {% for article in directory.articles %}
         <tr>
-          <td class="row-number">{{ article.number | grouped_number }}</td>
+          <th scope="row" class="row-number">{{ article.number | grouped_number }}</th>
           <th scope="row"{% if directory.english %} lang="en"{% endif %}><bdi>{{ article.article }}</bdi></th>
           <td class="history-compact">{{ assessment_label(article.grade_label, article.grade_color) if article.grade_color else article.grade_label }}</td>
           <td class="history-compact">{{ assessment_label(article.importance_label, article.importance_color) if article.importance_color else article.importance_label }}</td>
@@ -156,6 +155,7 @@
       </tbody>
     </table>
   </div>
+  <div class="ui-table__footer">{{ pager(directory.pagination, directory.url, directory.pager_fields, t.quality_history.article_list, size_name='article_size') }}</div>
   </div>
   <p class="quality-history-article-empty" data-paged-empty role="status"{% if directory.articles or directory.error %} hidden{% endif %}>{{ t.quality_history.article_empty }}</p>
   </div>
@@ -166,7 +166,7 @@
 {% if history.available %}
 <section class="section-flat" aria-labelledby="quality-history-events">
   <h2 id="quality-history-events">{{ t.quality_history.events }}</h2>
-  {% call accordion(t.quality_analysis.filters, 'quality-history-filter', 'h3', 'outline', expanded=history.filtered) %}
+  {% call accordion(t.quality_analysis.filters, 'quality-history-filter', 'h3', 'outline', expanded=history.filtered, filter_panel=true) %}
     <form class="quality-history-controls" action="{{ history.event_url }}" method="get" data-paged-search="{{ history.search_fields | join(' ') }}">
       {{ pager_fields(history.filter_fields) }}
       <fieldset class="form-fieldset">
@@ -193,19 +193,18 @@
     <div class="cdx-progress-bar" role="progressbar" aria-label="{{ t.quality_history.loading }}" data-paged-search-progress hidden><div class="cdx-progress-bar__bar"></div></div>
   </div>
   <div data-paged-table="page" data-total="{{ history.pagination.total }}">
-  {{ table_settings('history-events-en' if history.english else 'history-events', '1 2 3 4 5') }}
-  <div data-paged-results{% if not history.events %} hidden{% endif %}>
-  {{ pager(history.pagination, history.event_url, history.pager_fields, t.quality_history.events) }}
+  <div class="ui-table" data-paged-results{% if not history.events %} hidden{% endif %}>
+  {{ table_header(t.quality_history.events, 'history-events-en' if history.english else 'history-events', '1 2 3 4 5') }}
   <div class="table-scroll" tabindex="0" role="region" aria-label="{{ t.quality_history.events }}">
     <table class="ui-table__table quality-history-table numbered-table" data-no-pagination>
-      <caption class="visually-hidden">{{ t.quality_authorship.sort_caption }}</caption>
+      <caption class="visually-hidden">{{ t.quality_history.events }}</caption>
       <thead><tr><th scope="col" class="row-number">#</th>{% for column in history.columns %}
-        <th scope="col"{% if column.order %} aria-sort="{{ column.order }}"{% endif %}{% if not column.url %} class="history-text"{% endif %}>{% if column.url %}<a class="ui-table__table__sort-button" href="{{ column.url }}">{{ column.label }}</a>{% else %}{{ column.label }}{% endif %}</th>
+        <th scope="col"{% if column.order %} aria-sort="{{ column.order }}"{% endif %}{% if not column.url %} class="history-text"{% endif %}>{% if column.url %}<a class="ui-table__table__sort-button" href="{{ column.url }}">{{ column.label }}{{ table_sort_icon() }}</a>{% else %}{{ column.label }}{% endif %}</th>
       {% endfor %}</tr></thead>
       <tbody>
         {% for event in history.events %}
         <tr>
-          <td class="row-number">{{ event.number | grouped_number }}</td>
+          <th scope="row" class="row-number">{{ event.number | grouped_number }}</th>
           <th scope="row">{{ event.article }}</th>
           <td class="history-compact">{{ assessment_label(event.grade, event.grade_color) }}</td>
           <td class="history-compact"><a href="{{ event.source }}">{{ event.action }}</a></td>
@@ -216,6 +215,7 @@
       </tbody>
     </table>
   </div>
+  <div class="ui-table__footer">{{ pager(history.pagination, history.event_url, history.pager_fields, t.quality_history.events) }}</div>
   </div>
   <p data-paged-empty role="status"{% if history.events %} hidden{% endif %}>{{ t.empty.period }}</p>
   </div>

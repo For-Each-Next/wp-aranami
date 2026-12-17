@@ -2,14 +2,16 @@
     "use strict";
 
     const wikiOrigin = "https://zh.wikipedia.org";
-    const checksOrigin = "https://aranami.toolforge.org";
+    const toolOrigin = "https://aranami.toolforge.org";
     const skin = "monobook";
     const actionParameter = "aranami-action-id";
     const ticketPrefix = "repair:";
     const ticketPattern = /^([0-9]{13})-[0-9a-f-]{36}$/u;
     const ticketLifetime = 10 * 60 * 1000;
     const repairSelector = "button[data-consistency-open][data-consistency-packet]";
+    const newsletterSelector = "a[data-newsletter-open][data-newsletter-packet]";
     const pageURL = new URL(location.href);
+    const newsletterPage = pageURL.origin === toolOrigin && pageURL.pathname === "/newsletter/";
     const normalizeTitle = value => typeof value === "string"
         ? value.replaceAll("_", " ").normalize("NFC").replace(/^(?:talk|讨论|討論):/i, "Talk:")
             .replace(/^(?:wikiproject|专题|專題):/i, "WikiProject:")
@@ -22,14 +24,18 @@
         ["WikiProject:电子游戏/乙上级条目", {Bplus: "当前乙上级条目"}],
     ]);
     const listAction = action => action?.type === "edit_project_list";
+    const draftAction = action => action?.type === "edit_newsletter";
+    const newsletterTitle = title => /^WikiProject:電子遊戲\/簡訊\/[1-9]\d{3}-(?:01|04|07|10)(?:\/(?:宣告|特優內容|專題|訪談))?$/u.test(title);
+    const wikiTitle = normalizeTitle(pageURL.searchParams.get("title"));
+    const wikiNewsletter = pageURL.origin === wikiOrigin && newsletterTitle(wikiTitle);
 
-    /** Limit full-page edits to the four audited project lists. */
+    /** Limit the helper to supported editors on Chinese Wikipedia. */
     function editorActionID(target) {
         const params = target.searchParams;
         const id = params.get(actionParameter);
         const title = normalizeTitle(params.get("title"));
         const keys = ["title", actionParameter, "useskin", "safemode", "action"];
-        if (!projectLists.has(title)) {
+        if (!projectLists.has(title) && !newsletterTitle(title)) {
             if (!/^Talk:.+$/u.test(title) || params.get("section") !== "0") return null;
             keys.push("section");
         }
@@ -92,15 +98,21 @@
         const id = editorActionID(target);
         const bytes = new TextEncoder();
         if (!id || result?.schema !== 2 || action?.id !== id ||
-                !positiveID(action.revision_id) ||
                 typeof action.edit_summary !== "string" || !action.edit_summary.trim() ||
-                bytes.encode(action.edit_summary).length > 255 ||
-                typeof action.timestamp !== "string" ||
-                !/^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]+)?(?:Z|[+-][0-9]{2}:[0-9]{2})$/.test(action.timestamp) ||
-                !Number.isFinite(Date.parse(action.timestamp))) throw new Error("unavailable");
+                bytes.encode(action.edit_summary).length > 255) throw new Error("unavailable");
         if (normalizeTitle(target.searchParams.get("title")) !== normalizeTitle(action.title)) {
             throw new Error("stale");
         }
+        if (draftAction(action)) {
+            if (!newsletterTitle(normalizeTitle(action.title)) || action.section !== undefined ||
+                    typeof action.text !== "string" || !action.text.trim() || /[\0\r]/u.test(action.text) ||
+                    bytes.encode(action.text).length > 1024 * 1024 ||
+                    !action.edit_summary.endsWith(" [[toolforge:aranami|🌀]]")) throw new Error("unavailable");
+            return action;
+        }
+        if (!positiveID(action.revision_id) || typeof action.timestamp !== "string" ||
+                !/^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]+)?(?:Z|[+-][0-9]{2}:[0-9]{2})$/.test(action.timestamp) ||
+                !Number.isFinite(Date.parse(action.timestamp))) throw new Error("unavailable");
         if (listAction(action)) validateList(action, button);
         else if (action.type !== "edit_section" || action.section !== 0 ||
                 !positiveID(action.talk_page_id) ||
@@ -125,19 +137,25 @@
         ).map(key => GM.deleteValue(key)));
     }
 
+    const launching = new WeakSet();
+
     /** Send the selected page's packet to a new tab through userscript storage. */
-    async function openRepair(button, active = true) {
-        const feedback = button.nextElementSibling;
+    async function openAction(control, active = true) {
+        const feedback = control.nextElementSibling;
+        if (!feedback || launching.has(control)) return false;
         feedback.textContent = "";
-        button.disabled = true;
+        launching.add(control);
+        if (!newsletterPage) control.disabled = true;
         let key;
         try {
-            const target = new URL(button.dataset.consistencyOpen);
+            const {consistencyOpen, consistencyPacket, newsletterOpen, newsletterPacket} = control.dataset;
+            const target = new URL(newsletterPage ? newsletterOpen : consistencyOpen);
             if (!editorActionID(target) || target.hash) throw new Error("unavailable");
-            const compressed = Uint8Array.from(atob(button.dataset.consistencyPacket), char => char.charCodeAt(0));
+            const compressed = Uint8Array.from(atob(newsletterPage ? newsletterPacket : consistencyPacket), char => char.charCodeAt(0));
             const source = new Blob([compressed]).stream().pipeThrough(new DecompressionStream("gzip"));
             const packet = JSON.parse(await new Response(source).text());
-            checkedAction(packet, target, button);
+            const action = checkedAction(packet, target, control);
+            if (draftAction(action) !== newsletterPage) throw new Error("unavailable");
 
             const ticket = Date.now() + "-" + crypto.randomUUID();
             key = ticketPrefix + ticket;
@@ -147,11 +165,12 @@
             tab.onclose = () => { void GM.deleteValue(key).catch(() => {}); };
             return true;
         } catch {
-            feedback.textContent = feedback.dataset.consistencyOpenFailure;
+            feedback.textContent = newsletterPage ? feedback.dataset.newsletterOpenFailure : feedback.dataset.consistencyOpenFailure;
             if (key) void GM.deleteValue(key).catch(() => {});
             return false;
         } finally {
-            button.disabled = false;
+            launching.delete(control);
+            if (!newsletterPage) control.disabled = false;
         }
     }
 
@@ -165,20 +184,28 @@
         feedback.textContent = "";
         button.disabled = true;
         try {
-            const opened = await Promise.all(Array.from(rows, row => openRepair(row, false)));
+            const opened = await Promise.all(Array.from(rows, row => openAction(row, false)));
             if (opened.includes(false)) feedback.textContent = feedback.dataset.consistencyOpenFailure;
         } finally {
             button.disabled = false;
         }
     }
 
-    if (pageURL.origin === checksOrigin && pageURL.pathname === "/checks/") {
+    if (newsletterPage || (pageURL.origin === toolOrigin && pageURL.pathname === "/checks/")) {
         document.addEventListener("click", event => {
             if (!event.isTrusted || event.defaultPrevented) return;
+            if (newsletterPage) {
+                if (event.button !== 0 || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+                const link = event.target?.closest?.(newsletterSelector);
+                if (!link) return;
+                event.preventDefault();
+                void openAction(link);
+                return;
+            }
             const button = event.target?.closest?.(`${repairSelector}, button[data-consistency-open-page]`);
             if (!button || button.disabled) return;
             event.preventDefault();
-            if (button.dataset.consistencyOpenPage === undefined) void openRepair(button);
+            if (button.dataset.consistencyOpenPage === undefined) void openAction(button);
             else void openPageRepairs(button);
         }, {capture: true});
         void discardExpiredTickets().catch(() => {});
@@ -210,23 +237,23 @@
     const traditional = /^(zh-(hant|tw|hk|mo))/.test(language);
     const chinese = language.startsWith("zh");
     const messages = chinese ? (traditional ? {
-        unavailable: "Aranami：無法讀取修復內容。請回到維護資訊檢查頁，再按一次「修復」。",
+        unavailable: wikiNewsletter ? "Aranami：無法讀取簡訊草稿。請回到簡訊頁並重新選擇「編輯頁面」。" : "Aranami：無法讀取修復內容。請回到維護資訊檢查頁，再按一次「修復」。",
         editor: "Aranami：請使用原始碼編輯器開啟指定的頁面或章節。",
-        stale: "Aranami：頁面已更新，這項修正需要重新檢查。",
-        changed: "Aranami：編輯內容或摘要已變更，未填入修正。",
-        opening: "Aranami：已填入修正，正在開啟差異。",
+        stale: wikiNewsletter ? "Aranami：請從簡訊頁重新開啟目標頁面的目前版本。" : "Aranami：頁面已更新，這項修正需要重新檢查。",
+        changed: wikiNewsletter ? "Aranami：已保留編輯器中的內容與摘要。" : "Aranami：編輯內容或摘要已變更，未填入修正。",
+        opening: wikiNewsletter ? "Aranami：已填入簡訊草稿，正在開啟差異。" : "Aranami：已填入修正，正在開啟差異。",
     } : {
-        unavailable: "Aranami：无法读取修复内容。请回到维护信息检查页，再点一次「修复」。",
+        unavailable: wikiNewsletter ? "Aranami：无法读取简讯草稿。请回到简讯页并重新选择「编辑页面」。" : "Aranami：无法读取修复内容。请回到维护信息检查页，再点一次「修复」。",
         editor: "Aranami：请使用源代码编辑器打开指定的页面或章节。",
-        stale: "Aranami：页面已更新，这项修正需要重新检查。",
-        changed: "Aranami：编辑内容或摘要已变更，未填入修正。",
-        opening: "Aranami：已填入修正，正在打开差异。",
+        stale: wikiNewsletter ? "Aranami：请从简讯页重新打开目标页面的当前版本。" : "Aranami：页面已更新，这项修正需要重新检查。",
+        changed: wikiNewsletter ? "Aranami：已保留编辑器中的内容与摘要。" : "Aranami：编辑内容或摘要已变更，未填入修正。",
+        opening: wikiNewsletter ? "Aranami：已填入简讯草稿，正在打开差异。" : "Aranami：已填入修正，正在打开差异。",
     }) : {
-        unavailable: "Aranami: the repair could not be loaded. Go back to the maintenance checks and select Repair again.",
+        unavailable: wikiNewsletter ? "Aranami: return to the newsletter and select Edit page again to load the draft." : "Aranami: the repair could not be loaded. Go back to the maintenance checks and select Repair again.",
         editor: "Aranami: open the requested page or section in the source editor.",
-        stale: "Aranami: the page has changed. This correction needs a fresh check.",
-        changed: "Aranami: the text or summary changed; the correction was not filled.",
-        opening: "Aranami: correction filled; opening the diff.",
+        stale: wikiNewsletter ? "Aranami: reopen the current revision from the newsletter page." : "Aranami: the page has changed. This correction needs a fresh check.",
+        changed: wikiNewsletter ? "Aranami: the current editor text and summary were preserved." : "Aranami: the text or summary changed; the correction was not filled.",
+        opening: wikiNewsletter ? "Aranami: newsletter draft filled. Opening the diff." : "Aranami: correction filled; opening the diff.",
     };
 
     /** Show a plain-text status when the native document is ready. */
@@ -243,7 +270,7 @@
     }
 
     /** Select the native editor for exactly the requested scope. */
-    function editor(fullPage) {
+    function editor(fullPage, newsletter = false) {
         const form = document.getElementById("editform");
         const textbox = document.getElementById("wpTextbox1");
         const summary = document.getElementById("wpSummary");
@@ -252,10 +279,12 @@
                 textbox.form !== form || summary.form !== form || diff.form !== form) return null;
         const field = name => form.elements.namedItem(name)?.value;
         const formURL = new URL(form.action, pageURL);
+        const editTime = field("wpEdittime");
+        const editRevision = field("editRevId");
         if ((field("wpSection") ?? "") !== (fullPage ? "" : "0") ||
                 (fullPage && formURL.searchParams.has("section")) ||
-                !/^\d+$/.test(field("editRevId") || "") ||
-                !/^\d{14}$/.test(field("wpEdittime") || "") ||
+                !/^\d+$/.test(editRevision || "") ||
+                (!/^\d{14}$/.test(editTime || "") && !(newsletter && editRevision === "0" && editTime === "")) ||
                 formURL.origin !== pageURL.origin || formURL.pathname !== "/w/index.php" ||
                 formURL.searchParams.getAll("action").join() !== "submit" ||
                 formURL.searchParams.getAll("title").length !== 1) return null;
@@ -263,13 +292,13 @@
     }
 
     /** Wait for MediaWiki configuration and an enabled source editor. */
-    async function waitForEditor(fullPage) {
+    async function waitForEditor(fullPage, newsletter) {
         // Configuration and the Diff button can become ready without new DOM nodes.
         const expectedNamespace = fullPage ? 102 : 1;
         for (let attempt = 0; attempt <= 120; attempt++) {
             const namespace = config("wgNamespaceNumber");
             if (namespace != null && namespace !== expectedNamespace) break;
-            const controls = namespace === expectedNamespace ? editor(fullPage) : null;
+            const controls = namespace === expectedNamespace ? editor(fullPage, newsletter) : null;
             if (controls) return controls;
             if (attempt < 120) await new Promise(resolve => setTimeout(resolve, 100));
         }
@@ -374,35 +403,65 @@
         throw new Error("stale");
     }
 
+    function matchingTitle(controls, action) {
+        const title = normalizeTitle(action.title);
+        return normalizeTitle(config("wgPageName")) === title &&
+            normalizeTitle(controls.formURL.searchParams.get("title")) === title;
+    }
+
+    /** The draft's comparison base comes from the untouched native editor. */
+    function checkedDraftText(controls, draft, original) {
+        const {form, formURL, textbox, summary, diff, field} = controls;
+        if (textbox.tagName !== "TEXTAREA" || textbox.disabled || textbox.readOnly ||
+                diff.name !== "wpDiff" || diff.type !== "submit" || diff.hasAttribute("formaction") ||
+                config("wgContentModel") !== "wikitext" || config("wgAction") !== "edit") throw new Error("editor");
+        if (form.elements.namedItem("wpTextbox2") || field("mode") === "conflict" || formURL.searchParams.has("mode") ||
+                original !== textbox.defaultValue || textbox.value !== textbox.defaultValue ||
+                summary.value !== "" || summary.defaultValue !== "") throw new Error("changed");
+        const current = config("wgCurRevisionId");
+        const article = config("wgArticleId");
+        if (!matchingTitle(controls, draft) || Number(field("editRevId")) !== current ||
+                (current === 0 ? article !== 0 || Boolean(original.trim()) : !positiveID(current) || !positiveID(article))) {
+            throw new Error("stale");
+        }
+        return draft.text;
+    }
+
     /** Fill only the matching editor and let MediaWiki show the pending diff. */
     async function run() {
         try {
             const repair = await takeRepair();
-            const fullPage = listAction(repair);
-            const controls = await waitForEditor(fullPage);
+            const newsletter = draftAction(repair);
+            const list = listAction(repair);
+            if (newsletter && document.readyState === "loading") {
+                await new Promise(resolve => document.addEventListener("DOMContentLoaded", resolve, {once: true}));
+            }
+            const controls = await waitForEditor(newsletter || list, newsletter);
             const selection = page.jQuery?.fn?.textSelection ? page.jQuery(controls.textbox) : null;
             const contents = () => selection ? selection.textSelection("getContents") : controls.textbox.value;
             const original = contents();
-            const summary = controls.summary.value;
-            if (!/^\s*(?:\/\*\s*\*\/\s*)?$/.test(summary)) throw new Error("changed");
-            const replacement = fullPage ? await checkedListText(original, repair, controls.textbox) : repair.text;
-            if (fullPage) {
-                const current = editor(true);
-                if (!current || current.formURL.href !== controls.formURL.href ||
-                        ["form", "textbox", "summary", "diff"].some(key => current[key] !== controls[key]) ||
-                        contents() !== original || controls.summary.value !== summary) throw new Error("changed");
-                if (config("wgNamespaceNumber") !== 102 || config("wgArticleId") !== repair.page_id ||
-                        config("wgCurRevisionId") !== repair.revision_id) throw new Error("stale");
-            } else if (!sameSource(original, repair.original_text) ||
-                    (config("wgArticleId") != null && config("wgArticleId") !== repair.talk_page_id))
-                throw new Error("stale");
-            const sourceTime = new Date(repair.timestamp).toISOString().replace(/\D/g, "").slice(0, 14);
-            if (normalizeTitle(config("wgPageName")) !== normalizeTitle(repair.title) ||
-                    normalizeTitle(controls.formURL.searchParams.get("title")) !== normalizeTitle(repair.title) ||
-                    Number(controls.field("editRevId")) !== repair.revision_id ||
-                    controls.field("wpEdittime") !== sourceTime ||
-                    (config("wgCurRevisionId") != null && config("wgCurRevisionId") !== repair.revision_id))
-                throw new Error("stale");
+            let replacement;
+            if (newsletter) replacement = checkedDraftText(controls, repair, original);
+            else {
+                const summary = controls.summary.value;
+                if (!/^\s*(?:\/\*\s*\*\/\s*)?$/.test(summary)) throw new Error("changed");
+                replacement = list ? await checkedListText(original, repair, controls.textbox) : repair.text;
+                if (list) {
+                    const current = editor(true);
+                    if (!current || current.formURL.href !== controls.formURL.href ||
+                            ["form", "textbox", "summary", "diff"].some(key => current[key] !== controls[key]) ||
+                            contents() !== original || controls.summary.value !== summary) throw new Error("changed");
+                    if (config("wgNamespaceNumber") !== 102 || config("wgArticleId") !== repair.page_id ||
+                            config("wgCurRevisionId") !== repair.revision_id) throw new Error("stale");
+                } else if (!sameSource(original, repair.original_text) ||
+                        (config("wgArticleId") != null && config("wgArticleId") !== repair.talk_page_id))
+                    throw new Error("stale");
+                const sourceTime = new Date(repair.timestamp).toISOString().replace(/\D/g, "").slice(0, 14);
+                if (!matchingTitle(controls, repair) || Number(controls.field("editRevId")) !== repair.revision_id ||
+                        controls.field("wpEdittime") !== sourceTime ||
+                        (config("wgCurRevisionId") != null && config("wgCurRevisionId") !== repair.revision_id))
+                    throw new Error("stale");
+            }
 
             if (selection) selection.textSelection("setContents", replacement);
             else controls.textbox.value = replacement;

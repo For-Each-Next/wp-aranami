@@ -674,15 +674,42 @@ def latest_snapshot(
 
     Returns:
         Latest validated capture, preserving missing dates.
-
-    Raises:
-        ValueError: Stored history exceeds the supported file bound.
     """
     root = runtime if runtime is not None else Path.cwd()
+    candidates = snapshot_dates(site_name, project, through, root, dry=dry)
+    for day in reversed(candidates):
+        saved = read_snapshot(
+            site_name,
+            project,
+            day,
+            runtime=root,
+            dry=dry,
+        )
+        if saved is not None:
+            return saved
+    return None
+
+
+def snapshot_dates(
+    site_name: str,
+    project: str,
+    through: dt.date,
+    runtime: Path,
+    *,
+    dry: bool = False,
+) -> list[dt.date]:
+    """List available capture dates without opening the snapshot files.
+
+    Returns:
+        Ascending UTC capture dates up to the inclusive bound.
+
+    Raises:
+        ValueError: Stored history exceeds its supported file bound.
+    """
     candidates = set()
     for preview in (False, True) if dry else (False,):
-        base = root / _root(site_name, project, dry=preview)
-        _safe_directories(base, root)
+        base = runtime / _root(site_name, project, dry=preview)
+        _safe_directories(base, runtime)
         prefix = (
             ""
             if base.name == "archive"
@@ -699,17 +726,7 @@ def latest_snapshot(
             if len(candidates) > _MAX_SNAPSHOTS:
                 message = "Daily project history exceeds its supported bound."
                 raise ValueError(message)
-    for day in sorted(candidates, reverse=True):
-        saved = read_snapshot(
-            site_name,
-            project,
-            day,
-            runtime=root,
-            dry=dry,
-        )
-        if saved is not None:
-            return saved
-    return None
+    return sorted(candidates)
 
 
 def read_previous_snapshot(

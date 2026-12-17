@@ -141,9 +141,9 @@ class TestProjectListRepairs(TestCase):
     def test_direct_actions_open_full_checked_list_with_summary() -> None:
         """Pair each action with a manual link and exact evidence."""
         for operation, summary in (
-            ("add", "新增清單項目 [[Game 01]]"),
-            ("remove", "移除清單項目 [[Game 01]]"),
-            ("redirect", "修正重定向 [[Old title]] → [[Game 01]]"),
+            ("add", "+[[Game 01]]"),
+            ("remove", "-[[Game 01]]"),
+            ("redirect", "[[Old title]] → [[Game 01]]"),
         ):
             snapshot = _example(operation)
             (finding,) = snapshot["consistency"]["items"]
@@ -152,7 +152,7 @@ class TestProjectListRepairs(TestCase):
             ).split("</table>", 1)
             packet = _packet(table)
             assert packet == _packet(dialog)
-            attributed = summary + " [[toolforge:aranami|🌊]]"
+            attributed = summary + " [[toolforge:aranami|🌀]]"
             assert packet == {
                 "schema": 2,
                 "action": {
@@ -181,6 +181,47 @@ class TestProjectListRepairs(TestCase):
             }
             (manual,) = re.findall(r'href="([^"]+action=edit)"', dialog)
             assert parse_qs(urlsplit(unescape(manual)).query) == expected
+
+    @staticmethod
+    def test_summary_links_compatible_signed_review() -> None:
+        """Use matching GAN and GAR decisions in the summary."""
+        for operation, symbol, activity, result, closed, label in (
+            ("add", "+", None, "passed", "2026-08-01T13:56:00Z", "GAN"),
+            ("remove", "-", "gar", "failed", "2026-10-23T13:56:00Z", "GAR"),
+        ):
+            snapshot = _example(operation)
+            review = {
+                "title": "Game 01",
+                "review_type": "gan",
+                "activity_kind": activity,
+                "result": result,
+                "closed_at": closed,
+                "source_url": (
+                    "https://zh.wikipedia.org/wiki/"
+                    "Special%3APermanentLink/11#Review_2"
+                ),
+            }
+            unrelated = {**review, "title": "Game 02"}
+            future = {**review, "closed_at": "2026-11-04T00:00:00Z"}
+            snapshot["reviews"] = {"closed_items": [unrelated, future, review]}
+            output = render_consistency_checks(snapshot, None, None, "en")
+            summary = _packet(output.split("</table>", 1)[0])["action"][
+                "edit_summary"
+            ]
+            assert summary == (
+                f"{symbol}[[Game 01]] "
+                f"([[Special:PermanentLink/11#Review_2|{label}]]) "
+                "[[toolforge:aranami|🌀]]"
+            )
+            snapshot["reviews"]["closed_items"].append({
+                **review,
+                "source_url": review["source_url"].replace("/11#", "/12#"),
+            })
+            output = render_consistency_checks(snapshot, None, None, "en")
+            summary = _packet(output.split("</table>", 1)[0])["action"][
+                "edit_summary"
+            ]
+            assert summary == f"{symbol}[[Game 01]] [[toolforge:aranami|🌀]]"
 
     @staticmethod
     def test_missing_date_and_section_open_localized_dialog() -> None:
@@ -276,5 +317,5 @@ class TestProjectListRepairs(TestCase):
         summary = packet["action"]["edit_summary"]
         assert len(summary.encode()) <= MAX_EDIT_SUMMARY_BYTES
         assert summary == (
-            "新增清單項目 [[Special:Redirect/page/1]] [[toolforge:aranami|🌊]]"
+            "+[[Special:Redirect/page/1]] [[toolforge:aranami|🌀]]"
         )

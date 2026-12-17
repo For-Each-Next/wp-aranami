@@ -107,6 +107,7 @@ def saved_analysis_fixture(
                             "Boundary_Editor",
                             "Past Editor",
                         ],
+                        "edit_counts": [2, 3, 4, 5, 6],
                     },
                 ],
                 schema=current_authorship.EDITOR_SCHEMA,

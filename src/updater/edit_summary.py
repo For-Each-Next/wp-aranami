@@ -19,9 +19,10 @@ if TYPE_CHECKING:
 
 MAX_EDIT_SUMMARY_BYTES = 255
 _ATTRIBUTION_SUFFIX = " [[toolforge:aranami|🌊]]"
-_BODY_BYTES = MAX_EDIT_SUMMARY_BYTES - len(_ATTRIBUTION_SUFFIX.encode())
+_USERSCRIPT_ATTRIBUTION_SUFFIX = " [[toolforge:aranami|🌀]]"
 _TRAILING_ATTRIBUTION = re.compile(
     rf"(?:(?:{re.escape(_ATTRIBUTION_SUFFIX.lstrip())}|"
+    rf"{re.escape(_USERSCRIPT_ATTRIBUTION_SUFFIX.lstrip())}|"
     r"\(\[\[toolforge:aranami\|Aranami\]\]\))\.?\s*)+\Z",
 )
 _MONTHS = (
@@ -153,7 +154,11 @@ class _SummaryPart:
         omitted = len(self.items) - included
         if omitted:
             pieces.append(f"{format_summary_number(omitted)} more")
-        return self.prefix + ", ".join(pieces)
+        leading = pieces[:-1]
+        if not leading:
+            return self.prefix + "".join(pieces)
+        separator = ", and " if len(leading) > 1 else " and "
+        return self.prefix + ", ".join(leading) + separator + pieces[-1]
 
 
 # String inheritance preserves publication and serialization APIs.
@@ -393,26 +398,33 @@ class EditSummary:
         )
 
     @classmethod
-    def with_attribution(cls, summary: str) -> str:
-        """End a summary with the standard attribution link.
+    def with_attribution(
+        cls, summary: str, *, userscript: bool = False
+    ) -> str:
+        """End a summary with the attribution for its editing workflow.
 
         Args:
             summary: Rendered report summary or caller-supplied text.
+            userscript: Use the marker for a browser editor handoff.
 
         Returns:
-            Summary ending with `` [[toolforge:aranami|🌊]]``.
-            Complete clauses are rebudgeted when available, and plain
-            input is shortened at safe boundaries. Repeated calls retain
-            exactly one final attribution.
+            One attributed summary with complete clauses within the
+            byte budget. Repeated calls retain exactly one attribution.
         """
+        suffix = (
+            _USERSCRIPT_ATTRIBUTION_SUFFIX
+            if userscript
+            else _ATTRIBUTION_SUFFIX
+        )
+        budget = MAX_EDIT_SUMMARY_BYTES - len(suffix.encode())
         body = _TRAILING_ATTRIBUTION.sub("", summary.strip()).rstrip()
         if isinstance(summary, _RenderedSummary) and body == summary:
-            rebuilt = cls(summary.base, max_bytes=_BODY_BYTES)
+            rebuilt = cls(summary.base, max_bytes=budget)
             rebuilt._parts = list(summary.parts)
             body = rebuilt.render()
         else:
-            body = _fit_existing_summary(body, _BODY_BYTES)
-        return body + _ATTRIBUTION_SUFFIX
+            body = _fit_existing_summary(body, budget)
+        return body + suffix
 
 
 def _fit_existing_summary(text: str, budget: int) -> str:

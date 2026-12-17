@@ -1,5 +1,5 @@
 /** Show metadata, schema and preview rows for a selected dataset. */
-import { jsx, attribute, display, hasContent } from "./rendering.js";
+import { jsx, assetUrl, attribute, display, hasContent } from "./rendering.js";
 import { Fragment } from "@vue/runtime-dom";
 import { TablePager } from "./shared.jsx";
 import { groupedNumber } from "../src/webservice/public_html/number_format.js";
@@ -94,10 +94,15 @@ export function Dataset(context) {
                 </section>
                 <section class="section-flat" aria-labelledby="dataset-preview">
                     <h2 id="dataset-preview">{t.data.preview}</h2>
-                    <TablePager paging={dataset} action="/data/" css="dataset-pagination"
-                                fields={{ file: dataset.file, lang: language_tag }}
-                                title={t.data.preview} dataset={true} t={t} />
-                    <div class="ui-table dataset-preview-table">
+                    <div class="ui-table dataset-preview-table" data-fragment-table-columns="">
+                        <div class="ui-table__header">
+                            <span class="ui-table__header__caption" aria-hidden="true">{display(dataset?.name)}</span>
+                            <span class="cdx-button table-columns-placeholder" aria-hidden="true">{t.table_settings.adjust}</span>
+                            <div data-column-settings={"dataset:" + dataset.file}
+                                data-column-path="/data/"
+                                data-column-icons={assetUrl(context, "assets/icons/report-icons.svg")}
+                                data-column-labels={JSON.stringify(t.table_settings)} hidden />
+                        </div>
                         <div
                             class="ui-table__table-wrapper table-scroll"
                             tabindex="0"
@@ -119,13 +124,15 @@ export function Dataset(context) {
                                 <tbody>
                                     {(dataset?.cells ?? []).map((row, rowIndex) => (
                                         <tr key={rowIndex}>
-                                            <td class="row-number">{groupedNumber(dataset.offset + rowIndex + 1)}</td>
+                                            <th scope="row" class="row-number">{groupedNumber(dataset.offset + rowIndex + 1)}</th>
                                             {(row ?? []).map((cell, cellIndex) => (
                                                 <td key={cellIndex}>
                                                     {cell?.value == null ? (
                                                         <span class="context">
                                                             {display(t.data.null)}
                                                         </span>
+                                                    ) : cell.datetime ? (
+                                                        <time datetime={attribute(cell.datetime)}>{display(cell.value)}</time>
                                                     ) : (
                                                         display(cell?.value)
                                                     )}
@@ -135,6 +142,11 @@ export function Dataset(context) {
                                     ))}
                                 </tbody>
                             </table>
+                        </div>
+                        <div class="ui-table__footer">
+                            <TablePager paging={dataset} action="/data/" css="dataset-pagination"
+                                fields={{ file: dataset.file, lang: language_tag }}
+                                title={t.data.preview} dataset={true} t={t} assets={context.assets} />
                         </div>
                     </div>
                 </section>

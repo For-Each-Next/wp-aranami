@@ -31,6 +31,8 @@ CONTRIBUTOR_SCHEMA = {
 MAIN_SHARE_THRESHOLD = 0.33
 MAIN_MIN_PROSE_CHARACTERS = 500
 SIGNIFICANT_SHARE_THRESHOLD = 0.1
+# Brackets are reserved characters in Wikimedia actor titles.
+HIDDEN_EDITOR = "0|[hidden-editor]"
 
 
 def contribution_days_dtype(*, english: bool = False) -> pl.List:

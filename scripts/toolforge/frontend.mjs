@@ -19,6 +19,8 @@ const types = new Map([
     [".ico", "image/vnd.microsoft.icon"],
 ]);
 const frontendArchive = "aranami-frontend-source.tar.gz";
+const legacyUserscript = "/consistency-repair.user.js";
+const userscript = "/aranami-helper.user.js";
 const archiveType = "application/gzip";
 const policy = {
     "cache-control": "no-store",
@@ -392,7 +394,7 @@ export function createFrontend({
         const boundary = req.url.indexOf("?");
         const path = boundary < 0 ? req.url : req.url.slice(0, boundary);
         const query = boundary < 0 ? "" : req.url.slice(boundary + 1);
-        const asset = files.get(path);
+        const asset = files.get(path === legacyUserscript ? userscript : path);
         if ((req.method === "GET" || req.method === "HEAD")
             && query.length <= 4096 && query.split("&").length <= 12
             && !req.headers["transfer-encoding"] && Number(req.headers["content-length"] ?? 0) <= 4096) {

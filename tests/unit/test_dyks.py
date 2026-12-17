@@ -9,6 +9,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase
 from unittest.mock import Mock, patch
+from urllib.parse import quote
 
 import mwparserfromhell
 import polars as pl
@@ -28,6 +29,20 @@ from updater.services.zhwiki import dyks as rendering
 
 _ORIGINAL_REVISION = 101
 _PUBLISHED_REVISION = 102
+_BOARD_URL = "https://zh.wikipedia.org/wiki/Wikipedia:DYK_candidates"
+
+
+def _board_entry(title: str, result: str | None = None) -> dict:
+    """Build a retained review row for the pinned nomination board.
+
+    Returns:
+        A local fixture with an exact section link.
+    """
+    return {
+        "title": title,
+        "result": result,
+        "review_url": f"{_BOARD_URL}#{quote(title, safe='')}",
+    }
 
 
 def _update_report(
@@ -382,6 +397,63 @@ class TestDykReports(TestCase):
         assert summary.count("[[") == summary.count("]]")
         assert summary.count("«") == summary.count("»")
 
+    @staticmethod
+    def test_discussion_targets_require_unique_matching_board_entries() -> (
+        None
+    ):
+        """Reject duplicate entries, different boards and outcomes."""
+        changes = dyks.DykChanges(
+            5,
+            2,
+            ("海猫络合物", "Duplicate"),
+            ("Passed",),
+            ("Failed",),
+            ("Old",),
+        )
+        rows = [
+            _board_entry("海猫络合物"),
+            _board_entry("Duplicate"),
+            _board_entry("Duplicate", "passed"),
+            _board_entry("Passed", "passed"),
+            {**_board_entry("Failed", "failed"), "review_url": "https://x/#a"},
+            _board_entry("Old", "failed"),
+        ]
+        assert dyks._discussion_targets(changes, rows, _BOARD_URL) == (
+            ("new", "海猫络合物", "WP:DYKN#海猫络合物"),
+            ("passed", "Passed", "WP:DYKN#Passed"),
+        )
+
+    @staticmethod
+    def test_discussion_link_and_article_fit_as_one_mention() -> None:
+        """Keep a short target and omit the entire overlong pair."""
+        title = "海猫络合物"
+        long = "候選" * 50
+        summary = EditSummary.with_attribution(
+            dyk_job._content_summary(
+                dyks.DykChanges(
+                    1486,
+                    2,
+                    (title, long),
+                    (),
+                    (),
+                    (),
+                    added_articles=0,
+                    removed_nominees=0,
+                    discussions=(
+                        ("new", title, "WP:DYKN#" + title),
+                        ("new", long, "WP:DYKN#" + long),
+                    ),
+                ),
+            ),
+        )
+        assert summary == (
+            "1\u202f486 articles and 2 nominees (+2). "
+            "Add nominee «[[海猫络合物]]» "
+            "([[WP:DYKN#海猫络合物|talk]]) and 1 more. "
+            "[[toolforge:aranami|🌊]]"
+        )
+        assert len(summary.encode()) <= MAX_EDIT_SUMMARY_BYTES
+
 
 class TestDykUnchangedStatus(TestCase):
     """Skip statistical edits without missing visible changes."""
@@ -422,6 +494,99 @@ class TestDykUnchangedStatus(TestCase):
                 self.completed,
                 self.nominations,
             )
+
+    def test_prepare_links_the_pinned_nomination_board(self) -> None:
+        """Carry links and the board revision through preparation."""
+        game = "海猫络合物"
+        completed = self.completed.with_columns(pl.lit(1).alias("page_id"))
+        nominations = self.nominations.with_columns(
+            pl.lit(game).alias("title"),
+            pl.lit(3).alias("page_id"),
+        )
+        site = _OfflineSite("zh", "wikipedia")
+        head = {
+            "revision_id": _PUBLISHED_REVISION,
+            "text_visible": True,
+            "redirect": False,
+        }
+        with (
+            patch.object(dyks, "previous_report", return_value=None),
+            patch.object(dyks, "load_membership", return_value={}),
+            patch.object(
+                dyks,
+                "_observations",
+                return_value=(completed, nominations, pl.DataFrame()),
+            ),
+            patch.object(dyks, "current_heads", return_value=Mock()),
+            patch.object(
+                dyks,
+                "current_title_revisions",
+                return_value={dyks._NOMINATION_BOARD: head},
+            ),
+            patch.object(
+                dyks,
+                "cached_community",
+                return_value={
+                    "dykc": (_PUBLISHED_REVISION, [_board_entry(game)])
+                },
+            ),
+            patch.object(dyks, "page_url", return_value=_BOARD_URL),
+            patch.object(dyks, "read_retained_revision_contents") as contents,
+        ):
+            report = dyks.prepare_report(
+                self.text,
+                site,
+                date(2024, 5, 2),
+                project="电子游戏",
+                report_title="Report",
+            )
+        contents.assert_not_called()
+        assert report.result.provenance["nomination_board_revision"] == (
+            _PUBLISHED_REVISION
+        )
+        assert report.changes.discussions == (
+            ("new", game, "WP:DYKN#" + game),
+        )
+        assert "([[WP:DYKN#海猫络合物|talk]])" in dyk_job._content_summary(
+            report.changes
+        )
+
+    @staticmethod
+    def test_stale_nomination_cache_needs_matching_retained_text() -> None:
+        """Use a newer link only with its saved public revision."""
+        site = _OfflineSite("zh", "wikipedia")
+        changes = dyks.DykChanges(1, 1, ("Game",), (), (), ())
+        head = {
+            "revision_id": _PUBLISHED_REVISION,
+            "text_visible": True,
+            "redirect": False,
+        }
+        with (
+            patch.object(dyks, "current_heads", return_value=Mock()),
+            patch.object(
+                dyks,
+                "current_title_revisions",
+                return_value={dyks._NOMINATION_BOARD: head},
+            ),
+            patch.object(
+                dyks,
+                "cached_community",
+                return_value={
+                    "dykc": (_ORIGINAL_REVISION, [_board_entry("Game")])
+                },
+            ),
+            patch.object(dyks, "page_url", return_value=_BOARD_URL),
+            patch.object(
+                dyks, "read_retained_revision_contents", return_value={}
+            ) as retained,
+        ):
+            assert dyks._nomination_discussions(site, changes) == changes
+            retained.return_value = {
+                _PUBLISHED_REVISION: Mock(text="{{DYKEntry|article=Game}}"),
+            }
+            observed = dyks._nomination_discussions(site, changes)
+        assert observed.discussions == (("new", "Game", "WP:DYKN#Game"),)
+        assert observed.discussion_revision == _PUBLISHED_REVISION
 
     def test_visible_changes_still_require_rendering(self) -> None:
         """Detect grade, date, title, and candidate changes."""
@@ -1152,7 +1317,7 @@ class TestDykEdit(TestCase):
         edit = call.args[0]
         assert edit.summary == (
             "2 articles (+2/-1) and 0 nominees (-1). Record pass for "
-            "«[[Added]]», «[[Renamed]]». Remove «[[Removed]]»."
+            "«[[Added]]» and «[[Renamed]]». Remove «[[Removed]]»."
         )
         assert "aranami-member" not in edit.text
         save.assert_called_once_with(

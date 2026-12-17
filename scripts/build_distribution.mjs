@@ -1,4 +1,4 @@
-/** Write the verified Toolforge archive and the standalone repair script. */
+/** Write the verified Toolforge archive and the standalone Aranami helper. */
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -11,7 +11,7 @@ if (!archive || !source) {
 }
 
 const root = new URL("../", import.meta.url);
-const userscript = "consistency-repair.user.js";
+const userscript = "aranami-helper.user.js";
 const [project, deployment, payload, script] = await Promise.all([
     readFile(new URL("package.json", root), "utf8").then(JSON.parse),
     readFile(join(source, "deployment.json"), "utf8").then(JSON.parse),

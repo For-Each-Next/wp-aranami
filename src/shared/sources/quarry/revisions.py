@@ -430,7 +430,9 @@ def _replica(database: str) -> Replica:
 
 
 def _article_history_selection(
-    heads: Mapping[int, int], *columns: ColumnElement
+    heads: Mapping[int, int],
+    *columns: ColumnElement,
+    public_text_only: bool = False,
 ) -> Select:
     """Bind each history to its exact page and revision.
 
@@ -439,6 +441,7 @@ def _article_history_selection(
     """
     revision = tables.Revision
     head = revision.__table__.alias("head")
+    hidden = _HIDDEN_USER | _HIDDEN_TEXT if public_text_only else _HIDDEN_USER
     return (
         select(*columns)
         .select_from(head)
@@ -453,7 +456,7 @@ def _article_history_selection(
         .outerjoin(
             tables.Actor,
             (revision.rev_actor == tables.Actor.actor_id)
-            & (revision.rev_deleted.bitwise_and(_HIDDEN_USER) == 0),
+            & (revision.rev_deleted.bitwise_and(hidden) == 0),
         )
         .where(tuple_(head.c.rev_page, head.c.rev_id).in_(list(heads.items())))
         .add_columns(head.c.rev_id.label("head"))
@@ -461,13 +464,17 @@ def _article_history_selection(
 
 
 def article_revision_editors(
-    site: BaseSite, heads: Mapping[int, int]
+    site: BaseSite,
+    heads: Mapping[int, int],
+    *,
+    include_edit_counts: bool = False,
 ) -> pl.DataFrame:
-    """Read distinct public editor names through the selected heads.
+    """Read public editor names through the selected heads.
 
     Returns:
-        Page and revision IDs with a list of public editor names. An
-        absent target revision yields no row.
+        Page and revision IDs with a list of public editor names and
+        optional parallel counts of revisions with public text. An
+        absent target yields no row.
 
     Raises:
         ValueError: The requested batch or its results exceed bounds.
@@ -477,24 +484,34 @@ def article_revision_editors(
     ):
         message = "Editor history requires a bounded batch of exact heads."
         raise ValueError(message)
-    statement = (
-        _article_history_selection(
-            heads,
-            tables.Revision.rev_page.label("page_id"),
-            tables.Actor.actor_name.label("name"),
-        )
-        .distinct()
-        .limit(_MAX_ARTICLE_EDITORS + 1)
+    revision = tables.Revision
+    actor = tables.Actor.actor_name
+    statement = _article_history_selection(
+        heads,
+        revision.rev_page.label("page_id"),
+        actor.label("name"),
+        public_text_only=include_edit_counts,
     )
+    schema = {"page_id": pl.Int64, "head": pl.Int64, "name": pl.String}
+    aggregates = [pl.col("name").drop_nulls().alias("public_editors")]
+    if include_edit_counts:
+        statement = statement.add_columns(
+            func.count(revision.rev_id).label("count"),
+        ).group_by(revision.rev_page, statement.selected_columns.head, actor)
+        schema["count"] = pl.UInt32
+        aggregates.append(
+            pl
+            .col("count")
+            .filter(pl.col("name").is_not_null())
+            .alias("edit_counts")
+        )
+    else:
+        statement = statement.distinct()
     rows = (
         _replica(site.dbName())
         .query(
-            statement,
-            schema_overrides={
-                "page_id": pl.Int64,
-                "head": pl.Int64,
-                "name": pl.String,
-            },
+            statement.limit(_MAX_ARTICLE_EDITORS + 1),
+            schema_overrides=schema,
         )
         .collect()
     )
@@ -504,8 +521,10 @@ def article_revision_editors(
     return (
         rows
         .rename({"head": "revision_id"})
+        .with_columns(public_actor("name"))
+        .sort("name")
         .group_by("page_id", "revision_id")
-        .agg(public_actor("name").drop_nulls().sort().alias("public_editors"))
+        .agg(aggregates)
         .sort("page_id")
     )
 
@@ -631,6 +650,9 @@ def article_histories(
         actor.actor_user.label("user_id"),
         actor.actor_name.label("user"),
         (revision.rev_minor_edit != 0).label("minor"),
+        (revision.rev_deleted.bitwise_and(_HIDDEN_USER) != 0).label(
+            "user_hidden"
+        ),
     )
     if anchor is not None:
         stamp = anchor.timestamp.strftime("%Y%m%d%H%M%S")
@@ -657,6 +679,7 @@ def article_histories(
                 "user": pl.String,
                 "minor": pl.Boolean,
                 "source_bytes": pl.Int64,
+                "user_hidden": pl.Boolean,
                 "head": pl.Int64,
             },
         )

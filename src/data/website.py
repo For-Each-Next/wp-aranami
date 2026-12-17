@@ -43,6 +43,7 @@ def read_snapshot(path: Path) -> dict[str, object]:
     """Return a bounded JSON snapshot without starting collection."""
     snapshot = read_json_object(path, MAX_SNAPSHOT_BYTES)
     _drop_retired_alerts(snapshot.get("project_alerts"))
+    _drop_review_sizes(snapshot.get("reviews"))
     return snapshot
 
 
@@ -742,13 +743,6 @@ def _valid_discussion_metadata(row: dict[str, object]) -> bool:
             row.get("latest_comment_url") is None
             or _cache_wiki_url(row["latest_comment_url"])
         )
-        and (
-            row.get("section_bytes") is None
-            or (
-                type(row["section_bytes"]) is int
-                and 0 < row["section_bytes"] <= 64 * 1024 * 1024
-            )
-        )
     )
 
 
@@ -897,6 +891,18 @@ def _valid_reviews_cache(value: dict[str, object]) -> bool:
         )
         and _valid_discussions(value.get("discussions", []))
     )
+
+
+def _drop_review_sizes(value: object) -> None:
+    """Discard retired section byte counts from a decoded report."""
+    if not isinstance(value, dict):
+        return
+    for key in ("items", "closed_items", "discussions"):
+        rows = value.get(key)
+        if isinstance(rows, list):
+            for row in rows:
+                if isinstance(row, dict):
+                    row.pop("section_bytes", None)
 
 
 def _alert_text(value: object, limit: int) -> bool:
@@ -1519,6 +1525,8 @@ def read_report_cache(
         data = record["data"]
         if name == "project_alerts":
             _drop_retired_alerts(data)
+        elif name == "reviews":
+            _drop_review_sizes(data)
         window = (
             days
             if days is not None

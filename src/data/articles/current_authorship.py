@@ -8,6 +8,7 @@ dates and their article revision cutoffs.
 from __future__ import annotations
 
 import datetime as dt
+import logging
 from typing import TYPE_CHECKING
 from uuid import uuid4
 
@@ -17,6 +18,7 @@ from data.articles import rating_history as assessment_inference
 from data.articles.authorship_store import (
     CONTRACT,
     CONTRIBUTOR_SCHEMA,
+    HIDDEN_EDITOR,
     complete_contributor_evidence,
     contribution_days_dtype,
     validate_contribution_days,
@@ -25,8 +27,13 @@ from data.articles.prose_measurements import ZH_LIST_GRADES
 from data.articles.quality_authors import valid_account_name
 from data.articles.storage import DEFAULT_ROOT
 from data.reports import ReportResult, ReportStore
+from data.revision_invalidations import restriction_identity
+from data.revision_queue import settled_epoch
 from data.revisions import RevisionStore
-from shared.assessment_profiles import assessment_profile
+from shared.assessment_profiles import (
+    assessment_profile,
+    video_games_history_grade,
+)
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -82,10 +89,14 @@ TARGET_SCHEMA = {
     key: MEMBER_SCHEMA[key]
     for key in ("page_id", "revision_id", "title", "grade", "observed_at")
 }
-EDITOR_SCHEMA = {
+_PERSISTED_EDITOR_SCHEMA = {
     "page_id": pl.Int64,
     "revision_id": pl.Int64,
     "public_editors": pl.List(pl.String),
+}
+EDITOR_SCHEMA = {
+    **_PERSISTED_EDITOR_SCHEMA,
+    "edit_counts": pl.List(pl.UInt32),
 }
 EDITOR_ATTEMPT_SCHEMA = {**ATTEMPT_SCHEMA, "unavailable": pl.Boolean}
 CREATOR_SCHEMA = {
@@ -107,9 +118,11 @@ _CREATOR_KEY = "articles/current-authorship/creators"
 _CREATOR_FLAT_NAME = "article-creators"
 _EDITOR_ATTEMPTS_KEY = "articles/current-authorship/editor-attempts"
 _EDITOR_ATTEMPTS_FLAT_NAME = "article-editor-attempts"
+_EDITOR_COUNTS_KEY = "article-editor-counts"
 _MAX_ROWS = 100_000
 _MAX_BYTES = 128 * 1024 * 1024
 _SHARE_TOLERANCE = 1e-9
+_LOG = logging.getLogger(__name__)
 
 
 def prepare_membership(
@@ -162,11 +175,7 @@ def prepare_membership(
     return (
         membership
         .with_columns(
-            profile.expression(
-                "pa_class",
-                "class",
-                preserve_unknown=False,
-            ).alias("grade"),
+            video_games_history_grade().alias("grade"),
         )
         .filter(
             (pl.col("page_namespace") == 0)
@@ -222,6 +231,32 @@ def prepare_membership(
     )
 
 
+def _invalid_editor_values() -> pl.Expr:
+    """Validate public names and aligned counts.
+
+    Returns:
+        A predicate selecting invalid editor rows.
+    """
+    edits = pl.col("edit_counts")
+    names = pl.col("public_editors")
+    return (
+        names.is_null()
+        | names.list.eval(
+            pl.element().is_null() | pl.element().str.len_bytes().eq(0),
+        ).list.any()
+        | (
+            edits.is_not_null()
+            & (
+                (edits.list.len() != names.list.len())
+                | (names.list.n_unique() != names.list.len())
+                | edits.list.eval(
+                    pl.element().is_null() | pl.element().eq(0),
+                ).list.any()
+            )
+        )
+    )
+
+
 def _validate(tables: dict[str, pl.DataFrame]) -> None:
     """Validate bounded revision identities and contributor shares.
 
@@ -266,20 +301,8 @@ def _validate(tables: dict[str, pl.DataFrame]) -> None:
     ):
         message = "Invalid current-revision attribution targets."
         raise ValueError(message)
-    if (
-        tables["editors"]
-        .filter(
-            pl.col("public_editors").is_null()
-            | pl
-            .col("public_editors")
-            .list.eval(
-                pl.element().is_null() | pl.element().str.len_bytes().eq(0),
-            )
-            .list.any(),
-        )
-        .height
-    ):
-        message = "Invalid public article editor names."
+    if tables["editors"].filter(_invalid_editor_values()).height:
+        message = "Invalid public article editors or counts."
         raise ValueError(message)
     members, evidence, attempts = (
         tables[name] for name in ("members", "evidence", "attempts")
@@ -353,6 +376,7 @@ def _validate(tables: dict[str, pl.DataFrame]) -> None:
             pl.col("editor", "tokens", "bytes", "share").is_null(),
         )
         | ~pl.col("editor").str.contains(r"^([1-9][0-9]*|0\|[^\x00-\x20]+)$")
+        | (pl.col("editor").eq(HIDDEN_EDITOR) & pl.col("name").is_not_null())
         | (pl.col("tokens") == 0)
         | (pl.col("characters") > pl.col("bytes")).fill_null(value=False)
         | (pl.col("bytes") > pl.col("raw_bytes")).fill_null(value=False)
@@ -377,27 +401,82 @@ def _validate(tables: dict[str, pl.DataFrame]) -> None:
     validate_contribution_days(evidence)
 
 
+def _read_editor_counts(
+    runtime: Path, generation: str, epoch: tuple[int, ...]
+) -> pl.DataFrame:
+    """Read usable counts recorded against the exact primary generation.
+
+    Returns:
+        A bounded frame or an empty frame when counts are unavailable.
+    """
+    empty = pl.DataFrame(schema=EDITOR_SCHEMA)
+    try:
+        bundle = ReportStore(runtime / "state", keep_previous=False).read(
+            _EDITOR_COUNTS_KEY
+        )
+        if bundle is None or bundle.manifest["metadata"] != {
+            "primary": generation,
+            "epoch": list(epoch),
+        }:
+            return empty
+        rows = bundle.tables.get("editors")
+        if (
+            rows is None
+            or rows.schema != pl.Schema(EDITOR_SCHEMA)
+            or rows.height > _MAX_ROWS
+            or rows.estimated_size() > _MAX_BYTES
+            or rows.select(KEY).n_unique() != rows.height
+        ):
+            return empty
+        if (
+            rows.filter(_invalid_editor_values()).is_empty()
+            and settled_epoch(runtime) == epoch
+        ):
+            return rows
+    except OSError, ValueError, RecursionError, pl.exceptions.PolarsError:
+        _LOG.warning("Saved article editor counts are unavailable.")
+    return empty
+
+
 def _read(
-    store: ReportStore,
-    *,
-    locked: bool = False,
+    runtime: Path, store: ReportStore, epoch: tuple[int, ...]
 ) -> dict[str, pl.DataFrame]:
     """Read current facts, retiring scores with obsolete dependencies.
 
     Returns:
-        Validated tables. Changed token or scoring versions invalidate
-        only the scores and attempts, preserving independent histories.
+        Validated tables with independent public editor observations.
 
     Raises:
         ValueError: Saved tables are malformed.
     """
-    bundle = store.read(_KEY, locked=locked)
+    bundle = store.read(_KEY, locked=True)
     if bundle is None:
         return empty_tables()
     tables = dict(bundle.tables)
     if set(tables) != set(_SCHEMAS):
         message = "Incomplete current authorship tables."
         raise ValueError(message)
+    if tables["editors"].schema != pl.Schema(_PERSISTED_EDITOR_SCHEMA):
+        message = "Invalid persisted public editor schema."
+        raise ValueError(message)
+    generation = str(bundle.manifest["generation"])
+    counts = _read_editor_counts(runtime, generation, epoch)
+    tables["editors"] = (
+        tables["editors"]
+        .join(
+            counts.rename({"public_editors": "_counted_editors"}),
+            on=KEY,
+            how="left",
+            maintain_order="left",
+        )
+        .with_columns(
+            pl
+            .when(pl.col("public_editors") == pl.col("_counted_editors"))
+            .then(pl.col("edit_counts"))
+            .alias("edit_counts")
+        )
+        .drop("_counted_editors")
+    )
     evidence = tables["evidence"]
     if evidence.schema == pl.Schema(_LEGACY_EVIDENCE_SCHEMA):
         evidence = tables["evidence"] = evidence.with_columns(
@@ -445,9 +524,12 @@ def load(
         times.
         Each table is empty before its first successful collection.
     """
-    tables = _read(
-        ReportStore(runtime / DEFAULT_ROOT, flat_name=_FLAT_NAME),
-    )
+    store = ReportStore(runtime / DEFAULT_ROOT, flat_name=_FLAT_NAME)
+    if store.has_data(_KEY):
+        with store.locked(_KEY):
+            tables = _read(runtime, store, restriction_identity(runtime))
+    else:
+        tables = empty_tables()
     if include_editor_attempts:
         tables["editor_attempts"] = _current_editor_attempts(
             load_editor_attempts(runtime),
@@ -662,7 +744,9 @@ def _current_editor_attempts(
     return (
         previous
         .join(targets.select(KEY), on=KEY, how="semi")
-        .join(editors.select(KEY), on=KEY, how="anti")
+        .join(
+            editors.drop_nulls("edit_counts").select(KEY), on=KEY, how="anti"
+        )
         .sort("page_id")
     )
 
@@ -839,6 +923,45 @@ def _update_cohort(
         tables["targets"] = targets
 
 
+def _publish_editor_counts(
+    runtime: Path,
+    editors: pl.DataFrame,
+    generation: str,
+    epoch: tuple[int, ...],
+) -> pl.DataFrame:
+    """Publish a count checkpoint while the primary writer stays locked.
+
+    Returns:
+        Editor rows with unavailable counts cleared.
+    """
+    store = ReportStore(runtime / "state", keep_previous=False)
+    counts = editors.drop_nulls("edit_counts")
+    try:
+        if counts.is_empty() and not store.has_data(_EDITOR_COUNTS_KEY):
+            return editors
+        if settled_epoch(runtime) == epoch:
+            bundle = store.write(
+                _EDITOR_COUNTS_KEY,
+                ReportResult(
+                    family=_EDITOR_COUNTS_KEY,
+                    tables={"editors": counts},
+                    metadata={"primary": generation, "epoch": list(epoch)},
+                ),
+                "",
+                run_id=uuid4().hex,
+                started_at=dt.datetime.now(dt.UTC),
+                target={"site": "zhwiki"},
+                repair_invalid=True,
+            )
+            if bundle.selected and settled_epoch(runtime) == epoch:
+                return editors
+    except OSError, ValueError, RecursionError, pl.exceptions.PolarsError:
+        _LOG.warning("Article editor counts could not be checkpointed.")
+    return editors.with_columns(
+        pl.lit(None, dtype=EDITOR_SCHEMA["edit_counts"]).alias("edit_counts")
+    )
+
+
 def checkpoint(  # ruff: ignore[too-many-arguments] - Single atomic checkpoint for the cohort and attempts.
     runtime: Path,
     *,
@@ -849,6 +972,7 @@ def checkpoint(  # ruff: ignore[too-many-arguments] - Single atomic checkpoint f
     attempts: pl.DataFrame | None = None,
     unavailable_revisions: pl.DataFrame | None = None,
     editors: pl.DataFrame | None = None,
+    editor_epoch: tuple[int, ...] | None = None,
 ) -> dict[str, pl.DataFrame]:
     """Atomically retain a cohort or batch of attribution results.
 
@@ -864,7 +988,8 @@ def checkpoint(  # ruff: ignore[too-many-arguments] - Single atomic checkpoint f
         attempts: Batched attempt times from a collection pass.
         unavailable_revisions: Exact owner and revision IDs confirmed
             deleted or text-hidden.
-        editors: Public editor names through exact target heads.
+        editors: Public editor names and counts through exact heads.
+        editor_epoch: Visibility epoch when acquiring the editor rows.
 
     Returns:
         The selected tables, including earlier exact revisions. A failed
@@ -880,7 +1005,8 @@ def checkpoint(  # ruff: ignore[too-many-arguments] - Single atomic checkpoint f
         keep_previous=not (invalidated_pages or restricted),
     )
     with store.locked(_KEY):
-        tables = _read(store, locked=True)
+        epoch = restriction_identity(runtime)
+        tables = _read(runtime, store, epoch)
         previous_tables = tables.copy()
         _update_cohort(tables, members, targets)
         if evidence is not None:
@@ -896,7 +1022,7 @@ def checkpoint(  # ruff: ignore[too-many-arguments] - Single atomic checkpoint f
             )
         tables["editors"] = _retain_editors(
             tables["editors"],
-            editors,
+            editors if editor_epoch in {None, epoch} else None,
             tables["targets"],
         )
         if attempts is not None:
@@ -951,14 +1077,28 @@ def checkpoint(  # ruff: ignore[too-many-arguments] - Single atomic checkpoint f
         ):
             return tables
         _validate(tables)
-        store.write(
+        primary = store.write(
             _KEY,
-            ReportResult(family="current-authorship", tables=tables),
+            ReportResult(
+                family="current-authorship",
+                tables={
+                    **tables,
+                    "editors": tables["editors"].drop("edit_counts"),
+                },
+            ),
             "",
             run_id=uuid4().hex,
             started_at=dt.datetime.now(dt.UTC),
             target={"site": "zhwiki", "title": "Current article attribution"},
             locked=True,
+        )
+        if not primary.selected:
+            return previous_tables
+        tables["editors"] = _publish_editor_counts(
+            runtime,
+            tables["editors"],
+            str(primary.manifest["generation"]),
+            epoch,
         )
         return tables
 

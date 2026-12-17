@@ -18,7 +18,7 @@ npm run verify:interface
 ```
 
 - Edit [Vue components](../../frontend/) and
-  [userscript source](../../frontend/consistency-repair.js), then run
+  [userscript source](../../frontend/aranami-helper.js), then run
   `npm run build:web` and `npm run check:web`. The
   [browser build guide](../../frontend/README.md) identifies generated
   files and explains archive verification. Native templates and separate
@@ -114,6 +114,11 @@ from interface messages, configuration and service status.
   Assets use ETags. A matching `?v=<sha256>` permits one year of immutable
   caching. Unversioned static files require revalidation. Node can also
   serve a verified previous digest of `app.js` and `codex.css`.
+  Install the Tampermonkey helper from `/aranami-helper.user.js`.
+  The former `/consistency-repair.user.js` update URL serves the same
+  script with its current version and namespace. Tampermonkey can ask
+  for confirmation when it adopts a new update URL.
+  [Tampermonkey update behavior](https://github.com/Tampermonkey/tampermonkey/discussions/1542)
 - Static files are limited to public HTML, CSS, JS, SVG, PNG and ICO
   assets. The Node deployment additionally serves
   `/aranami-frontend-source.tar.gz` as an attachment. Dataset, chart and
@@ -187,7 +192,7 @@ Retry with `render=html` to inspect the server response.
 | `/quality-history/`, `/quality-history-enwiki/` | Current counts by grade and independent event and article tables. Events use `grade`, `view` (added or removed), `date_from`, `date_to`, `article`, `year`, `sort`, `order`, `page` and `size`. The current list uses `title`, `case_sensitive`, `script_sensitive` (Chinese articles only), `regex`, `article_grade`, `workgroup`, `listed_from`, `listed_to`, `article_page` and `article_size`. |
 | `/badges/` | Repeat `badge` with [badge QIDs](../../src/shared/wiki_badges.py), `edition` with language codes and `zh_status` with project grades, `Other`, `NoBanner` or `Missing`. Each group defaults to all. A lone `none` value clears that group. When checked values accompany the native form's `none` marker, only the checked values count. |
 | `/checks/` | [Maintenance filters, worklists, comparison and repair responses](maintenance.md). |
-| `/newsletter-enwiki/`, `/newsletter-enwiki/YYYYMMDD/` | Read the [English project newsletter translations](../usage.md#read-the-english-project-newsletter). The date is the exact eight-digit issue key from the English index. The native archive accepts the standard language choice, including with `render=vue`. Unknown issues, malformed keys and missing trailing slashes return 404. |
+| `/newsletter-enwiki/`, `/newsletter-enwiki/YYYYMMDD/` | Read the [English project newsletter translations](../usage.md#read-the-english-project-newsletter). The date is the exact eight-digit issue key from the English index. Each issue has previous, index and next links above and below the translation. The index link returns to that issue's entry. Omit unavailable neighbors. The native archive accepts the standard language choice, including with `render=vue`. Unknown issues, malformed keys and missing trailing slashes return 404. |
 | `/newsletter/` | [Newsletter drafts](newsletter.md) by `issue=YYYY-MM` and optional `date=YYYY-MM-DD`. Undated open drafts can include today's confirmed recent deaths and forecasts from the visible dashboard, keyed by the UTC day, dashboard and visibility state. Each draft shows its plain page title, **Copy code**, **View page** and **Edit page**. Charts use module calls in the copied source. Retired chart and font URLs return 404. The alternative `feature_date` applies to January issues. Out-of-period selections return 400 and retired issues return 404. |
 | `/monitor/` | UTC report history, `page` starting at 1 and `size` of 10, 20 or 50. Select one configured `report` or one 32-digit lowercase hexadecimal `run_id` for details. Invalid combinations return 400 and missing details return 404. |
 | `/logs/`, `/data/` | Activity and saved Parquet previews described below. |
@@ -197,24 +202,34 @@ Article, history, badge and dataset pagers offer 10, 20, 50 or 100 rows
 and default to ten. See [article analysis](quality-analysis.md) for the
 meaning of each measure and the search controls.
 
+Show dates in paginated data tables as `2025-12-12` in Chinese and
+`12 Dec 2025` in English. Keep a cell's existing clock precision, machine
+date, and ordering key. Format top-level typed dates and datetimes in
+Parquet preview rows. Status tables, prose, charts and date controls use
+their own formats.
+
 ### Choose table columns
 
-The two article directories, both history pages and the badges page
-enhance their result tables with a localized **Table settings** accordion.
-Include article and contributor details, lists of articles opened from
-charts and coverage detail tables. Keep the grade and importance legends
+Put the visible table name and a localized **Adjust columns** button
+in the table header outside its horizontal scroll area. Give the table a
+caption for assistive technology. The button opens a **Choose columns**
+modal. Escape and the close button return focus to the opening button.
+Use the same control on paginated data tables and on article, contributor,
+chart and coverage detail tables. Place pagination below the table in
+its footer. Use icon buttons with localized names. Use a native row
+header for the numbered first cell. Keep the grade and importance legends
 in a fixed order without settings or pagination. The assessment grid
 remains a search control. Native and Vue views share these rules.
 Each table keeps its own order and at least one data column. The row
 number stays first on numbered tables. Show equal-width **Visible
 columns** and **Hidden columns** groups, stacked in narrow containers.
-In every settings panel, show quiet buttons for first, up, down, last
-and hide in that order. The right chevron hides a visible field. The
-left chevron restores a hidden field to the end of the visible list.
-Keep the actions together and omit row dividers.
-Disable invalid moves and removal of the final
-visible field. Give each button a localized name with the field label
-and retain keyboard focus on the affected field. **Restore defaults**
+Put a drag handle before each movable field name in the visible list.
+Move within that list by dragging or by using the quiet up and down
+buttons. The right chevron hides a visible field. The left chevron
+restores a hidden field to the end of the visible list. Omit row dividers.
+Disable moves past either end and removal of the final visible field.
+Give each button a localized name with the field label and retain
+keyboard focus on the affected field. **Restore defaults**
 recovers the table's initial selection and order. Provide focusable
 explanations beside main contributors, weighted contribution and daily
 views in either group. Use the directory's own language and thresholds.
@@ -222,14 +237,25 @@ views in either group. Use the directory's own language and thresholds.
 Apply display changes immediately to the heading and every row, including
 rows loaded after a search, sort or page change. Keep the underlying sort
 keys, selection, page number and requests unchanged. Remember preferences
-for this browser tab by page and table. Accept only a nonempty list of
-distinct available column numbers. Use the defaults if stored preferences
-are invalid and keep controls usable in memory when storage is unavailable.
+for this browser tab by logical page and table. If a table opens in
+several views, use the same preference key as its owning page. Accept
+only a nonempty list of distinct available column numbers. Use the
+defaults if stored preferences are invalid and keep controls usable in
+memory when storage is unavailable.
+Carry customized contributor columns forward when adding fields to the
+directory. Adopt the current defaults when the saved selection matched
+the previous defaults.
 No preference changes the URL, server cache key or public response. With
 scripts disabled the native result keeps every column. Unavailable tables
 do not offer settings.
 
 ### Filter and navigate results
+
+Use the Codex Table sort indicators for sortable headings. Show the
+unsorted indicator on available fields and the direction arrow for the
+active sort. Expose the same direction through `aria-sort`. Keep the
+heading's focus and update its indicator when an in-place result or
+browser navigation changes the sort.
 
 Both article directories use the same advanced query dialog. Its numbered
 Codex accordions collect alternatives (OR) made of required or excluded
@@ -239,68 +265,86 @@ and suggestions. Keep unsupported nested expressions intact in the separate
 code editor. Only a confirmed selection changes the directory form.
 
 Both article directories have a separate **Filters** accordion under
-the contributor heading. On enhanced paged directories it contains one
+the contributor heading. It explains that these controls refine the
+article selection above. On enhanced paged directories it contains one
 date range and a **Recent activity** radio group with **Filter** and
-**Clear**. Place the group below the date range. Show **Any time** first
+**Reset form**. Place the group below the date range. Show **Any time** first
 and selected initially, then 1, 7, 30, 90 and 365 days and a custom
 nonnegative whole number. Lay out options inline, wrapping between them.
 Apply the two filters together. Retain the most recent successful
-selection while a request is pending or fails. Clear restores any time.
+selection while a request is pending or fails. Reset form empties the
+draft dates and restores Any time. The last submission can still finish
+with its own selection.
 The native Chinese page and
 its Vue view share the same controls as the native English directory.
 Use localized labels and errors in all three interface languages. Apply
 the range to the last confirmed article selection before sorting or
-paging contributors. Keep it on a new article search. Applying or clearing
-dates returns only the contributor table to page one and preserves its
+paging contributors. Keep it on a new article search. Applying the form
+returns only the contributor table to page one and preserves its
 sort and page size. Keep invalid drafts and the last successful results.
 Show unavailable date coverage separately from an empty result.
 If a sort, page change, page size change or article search replaces a
-pending **Filter** or **Clear**, carry the submitted dates or the pending
-clear into the replacement request. Edits made after submission remain
-drafts. Only a successful response can replace the list and its applied
-period. Reset the inputs after a successful clear if the reader has not
-edited them since. Below the date controls, announce a pending or failed
-change together with the period the table still shows, including all
-dates when the table has no date filter. Allow the reader to retry.
+pending Filter request, carry the submitted dates and activity choice.
+Edits made after submission remain drafts. A successful response replaces
+the list and applies its submitted filters. Show progress on the Filter
+button during submission and a short retry message beside the actions on
+failure. Show date coverage notices alongside the table.
 In the contributor list the interface language sets the scale. The
 source wiki determines whether prose counts characters or words.
 Use the same units before and after filtering by article or date.
 
-| Interface | Chinese prose | English prose | Weighted contribution |
-| --- | --- | --- | --- |
-| Traditional Chinese | 45.28萬字 | 45.28萬詞 | 240.0萬 |
-| Simplified Chinese | 45.28万字 | 45.28万词 | 240.0万 |
-| English | 452.8k chars | 452.8k words | 2 400k |
+| Interface | Chinese prose | English prose |
+| --- | --- | --- |
+| Traditional Chinese | 45.28萬字 | 45.28萬詞 |
+| Simplified Chinese | 45.28万字 | 45.28万词 |
+| English | 452.8k chars | 452.8k words |
 
-Keep the existing precision of 100 characters or words and 1,000
-points. Round source bytes up to whole decimal kB in every language.
-Sort by the underlying counts. Keep article and profile tables on their
-existing scales.
+Keep the existing prose precision of 100 characters or words. Round
+source bytes up to whole decimal kB in every language. Sort by the
+underlying counts.
 
-The Chinese project directory adds **Weighted contribution** at
-`column=6` for `view=authors`. Keep the other contributor sort keys and
-the default prose ordering. Compute [weighted totals](quality-analysis.md#check-contributor-credit)
+The Chinese project directory orders contributors by **Weighted
+contribution** descending before a heading is selected. Hide this field,
+**Edit count** and **Articles edited** in the default column selection.
+For `view=authors` they use `column=6`, `column=7` and `column=9`
+respectively. Compute
+[weighted totals](quality-analysis.md#check-contributor-credit)
 from the same saved grades, author evidence and confirmed filters as the
-prose column. Use the exact integer or null in the prepared and dynamic
-models, including summary author totals. Discard the remainder below
-1,000 points only after summing. Group the digits with thin spaces in
-native and Vue views, including after local filtering. Explain how credit
-is calculated and sorted in both help texts. Leave display conversions
-out of the descriptions. The first click sorts by the full score in
-descending order even after rearranging columns. Another click reverses
-the order. Missing values show a dash and sort last. The English project
-directory retains its own grade scale and rejects this contributor sort
-column.
+prose column. Use exact integer thousandths of a point or null in the
+prepared and dynamic models. Display whole points after summing and
+group digits with thin spaces in native and Vue views,
+including after local filtering. Put the weighting rule in the field's
+help text. Selecting this field switches to descending order. Selecting
+the active heading reverses the order. Edit counts use public revisions
+through the saved heads of the selected articles. **Articles edited**
+counts each page with at least one such edit once. Display partial counts
+as a lower bound and unavailable counts as a dash. Order missing values
+last. These contributor fields are specific to the Chinese project
+directory.
+
+In both contributor tables, format the latest activity date as
+`2025-12-12` in Chinese and `12 Dec 2025` in English. Use short English
+age labels such as `1d ago`, `1mo ago` and `5yr ago`. The link still
+opens the contributor's public edits. Sort by the exact UTC instant.
 
 For the Chinese project contributor profile (`view=author` with
 `significant=true`), include each article's weighted contribution at
-`column=8`. Multiply the editor's surviving prose on that page by the
-current grade weight. Open the profile in descending order by that exact
-score, including before the first page is selected. Show whole thousands
-and put missing observations last. Preserve explicit sorting and the
+`column=8`. Apply the same rule to the editor's surviving prose on
+that page. Open the profile in descending order by that exact score,
+including before the first page is selected. Put missing observations
+last. Hide the weighted score in the default column selection. Preserve
+explicit sorting and the
 project-wide scope on subsequent pages. Keep the main article count
 link, chart tables and English project profiles on their existing
 columns and default order.
+
+The Chinese **Significant contributions** column starts hidden and uses
+`column=8` in the contributor directory. Count each qualifying article
+once within the confirmed article selection. A contribution period
+requires recorded surviving work from that period. Open the count to
+read `view=author` with `significant_only=true`, which carries the same
+article and date filters through sorting and pagination. The editor's
+information link retains the separate project-wide profile.
 
 On the monitor, keep the visible execution history controls in place
 when changing pages or using Back and Forward. Check the entire pager
@@ -337,11 +381,21 @@ equivalent `sort=created`, `sort=last_edit`, `sort=creator` and
 alphabetical order. Missing evidence sorts last in either direction.
 Article and chart dialogs keep their existing set of sort keys.
 
-In both article directories, each grade or importance table reserves more
-than half its width for the prose length distribution. In narrow panels
-the share appears below the count. This layout applies to prepared and
-filtered results, including rows without a measured length. Prepared and
-filtered plots use the same outlines and grade colors. Keep the violin
+In the Chinese directory, the quality distribution and creation-year
+charts and the quality distribution table combine each article grade
+with its corresponding list grade. The labels use the article grade.
+Each chart mark opens both forms of that grade within the applied
+selection. The assessment grid continues to use the exact grades.
+Only article-form pages contribute to the quality distribution's prose
+plot. The prose heading explains this on hover or keyboard focus.
+A group with only lists has a count and no prose plot.
+
+Each grade or importance table reserves more than half its width for
+the prose length distribution. Keep the share on the same line as its
+count in the Chinese quality distribution, in smaller muted text
+and parentheses. Other distributions can wrap the share below the count.
+This layout applies to prepared and filtered results. Both modes use
+the same outlines and grade colors. Keep the violin
 plots informational, with accessible summaries, marker labels and a
 pointer guide. They have no links or dialog actions. Pie sectors,
 category names and year bars open the corresponding article lists.
@@ -392,6 +446,13 @@ Report failed table loads near the actions, separately from field errors.
 
 ### Article resources
 
+The article directories and the lists opened from chart marks or coverage
+cards use a table header with a visible caption and column controls.
+The main article tables use the linked section heading as the visible
+caption. Coverage uses the current evidence category as its caption.
+The pager follows the table in its footer, and the ordinal identifies
+each row.
+
 - `/article-list/query/` and `/article-list-enwiki/query/` require one
   `expression` of up to 2048 UTF-8 bytes. For example,
   `/article-list/query/?expression=has_wiki%28%22en%22%29&preview=1`.
@@ -408,11 +469,13 @@ Report failed table loads near the actions, separately from field errors.
   [URL-safe base64 JSON selection](../../src/webservice/quality_directory.py).
   Use the generated links to retain the correct cohort and digest.
   Results include tables, summaries, coverage, charts and details.
-  Both article directories include the visible rows' saved edit times,
-  measurements and contributor details in the initial document and paged
-  HTML. The same bounded page cache holds these details for adjacent rows.
-  Open an article or its contributors from that row immediately. Keep the
-  native link for direct navigation and older documents. Foreground
+  The Chinese directory prepares contributor profile totals and the
+  default order of their significant articles with each generation.
+  Article detail responses include the saved measurements, annual edits,
+  prose series, grade spans and attribution in one response. The
+  profile and article dialogs read that generation. Creation and latest
+  edit times link to the exact revisions where the evidence supports a
+  link. Keep the native links for direct navigation. Foreground
   directory reads retry a busy response within the 15 second deadline.
   Both directories share one reader. Interactive contributor list requests
   (`view=authors`), including applying or clearing dates, send
@@ -587,11 +650,9 @@ from the start of that comment. For example, `（例子）`, `（[1]）` and
 `（[2]）` remain readable without including the destination URLs.
 
 On the dashboard and discussion archive, show the review link when
-applicable, then the opening time, last comment time, participant count,
-comment count and discussion size, in that order. In English and both
-Chinese scripts, put each value after its label and a colon. Omit missing
-facts independently. Show positive sections below 1,000 bytes as 0.5 kB
-and round larger sections up to whole decimal kilobytes.
+applicable, then the opening time, last comment time, participant count
+and comment count, in that order. In English and both Chinese scripts,
+put each value after its label and a colon. Omit missing facts independently.
 
 Only the elapsed time after the colon has a dotted underline and opens
 the popover with the precise time, elapsed time and available author.
@@ -686,6 +747,8 @@ article and contributor links available independently of these buttons.
 
 The page title and eligible section headings follow the
 [Codex examples](https://doc.wikimedia.org/codex/latest/components/demos/card.html#examples).
+A filter accordion's summary opens or closes the controls. Omit the
+heading link from that summary in native and Vue views.
 The `#` sits in the leading gutter, 0.87 em before the first line when
 space permits. It inherits the heading size and line height. Hovering the
 heading or focusing its link reveals it without moving the text. The

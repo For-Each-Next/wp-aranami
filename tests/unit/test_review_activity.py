@@ -1,4 +1,4 @@
-"""Verify review lengths and independent latest-comment facts."""
+"""Verify review counts and independent latest-comment facts."""
 
 # Source fixtures retain Chinese signature syntax and observed counts.
 # ruff: file-ignore[private-member-access, magic-value-comparison]
@@ -40,7 +40,7 @@ class ReviewActivityTests(TestCase):
         return reviews.community_reviews(source, "fac", url=self.url)[0]
 
     def test_one_comment_is_latest_without_becoming_a_reply(self) -> None:
-        """Keep a solo opening, count and complete byte length."""
+        """Keep a solo opening and counts without a section length."""
         source = "== [[Game]] ==\n漢字 [[File:Image.jpg|thumb]]\n" + _OPENING
         row = self._row(source)
         assert row["started_at"] == _OPENED
@@ -50,7 +50,7 @@ class ReviewActivityTests(TestCase):
         assert row["replied_by"] is None
         assert row["participant_count"] == 1
         assert row["comment_count"] == 1
-        assert row["section_bytes"] == len(source.encode("utf-8"))
+        assert "section_bytes" not in row
 
     def test_nominator_followup_does_not_replace_last_other_reply(
         self,
@@ -70,7 +70,6 @@ class ReviewActivityTests(TestCase):
         assert row["latest_comment_by"] == "Opening"
         assert row["participant_count"] == 2
         assert row["comment_count"] == 3
-        assert row["section_bytes"] == len(section.encode("utf-8"))
         solo = self._row("== Game ==\n" + _OPENING + _FOLLOWUP)
         assert solo["latest_comment_at"] == _FOLLOWED
         assert solo["participant_count"] == 1
@@ -85,7 +84,6 @@ class ReviewActivityTests(TestCase):
         assert row["latest_comment_at"] is None
         assert row["latest_comment_by"] is None
         assert row["participant_count"] is None
-        assert row["section_bytes"] > 0
         missing = reviews.talk_review(
             "== Other topic ==\n" + _OPENING,
             "ppr",
@@ -93,11 +91,10 @@ class ReviewActivityTests(TestCase):
             talk="Talk:Game",
             url=self.url,
         )[0]
-        assert missing["section_bytes"] is None
         assert missing["latest_comment_at"] is None
 
-    def test_dyk_bytes_include_own_entry_and_bounded_comments(self) -> None:
-        """Include candidate metadata and its own subsections."""
+    def test_dyk_counts_include_own_bounded_comments(self) -> None:
+        """Include nested comments before the next candidate."""
         first = (
             "{{DYKEntry|article=Game|nominator=Opening|timestamp=1791342240}}\n"
             + _OPENING
@@ -112,7 +109,7 @@ class ReviewActivityTests(TestCase):
             "dykc",
             url=self.url,
         )
-        assert rows[0]["section_bytes"] == len(first.encode("utf-8"))
+        assert rows[0]["comment_count"] == 2
         assert rows[0]["latest_comment_at"] == _FOLLOWED
         assert rows[0]["replied_at"] is None
         assert rows[0]["participant_count"] == 1
@@ -127,7 +124,7 @@ class ReviewActivityTests(TestCase):
         legacy = {
             key: value
             for key, value in row.items()
-            if not key.startswith("latest_comment_") and key != "section_bytes"
+            if not key.startswith("latest_comment_")
         }
         assert valid_report_data("reviews", {"items": [legacy]}, 1)
         for field, value in (
@@ -135,7 +132,6 @@ class ReviewActivityTests(TestCase):
             ("latest_comment_at", "invalid"),
             ("latest_comment_by", "Bad\x00name"),
             ("latest_comment_url", "https://example.org/comment"),
-            ("section_bytes", 0),
         ):
             with self.subTest(field=field, value=value):
                 assert not valid_report_data(

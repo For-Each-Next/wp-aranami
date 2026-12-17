@@ -65,15 +65,11 @@
     table-layout: fixed;
 }
 
-#analysis-coverage-dialog th:first-child, #analysis-coverage-dialog td:first-child {
+#analysis-coverage-dialog th:first-child {
     width: 5em;
     box-sizing: border-box;
     white-space: nowrap;
-}
-
-#analysis-coverage-dialog td:first-child {
     text-align: center;
-    font-weight: 700;
 }
 
 #analysis-coverage-dialog th[data-coverage-date-column] {
@@ -224,78 +220,6 @@
     margin-inline: var(--spacing-25);
 }
 
-[data-column-settings] {
-    container-type: inline-size;
-    min-inline-size: 0;
-    margin-block-end: var(--spacing-100);
-}
-
-/* Help text can extend above the first field in an open accordion. */
-[data-column-settings] > details[open] {
-    overflow: visible;
-}
-
-.column-groups {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr);
-    align-items: start;
-    gap: var(--spacing-100) var(--spacing-150);
-    margin-block-end: var(--spacing-100);
-}
-
-@container (min-width: 44rem) {
-    .column-groups {
-        grid-template-columns: repeat(2, minmax(0, 1fr));
-    }
-}
-
-.column-options {
-    list-style: none;
-    margin: 0;
-    padding: 0;
-}
-
-.column-options > li {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: var(--spacing-25) var(--spacing-50);
-    padding-block: var(--spacing-25);
-}
-
-.column-name {
-    position: relative;
-    display: flex;
-    flex: 1 1 7rem;
-    align-items: center;
-    min-inline-size: 0;
-    overflow-wrap: anywhere;
-}
-
-.column-name .analysis-contribution-help::after {
-    inset-inline: 0 auto;
-    box-sizing: border-box;
-    max-inline-size: min(14rem, 100cqi - 2rem);
-}
-
-.column-name [data-tooltip-below]::after {
-    inset-block: 100% auto;
-}
-
-.column-name svg {
-    inline-size: 1rem;
-    block-size: 1rem;
-}
-
-.column-actions {
-    display: flex;
-    flex-wrap: wrap;
-}
-
-:is([data-column-top], [data-column-bottom]) svg {
-    transform: rotate(90deg);
-}
-
 :is(.quality-history-controls, .quality-history-article-controls) {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
@@ -366,7 +290,7 @@
     overflow-wrap: anywhere;
 }
 
-:is(.quality-history-article-table, .quality-history-table) th[scope="row"] {
+:is(.quality-history-article-table, .quality-history-table) th[scope="row"]:not(.row-number) {
     min-inline-size: clamp(9rem, 32vi, 13rem);
 }
 
@@ -730,6 +654,10 @@ dialog.article-query > .ui-dialog__body {
     font-size: inherit;
 }
 
+.analysis-directory .ui-table__header > h2 {
+    margin: 0;
+}
+
 /* Metadata columns use their text width. Article and contributor names share the remaining room. */
 table.quality-data-table {
     inline-size: 100%;
@@ -750,7 +678,7 @@ table.quality-data-table {
 }
 
 .quality-data-table :is(th, td):is([data-column-index="1"], :nth-child(2):not([data-column-index])) {
-    min-inline-size: clamp(9rem, 45vi, 16rem);
+    min-inline-size: clamp(9.5rem, 45vi, 16rem);
     overflow-wrap: anywhere;
 }
 
@@ -760,7 +688,7 @@ table.quality-data-table {
 }
 
 .quality-author-directory :is(th, td):is([data-column-index="1"], :nth-child(2):not([data-column-index])) {
-    min-inline-size: clamp(12rem, 45vi, 16rem);
+    min-inline-size: clamp(12.5rem, 45vi, 16rem);
 }
 
 .analysis-directory .quality-article-directory :is(th, td):is([data-column-index="1"], :nth-child(2):not([data-column-index])) {
@@ -805,48 +733,6 @@ table.quality-data-table {
     min-height: 1.5rem;
     vertical-align: middle;
     border-radius: 50%;
-}
-
-.analysis-date-source {
-    position: relative;
-}
-
-:is(.analysis-date-source, .analysis-contribution-help) {
-    display: inline-flex;
-    margin-inline-start: .25em;
-    vertical-align: middle;
-    border-radius: 50%;
-    color: var(--color-subtle);
-    cursor: help;
-}
-
-.analysis-contribution-help {
-    flex: none;
-    align-self: stretch;
-    align-items: center;
-}
-
-:is(.analysis-date-source, .analysis-contribution-help):where(:not([data-tooltip-dismissed]):is(:hover, :focus))::after {
-    position: absolute;
-    z-index: 1;
-    inset-block-end: 100%;
-    inset-inline-end: 0;
-    inline-size: max-content;
-    max-inline-size: 14rem;
-    padding: .35rem .5rem;
-    border: 1px solid var(--border-color-subtle);
-    border-radius: .25rem;
-    background: var(--background-color-base);
-    color: var(--color-base);
-    font-size: .8rem;
-    line-height: 1.4;
-    text-align: start;
-    white-space: normal;
-    content: attr(aria-label);
-}
-
-.analysis-contribution-help::after {
-    max-inline-size: min(14rem, calc(100vi - 4rem));
 }
 
 .analysis-contribution-radio:first-child .analysis-contribution-help::after {
@@ -1458,6 +1344,34 @@ table.analysis-matrix {
 
 .analysis-count small {
     color: var(--color-subtle);
+}
+
+.analysis-pie-panel .analysis-pie-key[data-grade-share] {
+    table-layout: auto;
+}
+
+.analysis-pie-key[data-grade-share] thead th:nth-child(-n + 2) {
+    inline-size: 1%;
+}
+
+.analysis-pie-key[data-grade-share] :is(thead th:first-child, tbody th) {
+    white-space: nowrap;
+}
+
+.analysis-pie-key[data-grade-share] .analysis-count {
+    display: inline;
+    white-space: nowrap;
+}
+
+.analysis-prose-heading {
+    position: relative;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+}
+
+.analysis-prose-heading .analysis-contribution-help::after {
+    inset-block: 100% auto;
 }
 
 #analysis-years .analysis-pie-key th:first-child, #analysis-years .analysis-pie-key td.analysis-number {

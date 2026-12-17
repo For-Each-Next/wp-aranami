@@ -178,7 +178,9 @@ def _editor_totals(scope: pl.Expr) -> pl.Expr:
         Editor count and sums with unavailable measurements left null.
     """
     return pl.struct(
-        scope.sum().alias("editors"),
+        (scope & pl.col("editor").ne(authorship_store.HIDDEN_EDITOR))
+        .sum()
+        .alias("editors"),
         *(
             pl
             .when(pl.col(name).filter(scope).null_count() == 0)
@@ -253,8 +255,11 @@ def _editor_rows(proofs: pl.DataFrame) -> pl.DataFrame:
         .unnest("contributors")
         .with_columns(
             (
-                pl.col("bytes").cast(pl.UInt64) * 10
-                >= eligible.cast(pl.UInt64)
+                pl.col("editor").ne(authorship_store.HIDDEN_EDITOR)
+                & (
+                    pl.col("bytes").cast(pl.UInt64) * 10
+                    >= eligible.cast(pl.UInt64)
+                )
             ).alias("_significant"),
             pl
             .when(eligible > 0)
@@ -954,8 +959,8 @@ def _missing_date_observations(
         "unknown_interval",
         "cohort_mismatch",
         "list_cohort_mismatch",
-        "automatic_list",
     ])
+    automatic_grade = reason.is_in(["automatic_grade", "automatic_interval"])
     interrupted = (
         (reason == "history_gap") | transition.is_null() | reason.is_null()
     )
@@ -974,6 +979,8 @@ def _missing_date_observations(
         .then(pl.lit("pending"))
         .when(automatic_list)
         .then(pl.lit("automatic_list"))
+        .when(automatic_grade)
+        .then(pl.lit("automatic_grade"))
         .when(failed)
         .then(pl.lit("failed"))
         .when(interrupted)
@@ -1139,7 +1146,7 @@ def _banner_entry(
 
 def _reviewed_banner_dates(
     articles: pl.DataFrame,
-    runtime: Path,
+    histories: dict[int, assessment_history.AssessmentHistory],
 ) -> Iterator[tuple[int, dt.date]]:
     """Read exact banner transitions for current reviewed grades.
 
@@ -1147,40 +1154,13 @@ def _reviewed_banner_dates(
         Article IDs and confirmed banner entry dates.
         Listing dates and attribution cutoffs have separate sources.
     """
-    candidates = articles.filter(
-        pl.col("grade").is_in(_QUALITY)
-        & pl.all_horizontal(pl.col(*_TALK_IDENTITY) > 0),
-    ).select(*_TALK_IDENTITY, "grade", "observed_at")
-    visibility_versions = dict(
-        RevisionStore
-        .for_wiki(runtime, "zhwiki")
-        .talk_visibility_versions()
-        .iter_rows(),
+    candidates = articles.filter(pl.col("grade").is_in(_QUALITY)).select(
+        "page_id", "grade", "observed_at"
     )
-    for (
-        page_id,
-        talk_id,
-        talk_head,
-        grade,
-        observed_at,
-    ) in candidates.iter_rows():
-        try:
-            history = assessment_history.load_current(
-                runtime,
-                page_id,
-                visibility_versions=visibility_versions,
-            )
-        except OSError, ValueError:
-            _LOGGER.warning(
-                "Cannot verify the saved banner date for article %s.",
-                page_id,
-                exc_info=True,
-            )
-            continue
+    for page_id, grade, observed_at in candidates.iter_rows():
+        history = histories.get(page_id)
         if (
             history is not None
-            and (history.page_id, history.talk_page_id, history.checked_head)
-            == (page_id, talk_id, talk_head)
             and history.head_timestamp <= observed_at
             and (entry := _banner_entry(history, grade)) is not None
         ):
@@ -1251,6 +1231,7 @@ def _report_assessment_dates(
     articles: pl.DataFrame,
     members: pl.DataFrame,
     runtime: Path,
+    histories: dict[int, assessment_history.AssessmentHistory],
 ) -> tuple[pl.DataFrame, pl.DataFrame]:
     """Prepare banner dates and coverage for Article List.
 
@@ -1263,7 +1244,7 @@ def _report_assessment_dates(
         runtime,
     )
     banner_dates = pl.DataFrame(
-        list(_reviewed_banner_dates(articles, runtime)),
+        list(_reviewed_banner_dates(articles, histories)),
         schema={
             "page_id": pl.Int64,
             "_banner_date": pl.Date,
@@ -1319,6 +1300,20 @@ def _daily_views(runtime: Path, articles: pl.DataFrame) -> dict[str, int]:
     }
 
 
+def _public_edit_history(
+    heads: pl.DataFrame,
+    histories: pl.DataFrame,
+) -> Iterator[tuple[str, dict]]:
+    """Yield editor evidence for the exact heads in the projection."""
+    for page_id, _, editors, counts in histories.join(
+        heads, on=current_authorship.KEY, how="semi"
+    ).iter_rows():
+        evidence = {"public_editors": editors}
+        if counts is not None:
+            evidence["edit_counts"] = dict(zip(editors, counts, strict=True))
+        yield str(page_id), evidence
+
+
 def _refresh_locked(runtime: Path) -> bool:
     """Read sources and select the report under its projection lock.
 
@@ -1330,16 +1325,15 @@ def _refresh_locked(runtime: Path) -> bool:
     if clock is None:
         return False
     attribution = current_authorship.load(runtime)
+    histories = quality_details.current_assessments(runtime, articles)
     articles, date_observations = _report_assessment_dates(
         articles,
         attribution["members"],
         runtime,
-    )
-    activity = quality_authors.load_activity(
-        runtime / quality_authors.ACTIVITY_PATH,
+        histories,
     )
     records, creation_years = quality_details.presentation(
-        runtime, articles, observed_at=clock
+        runtime, articles, observed_at=clock, histories=histories
     )
     details = {"articles": records}
     for page_id, average in _daily_views(runtime, articles).items():
@@ -1355,13 +1349,10 @@ def _refresh_locked(runtime: Path) -> bool:
     ):
         metadata = details["articles"].setdefault(str(row["page_id"]), {})
         metadata.update(authorship_store.contribution_metadata(row))
-    for page_id, _, editors in (
-        attribution["editors"]
-        .join(article_heads, on=current_authorship.KEY, how="semi")
-        .iter_rows()
+    for page_id, evidence in _public_edit_history(
+        article_heads, attribution["editors"]
     ):
-        metadata = details["articles"].setdefault(str(page_id), {})
-        metadata["public_editors"] = editors
+        details["articles"].setdefault(page_id, {}).update(evidence)
     for page_id, creator in (
         current_authorship
         .load_creators(runtime)
@@ -1381,7 +1372,7 @@ def _refresh_locked(runtime: Path) -> bool:
     selection = prepare_current_quality(
         articles,
         attribution["evidence"],
-        activity,
+        quality_authors.load_activity(runtime / quality_authors.ACTIVITY_PATH),
         observed_at=clock,
         cache=cache,
     )

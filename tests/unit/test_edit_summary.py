@@ -154,7 +154,7 @@ class TestEditSummary(TestCase):
             1234,
         ).render()
         assert summary == (
-            "1\u202f234 articles (+2/-1). Add «[[New]]», «[[Another]]». "
+            "1\u202f234 articles (+2/-1). Add «[[New]]» and «[[Another]]». "
             "Remove «[[Old]]»."
         )
         assert EditSummary.membership([], [], 1).render() == "1 article."
@@ -216,6 +216,20 @@ class TestEditSummary(TestCase):
             f"summary {_EXAMPLE_SUFFIX}"
         )
         assert EditSummary.with_attribution("") == f" {_EXAMPLE_SUFFIX}"
+
+    @staticmethod
+    def test_userscript_attribution_replaces_the_retained_marker() -> None:
+        """Use one marker while preserving complete multibyte links."""
+        suffix = " [[toolforge:aranami|🌀]]"
+        link = f"Fix [[{'遊' * 60}]]."
+        body = "x" * (MAX_EDIT_SUMMARY_BYTES - len((link + suffix).encode()))
+        body += link
+        expected = body + suffix
+        assert len(expected.encode()) == MAX_EDIT_SUMMARY_BYTES
+        for summary in (body, f"{body} {_EXAMPLE_SUFFIX}", expected):
+            assert EditSummary.with_attribution(summary, userscript=True) == (
+                expected
+            )
 
 
 class TestAttributedEditSummary(TestCase):

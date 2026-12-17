@@ -18,11 +18,13 @@ import polars as pl
 
 from data.articles import (
     assessment_history,
+    authorship_store,
     current_authorship,
     current_quality as store,
     history_store,
     quality_analysis,
     quality_authors,
+    quality_details,
     quality_selection,
     rating_history,
     revision_timeline,
@@ -626,6 +628,43 @@ class CurrentQualityTests(TestCase):
             assert '<th scope="row"><strong>4 editors</strong></th>' in popup
             assert "<tfoot" not in popup
             assert ">Minor</a>" not in popup
+
+    @staticmethod
+    def test_hidden_content_owner_is_counted_only_in_measurements() -> None:
+        """Preserve virtual bytes without exposing an identity."""
+        owner = authorship_store.HIDDEN_EDITOR
+        evidence = _evidence().filter(pl.col("revision_id") == 101)
+        evidence = evidence.with_columns(
+            pl.lit(
+                _contributors((("1", "Alice", 70), (owner, None, 30))),
+                dtype=evidence.schema["contributors"],
+            ).alias("contributors")
+        )
+        with TemporaryDirectory() as directory:
+            runtime = Path(directory)
+            quality_analysis.checkpoint(
+                runtime, members=_articles(), observed_at=_NOW
+            )
+            current_authorship.checkpoint(runtime, evidence=evidence)
+            assert store.refresh_saved_quality(runtime)
+            saved = store.read_current_quality(runtime)
+            report = saved["analysis"]["selection"]
+            article = next(
+                row for row in report["articles"] if row["page_id"] == 1
+            )
+            editors = article["authorship_editors"]
+            assert [row["editor"] for row in editors] == ["1"]
+            summary = article["authorship_summary"]
+            assert summary["other"]["editors"] == 0
+            assert summary["other"]["bytes"] == 3000
+            assert summary["total"]["editors"] == 1
+            assert summary["total"]["bytes"] == 10000
+            assert [row["name"] for row in report["authors"]] == ["Alice"]
+            assert owner not in json.dumps(saved)
+            output = render_quality_analysis(
+                saved, None, None, "en", _NOW, resources={}
+            )
+            assert '<th scope="row">Hidden contributions</th>' in output
 
     @staticmethod
     def test_default_presets_keep_early_and_unknown_creation_years() -> None:
@@ -1420,6 +1459,7 @@ class ReviewedBannerDateTests(TestCase):
                 assert store.refresh_saved_quality(runtime)
             assert load.call_args_list == [
                 call(runtime, 1),
+                call(runtime, 2),
                 call(runtime, 3),
                 call(runtime, 4),
             ]
@@ -1445,7 +1485,7 @@ class ReviewedBannerDateTests(TestCase):
         assert displayed[1]["listed_date"] == _DAY.isoformat()
         assert displayed[1]["listed_date_source"] == "banner"
         assert displayed[1]["milestone_date"] == _DAY.isoformat()
-        assert displayed[1]["milestone_date_label"] == interface.date(
+        assert displayed[1]["milestone_date_label"] == interface.table_date(
             _DAY.isoformat(),
         )
         assert displayed[1]["review_url"] is None
@@ -1468,7 +1508,7 @@ class ReviewedBannerDateTests(TestCase):
             _CUTOFF.date().isoformat(),
             "banner",
             _DAY.isoformat(),
-            interface.date(_DAY.isoformat()),
+            interface.table_date(_DAY.isoformat()),
             str(_CUTOFF.year),
             2007,
         ]
@@ -1533,8 +1573,11 @@ class ReviewedBannerDateTests(TestCase):
                 self.subTest(name=name),
                 patch.object(assessment_history, "load", return_value=invalid),
             ):
+                histories = quality_details.current_assessments(
+                    runtime, articles
+                )
                 assert not list(
-                    store._reviewed_banner_dates(articles, runtime),
+                    store._reviewed_banner_dates(articles, histories),
                 )
         verified = replace(
             history,
@@ -1544,6 +1587,7 @@ class ReviewedBannerDateTests(TestCase):
             ),
         )
         with patch.object(assessment_history, "load", return_value=verified):
-            assert list(store._reviewed_banner_dates(articles, runtime)) == [
-                (4, _DAY),
-            ]
+            histories = quality_details.current_assessments(runtime, articles)
+            assert list(
+                store._reviewed_banner_dates(articles, histories),
+            ) == [(4, _DAY)]

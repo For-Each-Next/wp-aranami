@@ -13,7 +13,8 @@ from typing import TYPE_CHECKING
 
 import polars as pl
 
-from data.articles.attribution_checkpoints import checkpoint
+from data.articles.attribution_checkpoints import checkpoint, invalidate
+from data.articles.authorship_store import HIDDEN_EDITOR
 from shared.sources.revisions import (
     read_revision_contents,
     revision_text_cache,
@@ -24,7 +25,7 @@ from tasks.articles.token_attribution import Attribution, tokens_at_head
 if TYPE_CHECKING:
     from pywikibot.site import BaseSite
 
-    from data.articles.attribution_checkpoints import Checkpoint
+    from data.articles.attribution_checkpoints import Checkpoint, Source
     from data.revisions import RevisionStore
     from shared.sources.assessment_history import HistoryBudget
     from shared.sources.quarry.revisions import ArticleRevision
@@ -81,23 +82,30 @@ class _Bodies:
             message = "Local attribution is ready for the next pass."
             raise ReplayDeferredError(message)
 
+    def retire(self, omitted: set[int]) -> None:
+        """Withdraw retained bodies whose exact IDs are now hidden."""
+        if not omitted:
+            return
+        for revision, saved in self.archive.metadata_many(omitted).items():
+            if (
+                saved.get("page_id") == self.page_id
+                and saved["status"] != "unavailable"
+            ):
+                self.check()
+                self.archive.unavailable(revision)
+
     def read(self, batch: tuple[ArticleRevision, ...]) -> dict[int, str]:
         """Reuse public bodies and fetch only the missing exact IDs.
 
         Returns:
             Verified bodies keyed by revision ID.
         """
-        owners = {
-            row.revision_id: self.page_id for row in batch if row.text_visible
-        }
+        owners = {row.revision_id: self.page_id for row in batch}
         packed = self.archive.mirrored_texts(owners)
         result = {}
         missing = []
         for row in batch:
             revision = row.revision_id
-            if not row.text_visible:
-                self.archive.unavailable(revision)
-                continue
             text = packed[revision]
             if text is None:
                 missing.append(row)
@@ -146,8 +154,6 @@ class _Bodies:
         result = {}
         for row in missing:
             body = contents[row.revision_id]
-            if body is None:
-                self.archive.unavailable(row.revision_id)
             if (
                 body is None
                 or body.revision_id != row.revision_id
@@ -165,37 +171,67 @@ class _Bodies:
         return result
 
 
+def _public_sources(
+    history: list[ArticleRevision],
+) -> tuple[list[ArticleRevision], list[Source], set[int]]:
+    """Build replay boundaries and retain exact rows for source reads.
+
+    Returns:
+        Public revisions, their replay boundaries and the omitted IDs.
+    """
+    public = []
+    sources = []
+    omitted = {}
+    previous = 0
+    for row in history:
+        parent = row.parent_id
+        if not row.text_visible:
+            omitted[row.revision_id] = omitted.get(parent, parent)
+            continue
+        # A confirmed hidden chain can lead to the preceding public body
+        # or to the creation boundary before the first public body.
+        if omitted.get(parent) == previous:
+            parent = previous
+        public.append(row)
+        sources.append((
+            row.revision_id,
+            row.timestamp.isoformat(),
+            parent,
+            True,
+        ))
+        previous = row.revision_id
+    return public, sources, set(omitted)
+
+
 def _project(
-    state: Checkpoint, history: list[ArticleRevision], text: str
+    state: Checkpoint,
+    history: list[ArticleRevision],
+    text: str,
+    *,
+    creation: ArticleRevision,
 ) -> LocalAuthorship:
     """Resolve token owners against the latest public usernames.
 
-    New material first seen after a hidden body or missing parent
-    has uncertain origins. Leave it uncredited along with hidden users.
+    New material first seen without a verified predecessor is uncertain.
+    Represent confirmed hidden editors with one virtual owner.
 
     Returns:
         Exact target tokens with the current public editor mapping.
     """
     owners = {}
     editors = {}
-    previous_visible = True
     public = {0}
-    for row in history:
-        if (
-            row.user
-            and row.text_visible
-            and previous_visible
-            and row.parent_id in public
-        ):
-            owner = str(row.user_id) if row.user_id else f"0|{row.user}"
+    for edit, row in zip(state.edits, history, strict=True):
+        if edit.source[2] in public and (row.user_hidden or row.user):
+            owner = HIDDEN_EDITOR
+            if row.user:
+                owner = str(row.user_id) if row.user_id else f"0|{row.user}"
+                editors[owner] = row.user
             owners[row.revision_id] = (
                 owner,
                 row.timestamp.astimezone(dt.UTC).date(),
             )
-            editors[owner] = row.user
-        if row.text_visible:
-            public.add(row.revision_id)
-        previous_visible = row.text_visible
+        public.add(row.revision_id)
     tokens = pl.DataFrame(
         [
             (*owners.get(origin, (None, None)), origin, word)
@@ -204,7 +240,7 @@ def _project(
         schema=TOKEN_SCHEMA,
         orient="row",
     )
-    return LocalAuthorship(tokens, text, editors, history[0], history[-1])
+    return LocalAuthorship(tokens, text, editors, creation, history[-1])
 
 
 def replay(
@@ -234,25 +270,19 @@ def replay(
     if not history or history[-1].revision_id != revision_id:
         message = "History lacks the exact saved target revision."
         raise ValueError(message)
-    sources = [
-        (
-            row.revision_id,
-            row.timestamp.isoformat(),
-            row.parent_id,
-            row.text_visible,
-        )
-        for row in history
-    ]
+    public, sources, omitted = _public_sources(history)
     reader = _Bodies(site, archive, page_id, member["title"], budget)
+    if revision_id in omitted:
+        archive.unavailable(revision_id)
+        invalidate(runtime, archive.wiki, page_id, restricted=omitted)
+        message = "Cannot attribute the exact saved target revision."
+        raise ValueError(message)
     with checkpoint(runtime, archive.wiki, page_id, sources) as state:
-        if not history[-1].text_visible:
-            archive.unavailable(revision_id)
-            message = "Cannot attribute the exact saved target revision."
-            raise ValueError(message)
         reader.check()
+        reader.retire(omitted)
         prefix = len(state.edits)
-        if prefix == len(history):
-            text = reader.read((history[-1],))[revision_id]
+        if prefix == len(public):
+            text = reader.read((public[-1],))[revision_id]
             if (
                 hashlib.sha256(text.encode()).hexdigest()
                 != state.edits[-1].digest
@@ -264,12 +294,12 @@ def replay(
                 Attribution(state).advance(sources[-1], text)
         else:
             engine = Attribution(state)
-            for batch in batched(history[prefix:], _BATCH_SIZE, strict=False):
+            for batch in batched(public[prefix:], _BATCH_SIZE, strict=False):
                 bodies = reader.read(batch)
                 for row in batch:
                     reader.check()
                     engine.advance(
-                        sources[len(state.edits)], bodies.get(row.revision_id)
+                        sources[len(state.edits)], bodies[row.revision_id]
                     )
             text = bodies[revision_id]
         _LOG.debug(
@@ -277,7 +307,7 @@ def replay(
             archive.wiki,
             page_id,
             prefix,
-            len(history) - prefix,
+            len(public) - prefix,
             reader.fetches,
         )
-        return _project(state, history, text)
+        return _project(state, public, text, creation=history[0])

@@ -278,7 +278,7 @@ headings that already have display labels.
 | Location | When the result can be reused |
 | --- | --- |
 | `data/parsed/article-extracts/`, `pageview-extracts/` | [Introductions](../../src/data/caching/extracts.py) match visible title, script variant, page ID, revision and touched time. Keep up to 10,000 rows used within 30 days. Retry unsuccessful variants in a later quarter subject to throttling. Checkpoint every ten attempts within a 120-request, 60-second budget. |
-| `data/parsed/review-sources-anchors/`, `discussion-sources-30d-v4/`, `review-comment-links/` | [Review parses](../../src/tasks/zhwiki/review_cache.py) match source, kind and verified head. On reuse, nomination checks retain the board's explicit workflow and reclassify other entries using current talk banners and grades. Reply anchors match the exact revision, including confirmed empty lookups. Partial passes checkpoint successes. Complete passes prune inactive keys. |
+| `data/parsed/review-sources-anchors/`, `discussion-sources-30d-v4/`, `review-comment-links/` | [Review parses](../../src/tasks/zhwiki/review_cache.py) match source, kind and verified head. Rebuild parses with the previous section-byte schema during the next collection. On reuse, nomination checks retain the board's explicit workflow and reclassify other entries using current talk banners and grades. Reply anchors match the exact revision, including confirmed empty lookups. Partial passes checkpoint successes. Complete passes prune inactive keys. |
 | `data/parsed/project-alerts.parquet` | [Alert facts](../../src/data/alert_metadata.py) bind wiki, page, revision, parser and source. Deletion facts include the relist flag for each section. Mutable dependencies rotate in staggered six-hour windows and expire on a restriction change. |
 | `data/parsed/game-title-conversions.parquet` | [Taiwan game labels](../../src/tasks/zhwiki/game_titles.py) carry dependency revisions. A fully covered quarter skips another lookup. Recheck dependencies around conversion batches and retain previous labels on failure. |
 | `data/parsed/zhwiki-homepage-subjects.parquet`, `cache/today-in-history/` | [Homepage parses](../../src/data/homepage_metadata.py) check the selected source, revision and input digest. [Anniversary rows](../../src/tasks/articles/history_archive.py) retain completed dates, redirects, target revisions and separately timed subject observations. |
@@ -363,6 +363,33 @@ the same project observation confirms the article head. The existing
 report digest and visibility epoch protect this field. In the English
 directory the membership selector and restriction identity cover the
 head edit. Sorting by actor or edit time requires no history read.
+
+The Chinese assessment parser retains a verified blank banner as its
+own history state. When preparing article details, join that state to
+the validated daily ProjectBase captures for the same subject and talk
+IDs. Include the current observation when it confirms the same talk
+head. In the projected series, points mark the first observation and
+changes in grade during a blank span. Periods without evidence stay
+unknown. The result uses the ordinary prepared-report digest and
+restriction epoch.
+
+The prepared Chinese directory retains each contributor's default
+profile order, exact weighted article scores and project totals.
+Opening the profile reads the saved first page. Later page sizes and
+explicit sorts use the same retained measurements.
+
+Prepare Chinese article chart facts with the saved quality report. The
+article metadata shards carry these facts to the browser's initial and
+paged rows and to the standalone detail response. A reader with an
+older report can still see its saved measurements and annual counts.
+Opening a dialog does not need a second history request. The standalone
+assessment-history JSON endpoint remains available to existing callers.
+
+Chinese contributor edit counts reuse the saved article metadata under
+the same directory digest and visibility epoch. Sum recorded counts
+across the selected heads. Read earlier metadata without a count map
+as unknown. Directory requests use the prepared counts without opening
+revision histories.
 
 Both directories bind contribution days to the same article metadata
 as the selected revision. The Chinese resource digest covers that

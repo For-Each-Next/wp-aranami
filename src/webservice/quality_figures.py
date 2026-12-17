@@ -720,7 +720,7 @@ def _violin(  # ruff: ignore[too-many-arguments] - The chart and its scale use e
     marks = _violin_marks(length)
     if not marks:
         return ""
-    summary = _violin_summary(row["pages"], measured, marks, interface)
+    summary = _violin_summary(length["pages"], measured, marks, interface)
     caption = f"{label} · {summary}"
     svg = _figure(1020, 44, "analysis-mini-violin", caption)
     svg.attrib.update({

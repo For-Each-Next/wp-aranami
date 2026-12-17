@@ -11,6 +11,7 @@ import logging
 import sys
 from contextlib import AbstractContextManager, suppress
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import polars as pl
 
@@ -29,6 +30,9 @@ from shared.support.parquet import (
     parquet_metadata,
     validate_parquet_metadata,
 )
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
 
 _LOGGER = logging.getLogger(__name__)
 _SHARDS = 32
@@ -74,6 +78,7 @@ _UNVERIFIED = dt.datetime(1970, 1, 1, tzinfo=dt.UTC)
 _PROSE_KIND = f"prose-{PROSE_VERSION}"
 _KEYS = ["page_id", "year"]
 _SAMPLE = {"page_id": pl.Int64, "revision_id": pl.Int64, "at": _STAMP}
+_PROSE_POINT = {"page_id": pl.Int64, "at": _STAMP, "count": pl.Int64}
 _PROSE_KEYS = [*_SAMPLE, "list_prose"]
 PROSE_SCHEMA = {
     **_SAMPLE,
@@ -619,11 +624,11 @@ def commit_prose(runtime: Path, updates: pl.DataFrame, *, wiki: str) -> None:
 
 def _prose_points(
     runtime: Path, shard: int, wiki: str, rows: pl.DataFrame
-) -> list[dict]:
+) -> pl.DataFrame:
     """Project the earliest measured sample and latest count each year.
 
     Returns:
-        Ordered timestamp and count values for available samples.
+        Ordered page, timestamp and count values for available samples.
     """
     measured = (
         _samples(rows)
@@ -635,20 +640,19 @@ def _prose_points(
             maintain_order="left",
         )
         .drop_nulls("count")
-        .select("at", "count")
+        .select(*_PROSE_POINT)
     )
     latest = (
         measured
-        .group_by(pl.col("at").dt.year().alias("year"), maintain_order=True)
+        .group_by("page_id", pl.col("at").dt.year().alias("year"))
         .agg(pl.col("at", "count").last())
         .drop("year")
     )
     return (
         pl
-        .concat([measured.head(1), latest])
-        .unique("at", keep="last", maintain_order=True)
-        .with_columns(pl.col("at").dt.to_string("%+"))
-        .to_dicts()
+        .concat([measured.unique("page_id", keep="first"), latest])
+        .unique(["page_id", "at"], keep="last")
+        .sort("page_id", "at")
     )
 
 
@@ -889,7 +893,11 @@ def load(
     ).drop_nulls()
     prose = []
     with suppress(OSError, ValueError, pl.exceptions.PolarsError):
-        prose = _prose_points(runtime, shard, wiki, rows)
+        prose = (
+            _prose_points(runtime, shard, wiki, rows)
+            .select(pl.col("at").dt.to_string("%+"), "count")
+            .to_dicts()
+        )
     return {
         "created_at": rows["first_edit"][0].isoformat(),
         "sizes": (
@@ -939,26 +947,54 @@ def edit_days(
     )
 
 
+def _selected_annual(
+    runtime: Path, pages: pl.DataFrame, wiki: str
+) -> Iterator[tuple[int, pl.DataFrame]]:
+    """Read and select the matching article heads once per shard.
+
+    Yields:
+        The shard number and its complete saved annual records.
+    """
+    groups = pages.with_columns(
+        (pl.col("page_id") % _SHARDS).alias("_shard"),
+    ).partition_by("_shard", as_dict=True, include_key=False)
+    for (shard,), wanted in groups.items():
+        rows = _read(runtime, shard, wiki=wiki, annual_only=True)
+        selected = rows.join(wanted, on=["page_id", "head"], how="semi")
+        if not selected.is_empty():
+            yield shard, selected
+
+
 def edit_years(
     runtime: Path, pages: pl.DataFrame, *, wiki: str = "zhwiki"
 ) -> pl.DataFrame:
-    """Reuse stored annual facts for exact heads in the Article List.
+    """Reuse annual facts for complete, exact-head timelines.
 
     Returns:
-        Counts and times for the requested pages with complete saved
-        timelines at the same heads. Missing entries need collection.
+        Counts and times for the requested page and head pairs.
     """
     return pl.concat([
         pl.DataFrame(schema=_YEARS),
         *(
-            _read(runtime, shard, wiki=wiki, annual_only=True)
-            .join(wanted, on=["page_id", "head"], how="semi")
-            .select(*_YEARS)
-            for (shard,), wanted in pages
-            .with_columns(
-                (pl.col("page_id") % _SHARDS).alias("_shard"),
-            )
-            .partition_by("_shard", as_dict=True, include_key=False)
-            .items()
+            rows.select(*_YEARS)
+            for _, rows in _selected_annual(runtime, pages, wiki)
         ),
     ])
+
+
+def edit_trends(
+    runtime: Path, pages: pl.DataFrame, *, wiki: str = "zhwiki"
+) -> tuple[pl.DataFrame, pl.DataFrame]:
+    """Read annual counts and prose trends for a cohort's exact heads.
+
+    Returns:
+        Annual rows and matching measured prose points. An unreadable
+        optional prose shard leaves the annual observations available.
+    """
+    years = [pl.DataFrame(schema=_YEARS)]
+    prose = [pl.DataFrame(schema=_PROSE_POINT)]
+    for shard, rows in _selected_annual(runtime, pages, wiki):
+        years.append(rows.select(*_YEARS))
+        with suppress(OSError, ValueError, pl.exceptions.PolarsError):
+            prose.append(_prose_points(runtime, shard, wiki, rows))
+    return pl.concat(years), pl.concat(prose)

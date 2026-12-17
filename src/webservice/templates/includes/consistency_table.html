@@ -1,7 +1,17 @@
 {% from "includes/consistency_action.html" import manual_edit_link, repair_button with context %}
 {% from "includes/popup_dialog.html" import popup with context %}
+{% from "includes/reader_components.html" import table_header with context %}
 {% if findings %}
-<div class="ui-table"><div class="ui-table__table-wrapper table-scroll" tabindex="0" role="region" aria-label="{{ table_label }}">
+<div class="ui-table"{% if table_key %} data-fragment-table-columns{% endif %}>
+{% if page_repair %}
+{% call table_header(table_label, table_key, path='/checks/') %}
+<div data-requires-script>
+  <button type="button" class="cdx-button cdx-button--action-progressive" data-consistency-open-page aria-describedby="consistency-userscript">{{ t.consistency.repair.open_page }}</button>
+  <span class="consistency-action-status" data-consistency-open-failure="{{ t.consistency.repair.open_page_failed }}" role="status"></span>
+</div>
+{% endcall %}
+{% elif table_key %}{{ table_header(table_label, table_key, path='/checks/') }}{% endif %}
+<div class="ui-table__table-wrapper table-scroll" tabindex="0" role="region" aria-label="{{ table_label }}">
   <table class="ui-table__table consistency-table numbered-table" data-no-pagination>
     <caption class="visually-hidden">{{ table_label }}</caption>
     <thead><tr><th scope="col" class="row-number">#</th><th scope="col">{{ t.quality_authorship.article }}</th><th scope="col">{{ t.consistency.repair.summary }}</th><th scope="col">{{ t.consistency.repair.action }}</th></tr></thead>
@@ -10,7 +20,8 @@
     {% set preview = finding.repair_preview %}
     {% set dialog_id = finding.heading_id ~ '-details' %}
     <tr id="{{ finding.heading_id }}">
-      <td class="ui-table__table__cell--align-number consistency-ordinal row-number">{{ (first_ordinal + loop.index0) | grouped_number }}</td>
+      {% if table_key %}<th scope="row" class="ui-table__table__cell--align-number consistency-ordinal row-number">{{ (first_ordinal + loop.index0) | grouped_number }}</th>
+      {% else %}<td class="ui-table__table__cell--align-number consistency-ordinal row-number">{{ (first_ordinal + loop.index0) | grouped_number }}</td>{% endif %}
       <th scope="row"><bdi lang="zh">{{ finding.article }}</bdi></th>
       <td><a href="#{{ dialog_id }}" data-consistency-detail aria-haspopup="dialog" aria-controls="{{ dialog_id }}">{{ preview.summary if preview else finding.description }}{% for related in finding.related %} · {{ related.description }}{% endfor %}</a></td>
       <td class="consistency-action-cell">

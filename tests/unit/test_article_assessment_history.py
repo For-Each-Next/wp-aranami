@@ -19,6 +19,7 @@ from wiki_fixtures import OfflineSite
 from data.articles import (
     assessment_facts,
     assessment_history as store,
+    quality_details,
     rating_history as proofs,
 )
 from shared.project_base import ALIASES_SCHEMA, ProjectBase
@@ -741,7 +742,84 @@ class ArticleAssessmentHistoryTests(TestCase):
         assert history.talk_page_id == 30
         assert [(span.status, span.raw_class) for span in history.spans] == [
             ("not-listed", None),
+            ("blank", None),
+        ]
+
+    def test_rebuild_marks_observed_automatic_grades(self) -> None:
+        """Keep automatic observations distinct from exact changes."""
+        members = _membership(10).with_columns(pl.lit("List").alias("grade"))
+        self._refresh(
+            members,
+            [
+                (20, _revision(10, 9, 4, "{{WPBS|1={{VG}}}}")),
+                (20, _revision(9, 8, 5, "{{VG|class=low}}")),
+                (20, _revision(8, 7, 6, "{{VG|class=substub}}")),
+                (20, _revision(7, 0, 7, "{{VG|class=d}}")),
+            ],
+            backfill=True,
+        )
+        history = store.load(self.runtime, 2)
+        assert history is not None
+        assert [(span.status, span.raw_class) for span in history.spans] == [
+            ("listed", "初"),
+            ("listed", "小作品"),
             ("listed", "未评"),
+            ("blank", None),
+        ]
+        archived = {}
+        for days, talk, grade in (
+            (3, 21, "丙"),
+            (2, 20, "小作品"),
+            (1, 20, "小作品"),
+        ):
+            captured = _day(days)
+            archived[captured.date()] = Mock(
+                manifest={"calculated_at": captured.isoformat()},
+                tables={
+                    "members": pl.DataFrame({
+                        "page_id": [2],
+                        "talk_page_id": [talk],
+                        "talk_page_rev": [10],
+                        "rev_id": [12],
+                        "page_namespace": [0],
+                        "page_is_redirect": [0],
+                        "pa_class": [grade],
+                    })
+                },
+            )
+        with (
+            patch.object(
+                store.project_data,
+                "snapshot_dates",
+                return_value=list(archived),
+            ),
+            patch.object(
+                store.project_data,
+                "read_snapshot",
+                side_effect=lambda _wiki, _project, day, **_: archived[day],
+            ),
+        ):
+            trends = quality_details.assessment_trends(
+                self.runtime,
+                {2: history},
+                members,
+                observed_at=_NOW,
+            )
+        spans = trends[2]["spans"]
+        assert [span["grade"] for span in spans] == [
+            "Start",
+            "Stub",
+            "Unassessed",
+            "Stub",
+            "List",
+        ]
+        assert [
+            (span["start"], span["end"])
+            for span in spans
+            if span.get("observation")
+        ] == [
+            (_day(2).isoformat(), _day(2).isoformat()),
+            (_NOW.isoformat(), _NOW.isoformat()),
         ]
 
     def test_snapshot_selection_and_cursor_are_fair(self) -> None:

@@ -22,6 +22,8 @@ class DykChanges:
     A repeat pass does not necessarily add an article. The optional
     membership counts retain observed additions and nominee departures;
     none means an older caller did not supply those observations.
+    Discussion entries retain the outcome field, article title and
+    verified local section target.
     """
 
     articles: int
@@ -32,6 +34,8 @@ class DykChanges:
     removed: tuple[str, ...]
     added_articles: int | None = None
     removed_nominees: int | None = None
+    discussions: tuple[tuple[str, str, str], ...] = ()
+    discussion_revision: int | None = None
 
 
 @dataclass(frozen=True)

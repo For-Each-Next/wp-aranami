@@ -607,7 +607,6 @@ def _activity(
         "latest_comment_at": comment[1] if comment else None,
         "latest_comment_by": comment[0] if comment else None,
         "comment_count": len(comments) if comments else None,
-        "section_bytes": len(str(code).encode("utf-8")),
         "participant_count": len(participants) if participants else None,
         "nominator": nominator,
     }
@@ -646,7 +645,6 @@ def _row(
         "latest_comment_by": activity.get("latest_comment_by"),
         "latest_comment_url": activity.get("latest_comment_url"),
         "comment_count": activity.get("comment_count"),
-        "section_bytes": activity.get("section_bytes"),
         "extract": activity.get("extract"),
         "participant_count": activity.get("participant_count"),
         "nominator": explicit_account(activity.get("nominator") or ""),
@@ -750,9 +748,6 @@ def _dyk_reviews(
                 | {
                     "ends_at": _review_end("dykc", started),
                     "result": _dyk_result(values, discussion),
-                    "section_bytes": len(
-                        (str(template) + str(discussion)).encode("utf-8"),
-                    ),
                     "nominator": values.get("nominator") or None,
                     "contributors": [_username(values["author"])]
                     if _username(values.get("author", ""))
@@ -1095,7 +1090,6 @@ def collect_reviews(  # ruff: ignore[too-many-arguments]
         "latest_comment_by",
         "latest_comment_url",
         "comment_count",
-        "section_bytes",
         "source_revision",
     )
     links = ReplyLinkCache(

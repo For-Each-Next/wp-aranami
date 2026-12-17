@@ -102,11 +102,11 @@ The white **Edit manually** button opens the wiki editor in a new tab.
    available for complete suggestions. Check numbered replacements before
    removing obsolete fields or standalone `DYKtalk` and `ITNtalk` notices.
    Multiple active history templates need manual review.
-4. For **Prepared edit**, use **Get the Aranami script** to install or
-   update the Tampermonkey script from `/consistency-repair.user.js`, then
+4. For **Prepared edit**, use **Get aranami-helper** to install or
+   update the Tampermonkey script from `/aranami-helper.user.js`, then
    reload checks. **Repair** opens one Chinese Wikipedia source editor.
-   **Open repairs on this page** opens background tabs for eligible rows
-   on the displayed history page only. Review each diff separately.
+   **Repair this page** in the history table header opens background tabs
+   for eligible rows on the displayed page. Review each diff separately.
 5. Check the article, talk page, complete diff and attributed summary.
    The script presses MediaWiki's **Show changes** button. Publication
    requires a separate decision in Wikipedia. Close the tab to discard
@@ -121,7 +121,7 @@ numeric and named fields still follow the checked plan. Comments count
 as content. A nonempty positional value with surrounding whitespace
 still requires manual review because naming it would trim that text.
 
-[The userscript](../../frontend/consistency-repair.js) reads a compressed
+[The userscript](../../frontend/aranami-helper.js) reads a compressed
 packet embedded in the selected button. It stores the packet under a
 single-use ticket for under ten minutes and passes the ticket in the URL
 fragment. The talk-page target is the Chinese Wikipedia section 0 source editor
@@ -130,6 +130,11 @@ revision, timestamp, available page IDs, original text and empty summary
 before filling fields. A stale base, existing draft, missing editor or
 invalid ticket stops the handoff. Preserve any draft and use the manual
 review link if needed.
+
+The prepared summary for a userscript handoff ends with the
+`[[toolforge:aranami|🌀]]` attribution. The proposal and the native
+editor use the same summary within MediaWiki's 255-byte UTF-8 limit.
+Aranami applies the current attribution when serving retained proposals.
 
 ### Verify a project list diff
 
@@ -160,6 +165,15 @@ changes only the target of the checked link and preserves any explicit
 label. Check the one-row change and attributed operation summary in
 **Show changes**. The script leaves nomination and former-content
 sections untouched and never saves the edit.
+
+The default summary starts with `+[[Article]]` for an addition,
+`-[[Article]]` for a removal, or the old and new links for a redirect.
+Include an anchored review link when the dashboard retains one
+compatible signed decision for the same subject and grade. The decision
+must precede the finding. For a removal it must follow the recorded list
+entry date. For an addition with a known entry date it must match that
+date. When the review is unavailable or ambiguous, the summary uses
+the article change and attribution.
 
 ## Trace a missing action
 

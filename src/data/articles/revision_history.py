@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from dataclasses import replace
 from typing import TYPE_CHECKING
 
 import polars as pl
@@ -29,7 +30,7 @@ if TYPE_CHECKING:
     from typing import BinaryIO
 
 _LOG = logging.getLogger(__name__)
-_SCHEMA = {
+_LEGACY_SCHEMA = {
     "revision_id": pl.Int64,
     "timestamp": pl.Datetime("us", "UTC"),
     "parent_id": pl.Int64,
@@ -39,10 +40,12 @@ _SCHEMA = {
     "minor": pl.Boolean,
     "source_bytes": pl.Int64,
 }
+_SCHEMA = {**_LEGACY_SCHEMA, "user_hidden": pl.Boolean}
 _MAX_REVISIONS = 50_000
 _MAX_BYTES = 16 * 1024 * 1024
 SHARDS = 256
-_CONTRACT = "public-article-history:1"
+_LEGACY_CONTRACT = "public-article-history:1"
+_CONTRACT = "public-article-history:2"
 _READS = FileReadCache[pl.DataFrame](
     max_bytes=_MAX_BYTES,
     size=lambda frame: int(frame.estimated_size()),
@@ -106,6 +109,7 @@ def _validate(frame: pl.DataFrame) -> None:
             | (pl.col("source_bytes") < 0)
             | (~pl.col("text_visible") & pl.col("source_bytes").is_not_null())
             | (pl.col("user").is_null() & pl.col("user_id").is_not_null())
+            | (pl.col("user_hidden") & pl.col("user").is_not_null())
         ).height
     ):
         message = "Invalid public article history."
@@ -127,13 +131,13 @@ def read(runtime: Path, wiki: str, page_id: int) -> pl.DataFrame:
         frame, metadata = read_table(
             path, stream, max_rows=_MAX_REVISIONS, max_bytes=_MAX_BYTES
         )
+        legacy = frame.schema == pl.Schema(_LEGACY_SCHEMA)
         validate_parquet_metadata(
             metadata,
             frame,
-            contract=_CONTRACT,
+            contract=_LEGACY_CONTRACT if legacy else _CONTRACT,
             allow_legacy=False,
         )
-        _validate(frame)
         if (
             metadata.get("wiki") != wiki
             or metadata.get("page_id") != str(page_id)
@@ -141,6 +145,17 @@ def read(runtime: Path, wiki: str, page_id: int) -> pl.DataFrame:
         ):
             message = "Incorrect article history identity or digest."
             raise ValueError(message)
+        if legacy:
+            frame = frame.with_columns(
+                pl
+                .when(
+                    pl.col("text_visible")
+                    & (pl.col("user").str.strip_chars().str.len_bytes() > 0)
+                )
+                .then(pl.lit(value=False))
+                .alias("user_hidden")
+            )
+        _validate(frame)
         return frame.with_columns(public_actor("user", "user_id"))
 
     try:
@@ -260,7 +275,16 @@ def update(
                 runtime, wiki, {page_id}, reset=True
             )
         elif current[: len(previous)] != previous:
-            _retire(runtime, wiki, page_id, previous, current)
+            # Confirming a previously unknown actor is simply absent
+            # preserves the earlier attribution result.
+            comparable = [
+                replace(row, user_hidden=False)
+                if row.user_hidden is None and row.text_visible
+                else row
+                for row in previous
+            ]
+            if current[: len(previous)] != comparable:
+                _retire(runtime, wiki, page_id, previous, current)
         _replace(path, wiki, page_id, frame)
         return current
 

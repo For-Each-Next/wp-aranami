@@ -45,6 +45,8 @@ test("forwards native navigations and serves compatibility assets and live socke
     const bundle = "document.title = 'Aranami';\n".repeat(200);
     const digest = createHash("sha256").update(bundle).digest("hex");
     writeFileSync(join(assets, "app.js"), bundle);
+    const userscript = "// ==UserScript==\n// @name aranami-helper\n// ==/UserScript==\n";
+    writeFileSync(join(assets, "aranami-helper.user.js"), userscript);
     const images = join(assets, "assets/images");
     mkdirSync(images, { recursive: true });
     const bitmapSvgs = ["aranami-wordmark.svg", "aranami.svg", "favicon.svg"];
@@ -122,6 +124,13 @@ test("forwards native navigations and serves compatibility assets and live socke
     assert.equal(await head.text(), "");
     const unchanged = await fetch(base + "/app.js", { headers: { "If-None-Match": etag } });
     assert.equal(unchanged.status, 304);
+    const currentScript = await fetch(base + "/aranami-helper.user.js");
+    const legacyScript = await fetch(base + "/consistency-repair.user.js");
+    assert.equal(currentScript.status, 200);
+    assert.equal(legacyScript.status, 200);
+    assert.equal(legacyScript.headers.get("etag"), currentScript.headers.get("etag"));
+    assert.equal(await legacyScript.text(), userscript);
+    assert.equal(await currentScript.text(), userscript);
     for (const name of bitmapSvgs) {
         const bitmap = await fetch(base + "/assets/images/" + name);
         assert.equal(bitmap.status, 200);
@@ -215,7 +224,7 @@ test("retains exact supported asset versions across a source promotion", async (
     }
     const receipt = join(backup, "app.before");
     symlinkSync(previous, receipt);
-    const names = ["app.js", "codex.css", "consistency-repair.user.js"];
+    const names = ["app.js", "codex.css", "aranami-helper.user.js"];
     const digest = content =>
         createHash("sha256").update(content).digest("hex");
     const older = new Map();
@@ -266,7 +275,8 @@ test("retains exact supported asset versions across a source promotion", async (
         assert.equal(await old.text(), content);
     }
     for (const path of [
-        oldUrl("consistency-repair.user.js"),
+        oldUrl("aranami-helper.user.js"),
+        `/consistency-repair.user.js?v=${digest(older.get("aranami-helper.user.js"))}`,
         "/app.js?v=missing",
         oldUrl("app.js") + "&v=extra",
     ]) {
@@ -304,7 +314,7 @@ test("looks past an identical preceding asset for its retained digest", async (c
     const runtime = mkdtempSync(join(tmpdir(), "aranami-asset-versions-"));
     context.after(() => rmSync(runtime, { recursive: true }));
     const publicAssets = "src/webservice/public_html";
-    const names = ["app.js", "codex.css", "consistency-repair.user.js", "page.js"];
+    const names = ["app.js", "codex.css", "aranami-helper.user.js", "page.js"];
     const digest = body => createHash("sha256").update(body).digest("hex");
     const contents = label => Object.fromEntries(
         names.map(name => [name, `${label} ${name}`]),
@@ -351,7 +361,7 @@ test("looks past an identical preceding asset for its retained digest", async (c
     const retained = await requestAsset();
     assert.equal(await retained("app.js", legacy["app.js"]), legacy["app.js"]);
     assert.equal(await retained("codex.css", legacy["codex.css"]), legacy["codex.css"]);
-    for (const name of ["consistency-repair.user.js", "page.js"]) {
+    for (const name of ["aranami-helper.user.js", "page.js"]) {
         assert.equal(await retained(name, legacy[name]), "forwarded");
     }
 

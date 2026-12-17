@@ -4,6 +4,13 @@
     line-height: 1.8;
 }
 
+.translation-nav {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--spacing-50) var(--spacing-100);
+    margin-block: var(--spacing-100);
+}
+
 .translation-index,
 .translation :is(ol, ul) {
     padding-inline-start: var(--spacing-150);

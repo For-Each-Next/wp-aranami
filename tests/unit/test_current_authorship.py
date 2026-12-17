@@ -14,13 +14,17 @@ from unittest.mock import Mock, patch
 
 import polars as pl
 
+from data import revision_invalidations
 from data.articles import (
     authorship_store,
     current_authorship as store,
     rating_history as assessment_inference,
 )
+from data.parquet_preview import preview_path
+from data.paths import artifact_path
 from data.reports import ReportResult, ReportStore
 from data.revisions import RevisionStore
+from data.runtime.dataset_updates import public_path
 from shared.sources.quarry.revisions import ArticleRevision
 from shared.sources.revisions import RevisionContent
 from tasks.articles import current_authorship as collector, local_authorship
@@ -202,12 +206,96 @@ class CurrentAuthorshipStoreTests(TestCase):
                 )
         assert store.load(runtime)["evidence"].equals(original)
 
+    def test_invalid_edit_counts_preserve_previous_observation(self) -> None:
+        """Require one positive count per distinct public editor."""
+        runtime = Path(self.enterContext(TemporaryDirectory()))
+        targets = pl.DataFrame(
+            [(1, 30, "Game 1", "B", _NOW)],
+            schema=store.TARGET_SCHEMA,
+            orient="row",
+        )
+        original = pl.DataFrame(
+            [(1, 30, ["Author", "Minor"], [3, 1])],
+            schema=store.EDITOR_SCHEMA,
+            orient="row",
+        )
+        store.checkpoint(runtime, targets=targets, editors=original)
+        for names, counts in (
+            (["Author", "Minor"], [3]),
+            (["Author", "Minor"], [0, 1]),
+            (["Author", "Minor"], [None, 1]),
+            (["Author", "Author"], [3, 1]),
+        ):
+            with (
+                self.subTest(names=names, counts=counts),
+                self.assertRaisesRegex(ValueError, "editors or counts"),
+            ):
+                store.checkpoint(
+                    runtime,
+                    editors=pl.DataFrame(
+                        [(1, 30, names, counts)],
+                        schema=store.EDITOR_SCHEMA,
+                        orient="row",
+                    ),
+                )
+        assert store.load(runtime)["editors"].equals(original)
+
+    def test_editor_counts_expire_on_restriction_and_rollback(self) -> None:
+        """Bind counts to the primary generation and epoch."""
+        runtime = Path(self.enterContext(TemporaryDirectory()))
+        primary = ReportStore(runtime / "data/parsed", flat_name="authorship")
+        key = "articles/current-authorship/b-class"
+        targets = pl.DataFrame(
+            [(1, 30, "Game 1", "B", _NOW)],
+            schema=store.TARGET_SCHEMA,
+            orient="row",
+        )
+        editors = pl.DataFrame(
+            [(1, 30, ["Author"], [3])],
+            schema=store.EDITOR_SCHEMA,
+            orient="row",
+        )
+        store.checkpoint(runtime, targets=targets, editors=editors)
+        legacy = primary.read(key)
+        assert legacy is not None
+        assert legacy.tables["editors"].equals(editors.drop("edit_counts"))
+        assert store.load(runtime)["editors"].equals(editors)
+
+        sidecar = ReportStore(runtime / "state").read("article-editor-counts")
+        assert sidecar is not None
+        path = artifact_path(sidecar.path, "editors.parquet")
+        with self.assertRaisesRegex(ValueError, "public Parquet"):
+            preview_path(path.relative_to(runtime).as_posix())
+        assert public_path(path, runtime) is None
+
+        old_epoch = revision_invalidations.restriction_identity(runtime)
+        revision_invalidations.notify(runtime)
+        store.checkpoint(runtime, editors=editors, editor_epoch=old_epoch)
+        assert store.load(runtime)["editors"].rows() == [
+            (1, 30, ["Author"], None)
+        ]
+
+        store.checkpoint(runtime, editors=editors)
+        assert store.load(runtime)["editors"].equals(editors)
+        primary.write(
+            key,
+            ReportResult(family="current-authorship", tables=legacy.tables),
+            "",
+            run_id="a" * 32,
+            started_at=dt.datetime.now(dt.UTC) + dt.timedelta(seconds=1),
+            target={"site": "zhwiki"},
+        )
+        assert store.load(runtime)["editors"].rows() == [
+            (1, 30, ["Author"], None)
+        ]
+
     @staticmethod
     def test_score_versions_invalidate_only_dependent_results() -> None:
         """Preserve scores with matching dependency versions."""
         with TemporaryDirectory() as temporary:
             runtime = Path(temporary)
             tables = store.empty_tables()
+            tables["editors"] = tables["editors"].drop("edit_counts")
             tables["evidence"] = pl.concat([
                 _evidence(1, 31),
                 _evidence(2, 32).with_columns(
@@ -266,7 +354,7 @@ class CurrentAuthorshipStoreTests(TestCase):
                 orient="row",
             )
             editors = pl.DataFrame(
-                [(1, 31, ["Original"]), (2, 32, ["Stable"])],
+                [(1, 31, ["Original"], [2]), (2, 32, ["Stable"], [1])],
                 schema=store.EDITOR_SCHEMA,
                 orient="row",
             )
@@ -540,6 +628,7 @@ class CurrentAuthorshipBackfillTests(TestCase):
         ):
             runtime = Path(temporary)
             tables = store.empty_tables()
+            tables["editors"] = tables["editors"].drop("edit_counts")
             legacy = tables["evidence"] = _evidence().drop("contribution_days")
             ReportStore(runtime / "data/parsed", flat_name="authorship").write(
                 "articles/current-authorship/b-class",
@@ -667,7 +756,7 @@ class CurrentAuthorshipCollectionTests(TestCase):
                 "editor_observations",
                 side_effect=lambda _site, heads, **_options: pl.DataFrame(
                     [
-                        (page, revision, ["Editor"])
+                        (page, revision, ["Editor"], [1])
                         for page, revision in heads.items()
                     ],
                     schema=store.EDITOR_SCHEMA,
@@ -746,6 +835,7 @@ class CurrentAuthorshipCollectionTests(TestCase):
                         page_id,
                         revision,
                         [] if page_id == 4 else ["Minor editor"],
+                        [] if page_id == 4 else [4],
                     )
                     for page_id, revision in heads.items()
                     if page_id != 1
@@ -778,9 +868,9 @@ class CurrentAuthorshipCollectionTests(TestCase):
             ]
             tables = store.load(runtime, include_editor_attempts=True)
             assert tables["editors"].sort("page_id").rows() == [
-                (2, 32, ["Minor editor"]),
-                (3, 33, ["Minor editor"]),
-                (4, 34, []),
+                (2, 32, ["Minor editor"], [4]),
+                (3, 33, ["Minor editor"], [4]),
+                (4, 34, [], []),
             ]
             assert tables["editor_attempts"].select(
                 "page_id", "unavailable"
@@ -801,7 +891,7 @@ class CurrentAuthorshipCollectionTests(TestCase):
             ).sort("page_id").rows() == [(2, 42), (3, 33), (4, 34)]
 
     def test_public_editor_retry_does_not_block_later_heads(self) -> None:
-        """Defer a failed read until the backed-off retry is due."""
+        """Keep legacy names during a failed count read until retry."""
         membership = _membership(
             ((1, 31, "乙"), (2, 32, "乙")),
         ).with_columns(pl.col("page_title").alias("full_title"))
@@ -815,6 +905,25 @@ class CurrentAuthorshipCollectionTests(TestCase):
             patch.object(collector, "dt", clock),
         ):
             runtime = Path(temporary)
+            tables = store.empty_tables()
+            tables["targets"] = pl.DataFrame(
+                [(1, 31, "Game 1", "B", _NOW), (2, 32, "Game 2", "B", _NOW)],
+                schema=store.TARGET_SCHEMA,
+                orient="row",
+            )
+            tables["editors"] = pl.DataFrame(
+                [(1, 31, ["Saved editor"], None)],
+                schema=store.EDITOR_SCHEMA,
+                orient="row",
+            ).drop("edit_counts")
+            ReportStore(runtime / "data/parsed", flat_name="authorship").write(
+                "articles/current-authorship/b-class",
+                ReportResult(family="current-authorship", tables=tables),
+                "",
+                run_id="c" * 32,
+                started_at=_NOW,
+                target={"site": "zhwiki"},
+            )
             options = {
                 "runtime": runtime,
                 "time_budget": 10,
@@ -827,9 +936,9 @@ class CurrentAuthorshipCollectionTests(TestCase):
                 collector.refresh_article_editor_histories(
                     Mock(), membership, **options
                 )
-            assert store.load_editor_attempts(runtime)[
-                "unavailable"
-            ].to_list() == [False]
+            saved = store.load(runtime, include_editor_attempts=True)
+            assert saved["editors"].rows() == [(1, 31, ["Saved editor"], None)]
+            assert saved["editor_attempts"]["unavailable"].to_list() == [False]
             self.editor_lookup.side_effect = lookup
             collector.refresh_article_editor_histories(
                 Mock(), membership, **options
@@ -841,6 +950,10 @@ class CurrentAuthorshipCollectionTests(TestCase):
             )
             assert self.editor_lookup.call_args.args[1] == {1: 31}
             assert store.load_editor_attempts(runtime).is_empty()
+            assert store.load(runtime)["editors"].sort("page_id").rows() == [
+                (1, 31, ["Editor"], [1]),
+                (2, 32, ["Editor"], [1]),
+            ]
 
     def test_creator_checks_prioritize_new_heads_and_revisit_old_checks(
         self,

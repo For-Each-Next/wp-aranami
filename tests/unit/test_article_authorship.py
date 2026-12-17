@@ -13,6 +13,7 @@ import polars as pl
 
 from data.articles import revision_history
 from shared.article_revision import ArticleRevision
+from shared.support.parquet import frame_digest, parquet_metadata
 from tasks.articles import source_history
 
 _LISTED = dt.datetime(2026, 11, 10, 12, tzinfo=dt.UTC)
@@ -87,10 +88,16 @@ class SharedArticleHistoryTests(TestCase):
             assert source_history.creator_observations(
                 self.site, {7: 4}, runtime=self.runtime
             ).rows() == [(7, 4, None)]
-            for head, editors in [(2, []), (4, ["Third"])]:
+            for head, editors, counts in [(2, [], []), (4, ["Third"], [1])]:
                 assert source_history.editor_observations(
                     self.site, {7: head}, runtime=self.runtime
                 ).rows() == [(7, head, editors)]
+                assert source_history.editor_observations(
+                    self.site,
+                    {7: head},
+                    runtime=self.runtime,
+                    include_edit_counts=True,
+                ).rows() == [(7, head, editors, counts)]
             blank = replace(history[-1], revision_id=5, parent_id=4, user="")
             public = replace(
                 blank, revision_id=6, parent_id=5, user="192.0.2.1"
@@ -106,6 +113,12 @@ class SharedArticleHistoryTests(TestCase):
             assert source_history.editor_observations(
                 self.site, {7: 6}, runtime=self.runtime
             ).rows() == [(7, 6, ["192.0.2.1", "Third"])]
+            assert source_history.editor_observations(
+                self.site,
+                {7: 6},
+                runtime=self.runtime,
+                include_edit_counts=True,
+            ).rows() == [(7, 6, ["192.0.2.1", "Third"], [1, 1])]
 
     def test_editor_batches_prime_only_missing_public_histories(self) -> None:
         """Reuse editor batches for attribution and creation."""
@@ -149,6 +162,61 @@ class SharedArticleHistoryTests(TestCase):
                 self.site, 8, 12, runtime=self.runtime
             ) == [fresh]
             fetch.assert_called_once_with(self.site, {8: 12})
+
+    def test_refresh_legacy_null_actor_only_when_replay_needs_it(self) -> None:
+        """Keep public history readable before a suppression recheck."""
+        wiki = "zhwiki"
+        history = revision_history.read(self.runtime, wiki, 7)
+        legacy = (
+            history
+            .head(2)
+            .drop("user_hidden")
+            .with_columns(
+                pl
+                .when(pl.col("revision_id") == 1)
+                .then(pl.col(key))
+                .alias(key)
+                for key in ("user", "user_id")
+            )
+        )
+        legacy.write_parquet(
+            revision_history.path_for(self.runtime, wiki, 7),
+            metadata=parquet_metadata(
+                legacy,
+                contract="public-article-history:1",
+                metadata={
+                    "wiki": wiki,
+                    "page_id": "7",
+                    "sha256": frame_digest(legacy),
+                },
+            ),
+        )
+        observed = revision_history.read(self.runtime, wiki, 7)
+        assert observed["user_hidden"].to_list() == [False, None]
+        assert source_history.editor_observations(
+            self.site, {7: 2}, runtime=self.runtime
+        ).rows() == [(7, 2, ["Original"])]
+        fresh = [
+            ArticleRevision(**row, comment=None)
+            for row in observed.iter_rows(named=True)
+        ]
+        fresh[1] = replace(fresh[1], user_hidden=True)
+        with patch.object(
+            source_history, "article_replay_history", return_value=fresh
+        ) as lookup:
+            assert (
+                source_history.article_history(
+                    self.site, 7, 2, runtime=self.runtime
+                )
+                == fresh
+            )
+            assert (
+                source_history.article_history(
+                    self.site, 7, 2, runtime=self.runtime
+                )
+                == fresh
+            )
+            lookup.assert_called_once_with(self.site, 7, 2)
 
     def test_missing_or_different_history_requires_a_fresh_cutoff(
         self,

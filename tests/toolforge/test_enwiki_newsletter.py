@@ -151,6 +151,34 @@ class EnglishNewsletterTests(unittest.TestCase):
             == HTTPStatus.BAD_REQUEST
         )
 
+    def test_issue_navigation_follows_archive_order(self) -> None:
+        """Link adjacent issues above and below the text."""
+        archive = _sample()
+        [issue] = archive["issues"]
+        earlier = "20080409"
+        later = "20131107"
+        archive["issues"] = [
+            dict(issue, date=earlier, status="published"),
+            issue,
+            dict(issue, date=later, status="unreleased"),
+        ]
+        self.publish(archive)
+        menus = 2
+        middle = self.client.get(f"{_ISSUE}?lang=zh-hans").text
+        assert middle.count('aria-label="简讯导航"') == menus
+        for link in (
+            f'href="{_ROUTE}{earlier}/" rel="prev">上期</a>',
+            f'href="{_ROUTE}#issue-{_KEY}">目录</a>',
+            f'href="{_ROUTE}{later}/" rel="next">下期</a>',
+        ):
+            assert middle.count(link) == menus
+        first = self.client.get(f"{_ROUTE}{earlier}/?lang=en").text
+        assert 'rel="prev"' not in first
+        assert first.count(f'href="{_ISSUE}" rel="next">Next</a>') == menus
+        last = self.client.get(f"{_ROUTE}{later}/?lang=zh-hant").text
+        assert 'rel="next"' not in last
+        assert last.count(f'href="{_ROUTE}#issue-{later}">目錄</a>') == menus
+
     def test_replacement_and_invalid_inputs(self) -> None:
         """Reject stale, partial, unsafe or ambiguous uploads."""
         unavailable = HTTPStatus.SERVICE_UNAVAILABLE

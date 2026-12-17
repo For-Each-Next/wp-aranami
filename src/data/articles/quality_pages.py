@@ -45,10 +45,11 @@ _MAX_PAGE_ID = (1 << 63) - 1
 _MAX_CACHED_BYTES = 64 * 1024 * 1024
 _MAX_CACHED_BUNDLES = 8
 AUTHOR_DETAIL_NAME = re.compile(
-    r"author-[1-9][0-9]{0,9}(?:-significant)?\.html",
+    r"author-[1-9][0-9]{0,9}(?:-significant(?:-articles)?)?\.html",
 )
 HASHED_AUTHOR_DETAIL_NAME = re.compile(
-    r"author-quality-author-[1-9][0-9]*(?:-significant)?-[0-9a-f]{64}\.html",
+    r"author-quality-author-[1-9][0-9]*(?:-significant(?:-articles)?)?"
+    r"-[0-9a-f]{64}\.html",
 )
 _PACKED_RESOURCE_PREFIX = "zlib:"
 _METADATA_NAME = re.compile(r"metadata-[0-9a-f]{64}\.json")

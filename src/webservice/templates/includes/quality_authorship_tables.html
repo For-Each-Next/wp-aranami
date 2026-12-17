@@ -136,12 +136,12 @@
 {%- endif -%}
 {%- endmacro %}
 
-{% macro weighted_cell(row, unit=none) -%}
-{% if row.weighted_contribution is defined %}<td data-weighted-contribution data-sort="{{ row.weighted_contribution if row.weighted_contribution is not none else '' }}" class="analysis-number">{{ contribution_measurement(row.weighted_contribution_label, row.weighted_contribution, unit) }}</td>{% endif %}
+{% macro weighted_cell(row) -%}
+{% if row.weighted_contribution is defined %}<td data-weighted-contribution data-sort="{{ row.weighted_contribution if row.weighted_contribution is not none else '' }}" class="analysis-number">{{ row.weighted_contribution_label }}</td>{% endif %}
 {%- endmacro %}
 
 {% macro quality_article_cells(article, number, show_contributors=true, show_counterpart=false, show_daily_views=false) -%}
-<td class="analysis-number">{{ number }}</td>
+<th scope="row" class="analysis-number">{{ number }}</th>
 <td data-sort="{{ article.title_label }}">{{ quality_article_link(article) }}{{ detail_info(article.article_popup_id, article.article_popup_title, article.article_detail_url) }}{% if article.counterpart_url %}<a href="{{ article.counterpart_url }}" class="article-query-counterpart" lang="en">{{ article.counterpart_label }}</a>{% endif %}</td>
 <td data-sort="{{ article.grade_order }}">{{ assessment_label(article.grade_label, article.grade_color) }}</td>
 <td data-sort="{{ article.importance_order }}">{{ assessment_label(article.importance_label, article.importance_color) }}</td>
@@ -167,7 +167,7 @@
 {% if show_contributors %}
 {% set details = article.details or article.popup or {} %}
 {% for date in (details.created, details.latest) %}
-<td data-sort="{{ date.sort | default(date.value) if date else '' }}">{% if date %}<time datetime="{{ date.value }}">{{ date.label }}</time>{% else %}—{% endif %}</td>
+<td data-sort="{{ date.sort | default(date.value) if date else '' }}">{% if date %}<time datetime="{{ date.value }}">{{ date.table_label | default(date.label) }}</time>{% else %}—{% endif %}</td>
 {% endfor %}
 {% for editor in (article.creator, article.last_editor) %}
 <td data-sort="{{ editor.label if editor else '' }}">{% if editor and editor.url %}<a href="{{ editor.url }}">{{ editor.label }}</a>{% else %}{{ editor.label if editor else '—' }}{% endif %}</td>
@@ -185,10 +185,10 @@
 </tr>
 {% endmacro %}
 
-{% macro article_authorship(article) %}
+{% macro article_authorship(article, show_revision=true) %}
 {% if not article.authorship.available %}<p class="notice">{{ t.quality_analysis.authorship_unavailable }}</p>{% else %}
-{% if article.authorship.range_end %}<p class="analysis-authorship-evidence"><a href="{{ article.authorship.range_end.url }}">{{ t.quality_analysis.attributed_revision }}</a></p>{% endif %}
-<div class="table-scroll" tabindex="0" role="region" aria-label="{{ article.authorship_popup_title }}"><table class="analysis-editor-table" data-no-pagination><thead><tr><th scope="col">#</th><th scope="col">{{ t.quality_analysis.author_filter }}</th><th scope="col" title="{{ t.quality_analysis.editor_characters_hint }}">{{ t.quality_analysis.editor_characters }}</th><th scope="col" title="{{ t.quality_analysis.editor_bytes_hint }}">{{ t.quality_analysis.editor_bytes }}</th><th scope="col">{{ t.quality_analysis.editor_share }}</th></tr></thead><tbody>{% for author in article.authorship.editors %}{{ editor_row(author, loop.index) }}{% else %}<tr><td colspan="5">{{ t.quality_analysis.no_top_editors }}</td></tr>{% endfor %}{% for summary in article.authorship.summary_rows %}{{ editor_row(summary, summary.index) }}{% endfor %}</tbody></table></div>
+{% if show_revision and article.authorship.range_end %}<p class="analysis-authorship-evidence"><a href="{{ article.authorship.range_end.url }}">{{ t.quality_analysis.attributed_revision }}</a></p>{% endif %}
+<div class="table-scroll" tabindex="0" role="region" aria-label="{{ article.authorship_popup_title }}"><table class="analysis-editor-table" data-no-pagination><caption class="visually-hidden">{{ article.authorship_popup_title }}</caption><thead><tr><th scope="col">#</th><th scope="col">{{ t.quality_analysis.author_filter }}</th><th scope="col" title="{{ t.quality_analysis.editor_characters_hint }}">{{ t.quality_analysis.editor_characters }}</th><th scope="col" title="{{ t.quality_analysis.editor_bytes_hint }}">{{ t.quality_analysis.editor_bytes }}</th><th scope="col">{{ t.quality_analysis.editor_share }}</th></tr></thead><tbody>{% for author in article.authorship.editors %}{{ editor_row(author, loop.index) }}{% else %}<tr><td colspan="5">{{ t.quality_analysis.no_top_editors }}</td></tr>{% endfor %}{% for summary in article.authorship.summary_rows %}{{ editor_row(summary, summary.index) }}{% endfor %}</tbody></table></div>
 {% endif %}
 {% endmacro %}
 
@@ -213,7 +213,7 @@
 {% endmacro %}
 
 {% macro detail_time(value) -%}
-{% if value %}<time datetime="{{ value.value }}">{{ value.label }}</time>{% else %}{{ t.data.unknown }}{% endif %}
+{% if value %}{% if value.url %}<a href="{{ value.url }}">{% endif %}<time datetime="{{ value.value }}">{{ value.label }}</time>{% if value.url %}</a>{% endif %}{% else %}{{ t.data.unknown }}{% endif %}
 {%- endmacro %}
 
 {% macro article_details_dialog(article, return_to, opened=false) %}
@@ -228,12 +228,12 @@
     <dt>{{ t.quality_analysis.prose }}</dt><dd>{{ prose_measurement(details.characters_label, details.prose_characters) }}</dd>
     <dt>{{ t.quality_analysis.source_size }}</dt><dd>{{ size_measurement(details.source_label, details.source_bytes) }}</dd>
   </dl>
-  {% if article.source_wiki != 'enwiki' %}{{ edit_activity(details.activity, article.page_id, details.history) }}{% elif details.activity or details.history %}{{ edit_activity(details.activity, article.page_id, details.history | default(none)) }}{% endif %}
+  {% if details.activity or details.history %}{{ edit_activity(details.activity, article.page_id, details.history | default(none)) }}{% endif %}
 </div>
-{% if article.talk_url %}<p><a href="{{ article.talk_url }}">{{ t.activity.link.talk }}</a>{% if article.revision_url %} · <a href="{{ article.revision_url }}">{{ t.reports.source.revision.format(value=article.revision_id) }}</a>{% endif %}</p>{% endif %}
+{% if article.talk_url %}<p><a href="{{ article.talk_url }}">{{ t.activity.link.talk }}</a></p>{% endif %}
 <section class="analysis-article-contributors">
   <h4>{{ t.quality_analysis.significant_contributors }}</h4>
-  {{ article_authorship(article) }}
+  {{ article_authorship(article, show_revision=false) }}
 </section>
 {% endcall %}
 {% endif %}
@@ -259,7 +259,6 @@
   </dl>
   </section>
 </div>
-<h4>{{ t.quality_authorship.significant_article_list }}</h4>
 {% endmacro %}
 
 {% macro author_statistics(articles, title, dialog_id, unfiltered=false) %}
@@ -281,14 +280,21 @@
 {% endfor %}</div>
 {% endmacro %}
 
-{% macro quality_author_row(author, number=none) %}
+{% macro author_count_cell(count, display, id, url=none, significant=false) -%}
+<td data-sort="{{ count if count is not none else '' }}" class="analysis-number"{% if significant %} data-significant-count{% endif %}>{% if count is not none %}<a href="{{ url or ('#' ~ id) }}"{% if url %} data-quality-detail="{{ id }}" data-loading="{{ t.quality_analysis.loading_details }}" data-load-failed="{{ t.quality_analysis.details_failed }}"{% endif %} aria-controls="{{ id }}" aria-haspopup="dialog">{{ article_count(display) }}</a>{% else %}{{ t.data.unknown }}{% endif %}</td>
+{%- endmacro %}
+
+{% macro quality_author_row(author, number=none, chinese=true) %}
 <tr data-matrix-author="{{ author.name }}"{% if author.default_selected is defined and not author.default_selected %} hidden data-cohort="0"{% endif %}{% if author.page_ids is defined %} data-page-ids='{{ author.page_ids | tojson }}'{% endif %}{% if author.contributions is defined %} data-author-contributions='{{ author.contributions | tojson }}'{% endif %}>
-  <td class="analysis-number">{{ number if number is not none else author.number }}</td>
+  <th scope="row" class="analysis-number">{{ number if number is not none else author.number }}</th>
   <td data-sort="{{ author.name }}"><a href="{{ author.url }}">{{ author.name }}</a>{{ detail_info(author.significant_popup_id, author.info_title, author.significant_detail_url, significant=true) }}</td>
-  <td data-sort="{{ author.credit }}" class="analysis-number"><a href="{{ author.detail_url or ('#' ~ author.popup_id) }}"{% if author.detail_url %} data-quality-detail="{{ author.popup_id }}" data-loading="{{ t.quality_analysis.loading_details }}" data-load-failed="{{ t.quality_analysis.details_failed }}"{% endif %} aria-controls="{{ author.popup_id }}" aria-haspopup="dialog">{{ article_count(author) }}</a></td>
+  {{ author_count_cell(author.credit, author, author.popup_id, author.detail_url) }}
   <td data-contributed-prose data-sort="{{ author.contributed_prose if author.contributed_prose is not none else '' }}" class="analysis-number">{{ contribution_measurement(author.contributed_prose_label, author.contributed_prose, t.quality_analysis.contribution_unit) }}</td>
   <td data-contributed-bytes data-sort="{{ author.contributed_bytes if author.contributed_bytes is not none else '' }}" class="analysis-number">{{ size_measurement(author.contributed_bytes_label, author.contributed_bytes) }}</td>
   <td data-sort="{{ author.last_active.value if author.last_active else '' }}">{% if author.last_active %}<a href="{{ author.contributions_url }}"><time datetime="{{ author.last_active.value }}" title="{{ author.last_active.title }}">{{ author.last_active.label }}</time></a>{{ measurement_unit(author.last_active.age) }}{% else %}<span class="context">{{ t.data.unknown }}</span>{% endif %}</td>
-  {{ weighted_cell(author, t.quality_authorship.weighted_unit) }}
+  {{ weighted_cell(author) }}
+  {% if author.edit_count is defined %}<td data-author-edit-count data-sort="{{ author.edit_count if author.edit_count is not none else '' }}" class="analysis-number">{{ author.edit_count_label }}</td>{% endif %}
+  {% if chinese %}{{ author_count_cell(author.significant_count | default(none), author.significant_count_display, author.significant_popup_id ~ '-articles', author.selected_significant_detail_url, significant=true) }}{% endif %}
+  {% if chinese %}<td data-author-edited-articles data-sort="{{ author.edited_article_count if author.edited_article_count is defined and author.edited_article_count is not none else '' }}" class="analysis-number">{{ author.edited_article_count_label | default('—') }}</td>{% endif %}
 </tr>
 {% endmacro %}

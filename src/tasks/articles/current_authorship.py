@@ -24,8 +24,13 @@ from data.articles import (
     rating_history as assessment_inference,
 )
 from data.articles.prose_measurements import ZH_LIST_GRADES
+from data.revision_invalidations import restriction_identity
+from data.revision_queue import settled_epoch
 from data.revisions import RevisionStore
-from shared.assessment_profiles import assessment_profile
+from shared.assessment_profiles import (
+    assessment_profile,
+    video_games_history_grade,
+)
 from shared.sources.assessment_history import HistoryBudget
 from shared.sources.quarry.revisions import (
     ARTICLE_CREATOR_BATCH_SIZE,
@@ -317,9 +322,7 @@ def _current_articles(
         Mainspace, nonredirect members with canonical article grades.
     """
     return membership.with_columns(
-        profile.expression("pa_class", "class", preserve_unknown=False).alias(
-            "grade",
-        ),
+        video_games_history_grade().alias("grade"),
     ).filter(
         (pl.col("page_namespace") == 0)
         & (pl.col("page_is_redirect") == 0)
@@ -399,7 +402,7 @@ def refresh_article_editor_histories(  # ruff: ignore[too-many-arguments] - Bind
     observed_at: dt.datetime | None = None,
     unavailable_revisions: pl.DataFrame,
 ) -> None:
-    """Collect exact public editor evidence before token credit.
+    """Collect exact public editor names and revision counts.
 
     Args:
         site: Existing Chinese Wikipedia source client.
@@ -411,6 +414,10 @@ def refresh_article_editor_histories(  # ruff: ignore[too-many-arguments] - Bind
         unavailable_revisions: Exact deleted or text-hidden heads.
     """
     if time_budget <= 0 or should_yield():
+        return
+    try:
+        epoch = settled_epoch(runtime)
+    except ValueError:
         return
     budget = HistoryBudget(monotonic() + time_budget, should_yield)
     now = dt.datetime.now(dt.UTC)
@@ -429,7 +436,11 @@ def refresh_article_editor_histories(  # ruff: ignore[too-many-arguments] - Bind
         .filter(pl.col("grade").is_in(quality_analysis.GRADES))
         .select(store.KEY)
         .join(tables["targets"].select(store.KEY), on=store.KEY, how="semi")
-        .join(tables["editors"].select(store.KEY), on=store.KEY, how="anti")
+        .join(
+            tables["editors"].drop_nulls("edit_counts").select(store.KEY),
+            on=store.KEY,
+            how="anti",
+        )
         .join(
             store.load_editor_attempts(runtime),
             on=store.KEY,
@@ -455,8 +466,10 @@ def refresh_article_editor_histories(  # ruff: ignore[too-many-arguments] - Bind
     editors, attempts = _collect_public_editors(
         site, runtime, eligible, checked, budget
     )
+    if restriction_identity(runtime) != epoch:
+        return
     if editors is not None:
-        tables = store.checkpoint(runtime, editors=editors)
+        tables = store.checkpoint(runtime, editors=editors, editor_epoch=epoch)
     if editors is not None or attempts is not None:
         store.save_editor_attempts(
             runtime,
@@ -657,7 +670,10 @@ def _collect_public_editors(
             break
         try:
             editors = editor_observations(
-                site, dict(batch.iter_rows()), runtime=runtime
+                site,
+                dict(batch.iter_rows()),
+                runtime=runtime,
+                include_edit_counts=True,
             )
         except OSError, SQLAlchemyError, ValueError, pl.exceptions.PolarsError:
             _LOG.warning(
@@ -678,7 +694,7 @@ def _collect_public_editors(
 
 
 def _editor_attempt(heads: pl.DataFrame, *, unavailable: bool) -> pl.DataFrame:
-    """Describe exact heads that still lack a saved public editor list.
+    """Describe heads that still lack complete public editor counts.
 
     Returns:
         A timestamped retry for each unresolved public history.

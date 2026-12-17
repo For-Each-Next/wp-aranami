@@ -1,12 +1,30 @@
-{% macro accordion(label, class_name, title_tag='strong', separation='none', expanded=false) -%}
-<details class="{{ class_name }} cdx-accordion cdx-accordion--separation-{{ separation }}"{% if expanded %} open{% endif %}>
+{% macro accordion(label, class_name, title_tag='strong', separation='none', expanded=false, filter_panel=false) -%}
+<details class="{{ class_name }} cdx-accordion cdx-accordion--separation-{{ separation }}"{% if expanded %} open{% endif %}{% if filter_panel %} data-filter-disclosure{% endif %}>
   <summary><{{ title_tag }} class="cdx-accordion__header"><span class="cdx-accordion__header__title">{{ label }}</span></{{ title_tag }}></summary>
   <div class="cdx-accordion__content">{{ caller() }}</div>
 </details>
 {%- endmacro %}
 
-{% macro table_settings(key, defaults='') -%}
-<div data-column-settings="{{ key }}" data-column-defaults="{{ defaults }}" data-column-icons="{{ asset_url('assets/icons/report-icons.svg') }}" data-column-labels='{{ t.table_settings | tojson }}' hidden></div>
+{% macro table_settings(key, defaults='', path=none) -%}
+<span class="cdx-button table-columns-placeholder" aria-hidden="true">{{ t.table_settings.adjust }}</span>
+<div data-column-settings="{{ key }}" data-column-defaults="{{ defaults }}"{% if path %} data-column-path="{{ path }}"{% endif %} data-column-icons="{{ asset_url('assets/icons/report-icons.svg') }}" data-column-labels='{{ t.table_settings | tojson }}' hidden></div>
+{%- endmacro %}
+
+{% macro table_header(caption, key, defaults='', path=none) -%}
+<div class="ui-table__header">
+  <span class="ui-table__header__caption" aria-hidden="true">{{ caption }}</span>
+  {% if caller is defined %}<div class="ui-table__header__actions">{% endif %}
+  {{ table_settings(key, defaults, path) }}
+  {% if caller is defined %}{{ caller() }}</div>{% endif %}
+</div>
+{%- endmacro %}
+
+{% macro table_sort_icon() -%}
+<svg class="ui-table__table__sort-icon" viewBox="0 0 20 20" aria-hidden="true" focusable="false">
+  {%- for direction in ['none', 'asc', 'desc'] -%}
+  <use href="{{ asset_url('assets/icons/report-icons.svg') }}#sort-{{ direction }}"></use>
+  {%- endfor -%}
+</svg>
 {%- endmacro %}
 
 {% macro date_input(name, value, label, error_id=none) -%}

@@ -19,8 +19,8 @@ from webservice.presentation import Interface
 
 _TABLE = '<table class="ui-table__table consistency-table numbered-table"'
 _ORDINAL = (
-    '<td class="ui-table__table__cell--align-number'
-    ' consistency-ordinal row-number">{}</td>'
+    '<th scope="row" class="ui-table__table__cell--align-number'
+    ' consistency-ordinal row-number">{}</th>'
 )
 
 

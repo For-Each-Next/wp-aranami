@@ -64,7 +64,6 @@ ITEM_SCHEMA = {
     ),
     "participant_count": pl.Int64,
     "comment_count": pl.Int64,
-    "section_bytes": pl.Int64,
     "replied_by": pl.String,
     "replied_url": pl.String,
     "extract": pl.String,
@@ -81,7 +80,7 @@ _SCHEMA = {
 }
 _CACHE = ParquetCache(
     schema=_SCHEMA,
-    contract="review-sources:14:signed-board-closures",
+    contract="review-sources:15:signed-board-closures",
     observe=False,
     max_rows=_MAX_SOURCES,
     max_bytes=_MAX_BYTES,
@@ -94,7 +93,7 @@ DISCUSSION_SCHEMA = ITEM_SCHEMA | {
 _DISCUSSION_CACHE = replace(
     _CACHE,
     schema=_SCHEMA | {"items": pl.List(pl.Struct(DISCUSSION_SCHEMA))},
-    contract="review-sources:discussion-variants:3:autonumber",
+    contract="review-sources:discussion-variants:4:autonumber",
 )
 
 _LINK_SCHEMA = {
@@ -338,8 +337,6 @@ def _valid_items(frame: pl.DataFrame) -> bool:
         )
         | (pl.col("participant_count") < 1)
         | (pl.col("participant_count") > _MAX_ROWS)
-        | (pl.col("section_bytes") <= 0)
-        | (pl.col("section_bytes") > 64 * 1024 * 1024)
         | (pl.col("nominator").str.contains(_BAD_ACCOUNT)).fill_null(
             value=False,
         )

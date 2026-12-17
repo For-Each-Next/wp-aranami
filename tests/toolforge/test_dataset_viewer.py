@@ -169,8 +169,38 @@ class TestDatasetViewer(TestCase):
         assert "Member 40" not in response.text
         assert '<th scope="col" class="row-number">#</th>' in response.text
         assert re.findall(
-            r'<td class="row-number">(\d+)</td>', response.text
+            r'<th scope="row" class="row-number">(\d+)</th>', response.text
         ) == list(map(str, range(21, 41)))
+
+    @staticmethod
+    def test_preview_formats_typed_dates_and_preserves_clock() -> None:
+        """Keep source precision and leave text values untouched."""
+        day = dt.date(2025, 12, 2)
+        zone = dt.timezone(dt.timedelta(hours=8))
+        stamp = dt.datetime(2025, 12, 2, 12, 30, 8, 32_100, zone)
+        row = {"day": day, "stamp": stamp, "text": day.isoformat()}
+        data = {
+            **dataset_fixture(),
+            "columns": list(row),
+            "schema": [
+                ("day", "Date"),
+                ("stamp", "Datetime"),
+                ("text", "String"),
+            ],
+            "rows": [row],
+        }
+        for locale, label in (
+            ("en", "2 Dec 2025"),
+            ("zh-hans", "2025-12-02"),
+            ("zh-hant", "2025-12-02"),
+        ):
+            page = render_dataset(data, locale)
+            assert f'<time datetime="{day}">{label}</time>' in page
+            assert (
+                f'<time datetime="{stamp.isoformat()}">'
+                f"{label} 12:30:08.032100+08:00</time>"
+            ) in page
+            assert f"<td>{day}</td>" in page
 
     def test_data_help_and_preview_preserve_locale_and_original_facts(
         self,

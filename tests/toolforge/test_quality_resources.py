@@ -236,7 +236,10 @@ def _next_quality_page(content: str, interface: Interface) -> str:
         The decoded URL of the only matching link.
     """
     next_label = escape(interface.text("backlog.next"))
-    [url] = findall(r'<a [^>]*href="([^"]+)">' + next_label + "</a>", content)
+    [url] = findall(
+        rf'<a [^>]*aria-label="{next_label}" [^>]*rel="next" href="([^"]+)"',
+        content,
+    )
     return unescape(url)
 
 
@@ -512,13 +515,24 @@ class QualityResourcePresentationTests(unittest.TestCase):
         analysis = data["analysis"]
         date = "2024-07-11"
         analysis["selection"]["articles"][0]["listed_date"] = date
-        analysis["article_metadata"] = {"1": {"banner_grade_date": date}}
-        output = render_quality_analysis(data, None, None, "zh-hans", _NOW)
-        cell = output.split(f'<td data-sort="{date}">', 1)[1].split(
-            "</td>",
-            1,
-        )[0]
-        assert cell.strip() == f'<time datetime="{date}">2024年7月11日</time>'
+        edited = "2024-06-01T09:10:11Z"
+        analysis["article_metadata"] = {
+            "1": {"banner_grade_date": date, "latest_at": edited}
+        }
+        for locale, label, edit_label in (
+            ("zh-hans", date, "2024-06-01 09:10"),
+            ("en", "11 Jul 2024", "1 Jun 2024 09:10"),
+        ):
+            output = render_quality_analysis(data, None, None, locale, _NOW)
+            cell = output.split(f'<td data-sort="{date}">', 1)[1].split(
+                "</td>",
+                1,
+            )[0]
+            assert cell.strip() == f'<time datetime="{date}">{label}</time>'
+            assert (
+                'data-sort="2024-06-01T09:10:11+00:00"><time '
+                f'datetime="{edited}">{edit_label}</time>'
+            ) in output
 
     @staticmethod
     def test_article_metadata_is_separate_from_directory_contributors() -> (
@@ -599,7 +613,7 @@ class QualityResourcePresentationTests(unittest.TestCase):
             for part in (
                 '<time datetime="2024-02-03">',
                 'class="analysis-date-source" role="img" tabindex="0"',
-                'aria-label="条目里程碑登记的日期为2024年4月6日。"',
+                'aria-label="条目里程碑登记的日期为2024-04-06。"',
                 '#message-notice"></use>',
             )
         )
@@ -620,7 +634,7 @@ class QualityResourcePresentationTests(unittest.TestCase):
             1
         ].split("</dialog>", 1)[0]
         assert '<td class="analysis-number">-</td>' in proof
-        assert '<th scope="col">贡献者</th>' in proof
+        assert '<th scope="col">编者</th>' in proof
         assert "重大贡献者的贡献占比" not in proof
         assert '<td class="analysis-number">合计</td>' in proof
         assert '<th scope="row"><strong>95名编者</strong></th>' in proof
@@ -937,6 +951,13 @@ class QualityResourcePresentationTests(unittest.TestCase):
             r'<tr data-matrix-page="(\d+)"[^>]* hidden data-cohort="0">',
             detail,
         ) == ["2"]
+        significant = resources["author-1-significant-articles.html"]
+        assert 'id="quality-author-user-1-significant-articles"' in significant
+        assert "data-significant-count><a href=" in output
+        assert findall(
+            r'<tr data-matrix-page="(\d+)"[^>]* hidden data-cohort="0">',
+            significant,
+        ) == ["2"]
         profile = resources["author-1-significant.html"]
         assert "data-quality-unfiltered" in profile
         assert "<dd data-author-main>2<small " in profile
@@ -1241,8 +1262,8 @@ class QualityResourcePresentationTests(unittest.TestCase):
         selection = data["analysis"]["selection"]
         for defaults in selection["defaults"]:
             defaults["years"] = [
-                {"year": 2025, "pages": 0, "FA": 0, "GA": 0},
-                {"year": 2026, "pages": 2, "FA": 2, "GA": 0},
+                {"year": 2025, "pages": 0, "FA": 0, "FL": 0, "GA": 0},
+                {"year": 2026, "pages": 5, "FA": 2, "FL": 3, "GA": 0},
             ]
             defaults["grade_totals"] = [
                 {"grade": "FA", "pages": 2},
@@ -1270,6 +1291,7 @@ class QualityResourcePresentationTests(unittest.TestCase):
             assert f'fill="{color}"' in legend
             assert 'class="analysis-year-data"' not in output
             assert 'class="analysis-year-scroll"' in output
+            assert 'data-year-count="5"' in output
             assert "Scroll horizontally to inspect more years" not in output
             context = quality_analysis_context(
                 data["analysis"],
@@ -1279,11 +1301,53 @@ class QualityResourcePresentationTests(unittest.TestCase):
                 grade["value"] for grade in context["year_chart_grades"]
             ] == [
                 "FA",
-                "FL",
                 "GA",
                 "Bplus",
             ]
             assert "analysis-grade-B" not in legend
+
+    @staticmethod
+    def test_grouped_chart_requests_apply_exact_grade_filters() -> None:
+        """Open a grouped chart without expanding its applied cells."""
+        data = _catalog_fixture(count=3)
+        articles = data["analysis"]["selection"]["articles"]
+        articles[1]["grade"] = "FL"
+        articles[2]["grade"] = "GA"
+        model, resources = prepare_quality_view(
+            data, None, None, "en", navigation={}, resource_prefix=_PREFIX
+        )
+        path = json.loads(model)["context"]["quality_analysis"][
+            "directory_url"
+        ]
+        with TemporaryDirectory() as directory:
+            runtime = Path(directory)
+            quality_pages.save(
+                quality_pages.path_for(runtime, "en"),
+                model,
+                (),
+                resources=resources,
+            )
+            with TestClient(create_app(runtime)) as client:
+                for cells, expected in (
+                    (["FA:High", "FL:High", "GA:High"], {1, 2}),
+                    (["FL:High"], {2}),
+                    (["FA:High"], {1}),
+                ):
+                    response = client.get(
+                        directory_url(
+                            path,
+                            {
+                                "view": "chart",
+                                "group": "grade",
+                                "value": "FA",
+                                "cells": cells,
+                            },
+                        )
+                    )
+                    assert response.status_code == HTTPStatus.OK
+                    assert {
+                        row[0] for row in response.json()["rows"]
+                    } == expected
 
     @staticmethod
     def test_quartiles_use_weighted_selected_histograms_and_keep_zero() -> (
@@ -2033,11 +2097,19 @@ class QualityResourceHTTPTests(unittest.TestCase):
         data = _catalog_fixture(count=3)
         analysis = data["analysis"]
         row = analysis["selection"]["articles"][0]
-        row["article_revision_id"] = 601
-        row["authorship_end_revision"] = 601
-        row["authorship_end_timestamp"] = "2026-04-01T01:01:01Z"
+        row.update(
+            article_revision_id=601,
+            authorship_end_revision=601,
+            authorship_end_timestamp="2026-04-01T01:01:01Z",
+            authorship_start_revision=101,
+            authorship_start_timestamp="2009-09-10T01:02:03Z",
+        )
+        prose = [{"count": 10845, "at": _NOW.isoformat()}]
         analysis["article_metadata"] = {
-            "1": {"created_at": "2009-09-10T01:02:03Z"},
+            "1": {
+                "created_at": "2009-09-10T01:02:03Z",
+                "prose": prose,
+            },
         }
 
         def prepare() -> tuple[str, dict[str, str]]:
@@ -2093,30 +2165,41 @@ class QualityResourceHTTPTests(unittest.TestCase):
                     )
                 _check_popup_generation(article, initial.text)
 
-                chart = {
-                    "spans": [],
-                    "prose": [{"count": 10845, "at": _NOW.isoformat()}],
-                }
                 with patch(
                     "webservice.server.chart_data",
-                    return_value=json.dumps(chart).encode(),
-                ) as chart_data:
+                    side_effect=AssertionError("dialog recalculated history"),
+                ):
                     details = client.get(article["article_detail_url"])
                 proof = client.get(article["authorship_detail_url"])
-                chart_data.assert_called_once_with(Path(temporary), 1, locale)
                 assert details.status_code == HTTPStatus.OK
                 assert proof.status_code == HTTPStatus.OK
                 assert details.headers["Content-Language"] == "zh-Hant"
                 assert '<dialog id="quality-article-1-details"' in details.text
                 assert 'data-prose-unit="字"' in details.text
-                assert 'datetime="2009-09-10T01:02:03Z"' in details.text
+                assert (
+                    '<a href="https://zh.wikipedia.org/w/index.php?oldid=101">'
+                    '<time datetime="2009-09-10T01:02:03Z">'
+                ) in details.text
+                assert (
+                    '<a href="https://zh.wikipedia.org/w/index.php?oldid=601">'
+                    '<time datetime="2026-04-01T01:01:01Z">'
+                ) in details.text
+                assert "查看本次分析的版本" not in details.text
                 assert [
                     json.loads(value)
                     for value in findall(
                         r"data-quality-history='([^']+)'",
                         details.text,
                     )
-                ] == [chart]
+                ] == [
+                    {
+                        "created_at": "2009-09-10T01:02:03Z",
+                        "prose": prose,
+                        "spans": [],
+                        "colors": {},
+                        "labels": {},
+                    }
+                ]
                 assert "data-quality-history" not in proof.text
                 assert (
                     '<dialog id="quality-article-1-authorship"' in proof.text
@@ -2545,7 +2628,7 @@ class QualityResourceHTTPTests(unittest.TestCase):
                 assert summary["author_totals"][author] == {
                     "prose": 1100,
                     "bytes": 1600,
-                    "weighted": 30_800,
+                    "weighted": 22_000,
                 }
                 detail = client.get(f"{_PREFIX}author-1-significant.html")
                 assert detail.status_code == HTTPStatus.OK
@@ -2578,12 +2661,12 @@ class QualityDirectoryStorageTests(unittest.TestCase):
             "CL": 3,
             "B": 6,
             "BL": 6,
-            "Bplus": 10,
-            "GA": 15,
-            "A": 21,
-            "AL": 21,
-            "FA": 28,
-            "FL": 28,
+            "Bplus": 9,
+            "GA": 11,
+            "A": 16,
+            "AL": 16,
+            "FA": 20,
+            "FL": 20,
         }
         articles = [
             {"page_id": index, "grade": grade}
@@ -2607,9 +2690,9 @@ class QualityDirectoryStorageTests(unittest.TestCase):
         """Keep the same totals in both display scales."""
         contributions = [(1, 347_200, 4100), (2, 105_600, 0)]
         weights = {1: 6, 2: 3}
-        for chinese, prose, score in (
-            (True, "45.28", "240.0"),
-            (False, "452.8", "2\N{THIN SPACE}400"),
+        for chinese, prose in (
+            (True, "45.28"),
+            (False, "452.8"),
         ):
             totals = author_contribution_measurements(
                 contributions, None, weights, ten_thousands=chinese
@@ -2620,7 +2703,7 @@ class QualityDirectoryStorageTests(unittest.TestCase):
                 "contributed_bytes": 4100,
                 "contributed_bytes_label": "5",
                 "weighted_contribution": 2_400_000,
-                "weighted_contribution_label": score,
+                "weighted_contribution_label": "2\N{THIN SPACE}400",
             }
 
     def _contributor_directory(
@@ -2764,7 +2847,7 @@ class QualityDirectoryStorageTests(unittest.TestCase):
         assert 'data-sort="2" class="analysis-number"><a ' in filtered.text
         assert 'data-contributed-prose data-sort="900"' in filtered.text
         assert 'data-contributed-bytes data-sort="2403"' in filtered.text
-        assert 'data-weighted-contribution data-sort="25200"' in filtered.text
+        assert 'data-weighted-contribution data-sort="18000"' in filtered.text
         [link] = findall(
             r'href="([^"]+)" data-quality-detail="quality-author-user-1"',
             filtered.text,
@@ -2792,6 +2875,60 @@ class QualityDirectoryStorageTests(unittest.TestCase):
         assert 'data-page="1" data-total="12"' in cleared.text
         assert 'data-contributed-prose data-sort="7300"' in cleared.text
         assert 'data-contributed-bytes data-sort="13013"' in cleared.text
+
+    def test_significant_count_links_to_the_filtered_articles(self) -> None:
+        """Count significant pages and carry the reader's selection."""
+        client, url = self._contributor_directory(_contributor_fixture())
+        ranked = client.get(url(column=8))
+        assert ranked.status_code == HTTPStatus.OK
+        assert findall(
+            r'<td data-sort="(\d+)" class="analysis-number" '
+            r"data-significant-count",
+            ranked.text,
+        ) == ["13", *["1"] * 9]
+
+        day = "2026-01-02"
+        narrowed = client.get(
+            url(
+                search="article 13|article 2",
+                contribution_from=day,
+                contribution_to=day,
+            )
+        )
+        assert narrowed.status_code == HTTPStatus.OK
+        assert 'data-sort="1" class="analysis-number"><a ' in narrowed.text
+        dialog_id = "quality-author-user-1-significant-articles"
+        [detail] = findall(
+            r'<td data-sort="2" class="analysis-number" '
+            rf'data-significant-count><a href="([^"]+)" '
+            rf'data-quality-detail="{dialog_id}"',
+            narrowed.text,
+        )
+        filtered = client.get(unescape(detail))
+        assert filtered.status_code == HTTPStatus.OK
+        assert f'id="{dialog_id}"' in filtered.text
+        assert "quality-author-info" not in filtered.text
+        assert "2026-01-02" in filtered.text
+        assert sorted(
+            findall(r'<tr data-matrix-page="(\d+)"', filtered.text)
+        ) == ["13", "2"]
+
+        detail_options = {
+            "view": "author",
+            "value": "quality-author-user-1",
+            "significant_only": True,
+        }
+        first = client.get(url(**detail_options))
+        final = client.get(_next_quality_page(first.text, Interface("en")))
+        assert final.status_code == HTTPStatus.OK
+        assert 'data-page="2" data-total="13"' in final.text
+        bookmark = client.get(f"{_PREFIX}author-1-significant-articles.html")
+        assert bookmark.status_code == HTTPStatus.OK
+        assert f'id="{dialog_id}"' in bookmark.text
+        assert (
+            client.get(url(**detail_options, significant=True)).status_code
+            == HTTPStatus.BAD_REQUEST
+        )
 
     def test_period_totals_exclude_earlier_work_on_the_same_article(
         self,
@@ -2872,12 +3009,10 @@ class QualityDirectoryStorageTests(unittest.TestCase):
         # 200 on FA, 600 on B and 100 on a significant-only CL.
         assert "Weighted contribution" in result.text
         assert (
-            'data-weighted-contribution data-sort="9500" '
-            'class="analysis-number">9'
-            '<small class="analysis-unit" data-unit="k">k</small></td>'
-            in result.text
+            'data-weighted-contribution data-sort="7900" '
+            'class="analysis-number">7</td>' in result.text
         )
-        scores = ["25480", "16800", "5640"]
+        scores = ["18200", "12000", "5640"]
         for descending in (True, False):
             page = client.get(
                 url(
@@ -2891,7 +3026,7 @@ class QualityDirectoryStorageTests(unittest.TestCase):
             assert findall(
                 r'data-weighted-contribution data-sort="(\d+)"', page.text
             ) == (scores if descending else scores[::-1])
-        assert client.get(url(column=7)).status_code == HTTPStatus.BAD_REQUEST
+        assert client.get(url(column=10)).status_code == HTTPStatus.BAD_REQUEST
 
     def test_profile_opens_with_highest_weighted_articles(self) -> None:
         """Rank the full profile before paging or formatting scores."""
@@ -2908,7 +3043,17 @@ class QualityDirectoryStorageTests(unittest.TestCase):
             "significant": True,
             "value": "quality-author-user-1",
         }
-        first = client.get(url(**profile))
+        with (
+            patch(
+                "webservice.quality_directory._sort_articles",
+                side_effect=AssertionError,
+            ),
+            patch(
+                "webservice.quality_directory.author_contribution_measurements",
+                side_effect=AssertionError,
+            ),
+        ):
+            first = client.get(url(**profile))
         assert first.status_code == HTTPStatus.OK
         assert 'data-default-sort="column7"' in first.text
         assert findall(r'<tr data-matrix-page="(\d+)"', first.text)[:2] == [
@@ -2920,21 +3065,74 @@ class QualityDirectoryStorageTests(unittest.TestCase):
             r'class="analysis-number">(\d+)</td>'
         )
         assert findall(scores, first.text)[:2] == [
-            ("16968", "16"),
-            ("16912", "16"),
+            ("12120", "12"),
+            ("12080", "12"),
         ]
         last = client.get(url(**profile, page=2))
         assert findall(scores, last.text)[-2:] == [
             ("3600", "3"),
-            ("2800", "2"),
+            ("2000", "2"),
         ]
         reverse = client.get(url(**profile, column=8, descending=False))
         assert findall(scores, reverse.text)[:2] == [
-            ("2800", "2"),
+            ("2000", "2"),
             ("3600", "3"),
         ]
         main = client.get(url(view="author", value=profile["value"], column=8))
         assert main.status_code == HTTPStatus.BAD_REQUEST
+
+    def test_edit_counts_cover_selected_articles_including_minor_work(
+        self,
+    ) -> None:
+        """Retain counts beyond the pages with surviving credit."""
+        data = _contributor_fixture()
+        metadata = data["analysis"]["article_metadata"]
+        metadata["2"]["edit_counts"] = {
+            "Paged Editor 01": 7,
+            "Paged Editor 02": 8,
+        }
+        metadata["3"]["edit_counts"] = {"Paged Editor 01": 2}
+        client, url = self._contributor_directory(data)
+        for column in (7, 9):
+            result = client.get(
+                url(search="article 2|article 3", column=column)
+            )
+            assert result.status_code == HTTPStatus.OK
+            assert findall(
+                r'<tr data-matrix-author="([^"]+)"', result.text
+            ) == [
+                "Paged Editor 01",
+                "Paged Editor 02",
+                "Paged Editor 03",
+            ]
+            assert findall(
+                r'data-author-edit-count data-sort="(\d+)"', result.text
+            ) == [
+                "9",
+                "8",
+                "0",
+            ]
+            assert findall(
+                r'data-author-edited-articles data-sort="(\d+)"', result.text
+            ) == [
+                "2",
+                "1",
+                "0",
+            ]
+        partial = client.get(url(search="article 2|article 3|article 4")).text
+        assert (
+            'data-author-edit-count data-sort="9" '
+            'class="analysis-number">≥9</td>' in partial
+        )
+        assert (
+            'data-author-edited-articles data-sort="2" '
+            'class="analysis-number">≥2</td>' in partial
+        )
+        unknown = client.get(url(search="article 4")).text
+        assert (
+            'data-author-edit-count data-sort="" '
+            'class="analysis-number">—</td>' in unknown
+        )
 
     def test_order_period_articles_by_exact_contribution(self) -> None:
         """Order by unrounded period credit, even with equal labels."""
@@ -3130,8 +3328,8 @@ class QualityDirectoryStorageTests(unittest.TestCase):
                 assert leader["credit"] == 12
                 assert leader["contributed_prose"] == 7300
                 assert leader["contributed_prose_label"] == "0.73"
-                assert leader["weighted_contribution"] == 204_400
-                assert leader["weighted_contribution_label"] == "20.4"
+                assert leader["weighted_contribution"] == 146_000
+                assert leader["weighted_contribution_label"] == "146"
                 assert leader["contributed_bytes"] == 13_013
                 assert leader["contributed_bytes_label"] == "14"
                 native = client.get(
@@ -3145,12 +3343,9 @@ class QualityDirectoryStorageTests(unittest.TestCase):
                     '>0.73<small class="analysis-unit" data-unit="萬字">'
                     in native.text
                 )
-                assert (
-                    '>20.4<small class="analysis-unit" data-unit="萬">'
-                    in native.text
-                )
+                assert 'class="analysis-number">146</td>' in native.text
                 assert "尤其是新編者" in native.text
-                assert 'data-weighted-contribution data-sort="204400"' in (
+                assert 'data-weighted-contribution data-sort="146000"' in (
                     native.text
                 )
                 assert f'href="{authorship["url"]}"' in unescape(native.text)

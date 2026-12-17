@@ -140,7 +140,7 @@ function NewsletterQuery(context) {
 }
 
 export function Newsletter(context) {
-    const {available, draft_history, drafts, introduction, t} = context;
+    const {available, draft_history, drafts, introduction, newsletter_helper, t} = context;
     return (
         <div data-newsletter-content={""}>
             <p class="page-description">{display(introduction)}</p>
@@ -176,6 +176,12 @@ export function Newsletter(context) {
                         </svg>
                         <div class="ui-message__content">{t.newsletter.unavailable}</div>
                     </div>
+                ) : null}
+                {hasContent(newsletter_helper) ? (
+                    <p class="context">
+                        {display(t.newsletter.helper_note)}{" "}
+                        <a href="/aranami-helper.user.js">{display(t.newsletter.helper_install)}</a>
+                    </p>
                 ) : null}
                 {hasContent(available)
                     ? (drafts ?? []).map((draft, draftIndex) => (
@@ -216,6 +222,8 @@ export function Newsletter(context) {
                                   <a
                                       class="ui-button ui-button--fake-button ui-button--fake-button--enabled ui-button--action-progressive ui-button--weight-primary"
                                       href={attribute(draft?.edit_url)}
+                                      data-newsletter-open={draft.edit_handoff?.url}
+                                      data-newsletter-packet={draft.edit_handoff?.packet}
                                   >
                                       {display(t.newsletter.edit_page)}
                                   </a>
@@ -224,6 +232,7 @@ export function Newsletter(context) {
                                       role="status"
                                       aria-live="polite"
                                       data-newsletter-status={""}
+                                      data-newsletter-open-failure={draft.edit_handoff ? t.newsletter.helper_failure : null}
                                   ></span>
                               </div>
                           </section>

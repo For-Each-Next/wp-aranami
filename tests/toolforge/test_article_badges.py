@@ -266,6 +266,10 @@ class ArticleBadgesPageTests(TestCase):
         assert "各語言版本徽章" in index.text
         assert f'href="{_ROUTE}" aria-current="page"' in index.text
         assert '<th scope="col" class="row-number">#</th>' in index.text
+        assert '<th scope="row" class="row-number">1</th>' in index.text
+        assert index.text.index("</table>") < index.text.index(
+            'class="ui-table__footer"'
+        )
         assert '<th scope="col">主題</th>' in index.text
         assert f'action="{_ROUTE}"' in index.text
         assert _BadgeControls(index.text).checked == set(_ALL_BADGES)
@@ -297,10 +301,10 @@ class ArticleBadgesPageTests(TestCase):
         _assert_editions(full.text, "Q112", ["de", "fa"])
         _assert_editions(full.text, "Q200", [])
 
-        subject = _topic_row(full.text, "Q200").split("</th>", 1)[0]
+        subject = _topic_row(full.text, "Q200").split("</th>", 2)[1]
         assert 'href="https://zh.wikipedia.org/wiki/零徽章遊戲"' in subject
         assert "badge-assessment" not in subject
-        subject = _topic_row(full.text, "Q104").split("</th>", 1)[0]
+        subject = _topic_row(full.text, "Q104").split("</th>", 2)[1]
         assert '<bdi lang="en">English fallback title</bdi>' in subject
         assert "<a " not in subject
         assert "badge-assessment" not in subject
@@ -376,7 +380,9 @@ class ArticleBadgesPageTests(TestCase):
 
         second = self.client.get(_ROUTE, params={**filters, "page": "2"})
         assert second.status_code == HTTPStatus.OK
-        assert re.search(r"<td[^>]*>11</td>", _topic_row(second.text, "Q111"))
+        assert '<th scope="row" class="row-number">11</th>' in _topic_row(
+            second.text, "Q111"
+        )
         _assert_editions(second.text, "Q111", ["ja"])
         _assert_editions(second.text, "Q112", ["fa"])
         assert "ゲーム 01" not in second.text

@@ -142,7 +142,6 @@ class DiscussionParserTests(TestCase):
         ]
         assert [row["comment_count"] for row in rows] == [2, 1, 1, 1]
         assert [row["participant_count"] for row in rows] == [2, 1, 1, 1]
-        assert rows[0]["section_bytes"] == len(journal.encode())
         assert rows[0]["replied_by"] == "Liminalto"
         assert rows[1]["nominator"] == "Liminalto"
         elsewhere = talk_topics(text, talk="Talk:Game", url=article_url)
@@ -237,8 +236,8 @@ class DiscussionParserTests(TestCase):
         assert "最後留言</a>：<button " in section
 
     @staticmethod
-    def test_images_are_removed_but_full_utf8_size_is_retained() -> None:
-        """Strip media markup without measuring only the excerpt."""
+    def test_media_markup_does_not_supply_a_topic_excerpt() -> None:
+        """Keep excerpts empty until the rendered opening is located."""
         source = (
             "== 誠邀參與 ==\n"
             "[[File:Internet-group-chat.svg|48px|left|alt=|link=]]"
@@ -249,8 +248,7 @@ class DiscussionParserTests(TestCase):
         )
         row = talk_topics(source, talk="Talk:Game", url=article_url)[0]
         assert row["extract"] is None
-        assert row["section_bytes"] == len(source.encode("utf-8"))
-        assert row["section_bytes"] > len(source)
+        assert "section_bytes" not in row
 
     @staticmethod
     def test_solo_card_keeps_every_indicator() -> None:
@@ -282,19 +280,16 @@ class DiscussionParserTests(TestCase):
         assert section.count('datetime="' + row["started_at"] + '"') == 2
         assert '<li class="review-participants">參與者：1人</li>' in section
         assert '<li class="review-comments">留言數：1條</li>' in section
-        assert (
-            '<li class="discussion-size">討論大小：0.5\u00a0kB</li>' in section
-        )
+        assert "discussion-size" not in section
 
     @staticmethod
-    def test_old_topics_resolve_subject_but_keep_unknown_size() -> None:
-        """Resolve legacy talk titles while retaining unknown sizes."""
+    def test_old_topics_resolve_subject() -> None:
+        """Resolve legacy talk titles to their subject links."""
         row = talk_topics(
             "== Topic ==\n" + _OPEN,
             talk="Talk:Game",
             url=article_url,
         )[0]
-        row.pop("section_bytes")
         row.update(url=row["review_url"], source_title="Talk:Game")
         output = render_dashboard(
             {"reviews": {"items": [], "discussions": [row]}},
@@ -418,8 +413,8 @@ class DiscussionParserTests(TestCase):
         assert unquote(rows[1]["review_url"]).endswith("#删除争议_2")
 
     @staticmethod
-    def test_optional_subject_and_size_metadata_remain_bounded() -> None:
-        """Reject invalid sizes and unsafe saved topic links."""
+    def test_optional_subject_links_remain_bounded() -> None:
+        """Reject unsafe saved topic links."""
         row = talk_topics(
             "== Topic ==\n" + _OPEN,
             talk="Talk:Game",
@@ -431,11 +426,6 @@ class DiscussionParserTests(TestCase):
             subject_url=article_url("Game"),
         )
         value = {"items": [], "discussions": [row]}
-        assert valid_report_data("reviews", value, 30)
-        for size in (0, -1, True, "35000"):
-            row["section_bytes"] = size
-            assert not valid_report_data("reviews", value, 30)
-        row["section_bytes"] = None
         assert valid_report_data("reviews", value, 30)
         row["subject_url"] = "javascript:alert(1)"
         assert not valid_report_data("reviews", value, 30)
