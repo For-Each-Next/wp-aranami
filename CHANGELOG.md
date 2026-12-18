@@ -1,5 +1,9 @@
 # Aranami changelog
 
+## 2026.1218.8 · 18 December 2026
+
+- Rename the combined newsletter homepage section to 旧闻新事.
+
 ## 2026.1218.7 · 18 December 2026
 
 - Place Traditional Chinese homepage labels directly after newsletter

@@ -139,7 +139,7 @@ archive link on the first displayed occurrence of each date.
 
 In `典優內容`, append the article or list grade directly after its dates,
 as in `[[:Wikipedia:典范条目/2026年10月13日|10月13日]]典範條目`.
-In `古今风云`, mix news, anniversaries and daily popular entries. Use a
+In `旧闻新事`, mix news, anniversaries and daily popular entries. Use a
 shared cutoff and flag incomplete source coverage before the
 introduction. Fold older sections into the combined list when reusing
 a layout. Keep their editorial notes and accept the Traditional heading.

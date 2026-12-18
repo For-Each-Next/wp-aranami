@@ -372,7 +372,7 @@ class NewsletterSubpageLayoutTests(unittest.TestCase):
         headings = (
             "典優內容",
             "新條目推薦",
-            "古今风云",
+            "旧闻新事",
         )
         offsets = [
             layout["text"].index(f"==== {label} ====") for label in headings
@@ -487,7 +487,7 @@ class NewsletterSubpageLayoutTests(unittest.TestCase):
             "==== 優良條目 ====",
         )
         layout["text"] = re.sub(
-            r"^==== 古今风云 ====\n.*?(?=^===)",
+            r"^==== 旧闻新事 ====\n.*?(?=^===)",
             "",
             layout["text"],
             flags=re.MULTILINE | re.DOTALL,
@@ -517,7 +517,7 @@ class NewsletterSubpageLayoutTests(unittest.TestCase):
             ("=== 在首頁上 ===", "=== Missing ==="),
             ("=== ACG專題獎 ===", "=== Missing ==="),
             ("=== 在首頁上 ===", "=== 在首頁上 ===\n=== 在首頁上 ==="),
-            ("==== 古今风云 ====", "==== 典優內容 ===="),
+            ("==== 旧闻新事 ====", "==== 典優內容 ===="),
         ):
             layout = {
                 **original,

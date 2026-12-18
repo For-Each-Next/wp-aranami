@@ -30,6 +30,8 @@ HOMEPAGE_KINDS = {
     "典範條目": "featured",
     "典範內容": "featured",
     "典優內容": "recognized",
+    "旧闻新事": "panorama",
+    "舊聞新事": "panorama",
     "古今风云": "panorama",
     "古今風雲": "panorama",
     **{label: kind for kind, label in PANORAMA_SECTIONS.items()},
@@ -42,7 +44,7 @@ NEW_PAGES_CHART = graph_call(
 _HOMEPAGE_SECTIONS = (
     ("recognized", "典優內容", ("典範條目（特色列表）", "優良條目")),
     ("dyk", "新條目推薦", ("你知道吗？",)),
-    ("panorama", "古今风云", tuple(PANORAMA_SECTIONS.values())),
+    ("panorama", "旧闻新事", tuple(PANORAMA_SECTIONS.values())),
 )
 _LEGACY_HOMEPAGE_INTROS = {
     "dyk": "以下條目曾登上首頁的「新條目推薦」區塊。",

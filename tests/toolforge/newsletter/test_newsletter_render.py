@@ -143,7 +143,7 @@ class NewsletterAnnouncementHintTests(unittest.TestCase):
             hint + "以下條目曾登上首頁的「你知道吗？」栏目。\n"
             "{{div col|colwidth=27em}}\n* （暫無）\n{{div col end}}"
         ) in text
-        unavailable = text.partition("==== 古今风云 ====")[2].partition(
+        unavailable = text.partition("==== 旧闻新事 ====")[2].partition(
             "=== ACG專題獎 ===",
         )[0]
         assert hint + HOMEPAGE_UNAVAILABLE_BADGE in unavailable
@@ -180,7 +180,7 @@ class NewsletterAnnouncementHintTests(unittest.TestCase):
                 "homepage_sources": {"history": {"complete": complete}},
             })[2]["text"]
             assert (
-                "==== 古今风云 ====\n\n"
+                "==== 旧闻新事 ====\n\n"
                 "{{Badge|截至2026年12月15日}}  "
                 + HOMEPAGE_UNAVAILABLE_BADGE
                 + "  以下條目曾登上首頁的"
@@ -587,7 +587,7 @@ class NewsletterObservedRenderingTests(unittest.TestCase):
         )
         assert "==== 典範內容 ====" not in announcements
         assert "==== 優良條目 ====" not in announcements
-        assert "==== 古今风云 ====" in announcements
+        assert "==== 旧闻新事 ====" in announcements
         empty = {
             **facts,
             "homepage": {**facts["homepage"], "featured": [], "good": []},
@@ -691,7 +691,7 @@ class NewsletterObservedRenderingTests(unittest.TestCase):
                 },
             },
         })[2]["text"]
-        heading = "==== 古今风云 ===="
+        heading = "==== 旧闻新事 ===="
         assert announcements.count(heading) == 1
         for label in ("新聞動態", "歷史上的今天", "動態熱門"):
             assert f"==== {label} ====" not in announcements
@@ -720,12 +720,13 @@ class NewsletterObservedRenderingTests(unittest.TestCase):
         assert "10月1日" not in announcements
         assert "==== 典優內容 ====" in announcements
         layout = prepare_subpage_layout(
-            announcements,
+            announcements.replace(heading, "==== 古今风云 ====", 1),
             Issue.parse("2027-01"),
             "announcements",
         )
         assert layout is not None
         assert layout["text"].count(heading) == 1
+        assert "==== 古今风云 ====" not in layout["text"]
         assert "熱門遊戲" not in layout["text"]
 
     @staticmethod
@@ -738,7 +739,7 @@ class NewsletterObservedRenderingTests(unittest.TestCase):
         ].pop("panorama")
         announcement["text"] = (
             announcement["text"]
-            .replace("==== 古今风云 ====", "==== 新聞動態 ====")
+            .replace("==== 旧闻新事 ====", "==== 新聞動態 ====")
             .replace(
                 "「新聞動態」、「歷史上的今天」、「動態熱門」栏目。\n"
                 "{{div col|colwidth=27em}}\n@@aranami:homepage:panorama@@\n"
@@ -762,7 +763,7 @@ class NewsletterObservedRenderingTests(unittest.TestCase):
                 "history": [],
             },
         })[2]["text"]
-        assert text.count("==== 古今风云 ====") == 1
+        assert text.count("==== 旧闻新事 ====") == 1
         assert text.count("保留的說明。") == 1
         assert text.count("保留的結語。") == 1
         assert "期初已在首頁，首次日期不詳" in text
@@ -1255,7 +1256,7 @@ class NewsletterHomepageDateLinkTests(unittest.TestCase):
             },
         }
         text = _render(facts)[2]["text"]
-        panorama = text.partition("==== 古今风云 ====")[2].partition(
+        panorama = text.partition("==== 旧闻新事 ====")[2].partition(
             "=== ACG專題獎 ===",
         )[0]
         badge = "{{Badge|截至2026年11月24日}}"
@@ -1263,7 +1264,7 @@ class NewsletterHomepageDateLinkTests(unittest.TestCase):
         assert HOMEPAGE_UNAVAILABLE_BADGE not in panorama
         facts["homepage_sources"]["history"]["complete"] = False
         partial = _render(facts)[2]["text"]
-        panorama = partial.partition("==== 古今风云 ====")[2].partition(
+        panorama = partial.partition("==== 旧闻新事 ====")[2].partition(
             "=== ACG專題獎 ===",
         )[0]
         assert "[[:歷史遊戲]]" in panorama
