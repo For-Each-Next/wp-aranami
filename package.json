@@ -1,6 +1,6 @@
 {
   "name": "aranami-frontend",
-  "version": "2026.1218.2",
+  "version": "2026.1218.3",
   "private": true,
   "type": "module",
   "scripts": {

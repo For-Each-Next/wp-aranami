@@ -41,19 +41,17 @@ QUALITY_SERIES = (
 QUALITY_GRADES = tuple(code.lower() for code in QUALITY_SERIES)
 
 
-def annual_pie_counts(counts: Mapping[str, int]) -> dict[str, int]:
-    """Combine list grades with articles for a single annual pie.
+def annual_quality_counts(counts: Mapping[str, int]) -> dict[str, int]:
+    """Prepare the original grade counts for a single annual pie.
 
     Returns:
-        Positive totals in project order, leaving saved counts intact.
+        Positive counts using the graph module's canonical grade codes.
     """
-    totals: dict[str, int] = {}
-    for grade in _ASSESSMENTS.classes:
-        group = grade.article_group
-        if group and grade.code in QUALITY_SERIES:
-            total = counts.get(grade.code.lower(), 0)
-            totals[group] = totals.get(group, 0) + total
-    return {group: total for group, total in totals.items() if total}
+    return {
+        grade: count
+        for grade in QUALITY_SERIES
+        if (count := counts.get(grade.lower(), 0))
+    }
 
 
 def annual_quality_rows(review: Mapping, year: int) -> list[dict]:

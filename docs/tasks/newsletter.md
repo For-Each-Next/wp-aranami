@@ -90,7 +90,8 @@ missing evidence.
   continues to screen potential entries separately.
 - **Awards.** Quarterly gains compare whole points at both boundaries in
   `Module:ACGaward/list`. Fifth-place ties count. New recipients cross
-  ten points.
+  ten points. Display the cumulative score in both rankings as
+  `（累計586分）` after the period score.
 - **Annual review.** Check surviving promotions, contributor credits,
   DYK classifications, edit counts and calendar-year traffic. The DYK
   chart counts dated appearances of current project members before the
@@ -172,32 +173,34 @@ Use a maximum pixel width per chart (`600px` or `600`), an optional
 The chart shrinks to the available width. In very narrow columns the
 plot scrolls horizontally to keep year labels legible. Titles and the optional
 `caption` are wikitext. Supply JSON objects with nonnegative integer
-counts. The module checks the keys and series, assigns grade colors
-in project order and reports invalid data to the editor.
+counts for each observed grade, including separate article and list
+grades. The module checks the keys and series, combines grades for
+display, assigns colors in project order and reports invalid data to
+the editor.
 
 Keep the module, function, width and other positional arguments on the
 opening line. Put each named argument on a separate line beginning with
 `| `, with a space on both sides of `=`. Keep each JSON object on one
-line and place the closing `}}` on a line of its own. For pairs, keep
-each year's title immediately above its data, newest first.
+line and place the closing `}}` on a line of its own. In annual
+pairs, place each year immediately above its data, newest first.
 
 | Function | Input and result |
 | --- | --- |
-| `promotions` | `data` contains ordered `years` and equally long series. Use the same grades, order, names and colors as `class_count`. Sum article and list grades year by year. Use solid fills without outlines. Each stack has its annual total above it. Only active series appear in the horizontal legend below the plot. |
-| `annual_trends` | `data` contains ordered `years`, `dyk` appearances and `articles` created. Two lines share year positions. Space labels evenly back from the last year, with at most six intervals. For 2003–2026 the four-year ticks include 2026, 2022, 2018 and 2014. The left axis counts appearances, with 100 aligned to 500 articles on the right. A missing point is `false` and breaks the line. The frame includes the caption. |
-| `class_count` | `data` maps grades to counts, for example `{"FA":36,"GA":215}`. Equivalent article and list grades are summed. Use `title1`, `data1`, `title2` and `data2` for two wrapping charts. Set `cumulative=yes` to show the share at or above each grade in its legend. Each pie and its right legend share at most 400px. Size the pie close to the height of the legend. The right legend inherits the body font size and line spacing. |
-| `new_articles` | Use a single grade object for the quarterly pie. Its default legend shows the grade, number of articles and percentage. Round percentages to whole numbers throughout the chart, including the legend and tooltip. |
+| `promotions` | `data` contains ordered `years` and equally long series for observed grades such as `FA`, `FL`, `A`, `AL`, `GA` and `Bplus`. The module sums equivalent article and list grades year by year and shows each stack's total. Use solid fills without outlines and include only active groups in the legend. |
+| `annual_trends` | `data` contains ordered `years`, `dyk` appearances and `articles` created. Use the same centered, unframed 600px chart and heading above the plot as `promotions`. Space year labels evenly back from the last year with at most six intervals. The left axis counts appearances, with 100 aligned to 500 articles on the right. A missing point is `false` and breaks the line. |
+| `annual_quality` | Use `year1` and `data1`, and optionally `year2` and `data2`. Each year supplies its own heading and cumulative legend. Use counts keyed by grade, for example `{"FA":30,"FL":6,"GA":215}`. Group `FA`, `FL`, `A` and `AL` as 秀逸 with the FA color, and `GA` and `Bplus` as 良質 with the GA color. Explain both groups with `{{tooltip}}` in the legends. The other grades still combine equivalent article and list levels. Each pie and right legend share at most 400px and inherit the body font size and line spacing. |
+| `new_articles` | Use `data` for a single quarterly grade object. Keep featured articles and featured lists visible as separate entries. Combine the other equivalent article and list grades as in the monthly prose. Show grade, article count and slice share, with whole percentages in the legend, slices and tooltips. |
 
-Label slices of at least 8% with the share of that slice. Show one decimal
-place in the annual report and whole percentages in the quarterly
-announcement. The default legends use small text for percentages, as in
-`典範 36 <small>0.3%</small>` and `初級 38篇 <small>45%</small>`.
-With `cumulative=yes`, each pie sums counts from its highest grade down
-and uses its own total, as in `優良 215 <small>累積1.9%</small>`.
+Label slices of at least 8% with their own share. Show one decimal place
+in the annual report. Its legend sums counts from the highest group down
+and uses each year's own total, as in `良質 222 <small>累積2.0%</small>`.
+The quarterly legend uses small text for slice shares, as in
+`初級 38篇 <small>45%</small>`.
 Set `legend=right` or `bottom` and optionally use
 `format=$label $value篇 <small>$percent</small>`.
 Counts have thousands separators. Use `<1%` or `<0.1%` for a positive
-share that would round to zero.
+share that would round to zero. Previously copied `class_count` calls
+continue to use their original titles and legend settings.
 
 Check the chart colors against the Chinese project assessment profile.
 Annual and quarterly charts use the `newsletter_annual` and
@@ -214,8 +217,8 @@ cumulative first appearances cannot supply these two annual series.
 Show a missing-data notice when either series is absent. Never apply
 today's membership to an older saved draft.
 
-For `新進條目`, combine article and list grades at the same level as
-the monthly prose. Preserve the separate FA and FL counts. On reuse,
+For `新進條目`, keep the observed grade keys in the chart data and
+combine equivalent grades when rendering the monthly prose. On reuse,
 replace the old `Pie chart new` layout with the newsletter pie, retaining
 saved observations. A single newsletter pie keeps its display options
 and receives fresh data. Reject ambiguous charts. Omit the chart when
@@ -227,12 +230,13 @@ The [annual renderer](../../src/updater/services/newsletter_editorial.py)
 follows the [January 2027 draft](https://zh.wikipedia.org/w/index.php?oldid=96111751).
 The banner links to the selected January issue's feature. Editors supply
 the introduction, credits, community honors and personal reflections.
+Show `{{Badge|待撰写|bad}}` after `社群表彰：` in the generated draft.
 
 Each provisional lead or caption starts with an inline date such as
 `{{Badge|截至2026年12月14日}}`. The default is the last completed UTC
 day. Article growth uses the overview observation, DYK events use
 the annual cutoff and annual traffic uses its own inclusive end.
-Keep the plotted cutoff in the module caption before
+Keep the plotted cutoff in the chart title before
 `各年新建條目和新條目推薦數推移`. Put the Article List link and its
 UTC observation date in a source comment above the chart. Use
 `{{Badge|截止日期待補}}` for an unknown cutoff and omit the badge for
@@ -240,17 +244,10 @@ final figures. Keep the individual listing dates in `<!-- MMDD -->`
 comments.
 
 Use one module call per chart block, without image placeholders or
-external frame templates. Use one pie call for the two comparison
-years, newest first, with `cumulative=yes`. Skip years without positive
-counts. The same renderer builds current and dated drafts from the saved
-observations.
-For each year, add the list grades to their article groups only when
-rendering the pie. Keep the separate observations for all other uses.
-Use `FA` for 典範 (FA and FL), `A` for 甲級 (A and AL), `GA` for 優良,
-`Bplus` for 乙上, `B` for 乙級 (B and BL), `C` for 丙級 (C and CL),
-`Start` for 初級 (Start and List), `Stub` for 小級 (Stub and SL)
-and `Unassessed` for 未評. Omit zero totals, including 甲級. Check
-that previously copied calls with separate lists give the same result.
+external frame templates. Use one `annual_quality` call for the two
+comparison years. Skip years without positive counts. The same renderer
+builds current and dated drafts from the saved observations. Keep grade
+counts separate and omit zero totals from the pie data.
 
 The daily job archives facts only. Chart images, plotting scripts and
 file descriptions are no longer generated or served.
@@ -261,12 +258,13 @@ one sentence. Introduce the annual grade comparisons with
 Write each table header on its own line with `scope="col"` and start
 each data cell on a new line. Center rank numbers and share a rank cell
 across tied rows. Keep each editor's dated entries in a collapsible list.
-The annual promotion chart combines featured articles and featured
-lists under `典範` in the module legend. Emit only `FA` for that series.
-Use the same key when copying the January feature to the wiki.
+The promotion module legend combines featured articles and featured
+lists under `典範` from separate `FA` and `FL` series. Label the trend
+legend `DYK入選次數` and use a tooltip on `新增條目數` to explain that
+creation times for existing articles differ from net article growth.
 On the trend chart, the 2026 points show `入選DYK 135次` and
 `新條目 698篇` for those sample values. Omit a missing measurement
-from the tooltip.
+from the point tooltip.
 Pair the Start and C shares and compare B counts using the saved
 distributions. Leave explanations of changes to the editors. Introduce
 monthly leaders and both annual top 25 lists separately. Use
@@ -274,6 +272,13 @@ monthly leaders and both annual top 25 lists separately. Use
 verified first scorer, directly after `</small>` without a space.
 Keep these green badges when the year closes.
 Omit the key when there are no first scorers to mark.
+
+After the annual ACG participation and newcomer counts, name the
+leaders by gain and cumulative score in the annual ranking, including
+ties. Congratulate every scorer whose prior total was below 400 and
+whose observed total reached 400. The annual score rows use the same
+`#uic` user information button as `{{User}}`, followed by the username
+link. The scores and the newcomer badge follow the signature.
 
 In a nonempty annual DYK list, both `遊戲作品` and `角色與元素` have
 separate `其他` and `待分類` bullets even when empty. Reserve `其他`

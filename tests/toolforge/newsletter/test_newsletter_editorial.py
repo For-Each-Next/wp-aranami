@@ -347,7 +347,7 @@ class EditorialDraftTests(unittest.TestCase):
         assert "本年度修訂次數排行待補充。" in text
         assert "本年度條目總數與增長統計待補充。" in text
         assert "共有篇條目" not in text
-        assert "社群表彰：" in text
+        assert "社群表彰：{{Badge|待撰写|bad}}" in text
         assert "ACG專題獎年度得分名單如下：" in text
         assert "{{#invoke:PJ:VG/NL/graph|" not in text
         assert (
@@ -369,7 +369,7 @@ class EditorialDraftTests(unittest.TestCase):
         )["專題"]
         assert "前五名" not in text
         assert text.count("共得10分") == len(awards)
-        assert "累計分數20分" in text
+        assert "累計20分" in text
         assert "首次得分者以{{Badge|N|good}}標記：" in text
         marked = [
             line
@@ -378,8 +378,8 @@ class EditorialDraftTests(unittest.TestCase):
         ]
         assert marked == [
             (
-                "# [[:User:Editor7|Editor7]]：共得10分"
-                "<small>（累計分數20分）</small>{{Badge|N|good}}"
+                "# {{#uic:Editor7}}[[:User:Editor7|Editor7]]：共得10分"
+                "<small>（累計20分）</small>{{Badge|N|good}}"
             ),
         ]
         assert "{{color|green|N}}" not in text
@@ -609,7 +609,7 @@ class EditorialDraftTests(unittest.TestCase):
         assert "共有0篇條目，與去年年末的0篇持平。日均增長統計待補充。" in text
         assert "987" not in text
         assert "* 1月：本月資料待補充。\n" in text
-        assert "|class_count|" not in text
+        assert "|annual_quality|" not in text
 
     @staticmethod
     def test_invitation_links_use_selected_issue_and_comment_preload() -> None:
@@ -663,8 +663,8 @@ class EditorialDraftTests(unittest.TestCase):
         assert "{{bad}}" not in text
         assert "[[Category:Injected]]" not in text
         assert "共得0分" in text
-        assert "累計分數待補充。" in text
-        assert "累計分數分" not in text
+        assert "累計得分待補充。" in text
+        assert "累計分" not in text
 
     @staticmethod
     def test_quality_authors_remain_distinct_from_nomination_roles() -> None:

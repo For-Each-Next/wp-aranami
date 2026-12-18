@@ -28,7 +28,7 @@ def _chart_counts(text: str) -> dict[str, int]:
     """Parse the sole quarterly pie in the announcement.
 
     Returns:
-        Counts by assessment level after grouping equivalent lists.
+        Counts by the original article and list grades.
     """
     (chart,) = (
         template
@@ -85,7 +85,8 @@ class TestDailyNewArticleRefresh(TestCase):
         assert "* 12月計18篇，其中小作品級17篇、未評級1篇。" in text
         assert _chart_counts(text) == {
             "C": 40,
-            "Start": 49,
+            "Start": 46,
+            "List": 3,
             "Stub": 17,
             "Unassessed": 2,
         }

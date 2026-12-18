@@ -45,8 +45,9 @@ def _trend_data(text: str) -> dict[str, list[int | bool]]:
     assert text.count(_TREND) == 1
     trend = mwparserfromhell.parse(text[text.index(_TREND) :]).nodes[0]
     assert isinstance(trend, mwparserfromhell.nodes.Template)
-    assert trend.get("4").value.strip() == "right"
-    (badge,) = trend.get("caption").value.filter_templates()
+    assert trend.get("2").value.strip() == "600px"
+    assert trend.get("3").value.strip() == "center"
+    (badge,) = trend.get("title").value.filter_templates()
     assert badge.name.matches("Badge")
     return json.loads(str(trend.get("data").value))
 

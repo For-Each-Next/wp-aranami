@@ -26,7 +26,7 @@ from data.newsletter.figures import (
 )
 from data.newsletter.grades import (
     QUALITY_HISTORY_GRADES,
-    annual_pie_counts,
+    annual_quality_counts,
     annual_quality_rows,
 )
 from shared.newsletter import (
@@ -91,6 +91,7 @@ _CREDIT_GRADES = {
     "GT": "優良話題",
 }
 _AWARD_THRESHOLD = 10
+_AWARD_LEVEL_40 = 400
 _NEWCOMER_BADGE = "{{Badge|N|good}}"
 
 
@@ -626,13 +627,11 @@ def _quality_charts(review: Mapping, year: int) -> str:
     )
     if not records:
         return ""
-    params = {"cumulative": "yes"}
+    params = {}
     for index, row in enumerate(records, start=1):
-        title = f"{row['year']}年年终条目品质概况"
-        counts = annual_pie_counts(row["counts"])
-        suffix = str(index) if len(records) > 1 else ""
-        params[f"title{suffix}"] = title
-        params[f"data{suffix}"] = json.dumps(counts)
+        params[f"year{index}"] = str(row["year"])
+        counts = annual_quality_counts(row["counts"])
+        params[f"data{index}"] = json.dumps(counts)
     return (
         _annual_intro(
             review,
@@ -640,7 +639,7 @@ def _quality_charts(review: Mapping, year: int) -> str:
             partial=any(row["provisional"] for row in records),
         )
         + "\n"
-        + graph_call("class_count", "400px", "center", **params)
+        + graph_call("annual_quality", "400px", "center", **params)
     )
 
 
@@ -952,11 +951,49 @@ def _article_report(review: Mapping, year: int) -> str:  # ruff: ignore[too-many
     return "\n\n".join(part for part in parts if part)
 
 
+def _award_highlights(awards: list[dict]) -> str:
+    """Summarize the recorded leaders and new 400-point totals.
+
+    Returns:
+        A paragraph of results when the scored rows are available.
+    """
+    observed = [
+        (
+            row["gained"],
+            row["total"],
+            _link("User:" + row["user"], row["user"]),
+        )
+        for row in awards
+        if type(row.get("gained")) is int and type(row.get("total")) is int
+    ]
+    if not observed:
+        return ""
+    gain = max(gained for gained, _, _ in observed)
+    total = max(score for _, score, _ in observed)
+    gain_leaders = [name for gained, _, name in observed if gained == gain]
+    total_leaders = [name for _, score, name in observed if score == total]
+    each = "各" if len(gain_leaders) > 1 else ""
+    tied = "并列" if len(total_leaders) > 1 else ""
+    summary = (
+        f"本年度得分以{'、'.join(gain_leaders)}为最，{each}获得{_count(gain)}分；"
+        f"{'、'.join(total_leaders)}以总分{_count(total)}{tied}领跑榜单。"
+    )
+    promoted = [
+        name
+        for gained, score, name in observed
+        if score - gained < _AWARD_LEVEL_40 <= score
+    ]
+    if promoted:
+        names = "、".join(promoted)
+        summary += f"恭喜{names}年内总分突破40级奖（400分）大关。"
+    return summary
+
+
 def _awards(review: Mapping) -> str:
     """List every supplied annual score and verified newcomer marker.
 
     Returns:
-        Blank manual honors followed by the ACG score list.
+        An honors placeholder, score summary and signed ACG score list.
     """
     newcomers = set(review.get("newcomers") or [])
     awards = review.get("awards")
@@ -976,12 +1013,13 @@ def _awards(review: Mapping) -> str:
                 f"其中{len(newcomers)}名編者首次得分，"
                 f"{first_awards}名首次達到10分。"
             )
+    if awards and (highlights := _award_highlights(awards)):
+        summary += "\n\n" + highlights
     introduction = "ACG專題獎年度得分名單如下"
     if awards and newcomers:
         introduction += f"，首次得分者以{_NEWCOMER_BADGE}標記"
     lines = [
-        "社群表彰：",
-        "本年度社群表彰資料待補充。",
+        "社群表彰：{{Badge|待撰写|bad}}",
         "",
         summary,
         "",
@@ -989,19 +1027,20 @@ def _awards(review: Mapping) -> str:
         "{{div col|colwidth=25em}}",
     ]
     for row in review.get("awards") or []:
-        marker = _NEWCOMER_BADGE if row["user"] in newcomers else ""
+        user = row["user"]
+        marker = _NEWCOMER_BADGE if user in newcomers else ""
         gained = (
             f"共得{_count(row['gained'])}分"
             if type(row.get("gained")) is int
             else "本年度得分待補充。"
         )
         total = (
-            f"<small>（累計分數{_count(row['total'])}分）</small>"
+            f"<small>（累計{_count(row['total'])}分）</small>"
             if type(row.get("total")) is int
-            else "；累計分數待補充。"
+            else "；累計得分待補充。"
         )
         lines.append(
-            f"# {_link('User:' + row['user'], row['user'])}："
+            f"# {{{{#uic:{_literal(user)}}}}}{_link('User:' + user, user)}："
             + gained
             + total
             + marker,
@@ -1046,10 +1085,9 @@ def _milestone_charts(review: Mapping, year: int) -> tuple[str, str]:
     )
     return quality, source + graph_call(
         "annual_trends",
-        "400px",
-        "thumb",
-        "right",
-        caption=_annual_intro(review, "各年新建條目和新條目推薦數推移"),
+        "600px",
+        "center",
+        title=_annual_intro(review, "各年新建條目和新條目推薦數推移"),
         data=json.dumps(points),
     )
 

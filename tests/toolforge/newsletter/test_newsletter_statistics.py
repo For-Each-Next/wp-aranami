@@ -199,8 +199,8 @@ class NewsletterStatisticsTests(TestCase):
         }
 
     @staticmethod
-    def test_pies_group_each_year_without_changing_the_evidence() -> None:
-        """Combine every list grade and omit empty groups by year."""
+    def test_pies_keep_observed_grades_for_each_year() -> None:
+        """Send each original grade with a positive count to Lua."""
         review = {
             "observation_end": "2026-11-01",
             "quality_statistics": [
@@ -230,7 +230,7 @@ class NewsletterStatisticsTests(TestCase):
             ],
         }
         text = render_annual_feature(Issue(2027, 1), review)
-        chart = _chart(mwparserfromhell.parse(text), "class_count")
+        chart = _chart(mwparserfromhell.parse(text), "annual_quality")
         for key, row in zip(
             ("data1", "data2"),
             reversed(review["quality_statistics"]),
@@ -238,14 +238,19 @@ class NewsletterStatisticsTests(TestCase):
         ):
             counts = json.loads(str(chart.get(key).value))
             expected = {
-                "FA": 999,
-                **({"A": 5150} if row["year"] == 2026 else {}),
+                "FA": 499,
+                "FL": 500,
+                **({"A": 5000, "AL": 150} if row["year"] == 2026 else {}),
                 "GA": 3851,
                 "Bplus": 2,
-                "B": 7,
-                "C": 11,
-                "Start": 15,
-                "Stub": 19,
+                "B": 3,
+                "BL": 4,
+                "C": 5,
+                "CL": 6,
+                "Start": 7,
+                "List": 8,
+                "Stub": 9,
+                "SL": 10,
                 "Unassessed": 11,
             }
             assert list(counts.items()) == list(expected.items())
@@ -253,7 +258,7 @@ class NewsletterStatisticsTests(TestCase):
             assert sum(counts.values()) == sum(row["counts"].values())
 
     @staticmethod
-    def test_one_positive_year_uses_unnumbered_pie_arguments() -> None:
+    def test_one_positive_year_uses_the_first_pie_arguments() -> None:
         """Keep the available year and omit the empty comparison."""
         review = _partial_annual_review()
         previous, current = review["quality_statistics"]
@@ -262,15 +267,15 @@ class NewsletterStatisticsTests(TestCase):
         code = mwparserfromhell.parse(
             render_annual_feature(Issue(2027, 1), review),
         )
-        chart = _chart(code, "class_count")
+        chart = _chart(code, "annual_quality")
         assert chart.get("2").value.strip() == "400px"
-        assert chart.get("title").value.strip() == "2025年年终条目品质概况"
-        assert json.loads(str(chart.get("data").value)) == {
+        assert chart.get("year1").value.strip() == "2025"
+        assert json.loads(str(chart.get("data1").value)) == {
             "FA": 10,
             "Bplus": 7,
             "Unassessed": 1290,
         }
-        assert not chart.has("data1")
+        assert not chart.has("year2")
         assert not chart.has("data2")
         assert (
             _preceding_introduction(code, chart) == "各年度條目品質分布如下："
@@ -292,7 +297,7 @@ class NewsletterStatisticsTests(TestCase):
                 ],
             },
         )
-        assert "|class_count|" not in text
+        assert "|annual_quality|" not in text
 
     @staticmethod
     def test_current_and_legacy_popularity_contracts() -> None:
@@ -431,21 +436,27 @@ class NewsletterStatisticsTests(TestCase):
         assert "1名首次達到10分。" in text
         assert text.count("{{#invoke:PJ:VG/NL/graph|") == 2
         code = mwparserfromhell.parse(text)
-        chart = _chart(code, "class_count")
+        chart = _chart(code, "annual_quality")
         assert json.loads(str(chart.get("data1").value)) == {"FA": 25}
         previous = json.loads(str(chart.get("data2").value))
         assert sum(previous.values()) == 12497
         assert previous == {
-            "FA": 34,
+            "FA": 23,
+            "FL": 11,
             "GA": 208,
             "Bplus": 6,
-            "B": 269,
-            "C": 1308,
-            "Start": 4801,
-            "Stub": 5867,
+            "B": 264,
+            "BL": 5,
+            "C": 1269,
+            "CL": 39,
+            "Start": 4463,
+            "List": 338,
+            "Stub": 5849,
+            "SL": 18,
             "Unassessed": 4,
         }
-        assert "2024年年终条目品质概况" not in text
+        assert chart.get("year1").value.strip() == "2026"
+        assert chart.get("year2").value.strip() == "2025"
         assert '<svg xmlns="http://www.w3.org/2000/svg"' not in text
         assert "歷年資料來源" not in text
         assert "! 年份 !! 新增优良条目" not in text
@@ -462,16 +473,35 @@ class NewsletterStatisticsTests(TestCase):
         assert type(points["dyk"][1]) is int
         assert points["dyk"][2] is False
         assert "! 品質 !!" not in text
-        assert "2025年年终条目品质概况" in text
-        assert "2026年年终条目品质概况" in text
         assert "总浏览量为3,660万" in text
         assert "[[:Special:PermaLink/123456789#月瀏覽量|1月]]" in text
         assert "* 2月：" in text
-        assert "|400px|thumb|right\n" in str(trend)
+        assert "|600px|center\n" in str(trend)
 
 
 class AnnualFigureIntroductionTests(TestCase):
     """Keep notices in the prose before annual lists and figures."""
+
+    @staticmethod
+    def test_award_summary_uses_both_rankings_and_new_milestones() -> None:
+        """Credit leaders and only those crossing the threshold."""
+        awards = [
+            {"user": "First", "gained": 213, "total": 586},
+            {"user": "Overall", "gained": 196, "total": 1450},
+            {"user": "Crossed", "gained": 15, "total": 400},
+            {"user": "Almost", "gained": 12, "total": 399},
+        ]
+        text = render_annual_feature(
+            Issue(2027, 1),
+            {"awards": awards, "newcomers": []},
+        )
+        assert (
+            "名首次達到10分。\n\n"
+            "本年度得分以[[:User:First|First]]为最，获得213分；"
+            "[[:User:Overall|Overall]]以总分1,450领跑榜单。"
+            "恭喜[[:User:First|First]]、[[:User:Crossed|Crossed]]"
+            "年内总分突破40级奖（400分）大关。"
+        ) in text
 
     @staticmethod
     def test_grade_comparisons_use_both_distributions() -> None:
@@ -517,8 +547,8 @@ class AnnualFigureIntroductionTests(TestCase):
         assert points["years"][-1] == 2026
         assert points["dyk"][-1] == 2
         assert points["articles"][-1] == 505
-        caption = chart.get("caption").value.strip()
-        assert caption == "各年新建條目和新條目推薦數推移"
+        title = chart.get("title").value.strip()
+        assert title == "各年新建條目和新條目推薦數推移"
 
     @staticmethod
     def test_first_appearances_cannot_supply_either_line() -> None:
@@ -569,7 +599,7 @@ class AnnualFigureIntroductionTests(TestCase):
         assert [chart.get("1").value for chart in charts] == [
             "promotions",
             "annual_trends",
-            "class_count",
+            "annual_quality",
         ]
         for chart in charts:
             assert f"\n{chart}\n" in text
@@ -582,13 +612,12 @@ class AnnualFigureIntroductionTests(TestCase):
         code = mwparserfromhell.parse(
             render_annual_feature(Issue(2027, 1), review),
         )
-        chart = _chart(code, "class_count")
+        chart = _chart(code, "annual_quality")
         assert str(chart) == (
-            "{{#invoke:PJ:VG/NL/graph|class_count|400px|center\n"
-            "| cumulative = yes\n"
-            "| title1 = 2026年年终条目品质概况\n"
+            "{{#invoke:PJ:VG/NL/graph|annual_quality|400px|center\n"
+            "| year1 = 2026\n"
             '| data1 = {"FA": 10}\n'
-            "| title2 = 2025年年终条目品质概况\n"
+            "| year2 = 2025\n"
             '| data2 = {"FA": 10, "GA": 1234}\n'
             "}}"
         )
@@ -701,24 +730,22 @@ class AnnualFigureIntroductionTests(TestCase):
         assert "2025-11-01至2026-10-31統計期間內" not in popularity_intro
         assert "歷年新條目推薦累計數量如下：" not in text
         dyk_chart = _chart(dyk, "annual_trends")
-        caption = (
-            "{{Badge|截至2026年10月31日}}  各年新建條目和新條目推薦數推移"
-        )
+        title = "{{Badge|截至2026年10月31日}}  各年新建條目和新條目推薦數推移"
         assert (
             "<!-- [[toolforge:aranami/article-list/#analysis-years-heading|"
             "建立年份]]（2026-10-29 UTC） -->\n" + str(dyk_chart)
         ) in str(dyk)
         assert str(dyk_chart) == (
-            "{{#invoke:PJ:VG/NL/graph|annual_trends|400px|thumb|right\n"
-            f"| caption = {caption}\n"
+            "{{#invoke:PJ:VG/NL/graph|annual_trends|600px|center\n"
+            f"| title = {title}\n"
             '| data = {"years": [2023, 2024, 2025, 2026], '
             '"dyk": [false, 0, false, 2], "articles": [500, 499, 660, 505]}\n'
             "}}"
         )
         points = json.loads(str(dyk_chart.get("data").value))
         assert points["years"][-1] == 2026
-        assert str(dyk_chart.get("caption").value).strip() == caption
-        assert str(dyk).count(caption) == 1
+        assert str(dyk_chart.get("title").value).strip() == title
+        assert str(dyk).count(title) == 1
         revision_tail = str(articles).partition("[[:Revised]]")[2]
         assert not any(
             template.name.matches("Badge")

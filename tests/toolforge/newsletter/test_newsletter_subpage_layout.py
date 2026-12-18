@@ -146,10 +146,13 @@ class NewsletterChartLayoutTests(unittest.TestCase):
             "{{Pie chart new|radius=60|autoscale=true"
             "|1=@@aranami:chart_values@@ }}"
         )
+        award_row = layout["award_row"]
+        layout["award_row"] = award_row.replace("累計", "累計分數")
         original = deepcopy(layout)
         result = complete_announcement_layout(layout)
         assert layout == original
         assert result["chart_template"] == expected
+        assert result["award_row"] == award_row
         assert complete_announcement_layout(result) == result
         assert valid_subpage_layout(result)
 

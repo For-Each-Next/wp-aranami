@@ -39,22 +39,16 @@ def annual_data_through(
 
 
 def promotion_counts(rows: list[dict]) -> dict[str, list[int]]:
-    """Group articles and lists without removing empty years.
+    """Preserve separate grade series and all observed years.
 
     Returns:
-        Years and the promotion series that have positive counts.
+        Years and the original promotion series with positive counts.
     """
     columns = (
         pl
         .DataFrame(rows, schema=_QUALITY_HISTORY_SCHEMA)
         .unnest("grades")
-        .select(
-            years=pl.col("year"),
-            FA=pl.col("FA") + pl.col("FL"),
-            A=pl.col("A") + pl.col("AL"),
-            GA=pl.col("GA"),
-            Bplus=pl.col("Bplus"),
-        )
+        .rename({"year": "years"})
         .to_dict(as_series=False)
     )
     return {

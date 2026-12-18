@@ -196,6 +196,11 @@ def complete_announcement_layout(layout: dict) -> dict:
         message = "Announcement completion needs a valid prepared layout."
         raise ValueError(message)
     result = {**layout, "homepage_rows": dict(layout["homepage_rows"])}
+    total_slot = layout_slot("total")
+    result["award_row"] = result["award_row"].replace(
+        "累計分數" + total_slot,
+        "累計" + total_slot,
+    )
     result["text"] = _complete_homepage_layout(
         result["text"],
         result["homepage_rows"],

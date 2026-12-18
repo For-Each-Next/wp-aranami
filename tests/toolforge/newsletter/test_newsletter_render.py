@@ -861,13 +861,7 @@ class NewsletterObservedRenderingTests(unittest.TestCase):
         assert chart.get("3").value.strip() == "thumb"
         assert chart.get("4").value.strip() == "right"
         values = json.loads(str(chart.get("data").value))
-        assert values == {
-            "B": 1,
-            "C": 4,
-            "Start": 2,
-            "Stub": 5,
-            "Unassessed": 24,
-        }
+        assert values == grades
         assert (
             text.index(str(chart))
             < text.index("{{Badge|截至2026年10月30日}}")
@@ -888,8 +882,8 @@ class NewsletterObservedRenderingTests(unittest.TestCase):
         assert "登記未完整" not in text
         assert "評級不詳" not in text
 
-    def test_new_page_lists_share_their_article_assessment_level(self) -> None:
-        """Combine list classes while preserving saved facts."""
+    def test_new_page_lists_keep_atomic_grades_in_the_chart_data(self) -> None:
+        """Keep chart grades separate and combine the monthly prose."""
         for article, listing, label in (
             ("A", "AL", "甲級"),
             ("B", "BL", "乙級"),
@@ -899,7 +893,6 @@ class NewsletterObservedRenderingTests(unittest.TestCase):
         ):
             with self.subTest(article=article, listing=listing):
                 grades = {article: 1, listing: 2}
-                registered = sum(grades.values())
                 text = _render({
                     "new_pages_data": {
                         "total": 3,
@@ -915,7 +908,7 @@ class NewsletterObservedRenderingTests(unittest.TestCase):
                 })[2]["text"]
                 chart = _new_articles_chart(text)
                 values = json.loads(str(chart.get("data").value))
-                assert values == {article: registered}
+                assert values == grades
                 assert f"* 10月計3篇，其中{label}3篇。" in text
                 assert grades == {article: 1, listing: 2}
 

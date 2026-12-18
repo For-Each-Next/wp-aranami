@@ -85,6 +85,7 @@ _NEW_PAGE_LEVELS = {
     },
     "Unknown": "Unassessed",
 }
+_NEW_PAGE_CHART_GRADES = (*_NEW_PAGE_GRADES, *_NEW_PAGE_LEVELS)
 _QUALITY_ROWS = (
     ("fa", "added", "FA", "當選典範條目"),
     ("fl", "added", "FL", "當選特色列表"),
@@ -705,7 +706,7 @@ def _new_page_grade_counts(grades: Mapping[str, int]) -> dict[str, int]:
         grades: Observed counts keyed by canonical assessment class.
 
     Returns:
-        Chart and prose counts, with generic lists at Start.
+        Monthly prose counts, with generic lists at Start.
     """
     counts: dict[str, int] = {}
     for grade, count in grades.items():
@@ -729,9 +730,11 @@ def _source_new_pages(issue: Issue, facts: Mapping, layout: Mapping) -> str:
     count = data["total"]
     value = f"{count if count is not None else data.get('known_count', 0):,}"
     lines = []
-    grades = _new_page_grade_counts(data.get("grades") or {})
+    grades = data.get("grades") or {}
     slices = {
-        grade: grades[grade] for grade in _NEW_PAGE_GRADES if grades.get(grade)
+        grade: grades[grade]
+        for grade in _NEW_PAGE_CHART_GRADES
+        if grades.get(grade)
     }
     if slices:
         lines.extend([

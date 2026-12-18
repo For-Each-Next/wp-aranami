@@ -1,5 +1,16 @@
 # Aranami changelog
 
+## 2026.1218.3 · 18 December 2026
+
+- Pass separate assessment grades to the Chinese newsletter charts.
+  Compare year-end distributions with 秀逸 and 良質, and center the
+  article creation and DYK chart under its title at the promotion
+  chart's size.
+- Mark community honors as pending in annual drafts and shorten the
+  cumulative score labels in newsletter award rankings.
+- Name the annual ACG score leaders and new 400-point recipients, and
+  show a user information button alongside each annual score entry.
+
 ## 2026.1217.2 · 17 December 2026
 
 - Keep site navigation visible while scrolling and support dragging fields

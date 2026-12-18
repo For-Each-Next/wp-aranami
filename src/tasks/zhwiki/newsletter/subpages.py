@@ -42,7 +42,7 @@ _THANKS = "感謝所有為電子遊戲專題條目做出貢獻的維基人！"
 _MONTH = re.compile(r"^=== (\d{4})年(\d{1,2})月 ===$", re.MULTILINE)
 _AWARD_PROTOTYPE = (
     "* @@aranami:user_link@@：共得@@aranami:gained@@分"
-    "<small>（累計分數@@aranami:total@@分）</small>"
+    "<small>（累計@@aranami:total@@分）</small>"
 )
 _NEWCOMER_PROTOTYPE = (
     "恭喜@@aranami:names@@等@@aranami:newcomer_count@@名編者"
@@ -495,7 +495,8 @@ def _announcements(  # ruff: ignore[too-many-locals, too-many-return-statements]
         return None
     first = bullets[0][0] if bullets else ""
     row = re.fullmatch(
-        r"(\*\s*)(\[\[:?User:[^\r\n]+?\]\])(：共得)([\d,]+)(分<small[^>]*>（累計分數)([\d,]+)(分）</small>)",
+        r"(\*\s*)(\[\[:?User:[^\r\n]+?\]\])(：共得)([\d,]+)"
+        r"(分<small[^>]*>（累計)(?:分數)?([\d,]+)(分）</small>)",
         first,
     )
     newcomer = re.search(
