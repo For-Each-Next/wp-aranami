@@ -3989,6 +3989,7 @@
   "quality_coverage.dates": {"en": "Known assessment dates", "zh-hans": "已知评级时间", "zh-hant": "已知評級時間"},
   "quality_coverage.length": {"en": "Prose measured", "zh-hans": "已测篇幅", "zh-hant": "已測篇幅"},
   "quality_coverage.updated": {"en": "Updated", "zh-hans": "更新于", "zh-hant": "更新於"},
+  "quality_coverage.cycle_change": {"en": "Preset net change last cycle {change}", "zh-hans": "预设范围上轮净变动 {change}", "zh-hant": "預設範圍上輪淨變動 {change}"},
   "quality_coverage.unknown_time": {"en": "Update time not recorded", "zh-hans": "更新时间未记录", "zh-hant": "更新時間未記錄"},
   "quality_coverage.info": {"en": "View details for “{label}”", "zh-hans": "查看「{label}」详情", "zh-hant": "檢視「{label}」詳細資料"},
   "quality_coverage.comparison": {"en": "Category and PageAssessments differences", "zh-hans": "分类与PageAssessments评级差异", "zh-hant": "分類與PageAssessments評級差異"},

@@ -207,6 +207,26 @@ class QualityAnalysisPresentationTests(unittest.TestCase):
         assert all(row["updated_at"] is None for row in missing)
 
     @staticmethod
+    def test_coverage_cards_show_signed_preset_changes() -> None:
+        """Keep measured zero and missing comparisons distinct."""
+        data = analysis_fixture()
+        output = render_quality_analysis(data, None, None, "zh-hant", _NOW)
+        assert "data-coverage-cycle-change" not in output
+        data["coverage_change"] = {
+            "total": 7,
+            "length": 2,
+            "dates": 0,
+            "authorship": -3,
+        }
+        output = render_quality_analysis(data, None, None, "zh-hant", _NOW)
+        assert re.findall(
+            r"<small data-coverage-cycle-change>(.*?)</small>", output
+        ) == [
+            f"預設範圍上輪淨變動 {change}"
+            for change in ("+7", "+2", "0", "-3")
+        ]
+
+    @staticmethod
     def test_missing_banner_date_preserves_listing_provenance() -> None:
         """Keep milestone and proof when the table date is unknown."""
         source = analysis_fixture()

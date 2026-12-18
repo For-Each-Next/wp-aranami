@@ -77,6 +77,9 @@ class AuthorshipTextTests(unittest.TestCase):
             "* [[Title]]\n",
             "* This entry describes what happened after launch.\n",
             "{|\n! Metadata\n|}\n",
+            "{{VG titles/item|title=Uncounted title|notes=\n* ",
+            "A shorter explanation of the new alternate ending",
+            "}}\n",
             "{{Episode table|episodes={{Episode list|Title=名稱|",
             "ShortSummary=發行以後新增了遊戲劇情。}}}}\n",
             "<ref>Reference</ref>\n== References ==\nSources.",
@@ -90,6 +93,11 @@ class AuthorshipTextTests(unittest.TestCase):
                 site = OfflineSite(language, "wikipedia")
                 scored, _ = score_tokens(_tokens(*parts), source, site=site)
                 assert scored[count].null_count() == 0
+                assert scored[count][4:7].to_list() == [
+                    0,
+                    8 if language == "zh" else 4,
+                    0,
+                ]
                 assert (
                     scored[count].sum() == prose.measure(site, source)[count]
                 )

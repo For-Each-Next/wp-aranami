@@ -69,11 +69,11 @@ heading for that scope. The assessment grid can still filter any grade
 separately.
 
 **Prose length** uses the same source rules for articles and lists. It
-includes ordinary paragraphs and narrative descriptions in lists, table
-cells and supported template fields. Titles, dates, release platforms,
-table headings and citations do not add prose. **Size** measures the
-original wikitext bytes, including markup and references. A long table of
-catalogue data can have a large source size and a small prose length.
+counts paragraphs and narrative descriptions at their ordinary length.
+Short notes, alternate names in notes and dated platform information in
+supported release fields add a capped estimate. A standalone title, date,
+table heading or citation adds no prose. **Size** measures the original
+wikitext bytes, including markup and references.
 
 In both directories the article table starts with the largest page ID.
 The **#** column numbers rows in the current results. Choose a heading
@@ -155,6 +155,14 @@ A pending scan, a failed parse and a completed scan with no confirmed date have
 different implications. Follow a revision diff or permanent link where
 provided. The card timestamp identifies the project observation. Background
 work can fill gaps later.
+
+On the Chinese Wikipedia directory, each card can also show the signed net
+change between the last two confirmed, adjacent 15-minute publications of
+the same preset. The change describes that preset throughout the visit.
+Interactive filters update the main card counts. A measured zero appears as
+zero. The change is omitted until a comparable previous publication exists.
+The same information appears in all three interface languages in native HTML
+and Vue.
 
 -  **Content distribution** counts selected pages by grade and importance.
   Each chart legend keeps the category, count and length plot together

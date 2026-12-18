@@ -271,6 +271,26 @@ def _selected_tables(
     }
 
 
+def _publish_coverage(
+    runtime: Path,
+    members: pl.DataFrame,
+    clock: dt.datetime,
+    *,
+    confirmed: bool = True,
+) -> None:
+    """Commit an article fixture with its optional membership clock."""
+    rows = members.with_columns(pl.lit(clock).alias("observed_at"))
+    quality_analysis.checkpoint(
+        runtime, members=rows, updates=rows, observed_at=clock
+    )
+    with patch.object(
+        store.project_base,
+        "observed_at",
+        return_value=clock if confirmed else None,
+    ):
+        assert store.refresh_saved_quality(runtime)
+
+
 class AssessmentClockTests(TestCase):
     """Bind assessment output to the source query completion."""
 
@@ -1237,6 +1257,104 @@ class SavedCatalogTests(TestCase):
             )
             assert store.refresh_saved_quality(runtime)
             assert store.read_current_quality(runtime)["available"]
+
+    @staticmethod
+    def test_adjacent_coverage_presets_keep_their_baseline_on_retry() -> None:
+        """Keep the comparison when counts change within a cycle."""
+        quarter = dt.timedelta(minutes=15)
+        later = _NOW + quarter
+        first = _articles().filter(pl.col("page_id").is_in([1, 4]))
+        second = _articles().filter(pl.col("page_id") != 1)
+        with TemporaryDirectory() as directory:
+            runtime = Path(directory)
+            current_authorship.checkpoint(runtime, evidence=_evidence())
+            _publish_coverage(runtime, first, _NOW)
+            assert (
+                "coverage_change"
+                not in store.read_current_quality(runtime)["analysis"]
+            )
+
+            _publish_coverage(runtime, second, later)
+            narrow = store.read_current_quality(runtime)["analysis"]
+            complete = store.read_current_quality(runtime, all_grades=True)[
+                "analysis"
+            ]
+            assert narrow["coverage_change"] == {
+                "total": 0,
+                "length": -1,
+                "dates": 0,
+                "authorship": -1,
+            }
+            assert complete["coverage_change"] == {
+                "total": 1,
+                "length": 0,
+                "dates": 1,
+                "authorship": 0,
+            }
+
+            updated = second.with_columns(
+                pl.col("prose_characters", "prose_bytes").fill_null(0),
+                pl.col("measured_at").fill_null(later),
+            )
+            _publish_coverage(runtime, updated, later)
+            assert store.read_current_quality(runtime)["analysis"][
+                "coverage_change"
+            ] == {**narrow["coverage_change"], "length": 0}
+            assert store.read_current_quality(runtime, all_grades=True)[
+                "analysis"
+            ]["coverage_change"] == {
+                **complete["coverage_change"],
+                "length": 1,
+            }
+
+    def test_coverage_needs_matching_adjacent_confirmed_observations(
+        self,
+    ) -> None:
+        """Leave change unknown across gaps or changed evidence."""
+        quarter = dt.timedelta(minutes=15)
+        for cause in ("gap", "missing", "visibility", "contract"):
+            with self.subTest(cause=cause), TemporaryDirectory() as directory:
+                runtime = Path(directory)
+                first = _articles()
+                _publish_coverage(runtime, first, _NOW)
+                if cause == "visibility":
+                    notify(runtime)
+                stamp = _NOW + quarter * (2 if cause == "gap" else 1)
+                next_rows = (
+                    first.with_columns(
+                        pl.lit("new-measurement-contract").alias(
+                            "measurement_contract"
+                        )
+                    )
+                    if cause == "contract"
+                    else first
+                )
+                _publish_coverage(
+                    runtime, next_rows, stamp, confirmed=cause != "missing"
+                )
+                result = store.read_current_quality(runtime)["analysis"]
+                assert result["available"]
+                assert "coverage_change" not in result
+
+    @staticmethod
+    def test_invalid_previous_coverage_leaves_the_catalog_available() -> None:
+        """Read the old projection despite damaged optional counts."""
+        with TemporaryDirectory() as directory:
+            runtime = Path(directory)
+            members = _articles()
+            _publish_coverage(runtime, members, _NOW)
+            _publish_coverage(
+                runtime, members, _NOW + dt.timedelta(minutes=15)
+            )
+            path = runtime / store._PATH
+            document = json.loads(path.read_text())
+            document["coverage_cycles"]["previous"]["counts"][0]["length"] = (
+                True
+            )
+            path.write_text(json.dumps(document))
+            saved = store.read_current_quality(runtime)["analysis"]
+            assert saved["available"]
+            assert "coverage_change" not in saved
 
     @staticmethod
     def test_missing_date_status_uses_exact_talk_identity() -> None:

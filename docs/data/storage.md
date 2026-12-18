@@ -403,6 +403,15 @@ Read a complete schema 2 report during deployment until a successful
 refresh atomically selects schema 3. A visibility change invalidates
 the entire report in either format.
 
+The Chinese current-quality document can also retain coverage counts
+from its current and immediately preceding UTC quarter. Each sample
+records the quarter and four counts for each of the two grade presets.
+The samples share the document's visibility epoch and identify the
+prose and contributor measurement contracts. They are written with the
+catalog by the same atomic replacement. Older documents remain readable
+without this field. Invalid or incomparable samples leave the change
+unavailable while the article selection remains usable.
+
 ### Daily contributions in the English directory
 
 The [English attribution table](../../src/data/articles/enwiki_directory.py)

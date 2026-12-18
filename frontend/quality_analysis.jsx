@@ -409,6 +409,11 @@ function QualityOverview(context) {
                                         )}
                                     </small>
                                 </dd>
+                                {hasContent(card?.cycle_change_label) ? (
+                                    <dd class="analysis-coverage-updated">
+                                        <small data-coverage-cycle-change="">{display(card.cycle_change_label)}</small>
+                                    </dd>
+                                ) : null}
                             </div>
                         ))}
                     </dl>

@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING
 
 import polars as pl
 
-from data import pageviews
+from data import pageviews, project_base
 from data.articles import (
     assessment_comparison,
     assessment_history,
@@ -33,9 +33,11 @@ from data.caching.quality_density import DensityCache
 from data.reports import ReportStore
 from data.revisions import RevisionStore
 from shared.assessment_profiles import assessment_profile
+from shared.config import ARTICLE_REFRESH_MINUTES
 from shared.support.dataset_activity import dataset_activity
 from shared.support.files import atomic_json, file_identity, read_json_object
 from shared.support.timestamps import parse_utc_timestamp
+from shared.toolforge.state import article_data_cycle
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -157,6 +159,13 @@ _SHARED_TABLES = ("articles", "authors")
 _MAX_ROWS = 100_000
 _MAX_BYTES = 64 * 1024 * 1024
 _TALK_IDENTITY = ["page_id", "talk_page_id", "talk_revision_id"]
+_COVERAGE_PERIOD = dt.timedelta(minutes=ARTICLE_REFRESH_MINUTES)
+_COVERAGE_FIELDS = {
+    "total": "total",
+    "length": "measured",
+    "dates": "dated",
+    "authorship": "authorship_collected",
+}
 
 
 def _revision_keys(articles: pl.DataFrame) -> pl.DataFrame:
@@ -1314,6 +1323,183 @@ def _public_edit_history(
         yield str(page_id), evidence
 
 
+def _coverage_counts(selection: dict) -> list[dict[str, int]]:
+    """Read the overview counts for both saved grade selections.
+
+    Returns:
+        Counts keyed by card, in preset order.
+    """
+    return [
+        {
+            key: preset["coverage"][0][column]
+            for key, column in _COVERAGE_FIELDS.items()
+        }
+        for preset in selection["defaults"]
+    ]
+
+
+def _coverage_sample_cycle(sample: object) -> dt.datetime | None:
+    """Admit a complete bounded coverage sample.
+
+    Returns:
+        The UTC quarter, or none for an invalid sample.
+    """
+    match sample:
+        case {
+            "cycle": raw_cycle,
+            "counts": [dict() as narrow, dict() as full],
+        }:
+            cycle = parse_utc_timestamp(raw_cycle)
+        case _:
+            return None
+    if (
+        cycle is None
+        or article_data_cycle(cycle) != cycle
+        or any(
+            counts.keys() != _COVERAGE_FIELDS.keys()
+            or any(
+                type(value) is not int or value < 0 or value > _MAX_ROWS
+                for value in counts.values()
+            )
+            or any(value > counts["total"] for value in counts.values())
+            for counts in (narrow, full)
+        )
+        or any(narrow[key] > full[key] for key in _COVERAGE_FIELDS)
+    ):
+        return None
+    return cycle
+
+
+def _coverage_cycles(document: dict) -> dict | None:
+    """Read optional coverage attached to the selected catalog.
+
+    Returns:
+        Valid current coverage and its optional predecessor.
+    """
+    cycles = document.get("coverage_cycles")
+    observed = parse_utc_timestamp(document.get("observed_at"))
+    if not isinstance(cycles, dict) or observed is None:
+        return None
+    contract = cycles.get("measurement_contract")
+    if (
+        document.get("schema") != _SCHEMA_VERSION
+        or cycles.get("authorship_contract") != current_authorship.CONTRACT
+        or not isinstance(contract, str)
+        or not contract
+        or _coverage_sample_cycle(cycles.get("current"))
+        != article_data_cycle(observed)
+    ):
+        return None
+    try:
+        selection = document["selection"]
+        if cycles["current"]["counts"] != _coverage_counts(selection) or any(
+            row.get("measurement_contract") != contract
+            for row in selection["articles"]
+        ):
+            return None
+    except AttributeError, IndexError, KeyError, TypeError:
+        return None
+    return cycles
+
+
+def _coverage_baseline(
+    runtime: Path,
+    epoch: tuple[int, ...],
+    clock: dt.datetime,
+    articles: pl.DataFrame,
+) -> tuple[dt.datetime, str, dict | None] | None:
+    """Use the last confirmed adjacent quarter under the writer lock.
+
+    Returns:
+        The confirmed quarter, its parser and comparable prior coverage.
+    """
+    contracts = articles["measurement_contract"].unique()
+    if len(contracts) != 1:
+        return None
+    contract = contracts.item()
+    cycle = article_data_cycle(clock)
+    try:
+        confirmed = project_base.observed_at(
+            "zhwiki", cycle=cycle, runtime=runtime
+        )
+    except OSError, ValueError, RecursionError:
+        return None
+    if confirmed != clock:
+        return None
+    try:
+        document = read_json_object(runtime / _PATH, _MAX_BYTES)
+    except OSError, ValueError, RecursionError:
+        return cycle, contract, None
+    if (
+        document.get("epoch") != list(epoch)
+        or not (saved := _coverage_cycles(document))
+        or saved["measurement_contract"] != contract
+    ):
+        return cycle, contract, None
+    latest = saved["current"]
+    baseline = (
+        saved.get("previous")
+        if _coverage_sample_cycle(latest) == cycle
+        else latest
+    )
+    prior_cycle = _coverage_sample_cycle(baseline)
+    return (
+        cycle,
+        contract,
+        (
+            baseline
+            if prior_cycle and cycle - prior_cycle == _COVERAGE_PERIOD
+            else None
+        ),
+    )
+
+
+def _coverage_document(
+    baseline: tuple[dt.datetime, str, dict | None] | None,
+    selection: dict,
+) -> dict:
+    """Complete the optional coverage with counts from this projection.
+
+    Returns:
+        Additional document fields for the same atomic publication.
+    """
+    if baseline is None:
+        return {}
+    cycle, contract, previous = baseline
+    return {
+        "coverage_cycles": {
+            "measurement_contract": contract,
+            "authorship_contract": current_authorship.CONTRACT,
+            "current": {
+                "cycle": cycle.isoformat(),
+                "counts": _coverage_counts(selection),
+            },
+            "previous": previous,
+        },
+    }
+
+
+def _coverage_change(document: dict, variant: int) -> dict[str, int] | None:
+    """Read the signed change for a preset with a comparable baseline.
+
+    Returns:
+        Four card deltas, or none when the preceding quarter is unknown.
+    """
+    cycles = _coverage_cycles(document)
+    if cycles is None:
+        return None
+    latest = cycles["current"]
+    previous = cycles.get("previous")
+    cycle = _coverage_sample_cycle(latest)
+    prior_cycle = _coverage_sample_cycle(previous)
+    if not cycle or not prior_cycle or cycle - prior_cycle != _COVERAGE_PERIOD:
+        return None
+    return {
+        key: latest["counts"][variant][key] - previous["counts"][variant][key]
+        for key in _COVERAGE_FIELDS
+    }
+
+
 def _refresh_locked(runtime: Path) -> bool:
     """Read sources and select the report under its projection lock.
 
@@ -1324,6 +1510,7 @@ def _refresh_locked(runtime: Path) -> bool:
     clock, articles = quality_analysis.load_cohort(runtime)
     if clock is None:
         return False
+    baseline = _coverage_baseline(runtime, epoch, clock, articles)
     attribution = current_authorship.load(runtime)
     histories = quality_details.current_assessments(runtime, articles)
     articles, date_observations = _report_assessment_dates(
@@ -1332,10 +1519,10 @@ def _refresh_locked(runtime: Path) -> bool:
         runtime,
         histories,
     )
-    records, creation_years = quality_details.presentation(
+    details = {}
+    details["articles"], creation_years = quality_details.presentation(
         runtime, articles, observed_at=clock, histories=histories
     )
-    details = {"articles": records}
     for page_id, average in _daily_views(runtime, articles).items():
         details["articles"].setdefault(page_id, {})["daily_views"] = average
     article_heads = _revision_keys(articles)
@@ -1395,6 +1582,7 @@ def _refresh_locked(runtime: Path) -> bool:
         "observed_at": clock.isoformat(),
         "prepared_at": dt.datetime.now(dt.UTC).isoformat(),
         "selection": _stored_selection(selection),
+        **_coverage_document(baseline, selection),
     }
     if quality_pages.restriction_identity(runtime) != epoch:
         return False
@@ -1558,7 +1746,8 @@ def _select_quality(
             },
         }
     matrix = document["selection"]
-    selected = matrix["defaults"][int(all_grades)]
+    variant = int(all_grades)
+    selected = matrix["defaults"][variant]
     observed = document["observed_at"]
     prepared = document["prepared_at"]
     if comparison and any(
@@ -1609,6 +1798,8 @@ def _select_quality(
             for row in selected["years"]
         ],
     }
+    if (change := _coverage_change(document, variant)) is not None:
+        analysis["coverage_change"] = change
     authorship = {
         "available": True,
         "observed_at": observed,

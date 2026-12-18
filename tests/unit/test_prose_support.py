@@ -6,7 +6,11 @@ import re
 from unittest import TestCase
 
 from shared.support import words
-from shared.support.prose import ProseProfile, extract_prose
+from shared.support.prose import (
+    ProseProfile,
+    extract_prose,
+    prose_unit_positions,
+)
 from tasks.prose import PROFILE
 
 
@@ -86,21 +90,78 @@ class TestProseSupport(TestCase):
         )
 
     @staticmethod
-    def test_game_tables_keep_only_narrative_notes() -> None:
-        """Follow displayed notes in both game-table families."""
+    def test_game_tables_discount_notes_and_release_facts() -> None:
+        """Count handwritten notes and estimate contextual facts."""
         text = (
             "導言\n{{VG titles|{{VG titles/item|title=Game title"
-            "|date=2005|release=Handheld console|notes=\n"
+            "|date=2005|release=\n* 2005年 - [[掌上遊戲機]]\n"
+            "* 2009年\n|notes=\n"
             "* 日文標題為「遊戲作品正式名稱」。\n"
-            "* 續作建立在本作的戰鬥系統之上。}}}}\n"
+            "* 續作建立在本作的戰鬥系統之上。\n"
+            "* 《續篇》的前傳}}}}\n"
             "{{Video game table|body={{Video game table item"
             "|title=A sequel|release1=2007|notes=\n"
             "* A new illustrator designed the characters.}}}}"
         )
-        assert extract_prose(text, profile=PROFILE) == (
-            "導言 續作建立在本作的戰鬥系統之上。 "
+        estimates = []
+        visible = extract_prose(text, profile=PROFILE, estimates=estimates)
+        assert visible == (
+            "導言 2005年 - 掌上遊戲機 「遊戲作品正式名稱」。 "
+            "續作建立在本作的戰鬥系統之上。 《續篇》的前傳 "
             "A new illustrator designed the characters."
         )
+        assert [visible[start:end] for start, end in estimates] == [
+            "2005年 - 掌上遊戲機",
+            "「遊戲作品正式名稱」。",
+            "《續篇》的前傳",
+        ]
+
+    @staticmethod
+    def test_simple_table_notes_estimate_only_informative_cells() -> None:
+        """Use note headers and avoid guessed alignment after spans."""
+        text = (
+            "{| class=wikitable\n|+ Table caption\n"
+            "! 作品 !! 年份 !! 備註\n|-\n"
+            "| Game title || 1992 || 只收錄移植版本\n|-\n"
+            "| Other game || 1998 || 2024年1月1日\n|-\n"
+            "| Third game || 2006 || [[補充說明的連結]]\n|-\n"
+            "| colspan=2 | Another game || 跨欄之後欄位未確認\n|}\n"
+            "<table><thead><tr><th>Title</th><th>Notes</th></tr></thead>"
+            "<tbody><tr><th>A sequel</th><td>New ending for this port</td>"
+            "</tr></tbody></table>"
+        )
+        offsets, estimates = [], []
+        visible = extract_prose(
+            text, profile=PROFILE, source_offsets=offsets, estimates=estimates
+        )
+        assert visible == "只收錄移植版本 New ending for this port"
+        assert [visible[start:end] for start, end in estimates] == [
+            "只收錄移植版本",
+            "New ending for this port",
+        ]
+        assert all(
+            text[offset] == char
+            for char, offset in zip(visible, offsets, strict=True)
+            if char.isalpha()
+        )
+
+    @staticmethod
+    def test_estimated_units_fold_and_cap_each_fragment() -> None:
+        """Credit actual positions with half the ordinary weight."""
+        text = "導言 " + "遊" * 40 + " Development credits 正文"
+        estimates = [(3, 43), (44, 63)]
+        upper_limit = 12
+        for count_words in (False, True):
+            credited = dict(
+                prose_unit_positions(text, estimates, count_words=count_words)
+            )
+            assert (
+                sum(credited.get(index, 0) for index in range(3, 43))
+                == upper_limit
+            )
+            assert credited.get(44, 0) == (0 if count_words else 1)
+            assert credited[56] == 1
+            assert credited[64] == credited[65] == 1
 
     @staticmethod
     def test_unbalanced_emphasis_cannot_join_separate_cells() -> None:

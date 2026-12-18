@@ -167,6 +167,14 @@ invalidates that report's fetch receipt so a retry gets a new baseline.
 Failed prerequisites block only dependent stages. Confirmed stages can
 survive a same-cycle restart.
 
+On publication, the Chinese Article List records the four overview
+counts for each preset if its source clock matches the saved membership
+capture for that quarter. Republish within the quarter to update its
+counts while retaining the preceding quarter's baseline. Compare only
+adjacent published quarters with matching visibility and measurement
+rules. A missing quarter or changed rule establishes a new baseline.
+The result measures net change in visible coverage over the quarter.
+
 ## Maintenance and partial coverage
 
 [Maintenance](../src/runtime/services/maintenance.py) checks daily

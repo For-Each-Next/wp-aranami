@@ -176,17 +176,29 @@ article and list wikitext. Paragraphs contribute visible text regardless
 of grade. Headings, table headers and captions, definition terms, image
 captions, references, navigation and trailing source sections contribute
 no prose. A list item, definition description or table cell can contribute
-sentences. Require sentence punctuation, words outside link labels and at
-least eight weighted units in a structured fragment. Ignore common names'
-abbreviation periods and omit labeled game facts such as titles,
-release dates, platforms and publishers. Explicit paragraph markup and
-recognized summary fields can provide short prose. Recognized list
-templates supply their displayed entries or notes through specific
-parameters. Inline language and link templates supply their displayed
-text. Arbitrary transclusions and metadata parameters stay out of the
-measurement. Ignore wiki emphasis when parsing structural boundaries so
-unpaired apostrophes cannot merge cells. Keep source offsets for
-contribution scoring and count each visible occurrence once. Chinese
+its full sentences. Require sentence punctuation, words outside link labels
+and at least eight weighted units in an ordinary structured fragment. Ignore
+common names' abbreviation periods. Explicit paragraphs and recognized summary
+fields can provide short prose.
+
+Estimate shorter informative fragments in known template notes, in simple
+table columns headed Notes or Description (including translated labels), and
+in structured items that express a relationship such as a remake or a port.
+Known game release fields can contribute year–platform combinations. Alternate
+titles and named roles can contribute inside recognized notes. Drop their field
+labels before counting. Give qualifying supplemental fragments half their
+ordinary units, rounded down and capped at twelve units per fragment. A
+standalone date, pure linked title, identifier, placeholder or unrecognized
+catalogue field contributes no estimate. A table with spanning cells keeps its
+ordinary sentence and relationship rules if its column roles are ambiguous.
+
+Recognized templates supply displayed fields and inline wrappers supply their
+displayed text. Arbitrary transclusions, template metadata and references stay
+out of the measurement. Ignore wiki emphasis when parsing structural
+boundaries so unpaired apostrophes cannot merge cells. Apply the same estimated
+units at their actual source positions for contribution scoring. Store the
+byte size of the selected visible text separately from the weighted count.
+Chinese
 [counting](../../src/shared/support/words.py) gives one unit per supported CJK
 letter and two per other letter run or decimal block. English counts each once
 after masking references. Thus `游戏 Game 42` contributes six Chinese units or

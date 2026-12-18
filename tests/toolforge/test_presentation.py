@@ -228,6 +228,12 @@ def _quality_documents(
     Returns:
         Quality-analysis pages with production resource links.
     """
+    analysis["analysis"]["coverage_change"] = {
+        "total": 3,
+        "length": 12,
+        "dates": 0,
+        "authorship": -2,
+    }
     article_metadata = analysis["analysis"]["article_metadata"]
     article_metadata["1"].update(
         creator="Author_B",

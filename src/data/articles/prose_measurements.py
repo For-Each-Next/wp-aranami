@@ -35,7 +35,7 @@ if TYPE_CHECKING:
     from typing import BinaryIO
 
 # Increment when extraction rules or counting semantics change.
-ALGORITHM_VERSION = 5
+ALGORITHM_VERSION = 6
 VERSION = f"v{ALGORITHM_VERSION}-{mwparserfromhell.__version__}"
 _SOURCE_KEY = ["page_id", "article_revision_id"]
 MEASURE_KEY = [*_SOURCE_KEY, "measurement_contract"]

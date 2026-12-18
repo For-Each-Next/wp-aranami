@@ -19,8 +19,12 @@ from shared.sources.revisions import (
     read_revision_contents,
     revision_text_cache,
 )
-from shared.support.prose import ProseProfile, extract_prose
-from shared.support.words import chinese_unit_positions, count_chinese_units
+from shared.support.prose import (
+    ProseProfile,
+    extract_prose,
+    prose_unit_positions,
+)
+from shared.support.words import count_chinese_units
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -92,9 +96,9 @@ PROFILE = ProseProfile(
     ),
     structured_templates=(
         ("vg titles", ("1",)),
-        ("vg titles/item", ("notes",)),
+        ("vg titles/item", ("notes", "release")),
         ("video game titles", ("1",)),
-        ("video game titles/item", ("notes",)),
+        ("video game titles/item", ("notes", "release")),
         ("video game table", ("1", "body")),
         ("video game table item", ("notes",)),
         ("episode table", ("episodes",)),
@@ -150,15 +154,31 @@ def measure(site: BaseSite, text: str) -> dict:
     if wiki not in {"zhwiki", "enwiki"}:
         message = "Prose measurements require a supported project."
         raise ValueError(message)
-    prose = extract_prose(text, profile=PROFILE)
+    estimates = []
+    prose = extract_prose(text, profile=PROFILE, estimates=estimates)
     if wiki == "enwiki":
         return {
             "source_bytes": size,
-            "prose_words": sum(1 for _ in chinese_unit_positions(prose)),
+            "prose_words": sum(
+                units
+                for _, units in prose_unit_positions(
+                    prose, estimates, count_words=True
+                )
+            ),
         }
+    units = (
+        sum(
+            units
+            for _, units in prose_unit_positions(
+                prose, estimates, count_words=False
+            )
+        )
+        if estimates
+        else count_chinese_units(prose)
+    )
     return {
         "source_bytes": size,
-        "prose_characters": count_chinese_units(prose),
+        "prose_characters": units,
         "prose_bytes": len(prose.encode()),
     }
 

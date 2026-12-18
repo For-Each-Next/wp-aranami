@@ -4242,6 +4242,10 @@ async function checkInterface(assetRoot) {
                 }
                 if (surface === "quality-analysis") {
                     assert.equal(await evaluate(`document.querySelectorAll('#analysis-articles a[href="/checks/#consistency_history"]').length`), 0);
+                    const presetChanges = `Array.from(document.querySelectorAll('[data-coverage-cycle-change]'), node => node.textContent.trim())`;
+                    const expectedChanges = ['+3', '+12', '0', '-2'].map(change =>
+                        interfaceMessages['quality_coverage.cycle_change'][locale].replace('{change}', change));
+                    assert.deepEqual(await evaluate(presetChanges), expectedChanges, 'all four coverage cards show the localized preset change');
                     if (width === 320 && locale === 'en' && !renderVue) {
                         await evaluate("document.querySelector('[data-analysis-filters] > summary').focus()");
                         await press('Enter', 13);
@@ -4701,10 +4705,13 @@ async function checkInterface(assetRoot) {
                             proofDialog.close();
                             const total = () => Number(document.querySelector('[data-matrix-total]').textContent.replaceAll(',', ''));
                             const initial = total();
+                            const unchangedPresetChanges = JSON.stringify(${presetChanges});
                             for (const code of ['B','BL','C','CL']) form.querySelector('[data-matrix-grade="'+code+'"]').click();
                             const unchangedUntilApply = total() === initial;
                             const applying = await apply();
                             const expanded = total() > initial;
+                            if (JSON.stringify(${presetChanges}) !== unchangedPresetChanges)
+                                throw new Error('Interactive filters must retain the preset coverage changes');
                             const includesUnknown = host.analysisRows.some(row => row.dataset.cohort === '1' && !row.dataset.year);
                             const chart = document.querySelector('[data-chart-year="2026"][data-chart-value="B"]');
                             chart.dispatchEvent(new MouseEvent('click', {bubbles:true, cancelable:true}));

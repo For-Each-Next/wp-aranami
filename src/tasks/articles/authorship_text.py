@@ -14,8 +14,7 @@ import mwparserfromhell
 import polars as pl
 from mwparserfromhell.nodes import Heading, Tag, Template, Text
 
-from shared.support.prose import extract_prose
-from shared.support.words import chinese_unit_positions
+from shared.support.prose import extract_prose, prose_unit_positions
 from tasks.prose import PROFILE
 
 if TYPE_CHECKING:
@@ -164,20 +163,24 @@ def _prose_scores(
     if len(wikitext.encode()) > _MAX_PROSE_BYTES:
         return None
     offsets: list[int] = []
+    estimates = []
     try:
         text = extract_prose(
             wikitext,
             profile=PROFILE,
             source_offsets=offsets,
+            estimates=estimates,
         )
     except ValueError:
         return None
     counts = {}
-    for index, size in chinese_unit_positions(text):
+    for index, size in prose_unit_positions(
+        text, estimates, count_words=count_words
+    ):
         offset = offsets[index]
         if offset < 0:
             return None
-        counts[offset] = counts.get(offset, 0) + (1 if count_words else size)
+        counts[offset] = counts.get(offset, 0) + size
     return counts
 
 

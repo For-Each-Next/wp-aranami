@@ -171,6 +171,7 @@
     </dt>
     <dd data-coverage-count="{{ card.key }}"{% if card.key == 'total' %} data-matrix-total{% endif %}>{{ card.count }}</dd>
     <dd class="analysis-coverage-updated"><small>{% if card.updated_at %}{{ t.quality_coverage.updated }} <time datetime="{{ card.updated_at }}">{{ card.updated_label }} UTC</time>{% else %}{{ t.quality_coverage.unknown_time }}{% endif %}</small></dd>
+    {% if card.cycle_change_label %}<dd class="analysis-coverage-updated"><small data-coverage-cycle-change>{{ card.cycle_change_label }}</small></dd>{% endif %}
   </div>
 {% endfor %}
 </dl>

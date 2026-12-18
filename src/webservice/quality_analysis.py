@@ -1781,11 +1781,11 @@ def prepare_author_articles(
 
 
 def _coverage_cards(data: dict, interface: Interface) -> list[dict]:
-    """Describe selected evidence counts and their saved refresh times.
+    """Describe selected counts, source times and saved preset changes.
 
     Returns:
-        Four coverage counts at the same project observation. Processing
-        and page generation times remain operational metadata.
+        Four coverage counts at the same project observation, with
+        comparable publication changes when available.
     """
     rows = data.get("articles", [])
     selection = data.get("selection")
@@ -1807,16 +1807,28 @@ def _coverage_cards(data: dict, interface: Interface) -> list[dict]:
         ),
     }
     observed = data.get("observed_at")
-    return [
-        {
+    changes = (
+        data.get("coverage_change", {})
+        if source_wiki(interface) == "zhwiki"
+        else {}
+    )
+    cards = []
+    for key, count in counts.items():
+        card = {
             "key": key,
             "label": interface.text(f"quality_coverage.{key}"),
             "count": _number(count),
             "updated_at": observed,
             "updated_label": utc_time(observed),
         }
-        for key, count in counts.items()
-    ]
+        if type(change := changes.get(key)) is int:
+            label = _number(change)
+            card["cycle_change_label"] = interface.text(
+                "quality_coverage.cycle_change",
+                change=f"+{label}" if change > 0 else label,
+            )
+        cards.append(card)
+    return cards
 
 
 def _matrix_grade_groups(
