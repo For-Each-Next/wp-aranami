@@ -1,5 +1,10 @@
 # Aranami changelog
 
+## 2026.1218.9 · 18 December 2026
+
+- Show each editor's surviving prose and source bytes in their article
+  lists on both project directories. Explain both fields in Choose columns.
+
 ## 2026.1218.8 · 18 December 2026
 
 - Rename the combined newsletter homepage section to 旧闻新事.

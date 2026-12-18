@@ -253,7 +253,10 @@ Open the information button next to a contributor's name to see their
 project-wide profile. The Chinese project profile lists significant
 contributions in descending order of weighted contribution per article.
 It uses only that editor's surviving prose on each article. The main
-article count opens a separate list for the current selection.
+article count opens a separate list for the current selection. In both
+project directories, **Prose length** and **Size** in these contribution
+tables measure the editor's work still present in each article. The help
+icons beside those fields in **Choose columns** explain the measurements.
 
 In the Chinese directory, enable **Significant contributions** in
 **Choose columns** to count selected articles on which the editor
@@ -278,8 +281,8 @@ main article counts once if the contributor has surviving content from
 the period on that page. Open the count to see those pages. With a
 period applied, the table displays and sorts each page by the editor's
 surviving prose and source bytes from that period. Applying an empty
-date range restores whole-article measurements. **Article details** always shows
-the full article.
+date range includes the editor's surviving work from all dates.
+**Article details** always shows the full article.
 
 The contributor list sums work from the selected dates across every
 selected page where the editor made a significant contribution. These

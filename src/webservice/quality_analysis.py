@@ -1624,16 +1624,22 @@ def edit_count_measurement(
     }
 
 
-def _author_article(article: dict, prefix: str) -> dict:
-    """Give each contributor dialog a unique attribution popup.
+def _author_article(
+    article: dict, prefix: str, prose: int | None, size: int | None
+) -> dict:
+    """Use the editor's measurements and a dialog-specific popup ID.
 
     Returns:
-        An article row with a dialog-specific popup identifier.
+        An article row with editor measurements and original details.
     """
     return {
         **article,
         "authorship_popup_id": f"{prefix}-{article['authorship_popup_id']}",
         "article_popup_id": f"{prefix}-{article['article_popup_id']}",
+        "prose_characters": prose,
+        "characters_label": prose_label(prose),
+        "source_bytes": size,
+        "source_label": kilobyte_label(size),
     }
 
 
@@ -1730,8 +1736,16 @@ def prepare_author_articles(
     for author in authors:
         significant_id = author["significant_popup_id"]
         prefix = significant_id.removesuffix("-significant")
+        contributions = {
+            page_id: (prose, size)
+            for page_id, prose, size in author["contributions"]
+        }
         author["articles"] = [
-            _author_article(catalog[record["page_id"]], prefix)
+            _author_article(
+                catalog[record["page_id"]],
+                prefix,
+                *contributions.get(record["page_id"], (None, None)),
+            )
             for record in author["articles"]
         ]
         author["project_totals"] = {
@@ -1740,32 +1754,19 @@ def prepare_author_articles(
         }
         author["significant_articles"] = [
             {
-                **_author_article(catalog[page_id], significant_id),
+                **_author_article(
+                    catalog[page_id], significant_id, prose, size
+                ),
                 "default_selected": True,
-                "prose_characters": prose,
-                "characters_label": prose_label(prose),
-                "source_bytes": size,
-                "source_label": kilobyte_label(size),
             }
             for page_id, prose, size in author["contributions"]
         ]
         if weights is not None:
             author["selected_significant_articles"] = [
-                {
-                    **_author_article(
-                        catalog[row["page_id"]], f"{significant_id}-articles"
-                    ),
-                    **{
-                        key: row[key]
-                        for key in (
-                            "prose_characters",
-                            "characters_label",
-                            "source_bytes",
-                            "source_label",
-                        )
-                    },
-                }
-                for row in author["significant_articles"]
+                _author_article(
+                    catalog[page_id], f"{significant_id}-articles", prose, size
+                )
+                for page_id, prose, size in author["contributions"]
             ]
             for row in author["significant_articles"]:
                 row.update(

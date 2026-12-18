@@ -4598,6 +4598,16 @@
     "zh-hans": "编者在本条目的贡献篇幅（千字）与当前品质的乘积。",
     "zh-hant": "編者在本條目的貢獻篇幅（千字）與目前品質的乘積。"
   },
+  "quality_authorship.article_prose_hint": {
+    "en": "Length of the prose this editor contributed that remains in the article.",
+    "zh-hans": "这名编者贡献且仍保留在条目中的正文篇幅。",
+    "zh-hant": "這名編者貢獻且仍保留在條目中的正文篇幅。"
+  },
+  "quality_authorship.article_size_hint": {
+    "en": "Size of the wikitext this editor contributed that remains in the article, including references.",
+    "zh-hans": "这名编者贡献且仍保留在条目中的维基源码大小，含参考资料。",
+    "zh-hant": "這名編者貢獻且仍保留在條目中的維基原始碼大小，含參考資料。"
+  },
   "quality_authorship.weighted_hint": {
     "en": "Sum of the editor’s surviving prose in thousands of characters multiplied by each article’s grade weight. Weights are Stub/Start 1, C 3, B 6, B+ 9, GA 11, A 16, FA 20.",
     "zh-hans": "编者贡献篇幅（千字）与品质乘积之和。权重：小/初1、丙3、乙6、乙上9、优良11、甲16、典范20。",

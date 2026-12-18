@@ -558,6 +558,30 @@ async function checkInterface(assetRoot) {
                 ['contributors', '9', interfaceMessages['quality_authorship.edited_article_count_hint'][locale], true]);
             assert.deepEqual(hints, expected, 'column help uses the directory’s definitions and Escape dismisses it without losing focus');
         };
+        const checkAuthorArticleColumnHelp = async (id, locale, surface, width) => {
+            const author = `document.getElementById(${JSON.stringify(id)})`;
+            const settings = `${author}.querySelector('[data-column-dialog]')`;
+            await evaluate(`${author}.querySelector('[data-column-adjust]').click()`);
+            const hints = await evaluate(`[5, 6].map(index => {
+                const help = ${settings}.querySelector('[data-column-help="' + index + '"]');
+                if (!help) return null;
+                help.focus();
+                const description = help.getAttribute('aria-label');
+                return [help.previousSibling.textContent.trim(), description,
+                    help.matches(':focus') && getComputedStyle(help, '::after').content.includes(description),
+                    help.querySelector('use').getAttribute('href').endsWith('#help-notice')];
+            })`);
+            assert.deepEqual(hints, [['prose', 'article_prose_hint'], ['source_size', 'article_size_hint']]
+                .map(([label, hint]) => [interfaceMessages['quality_analysis.' + label][locale],
+                    interfaceMessages['quality_authorship.' + hint][locale], true, true]),
+            'contribution tables explain the editor’s prose and size beside the localized fields');
+            const shot = await call('Page.captureScreenshot', {format: 'png', captureBeyondViewport: false}, sessionId);
+            fs.writeFileSync(path.join(outputRoot, `${locale}-${surface}-author-column-help-${width}.png`), Buffer.from(shot.data, 'base64'));
+            await press('Escape', 27);
+            assert.ok(await evaluate(`${settings}.matches(':modal') &&
+                getComputedStyle(${settings}.querySelector('[data-column-help="6"]'), '::after').content === 'none'`));
+            await evaluate(`${settings}.close()`);
+        };
         const checkArticleColumns = async (locale, width) => {
             const view = `const panel = document.querySelector('[data-column-settings="articles"]');
                 const opener = panel.querySelector('[data-column-adjust]');
@@ -2020,6 +2044,15 @@ async function checkInterface(assetRoot) {
             const hasTotals = (words, bytes) => `${author}?.dataset.matrixAuthor === 'Arcade Lead' &&
                 ${author}.cells[3].dataset.sort === '${words}' && ${author}.cells[4].dataset.sort === '${bytes}'`;
             assert.ok(await evaluate(hasTotals(348, 3400)));
+            const main = await evaluate(`(() => {
+                const link = ${author}.querySelector('td.analysis-number [data-quality-detail]');
+                link.click();
+                return link.dataset.qualityDetail;
+            })()`);
+            await until(`document.getElementById(${JSON.stringify(main)})?.matches(':modal')`);
+            await checkAuthorArticleColumnHelp(main, locale, 'enwiki', width);
+            await press('Escape', 27);
+            await until(`!document.getElementById(${JSON.stringify(main)})?.open`);
             assert.ok(await evaluate(`(() => {
                 const period = ${period}, details = period.closest('details');
                 if (details.open || !details.checkVisibility()) return false;
@@ -5816,6 +5849,7 @@ async function checkInterface(assetRoot) {
                         outsideSelection: rows.some(row => !selected.has(row.dataset.matrixPage))};
                 })()`);
                 assert.deepEqual(earlyRows, {fullProject: true, weighted: true, outsideSelection: true}, 'contributor profiles rank the whole project by weighted contribution before the catalog arrives');
+                await checkAuthorArticleColumnHelp(earlyDetail, locale, 'zhwiki', 1440);
                 await checkQualityOrdinals();
                 await press('Escape', 27);
                 const pendingSelection = await evaluate(`(() => {
@@ -5906,6 +5940,7 @@ async function checkInterface(assetRoot) {
                         fits: dialog.getBoundingClientRect().width <= innerWidth};
                 })()`);
                 assert.ok(opened.focused && opened.enhanced && opened.rows > 0 && opened.unique && opened.fits, 'lazy details must keep native modal focus, visible rows and unique IDs');
+                await checkAuthorArticleColumnHelp(detail.id, locale, 'zhwiki', 320);
                 assert.equal(await evaluate("!window.qualityTestOpener.hasAttribute('aria-busy') && !window.qualityTestOpener.qualityDetailStatus.textContent && !window.qualityTestOpener.qualityDetailStatus.querySelector('.quality-detail-loading')"), true, 'successful detail loading must remove the busy indicator and status');
                 await checkQualityOrdinals();
                 await checkQualityAuthorPagers(locale);

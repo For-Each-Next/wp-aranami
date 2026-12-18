@@ -781,7 +781,7 @@ class EnglishProjectArticlesTests(TestCase):
     def _check_main_article_measurements(
         self, dated: str, cleared: str
     ) -> None:
-        """Keep full article details when dates narrow table rows."""
+        """Keep article totals in details and editor values in rows."""
         [link] = re.findall(
             r'<td data-sort="1" class="analysis-number"><a href="([^"]+)"',
             cleared,
@@ -794,7 +794,7 @@ class EnglishProjectArticlesTests(TestCase):
         )
         for detail, expected in (
             (dated, [("60", "0.1"), ("700", "1")]),
-            (restored.text, [("350", "0.4"), ("10000", "10")]),
+            (restored.text, [("250", "0.3"), ("3400", "4")]),
         ):
             assert re.findall(measurement, detail) == expected
             assert "<dt>Prose length</dt><dd>0.4<small" in detail

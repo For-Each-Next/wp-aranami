@@ -1054,6 +1054,15 @@ def _authors_page(
     return result
 
 
+def _contribution_row(row: dict, prose: int | None, size: int | None) -> dict:
+    """Apply the editor's measurements to a copy of an article row.
+
+    Returns:
+        The per-article contribution used for display and sorting.
+    """
+    return {**row, "prose_characters": prose, "source_bytes": size}
+
+
 def _author_page(
     record: dict,
     cohort: list[dict],
@@ -1082,23 +1091,19 @@ def _author_page(
         saved, author["name"], ids, query
     )
     weights = contribution_weights(cohort, interface)
-    if include_significant or any(field in query for field in _PERIOD_FIELDS):
-        contributions = {
-            page_id: (prose, size)
-            for page_id, prose, size in measurements
-            if include_significant or page_id in main
-        }
-        measured = [
-            {
-                **row,
-                "prose_characters": contributions[row["page_id"]][0],
-                "source_bytes": contributions[row["page_id"]][1],
-            }
-            for row in cohort
-            if row["page_id"] in contributions
-        ]
-    else:
-        measured = [row for row in cohort if row["page_id"] in main]
+    contributions = {
+        page_id: (prose, size)
+        for page_id, prose, size in measurements
+        if page_id in ids
+    }
+    selected = contributions.keys() if include_significant else main
+    measured = [
+        _contribution_row(
+            row, *contributions.get(row["page_id"], (None, None))
+        )
+        for row in cohort
+        if row["page_id"] in selected
+    ]
     if significant and weights is not None:
         for row in measured:
             row["weighted_contribution"] = weighted_page_score(row, weights)
@@ -1133,9 +1138,9 @@ def _prepared_profile_page(
     def measured_row(index: int) -> dict:
         page_id, prose, size = contributions[index]
         return {
-            **record["articles_by_id"][page_id],
-            "prose_characters": prose,
-            "source_bytes": size,
+            **_contribution_row(
+                record["articles_by_id"][page_id], prose, size
+            ),
             "weighted_contribution": profile["scores"][index],
         }
 

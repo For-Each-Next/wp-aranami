@@ -238,6 +238,9 @@ keyboard focus on the affected field. **Restore defaults**
 recovers the table's initial selection and order. Provide focusable
 explanations beside main contributors, weighted contribution and daily
 views in either group. Use the directory's own language and thresholds.
+In contributor detail tables on both article directories, place the
+same focusable help icon beside **Prose length** and **Size**. Localize
+the explanations in English, Simplified Chinese and Traditional Chinese.
 
 Apply display changes immediately to the heading and every row, including
 rows loaded after a search, sort or page change. Keep the underlying sort
@@ -336,6 +339,13 @@ In both contributor tables, format the latest activity date as
 `2025-12-12` in Chinese and `12 Dec 2025` in English. Use short English
 age labels such as `1d ago`, `1mo ago` and `5yr ago`. The link still
 opens the contributor's public edits. Sort by the exact UTC instant.
+
+Use the selected editor's surviving prose and source bytes for **Prose
+length** and **Size** in each contributor detail table, including the
+main-article list with an empty contribution period. Use the same values
+to sort before paging. With a period, use the editor's surviving work
+from those dates. Show a dash for an unavailable measurement. The
+article's own details continue to display whole-article measurements.
 
 For the Chinese project contributor profile (`view=author` with
 `significant=true`), include each article's weighted contribution at

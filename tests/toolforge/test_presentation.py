@@ -558,6 +558,12 @@ def _enwiki_fragments(
             "page": 1,
         },
         "lead-authors": authors,
+        "lead-main": {
+            **lead,
+            "view": "author",
+            "value": "quality-author-"
+            + sha256(b"Arcade Lead").hexdigest()[:16],
+        },
         "lead-day": {
             **authors,
             "contribution_from": "2026-11-17",

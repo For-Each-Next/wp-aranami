@@ -951,6 +951,8 @@ class QualityResourcePresentationTests(unittest.TestCase):
             r'<tr data-matrix-page="(\d+)"[^>]* hidden data-cohort="0">',
             detail,
         ) == ["2"]
+        for value in (550, 800):
+            assert detail.count(f'data-sort="{value}"') == 2
         significant = resources["author-1-significant-articles.html"]
         assert 'id="quality-author-user-1-significant-articles"' in significant
         assert "data-significant-count><a href=" in output
@@ -3085,8 +3087,8 @@ class QualityDirectoryStorageTests(unittest.TestCase):
         restored = client.get(unescape(link))
         assert "Contribution period" not in restored.text
         assert findall(measurement, restored.text) == [
-            ("1000", "1.0"),
-            ("12345", "13"),
+            ("600", "0.6"),
+            ("1001", "2"),
         ]
 
     def test_filtered_weighted_contribution_and_sort_order(self) -> None:
