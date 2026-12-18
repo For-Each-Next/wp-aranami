@@ -1,5 +1,11 @@
 # Aranami changelog
 
+## 2026.1218.7 · 18 December 2026
+
+- Place Traditional Chinese homepage labels directly after newsletter
+  dates and use 新聞動態·最近逝世 for recent deaths.
+- Link popular entries to the matching Wikipedia:动态热门 ranking revision.
+
 ## 2026.1218.6 · 18 December 2026
 
 - Show each article once within its newsletter homepage section.

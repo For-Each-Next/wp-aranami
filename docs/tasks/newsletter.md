@@ -129,42 +129,42 @@ combined list. Refer to the new article recommendation column as
 The three homepage lists show each article once. Order the articles
 and their column groups by the first UTC display date in each.
 Within a column group, join dates in order with `、`. Join different
-column groups with `，`. Link each date to its own verified display, and
-place the plain column name after the dates. Keep schedule markers
-outside the link and leave estimates as text. Accept earlier date and
-quotation formats when reusing a source layout.
+column groups with `，`. Link each date to its own verified display and
+append the Traditional Chinese column name immediately after the dates.
+Keep schedule markers outside the link and leave estimates as text.
+Accept earlier date and quotation formats when reusing a source layout.
 
 In `新條目推薦`, join each article's dates with `、` and place the
 archive link on the first displayed occurrence of each date.
 
 In `典優內容`, append the article or list grade directly after its dates,
 as in `[[:Wikipedia:典范条目/2026年10月13日|10月13日]]典範條目`.
-In `古今风云`, mix news, anniversaries and daily popular entries, with
-a space between the dates and each column name. Use a shared cutoff
-and flag incomplete source coverage before the introduction. Fold
-older separate sections into the combined list when reusing a layout.
-Keep their editorial notes and accept the Traditional heading.
+In `古今风云`, mix news, anniversaries and daily popular entries. Use a
+shared cutoff and flag incomplete source coverage before the
+introduction. Fold older sections into the combined list when reusing
+a layout. Keep their editorial notes and accept the Traditional heading.
 
 Collect `動態熱門` from the exact public revisions of `Template:Uptrends`
 for the elapsed quarter. Match the displayed links to the daily project
 membership and keep the first verified template revision for each title
 and UTC display day. Use the revision's publication date on the homepage.
 The comment inside the template dates the underlying traffic report.
-Link to the display revision. Keep the latest usable facts when a source
-read fails, and leave earlier draft captures readable with coverage notices.
+Match that traffic date and article to the most recent public revision
+of `Wikipedia:动态热门` available when the template appeared. Link to
+that ranking revision. Keep the displayed date as text when its ranking
+revision is unavailable. Reuse prior matching evidence on a failed read.
 
 For each dated news entry, match the title and UTC display date to
 the earliest saved display revision on that day. Use the **Recent
 deaths** label only when that revision's saved source is
 `Template:Itn/Recentdeaths`. A confirmed appearance there also qualifies
 without a separate talk-page notice. Retain one appearance per title
-and day. Use `[[:Special:PermanentLink/12345|12月16日]] 新闻动态之最近逝世`
-for a verified recent death and `新闻动态` for ordinary news. When
+and day. Use `[[:Special:PermanentLink/12345|12月16日]]新聞動態·最近逝世`
+for a verified recent death and `新聞動態` for ordinary news. When
 snapshots overlap, prefer a confirmed appearance over a display already
 in progress at the start of a window. Keep the date type, article link
-and revision together
-from the same record. A carry-in alone cannot establish a first date
-or add a permanent link to a talk-page notice.
+and revision together from the same record. A carry-in alone cannot
+establish a first date or add a permanent link to a talk-page notice.
 
 Before selecting the first display, check each bulletin revision
 from the dashboard cache, the homepage ledger and earlier drafts.

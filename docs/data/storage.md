@@ -112,10 +112,11 @@ Today's supplemental preview rows are never written to the archive.
 Newsletter homepage facts may also have a `trending` list. Each row
 keeps the current project title, article URL, UTC homepage date and
 positive `source_revision`. Its source list contains the exact public
-`Template:Uptrends` revisions for the retained rows. `complete` records
-whether the entire elapsed quarter was readable. Older observations
-can omit this section. They can still render the combined homepage list
-with an incomplete-coverage notice.
+`Template:Uptrends` revisions for the retained rows. An optional positive
+`report_revision` identifies the public `Wikipedia:动态热门` revision
+for the same traffic day and article. Its revision supplies the date
+link. Older captures can omit the ranking revision or the entire list.
+`complete` records coverage of the elapsed display window and ranking links.
 
 The announcement layout keeps a single `chart_values` slot in
 `chart_template`. [Layout completion](../../src/data/newsletter/subpages.py)

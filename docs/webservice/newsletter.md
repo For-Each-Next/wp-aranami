@@ -49,9 +49,12 @@ List future appearances with observed ones within the issue's quarter.
 In `典優內容`, put `预定` before a scheduled date link and the grade
 after it. In `古今风云`, place news, anniversaries and homepage
 popularity in one list. All three homepage sections put an article on
-one line, ordered by its earliest appearance. Group its dates by column
-and put each link on the date text. Use the dated anniversary page for
-scheduled anniversaries.
+one line, ordered by its earliest appearance. Group its dates by column,
+put each link on the date text and append the Traditional Chinese column
+name directly after its dates. Use the dated anniversary page for scheduled
+anniversaries.
+The linked dates for `動態熱門` open the matching fixed revision of
+`Wikipedia:动态热门`.
 The preview can show today's confirmed **Recent deaths** from the same
 dashboard. The cutoff badge for `古今风云` names the additional day,
 as in `截至2026年12月15日，另含12月16日最近逝世`. A current entry needs

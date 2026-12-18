@@ -148,7 +148,7 @@ class TestNewsletterForecasts(TestCase):
         assert output["data_through"] == "2026-11-13"
         assert output["updated_at"] == facts["updated_at"]
         text = output["pages"][2]["text"]
-        assert "Special:PermanentLink/77|11月14日]] 新闻动态之最近逝世" in text
+        assert "Special:PermanentLink/77|11月14日]]新聞動態·最近逝世" in text
         assert "11月14日預定" not in text
         layout = prepare_subpage_layout(text, issue, "announcements")
         assert layout is not None
@@ -296,7 +296,7 @@ class TestNewsletterForecasts(TestCase):
             "预定[[:Wikipedia:典范条目/2026年11月15日|11月15日]]典範條目",
             "预定[[:Wikipedia:优良条目/2026年11月16日|11月16日]]優良條目",
             "11月15日預定\uff09",
-            "Wikipedia:历史上的今天/11月16日|11月16日]]預定 歷史上的今天",
+            "Wikipedia:历史上的今天/11月16日|11月16日]]預定歷史上的今天",
         ):
             assert label in text
         assert "Wikipedia:新条目推荐/供稿/2026年11月15日" not in text

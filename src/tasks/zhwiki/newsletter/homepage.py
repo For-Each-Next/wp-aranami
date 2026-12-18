@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import datetime as dt
 import logging
+import re
 from operator import itemgetter
 from typing import TYPE_CHECKING
 from urllib.parse import quote
@@ -18,6 +19,7 @@ from pywikibot.exceptions import Error
 
 from data.articles import homepage_data
 from data.newsletter.schema import (
+    UPTRENDS_REPORT,
     UPTRENDS_TEMPLATE,
     news_source,
     news_source_revision,
@@ -39,6 +41,12 @@ _FIELDS = {
 }
 _MAX_ROWS = 5000
 _UPTRENDS_LIMIT = 10
+_UPTRENDS_DAY = re.compile(r"<!--\s*(\d{4})/(\d{1,2})/(\d{1,2})\s*-->")
+_REPORT_DAY = re.compile(r"\{\{/header\|date=(\d{4})年(\d{1,2})月(\d{1,2})日")
+_REPORT_ROW = re.compile(
+    r"^\|[ \t]*\d+[ \t]*\|\|[ \t]*\[\[([^|\]#\r\n]+)",
+    re.MULTILINE,
+)
 _LOGGER = logging.getLogger(__name__)
 
 
@@ -121,6 +129,58 @@ def _uptrends_titles(text: str) -> list[str]:
     return titles
 
 
+def _edition_revision(revision: Mapping) -> tuple[dt.datetime, int]:
+    """Read a bounded revision identity and publication timestamp.
+
+    Returns:
+        The UTC revision timestamp and its positive identity.
+
+    Raises:
+        ValueError: The source lacks an exact UTC revision identity.
+    """
+    stamp, identifier = revision["timestamp"], revision["revision"]
+    if (
+        not isinstance(stamp, dt.datetime)
+        or stamp.utcoffset() is None
+        or type(identifier) is not int
+        or not 0 < identifier < 2**63
+    ):
+        message = "Expected an exact dated homepage popularity revision."
+        raise ValueError(message)
+    return stamp.astimezone(dt.UTC), identifier
+
+
+def _uptrends_reports(
+    read: WikiReader,
+    start: dt.date,
+    through: dt.date,
+) -> dict[dt.date, list[tuple[dt.datetime, int, set[str]]]]:
+    """Read public ranking revisions indexed by their traffic date.
+
+    Returns:
+        Verified ranking editions, newest first for each traffic day.
+    """
+    reports: dict[dt.date, list[tuple[dt.datetime, int, set[str]]]] = {}
+    try:
+        for revision in read.history(UPTRENDS_REPORT, start, through):
+            text = revision["text"]
+            if match := _REPORT_DAY.search(text):
+                day = dt.date(*map(int, match.groups()))
+                titles = {title.strip() for title in _REPORT_ROW.findall(text)}
+                reports.setdefault(day, []).append((
+                    *_edition_revision(revision),
+                    titles,
+                ))
+    except (Error, KeyError, OSError, TypeError, ValueError) as error:
+        _LOGGER.warning(
+            "Could not read homepage popularity rankings (%s).",
+            type(error).__name__,
+        )
+    for editions in reports.values():
+        editions.sort(key=itemgetter(0, 1), reverse=True)
+    return reports
+
+
 def _uptrends_rows(
     read: WikiReader,
     start: dt.date,
@@ -137,38 +197,55 @@ def _uptrends_rows(
     """
     editions = []
     for revision in read.history(UPTRENDS_TEMPLATE, start, through):
-        stamp = revision["timestamp"]
-        if not isinstance(stamp, dt.datetime) or stamp.utcoffset() is None:
-            message = "An edition has no aware UTC publication timestamp."
-            raise ValueError(message)
-        day = stamp.astimezone(dt.UTC).date()
-        if not start <= day < through:
+        stamp, revision_id = _edition_revision(revision)
+        if not start <= stamp.date() < through:
             continue
-        revision_id = revision["revision"]
-        if type(revision_id) is not int or not 0 < revision_id < 2**63:
-            message = "Expected an exact homepage popularity revision."
-            raise ValueError(message)
-        titles = _uptrends_titles(revision["text"])
-        editions.append((stamp, revision_id, titles))
+        text = revision["text"]
+        match = _UPTRENDS_DAY.search(text)
+        traffic_day = dt.date(*map(int, match.groups())) if match else None
+        editions.append((
+            stamp,
+            revision_id,
+            traffic_day,
+            _uptrends_titles(text),
+        ))
     if not editions:
         message = "No dated homepage popularity editions were available."
         raise ValueError(message)
-    read.resolve_many(title for _, _, titles in editions for title in titles)
+    read.resolve_many(
+        title for _, _, _, titles in editions for title in titles
+    )
+    reports = _uptrends_reports(read, start, through)
     rows = {}
-    for stamp, revision, titles in sorted(editions):
-        day = stamp.astimezone(dt.UTC).date().isoformat()
+    for stamp, revision, traffic_day, titles in sorted(
+        editions,
+        key=itemgetter(0, 1),
+    ):
+        day = stamp.date().isoformat()
+        candidates = reports.get(traffic_day, []) if traffic_day else []
         for subject in titles:
             title = read.resolve(subject)
-            if title in members:
-                rows.setdefault(
-                    (title, day),
-                    {
-                        "title": title,
-                        "date": day,
-                        "url": _article_url(title),
-                        "source_revision": revision,
-                    },
-                )
+            if title not in members or (title, day) in rows:
+                continue
+            row = {
+                "title": title,
+                "date": day,
+                "url": _article_url(title),
+                "source_revision": revision,
+            }
+            shown = subject.replace("_", " ")
+            report = next(
+                (
+                    identifier
+                    for published, identifier, listed in candidates
+                    if published <= stamp
+                    and (shown in listed or title in listed)
+                ),
+                None,
+            )
+            if report is not None:
+                row["report_revision"] = report
+            rows[title, day] = row
     return list(rows.values())
 
 
@@ -188,6 +265,12 @@ def _collect_trending(  # ruff: ignore[too-many-arguments]
         Project rows, exact sources and source coverage. Fall back to
         visible previous observations.
     """
+    previous, _, prior_complete = _prior_section(
+        prior,
+        "trending",
+        issue,
+        through,
+    )
     try:
         rows = _uptrends_rows(read, issue.start, through, members)
     except (Error, KeyError, OSError, TypeError, ValueError) as error:
@@ -196,15 +279,35 @@ def _collect_trending(  # ruff: ignore[too-many-arguments]
             issue.value,
             type(error).__name__,
         )
-        rows, _, complete = _prior_section(prior, "trending", issue, through)
-        rows = [row for row in rows if row["title"] in members]
+        rows = [row for row in previous if row["title"] in members]
+        complete = prior_complete
     else:
         complete = True
-    if withheld is not None:
-        revisions = {row["source_revision"] for row in rows}
-        blocked = withheld(revisions)
-        complete = complete and not blocked
-        rows = [row for row in rows if row["source_revision"] not in blocked]
+        saved = {
+            (row["source_revision"], row["title"]): row["report_revision"]
+            for row in previous
+            if "report_revision" in row
+        }
+        for row in rows:
+            revision = saved.get((row["source_revision"], row["title"]))
+            if revision is not None:
+                row.setdefault("report_revision", revision)
+    revisions = {
+        row[field]
+        for row in rows
+        for field in ("source_revision", "report_revision")
+        if field in row
+    }
+    blocked = withheld(revisions) if withheld is not None else set()
+    rows = [row for row in rows if row["source_revision"] not in blocked]
+    for row in rows:
+        if row.get("report_revision") in blocked:
+            row.pop("report_revision")
+    complete = (
+        complete
+        and not blocked
+        and all("report_revision" in row for row in rows)
+    )
     sources = [
         news_source({
             "source_title": UPTRENDS_TEMPLATE,

@@ -91,7 +91,7 @@ class TestNewsletterForecastRequests(TestCase):
                 text = unescape(preview.text)
                 assert (
                     "* [[:Person]]<small>（[[:Special:PermanentLink/12345|"
-                    "11月14日]] 新闻动态之最近逝世）</small>" in text
+                    "11月14日]]新聞動態·最近逝世）</small>" in text
                 )
                 assert (
                     "{{Badge|截至2026年11月13日，另含11月14日最近逝世}}"

@@ -39,6 +39,7 @@ if TYPE_CHECKING:
 
 STAT_KEYS = ("total", "fa", "fl", "ga", "dyk", "bplus", "topics")
 UPTRENDS_TEMPLATE = "Template:Uptrends"
+UPTRENDS_REPORT = "Wikipedia:动态热门"
 _HOMEPAGE_KEYS = {"featured", "good", "news", "history"}
 _FORECAST_KINDS = {
     "featured": {"fa", "fl"},
@@ -206,10 +207,20 @@ def _homepage_row(
     except KeyError, TypeError, ValueError:
         return False
     revision = row.get("source_revision")
+    report = row.get("report_revision")
     return (
         issue.start <= day < through
         and row["date"] == day.isoformat()
         and _source({"label": row["title"], "url": row.get("url")})
+        and (
+            report is None
+            or (
+                section == "trending"
+                and type(report) is int
+                and 0 < report < 2**63
+                and report != revision
+            )
+        )
         and (
             type(revision) is int and revision > 0
             if section == "trending"

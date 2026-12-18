@@ -657,11 +657,18 @@ class NewsletterObservedRenderingTests(unittest.TestCase):
                         "title": "熱門遊戲",
                         "date": "2026-10-11",
                         "source_revision": 14322,
+                        "report_revision": 24322,
                     },
                     {
                         "title": "熱門遊戲",
                         "date": "2026-10-05",
                         "source_revision": 14321,
+                        "report_revision": 24321,
+                    },
+                    {
+                        "title": "舊熱門",
+                        "date": "2026-10-17",
+                        "source_revision": 14323,
                     },
                 ],
             },
@@ -696,16 +703,17 @@ class NewsletterObservedRenderingTests(unittest.TestCase):
             "「新聞動態」、「歷史上的今天」、「動態熱門」栏目。\n"
             "{{div col|colwidth=27em}}\n"
             "* [[:延續新聞]]<small>（期初已在首頁，首次日期不詳"
-            " 新闻动态）</small>\n"
-            "* [[:熱門遊戲]]<small>（[[:Special:PermanentLink/14321|"
-            "10月5日]]、[[:Special:PermanentLink/14322|10月11日]] 動態熱門，"
+            "新聞動態）</small>\n"
+            "* [[:熱門遊戲]]<small>（[[:Special:PermanentLink/24321|"
+            "10月5日]]、[[:Special:PermanentLink/24322|10月11日]]動態熱門，"
             "[[:Special:PermanentLink/12346|10月13日]]"
-            " 新闻动态之最近逝世）</small>\n"
+            "新聞動態·最近逝世）</small>\n"
             "* [[:新新聞]]<small>（[[:Special:PermanentLink/12345|"
-            "10月8日]] 新闻动态）</small>\n"
-            "* [[:舊資料]]<small>（10月9日 新闻动态）</small>\n"
+            "10月8日]]新聞動態）</small>\n"
+            "* [[:舊資料]]<small>（10月9日新聞動態）</small>\n"
             "* [[:歷史遊戲]]<small>（[[:Special:PermanentLink/43210|"
-            "10月15日]] 歷史上的今天）</small>\n"
+            "10月15日]]歷史上的今天）</small>\n"
+            "* [[:舊熱門]]<small>（10月17日動態熱門）</small>\n"
             "{{div col end}}" in panorama
         )
         assert "[[:延續新聞]]<!--" not in announcements
@@ -1180,11 +1188,11 @@ class NewsletterHomepageDateLinkTests(unittest.TestCase):
         text = _render(facts)[2]["text"]
         older = (
             "[[:較早遊戲]]<small>（[[:Special:PermanentLink/12234|"
-            "11月16日]] 新闻动态"
+            "11月16日]]新聞動態"
         )
         newer = (
             "[[:較新遊戲]]<small>（[[:Special:PermanentLink/12345|"
-            "11月24日]] 新闻动态"
+            "11月24日]]新聞動態"
         )
         assert text.index(older) < text.index(newer)
         assert facts["homepage"]["news"][0]["date"] == "2026-11-24"
@@ -1216,7 +1224,7 @@ class NewsletterHomepageDateLinkTests(unittest.TestCase):
         text = _render(facts)[2]["text"]
         assert (
             "* [[:麻枝准]]<small>（[[:Special:PermanentLink/12345|"
-            "12月16日]] 新闻动态之最近逝世）</small>" in text
+            "12月16日]]新聞動態·最近逝世）</small>" in text
         )
         layout = prepare_subpage_layout(
             text, Issue.parse("2027-01"), "announcements"
@@ -1292,18 +1300,16 @@ class NewsletterHomepageDateLinkTests(unittest.TestCase):
         text = _render(facts)[2]["text"]
         assert (
             "* [[:歷史遊戲]]<small>（[[:Special:PermanentLink/95123456|"
-            "10月15日]] 歷史上的今天）</small>"
+            "10月15日]]歷史上的今天）</small>"
         ) in text
-        assert (
-            "* [[:另一遊戲]]<small>（10月16日 歷史上的今天）</small>" in text
-        )
+        assert "* [[:另一遊戲]]<small>（10月16日歷史上的今天）</small>" in text
         facts["homepage_sources"]["history"]["sources"].append({
             "label": "Wikipedia:歷史上的今天/10月15日",
             "url": "https://zh.wikipedia.org/w/index.php?oldid=95234567",
         })
         conflicting = _render(facts)[2]["text"]
         assert (
-            "* [[:歷史遊戲]]<small>（10月15日 歷史上的今天）</small>"
+            "* [[:歷史遊戲]]<small>（10月15日歷史上的今天）</small>"
             in conflicting
         )
         assert "Special:PermanentLink/" not in conflicting

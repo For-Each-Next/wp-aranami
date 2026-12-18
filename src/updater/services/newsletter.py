@@ -482,7 +482,9 @@ def _homepage_date_target(
             f"Wikipedia:新条目推荐/供稿/{day.year}年{day.month}月{day.day}日"
         )
     if section in {"news", "trending"}:
-        revision = row.get("source_revision")
+        revision = row.get(
+            "report_revision" if section == "trending" else "source_revision",
+        )
         return (
             f"Special:PermanentLink/{revision}"
             if type(revision) is int and revision > 0
@@ -531,12 +533,10 @@ def _group_homepage_dates(
             column = ""
         elif section == "recognized":
             column = grades.get(row.get("kind"), "")
-        elif row["_section"] == "news":
-            column = (
-                "新闻动态之最近逝世"
-                if row.get("source_revision") in deaths
-                else "新闻动态"
-            )
+        elif (
+            row["_section"] == "news" and row.get("source_revision") in deaths
+        ):
+            column = f"{PANORAMA_SECTIONS['news']}·最近逝世"
         else:
             column = PANORAMA_SECTIONS[row["_section"]]
         columns = articles.setdefault(row["title"], {})
@@ -604,7 +604,6 @@ def _source_homepage_rows(  # ruff: ignore[too-many-arguments]
         return "* （暫無）" if observed else _UNAVAILABLE
     lines, linked = [], set()
     evidence = sources or []
-    space = " " if section == "panorama" else ""
     articles = _group_homepage_dates(records, section, evidence)
     for title, columns in articles.items():
         groups = []
@@ -613,7 +612,7 @@ def _source_homepage_rows(  # ruff: ignore[too-many-arguments]
                 _homepage_date_markup(row, section, evidence, linked)
                 for row in days.values()
             )
-            groups.append(dates + (space + column if column else ""))
+            groups.append(dates + column)
         lines.append(
             _fill(
                 prototype, {"title": _link(title), "date": "，".join(groups)}

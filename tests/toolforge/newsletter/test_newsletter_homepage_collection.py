@@ -16,7 +16,11 @@ import polars as pl
 
 from data.articles import homepage_data
 from data.caching.dashboard_visibility import withheld_bulletins
-from data.newsletter.schema import UPTRENDS_TEMPLATE, valid_newsletter
+from data.newsletter.schema import (
+    UPTRENDS_REPORT,
+    UPTRENDS_TEMPLATE,
+    valid_newsletter,
+)
 from data.revisions import RevisionStore
 from newsletter.test_newsletter_data import Reader
 from shared.newsletter import Issue
@@ -276,7 +280,7 @@ class NewsletterHomepageCollectionTests(TestCase):
         issue = render_issue(Issue.parse("2027-01"), facts)
         assert (
             issue["pages"][2]["text"].count(
-                "[[:Special:PermanentLink/100|12月16日]] 新闻动态之最近逝世"
+                "[[:Special:PermanentLink/100|12月16日]]新聞動態·最近逝世"
             )
             == 2
         )
@@ -436,34 +440,61 @@ class NewsletterHomepageCollectionTests(TestCase):
             "<noinclude>\n* [[Good]]\n</noinclude>"
         )
         reader = Mock(spec=WikiReader)
-        reader.history.return_value = [
+        displays = [
             {
                 "timestamp": dt.datetime.fromisoformat(stamp),
                 "revision": revision,
-                "text": text,
+                "text": text.replace("2026/09/30", traffic),
             }
-            for stamp, revision in (
-                ("2026-10-01T07:45:00+08:00", 100),
-                ("2026-10-01T12:00:00+08:00", 101),
-                ("2026-10-01T13:00:00+08:00", 102),
-                ("2026-10-03T11:00:00+08:00", 103),
-                ("2026-10-04T11:00:00+08:00", 104),
+            for stamp, revision, traffic in (
+                ("2026-10-01T07:45:00+08:00", 100, "2026/09/29"),
+                ("2026-10-01T12:00:00+08:00", 101, "2026/09/30"),
+                ("2026-10-01T13:00:00+08:00", 102, "2026/09/30"),
+                ("2026-10-03T11:00:00+08:00", 103, "2026/10/02"),
+                ("2026-10-04T11:00:00+08:00", 104, "2026/10/03"),
             )
         ]
+        reports = [
+            {
+                "timestamp": dt.datetime.fromisoformat(stamp),
+                "revision": revision,
+                "text": "{{/header|date="
+                + day
+                + "}}\n| 1 || [["
+                + title
+                + "]] || 5000",
+            }
+            for stamp, revision, day, title in (
+                ("2026-10-01T01:00:00+00:00", 200, "2026年9月30日", "Game"),
+                ("2026-10-01T03:00:00+00:00", 201, "2026年9月30日", "Game"),
+                ("2026-10-01T03:30:00+00:00", 202, "2026年10月1日", "Game"),
+                ("2026-10-01T04:30:00+00:00", 203, "2026年9月30日", "Game"),
+                ("2026-10-03T02:00:00+00:00", 204, "2026年10月2日", "Alias"),
+                ("2026-10-03T02:30:00+00:00", 205, "2026年10月2日", "Outside"),
+            )
+        ]
+        reader.history.side_effect = lambda title, *_: (
+            displays if title == UPTRENDS_TEMPLATE else reports
+        )
         reader.resolve.side_effect = lambda title: (
             "Game" if title == "Alias" else title
         )
         result = self.collect(trending_reader=reader)
-        reader.history.assert_called_once_with(
-            UPTRENDS_TEMPLATE,
-            _ISSUE.start,
-            _NOW.date(),
-        )
+        for title in (UPTRENDS_TEMPLATE, UPTRENDS_REPORT):
+            reader.history.assert_any_call(title, _ISSUE.start, _NOW.date())
         trending = result["homepage"]["trending"]
         assert [
-            (row["title"], row["date"], row["source_revision"])
+            (
+                row["title"],
+                row["date"],
+                row["source_revision"],
+                row["report_revision"],
+            )
             for row in trending
-        ] == [("Game", "2026-10-01", 101), ("Game", "2026-10-03", 103)]
+        ] == [
+            ("Game", "2026-10-01", 101, 201),
+            ("Game", "2026-10-03", 103, 204),
+        ]
         evidence = result["homepage_sources"]["trending"]
         assert evidence["complete"]
         assert evidence["sources"] == [
@@ -476,6 +507,9 @@ class NewsletterHomepageCollectionTests(TestCase):
         data = collect_source_facts(Reader(), now=_NOW)
         data["issues"][_ISSUE.value].update(result)
         assert valid_newsletter(data)
+        trending[0]["report_revision"] = 101
+        assert not valid_newsletter(data)
+        trending[0]["report_revision"] = 201
         evidence["sources"][0]["label"] = "Template:Itn"
         assert not valid_newsletter(data)
         evidence["sources"][0]["label"] = UPTRENDS_TEMPLATE
@@ -486,9 +520,15 @@ class NewsletterHomepageCollectionTests(TestCase):
             partial = self.collect(
                 prior=data["issues"][_ISSUE.value],
                 trending_reader=reader,
-                withheld_news=lambda revisions: revisions & {101},
+                withheld_news=lambda revisions: revisions & {101, 204},
             )
-        assert partial["homepage"]["trending"] == trending[1:]
+        assert partial["homepage"]["trending"] == [
+            {
+                key: value
+                for key, value in trending[1].items()
+                if key != "report_revision"
+            },
+        ]
         assert not partial["homepage_sources"]["trending"]["complete"]
         assert (
             partial["homepage_sources"]["trending"]["sources"]
