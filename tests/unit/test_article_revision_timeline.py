@@ -684,7 +684,8 @@ class ArticleRevisionTimelineTests(_TimelineFixture):
                 7,
                 15,
                 dt.datetime(2011, 1, 2, tzinfo=dt.UTC),
-                "Words count {{Example|one two}}<ref>skip it</ref>",
+                "Lead words. {{Example|The remake added a second route.}}"
+                "<ref>skip it</ref>",
             ),
         }
         site = OfflineSite("en", "wikipedia")
@@ -707,7 +708,7 @@ class ArticleRevisionTimelineTests(_TimelineFixture):
             assert store.load(self.runtime, 7, wiki="enwiki", head=15)[
                 "prose"
             ] == [
-                {"at": "2011-01-02T00:00:00+00:00", "count": 2},
+                {"at": "2011-01-02T00:00:00+00:00", "count": 8},
             ]
         self.bodies.assert_called_once()
         measure.assert_called_once()

@@ -272,10 +272,11 @@ def _revision_slice(
         )
         for language, _project in PROJECT_DATA_SCOPES
     )
+    prose_pending = prose_history.pending(runtime)
     if (
         sweep_complete
         and not revision_migration.pending(runtime)
-        and not prose_history.pending(runtime)
+        and not prose_pending
     ):
         return
     if (
@@ -286,8 +287,10 @@ def _revision_slice(
         return
     seconds = (deadline - dt.datetime.now(dt.UTC)).total_seconds()
     if statistics_due:
-        seconds = min(
-            _REVISION_WORKER_SECONDS, seconds - _BACKFILL_MIN_SECONDS
+        seconds = (
+            seconds - max(seconds / 2, _BACKFILL_MIN_SECONDS)
+            if prose_pending
+            else min(_REVISION_WORKER_SECONDS, seconds - _BACKFILL_MIN_SECONDS)
         )
     if seconds < _REVISION_WORKER_SECONDS:
         return

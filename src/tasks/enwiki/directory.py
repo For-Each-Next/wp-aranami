@@ -12,6 +12,7 @@ import polars as pl
 from pywikibot.exceptions import Error
 from sqlalchemy.exc import SQLAlchemyError
 
+from data import revision_invalidations
 from data.articles import (
     assessment_comparison,
     enwiki_directory as store,
@@ -54,6 +55,8 @@ _LOG = logging.getLogger(__name__)
 _PROFILE = assessment_profile("enwiki", "Video games")
 _ARTICLE_GRADES = _PROFILE.article_class_values
 _RETRY = dt.timedelta(hours=6)
+_PROSE_BATCH = 50
+_PROSE_SECONDS = 12
 _ATTRIBUTION_LIMIT = 8
 _ATTRIBUTION_SECONDS = 25
 _MAX_TEXT_BYTES = 4 * 1024 * 1024
@@ -251,14 +254,14 @@ def _read_due(
     saved: pl.DataFrame,
     keys: list[str],
     *,
-    limit: int,
+    limit: int | None = None,
 ) -> pl.DataFrame:
     """Pick new identities and due retries within their adapter budget.
 
     Returns:
-        Bounded exact heads ordered by prior attempt and grade priority.
+        Exact heads ordered by prior attempt and grade priority.
     """
-    return (
+    pending = (
         scope
         .join(
             saved.select(*keys, "checked_at"),
@@ -271,8 +274,55 @@ def _read_due(
             | (pl.col("checked_at") < dt.datetime.now(dt.UTC) - _RETRY),
         )
         .sort("checked_at", "priority", "page_id")
-        .head(limit)
     )
+    return pending if limit is None else pending.head(limit)
+
+
+def _measure_prose_checkpoint(
+    site: BaseSite,
+    pending: pl.DataFrame,
+    scope_at: dt.datetime,
+    runtime: Path,
+    *,
+    should_yield: Callable[[], bool],
+) -> None:
+    """Checkpoint queued prose attempts within the caller's window."""
+    epoch = revision_invalidations.restriction_identity(runtime)
+
+    def stopped() -> bool:
+        """Check priority, source visibility and the prose time window.
+
+        Returns:
+            Whether more requests or measurements should wait.
+        """
+        return (
+            should_yield()
+            or epoch != revision_invalidations.restriction_identity(runtime)
+        )
+
+    for batch in pending.iter_slices(_PROSE_BATCH):
+        if stopped():
+            break
+        samples = batch.select(
+            "page_id",
+            pl.col("rev_id").alias("revision_id"),
+            pl.col("page_rev_timestamp").alias("at"),
+        )
+        measured = prose.measure_batch(site, runtime, samples, stopped=stopped)
+        if (
+            measured.is_empty()
+            or epoch != revision_invalidations.restriction_identity(runtime)
+        ):
+            break
+        observed = measured.select(
+            "page_id",
+            pl.col("revision_id").alias("rev_id"),
+            pl.lit(value=False).alias("list_prose"),
+            pl.col("count").cast(pl.UInt32).alias("prose_words"),
+            pl.lit(scope_at).alias("scope_at"),
+            "checked_at",
+        )
+        store.checkpoint(runtime, "prose", observed)
 
 
 def _measure_checkpoint(  # ruff: ignore[too-many-arguments] - The source, cohort, and measurement have independent bounds.
@@ -292,12 +342,7 @@ def _measure_checkpoint(  # ruff: ignore[too-many-arguments] - The source, cohor
         on=store.KEY,
         how="anti",
     )
-    pending = _read_due(
-        public,
-        saved,
-        store.KEY,
-        limit=50 if kind == "prose" else public.height,
-    )
+    pending = _read_due(public, saved, store.KEY)
     if kind == "attribution":
         pending = replay_batch(
             pending,
@@ -311,42 +356,31 @@ def _measure_checkpoint(  # ruff: ignore[too-many-arguments] - The source, cohor
     if not pending.height or should_yield():
         return
     if kind == "prose":
-        deadline = monotonic() + 12
-        samples = pending.select(
-            "page_id",
-            pl.col("rev_id").alias("revision_id"),
-            pl.col("page_rev_timestamp").alias("at"),
-        )
-        measured = prose.measure_batch(
+        deadline = monotonic() + _PROSE_SECONDS
+        initial = pending.filter(pl.col("checked_at").is_null())
+        _measure_prose_checkpoint(
             site,
+            initial if initial.height else pending.head(_PROSE_BATCH),
+            scope_at,
             runtime,
-            samples,
-            stopped=lambda: should_yield() or monotonic() >= deadline,
+            should_yield=lambda: monotonic() >= deadline or should_yield(),
         )
-        observed = measured.select(
-            "page_id",
-            pl.col("revision_id").alias("rev_id"),
-            pl.lit(value=False).alias("list_prose"),
-            pl.col("count").cast(pl.UInt32).alias("prose_words"),
-            pl.lit(scope_at).alias("scope_at"),
-            "checked_at",
-        )
-    else:
-        rows = _measure_attribution(site, pending, runtime, should_yield)
-        schema = {
-            key: dtype
-            for key, dtype in store.empty(kind).schema.items()
-            if key not in {"scope_at", "checked_at"}
-        }
-        observed = _with_clock(pl.DataFrame(rows, schema=schema), scope_at)
-        authors = observed.filter(pl.col("contributors").is_not_null()).select(
-            *store.KEY,
-            "list_prose",
-            store.main_authors().alias("authors"),
-            "scope_at",
-            "checked_at",
-        )
-        store.checkpoint(runtime, "credits", authors)
+        return
+    rows = _measure_attribution(site, pending, runtime, should_yield)
+    schema = {
+        key: dtype
+        for key, dtype in store.empty(kind).schema.items()
+        if key not in {"scope_at", "checked_at"}
+    }
+    observed = _with_clock(pl.DataFrame(rows, schema=schema), scope_at)
+    authors = observed.filter(pl.col("contributors").is_not_null()).select(
+        *store.KEY,
+        "list_prose",
+        store.main_authors().alias("authors"),
+        "scope_at",
+        "checked_at",
+    )
+    store.checkpoint(runtime, "credits", authors)
     store.checkpoint(runtime, kind, observed)
 
 
@@ -490,6 +524,7 @@ def refresh(  # ruff: ignore[too-many-arguments] - Keep source frames and deadli
         )
         .alias("priority"),
     )
+    epoch = revision_invalidations.restriction_identity(runtime)
     scope = _restrict(scope, runtime)
     measure = partial(
         _measure_checkpoint,
@@ -571,12 +606,43 @@ def refresh(  # ruff: ignore[too-many-arguments] - Keep source frames and deadli
         *groups[first:],
         *groups[:first],
     )
+    prose_failed = False
     for name, collect in stages:
         if should_yield():
             return
         try:
             collect()
         except OSError, SQLAlchemyError, ValueError, pl.exceptions.PolarsError:
+            if name == "prose":
+                prose_failed = True
             _LOG.warning(
                 "Could not retain English directory %s.", name, exc_info=True
             )
+
+    def spare_stopped() -> bool:
+        """Check the pass budget and cohort visibility.
+
+        Returns:
+            Whether spare time collection should stop.
+        """
+        return (
+            should_yield()
+            or epoch != revision_invalidations.restriction_identity(runtime)
+        )
+
+    if prose_failed or spare_stopped():
+        return
+    try:
+        pending = scope.join(
+            store.read(runtime, "prose").select(store.KEY),
+            on=store.KEY,
+            how="anti",
+        ).sort("priority", "page_id")
+        _measure_prose_checkpoint(
+            site, pending, scope_at, runtime, should_yield=spare_stopped
+        )
+    except OSError, SQLAlchemyError, ValueError, pl.exceptions.PolarsError:
+        _LOG.warning(
+            "Could not retain English directory remaining prose attempts.",
+            exc_info=True,
+        )

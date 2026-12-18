@@ -220,7 +220,7 @@ def _terminate(child: subprocess.Popen) -> None:
 
 
 def refresh_quality_analysis(*, toolforge_job: bool = False) -> None:
-    """Advance article measurements and checkpoint the completed batch.
+    """Advance article measurements and checkpoint completed batches.
 
     Args:
         toolforge_job: Use foreground observations from separate jobs
@@ -228,7 +228,7 @@ def refresh_quality_analysis(*, toolforge_job: bool = False) -> None:
     """
     _run_worker(
         _TASK_ID,
-        _MAX_PAGES,
+        None,
         _TIME_BUDGET,
         _WORKER_TIMEOUT,
         toolforge_job=toolforge_job,
@@ -266,7 +266,7 @@ def refresh_assessment_histories() -> None:
 
 def _run_worker(
     task_id: str,
-    max_pages: int,
+    max_pages: int | None,
     time_budget: float,
     timeout: float,
     *,
@@ -309,11 +309,11 @@ def _run_worker(
         str(runtime),
         "--owner-boot",
         get_boot_id(),
-        "--max-pages",
-        str(max_pages),
         "--time-budget",
         str(time_budget),
     ]
+    if max_pages is not None:
+        command.extend(["--max-pages", str(max_pages)])
     if toolforge_job:
         environment["ARANAMI_TOOLFORGE_WORKER"] = "1"
     trigger = (
@@ -337,7 +337,7 @@ def _run_worker(
 def _collect(
     runtime: Path,
     owner: str | None,
-    max_pages: int,
+    max_pages: int | None,
     time_budget: float,
     task_id: str = _TASK_ID,
 ) -> None:
@@ -431,7 +431,7 @@ def _collect_group(  # ruff: ignore[too-many-arguments] - Bind a cohort and its 
     membership: pl.DataFrame,
     runtime: Path,
     *,
-    max_pages: int,
+    max_pages: int | None,
     time_budget: float,
     should_yield: Callable[[], bool],
     observed_at: dt.datetime,
@@ -448,6 +448,8 @@ def _collect_group(  # ruff: ignore[too-many-arguments] - Bind a cohort and its 
         )
         return
     measure = _collect_authorship if task_id == _AUTHOR_TASK_ID else collect
+    if max_pages is None and task_id == _AUTHOR_TASK_ID:
+        max_pages = _MAX_PAGES
     measure(
         site,
         membership,
@@ -714,7 +716,7 @@ def main(argv: Sequence[str] | None = None) -> None:
     )
     parser.add_argument("--runtime", type=Path, default=Path.cwd())
     parser.add_argument("--owner-boot")
-    parser.add_argument("--max-pages", type=int, default=_MAX_PAGES)
+    parser.add_argument("--max-pages", type=int)
     parser.add_argument("--time-budget", type=float, default=_TIME_BUDGET)
     args = parser.parse_args(argv)
     if not args.collect:
@@ -725,7 +727,10 @@ def main(argv: Sequence[str] | None = None) -> None:
         else _MAX_BOOTSTRAP_SECONDS
     )
     if (
-        not 1 <= args.max_pages <= _MAX_BOOTSTRAP_PAGES
+        (
+            args.max_pages is not None
+            and not 1 <= args.max_pages <= _MAX_BOOTSTRAP_PAGES
+        )
         or not 0 < args.time_budget <= maximum_budget
         or (
             args.owner_boot is not None

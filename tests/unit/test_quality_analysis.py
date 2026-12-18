@@ -736,6 +736,81 @@ class QualityAnalysisCollectionTests(TestCase):
             read.assert_not_called()
             assert store.load_articles(root).height == 2
 
+    @staticmethod
+    def test_first_measurement_continues_across_api_batches() -> None:
+        """Checkpoint completed rows when the time window expires."""
+        site = OfflineSite("zh", "wikipedia")
+        batch_size = collector._BATCH_SIZE
+        total = batch_size + 4
+        first_pass = batch_size + 1
+        template = _membership().row(0, named=True)
+        members = pl.DataFrame([
+            {
+                **template,
+                "page_id": page,
+                "full_title": f"Game {page}",
+                "page_revision": page + 100,
+                "talk_page_id": page + 200,
+                "talk_revision": page + 300,
+            }
+            for page in range(1, total + 1)
+        ])
+        pages = {
+            page + 100: _body(page, page + 100, "正文。")
+            for page in range(1, total + 1)
+        }
+        with (
+            TemporaryDirectory() as directory,
+            patch.object(
+                collector.history_store, "load", return_value=_history()
+            ),
+            patch.object(
+                collector.prose,
+                "read_revision_contents",
+                side_effect=lambda _site, revisions, **_kwargs: {
+                    revision: pages[revision] for revision in revisions
+                },
+            ) as read,
+            patch.object(
+                collector.prose, "measure", wraps=collector.prose.measure
+            ) as measure,
+            patch.object(
+                collector,
+                "monotonic",
+                side_effect=lambda: float(measure.call_count >= first_pass),
+            ) as clock,
+        ):
+            runtime = Path(directory)
+            collector.refresh_quality_analysis(
+                site,
+                members,
+                runtime=runtime,
+                observed_at=_NOW,
+                time_budget=1,
+            )
+            assert (
+                store.load_articles(runtime)["prose_characters"].count()
+                == first_pass
+            )
+            clock.side_effect = None
+            clock.return_value = 0
+            collector.refresh_quality_analysis(
+                site,
+                members,
+                runtime=runtime,
+                observed_at=_NOW,
+                time_budget=1,
+            )
+            assert (
+                store.load_articles(runtime)["prose_characters"].count()
+                == total
+            )
+        assert [entry.args[1] for entry in read.call_args_list] == [
+            list(range(101, 101 + batch_size)),
+            list(range(101 + batch_size, 101 + total)),
+            list(range(101 + first_pass, 101 + total)),
+        ]
+
     def test_batch_outage_keeps_prose_requests_pending(self) -> None:
         """Require a source response before recording an attempt."""
         site = OfflineSite("zh", "wikipedia")

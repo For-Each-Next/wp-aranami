@@ -175,31 +175,30 @@ prose and an owner for every eligible nonspace byte.
 article and list wikitext. Paragraphs contribute visible text regardless
 of grade. Headings, table headers and captions, definition terms, image
 captions, references, navigation and trailing source sections contribute
-no prose. A list item, definition description or table cell can contribute
-its full sentences. Require sentence punctuation, words outside link labels
-and at least eight weighted units in an ordinary structured fragment. Ignore
-common names' abbreviation periods. Explicit paragraphs and recognized summary
-fields can provide short prose.
+no prose. Lists, table cells and template arguments use the same rule.
+Admit the full fragment when it has text outside link labels and either
+sentence-ending punctuation with at least six weighted units or at least
+twenty-four weighted units outside emphasis spans. The second condition
+allows long descriptions without final punctuation while keeping styled
+catalogue titles out. Ignore common abbreviation periods, standalone dates,
+identifiers and conversion rules. Explicit paragraphs retain short prose.
 
-Estimate shorter informative fragments in known template notes, in simple
-table columns headed Notes or Description (including translated labels), and
-in structured items that express a relationship such as a remake or a port.
-Known game release fields can contribute year–platform combinations. Alternate
-titles and named roles can contribute inside recognized notes. Drop their field
-labels before counting. Give qualifying supplemental fragments half their
-ordinary units, rounded down and capped at twelve units per fragment. A
-standalone date, pure linked title, identifier, placeholder or unrecognized
-catalogue field contributes no estimate. A table with spanning cells keeps its
-ordinary sentence and relationship rules if its column roles are ambiguous.
+Walk nested template arguments regardless of the enclosing template name.
+Skip technical fields such as titles, dates and URLs, and skip citations
+identified by their bibliographic fields. A simple inline argument can
+supply text to its surrounding sentence. Use the supplied source text
+without expanding templates or evaluating parser functions. The estimate
+can omit generated prose and admit some source arguments the reader never
+sees.
 
-Recognized templates supply displayed fields and inline wrappers supply their
-displayed text. Arbitrary transclusions, template metadata and references stay
-out of the measurement. Ignore wiki emphasis when parsing structural
-boundaries so unpaired apostrophes cannot merge cells. Apply the same estimated
-units at their actual source positions for contribution scoring. Store the
-byte size of the selected visible text separately from the weighted count.
-Chinese
-[counting](../../src/shared/support/words.py) gives one unit per supported CJK
+Shorter notes and release facts can still contribute half their ordinary
+units, rounded down and capped at twelve units per fragment. Use the same
+note and release field meanings wherever the fields occur. A spanning table
+keeps the ordinary prose rule when column roles become ambiguous. Ignore wiki
+emphasis when parsing boundaries so unpaired apostrophes cannot merge cells.
+Apply the same weights at each contributing source position for authorship.
+Store the byte size of the selected text separately from the weighted count.
+[Chinese counting](../../src/shared/support/words.py) gives one unit per supported CJK
 letter and two per other letter run or decimal block. English counts each once
 after masking references. Thus `游戏 Game 42` contributes six Chinese units or
 four English words. A run belongs to the token containing its first counted

@@ -378,6 +378,31 @@ class AnalysisWorkerTests(TestCase):
         assert raised.exception.returncode == 7
         child.terminate.assert_not_called()
 
+    @staticmethod
+    def test_prose_worker_leaves_admission_to_the_time_budget() -> None:
+        """Use the worker deadline without a total first-attempt cap."""
+        child = Mock()
+        child.wait.return_value = child.poll.return_value = 0
+        with (
+            patch.object(
+                worker,
+                "collection_run",
+                return_value=nullcontext(Mock(run_id=_RUN)),
+            ),
+            patch.object(
+                worker.subprocess, "Popen", return_value=child
+            ) as spawn,
+        ):
+            worker.refresh_quality_analysis()
+        command = spawn.call_args.args[0]
+        assert "--max-pages" not in command
+        assert command[command.index("--time-budget") + 1] == "60"
+        with patch.object(worker, "_collect") as collect:
+            worker.main(command[command.index("--collect") :])
+        collect.assert_called_once_with(
+            Path.cwd(), worker.get_boot_id(), None, 60, "quality-analysis"
+        )
+
     def test_help_and_invalid_bounds_never_collect(self) -> None:
         """Inspect invalid commands without collecting sources."""
         with patch.object(worker, "_collect") as collect:

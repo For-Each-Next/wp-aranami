@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import re
 from unittest import TestCase
 
 from shared.support import words
@@ -15,7 +14,7 @@ from tasks.prose import PROFILE
 
 
 class TestProseSupport(TestCase):
-    """Check extraction with caller-owned section and template rules."""
+    """Check source-based extraction with caller-owned sections."""
 
     @staticmethod
     def test_profile_defines_trailing_sections() -> None:
@@ -30,35 +29,66 @@ class TestProseSupport(TestCase):
         assert "Other content." in unrestricted
 
     @staticmethod
-    def test_template_identity_and_parameter_rule_are_configurable() -> None:
-        """Extract a configured template through a namespace alias."""
-        profile = ProseProfile(
-            prose_templates=frozenset({"Episode list"}),
-            prose_parameters=re.compile(r"summary\d*", re.IGNORECASE),
-        )
-        text = (
-            "Introduction. {{模板:episode_list"
-            "|summary 2=More [[prose]]|other=Hidden text}}"
-        )
-        assert (
-            extract_prose(
-                text,
-                profile=profile,
+    def test_nested_template_prose_is_independent_of_names() -> None:
+        """Keep long fragments and sentences in arbitrary arguments."""
+        long = "修訂後增加教學關卡並改寫結尾讓玩家可以用不同方式探索地圖"
+        end = "重製版新增關卡。"
+        for outer, inner in (("自訂清單", "資料列"), ("Box", "Content row")):
+            text = (
+                "Introduction.\n{{" + outer + "|"
+                "{{"
+                + inner
+                + "|第一個內容="
+                + long
+                + "|項目說明="
+                + end
+                + "}}"
+                "}}"
             )
-            == "Introduction. More prose"
+            offsets, estimates = [], []
+            visible = extract_prose(
+                text,
+                profile=PROFILE,
+                source_offsets=offsets,
+                estimates=estimates,
+            )
+            assert visible == f"Introduction. {long} {end}"
+            assert not estimates
+            assert all(
+                text[offset] == char
+                for char, offset in zip(visible, offsets, strict=True)
+                if char.isalpha()
+            )
+
+    @staticmethod
+    def test_generic_metadata_and_parser_functions_are_skipped() -> None:
+        """Avoid counting technical fields and unevaluated branches."""
+        text = (
+            "Introduction.\n"
+            "{{unknown|title=This apparent sentence is the title."
+            "|url=https://example.test/example"
+            "|rest=The story ends with a rescue.}}"
+            "{{source box|title=Publication|access-date=2026-11-04"
+            "|excerpt=This sentence belongs to a reference.}}"
+            "{{#if:|A conditional branch cannot be measured.}}"
+            "{{Set options|1=zh-cn:這項文字規則不屬於敘述而是語言轉換。}}"
+        )
+        assert extract_prose(text, profile=PROFILE) == (
+            "Introduction. The story ends with a rescue."
         )
 
     @staticmethod
     def test_template_fields_retain_the_visible_value_once() -> None:
-        """Keep the last effective known prose value."""
+        """Keep the last effective value for an exact argument name."""
         text = (
-            "Introduction. {{Episode list|ShortSummary=Hidden value"
-            "|ShortSummary=Shared prose|title=Catalog title}}"
+            "Introduction. {{unknown|ShortSummary=Hidden value"
+            "|ShortSummary=Shared prose|shortsummary=Next scene."
+            "|title=Catalog title}}"
             "{{Custom|label=Additional value}}"
             "<ref>{{Episode list|ShortSummary=Hidden citation}}</ref>"
         )
         assert extract_prose(text, profile=PROFILE) == (
-            "Introduction. Shared prose"
+            "Introduction. Shared prose Next scene."
         )
 
     @staticmethod
@@ -174,6 +204,24 @@ class TestProseSupport(TestCase):
         assert extract_prose(text, profile=PROFILE) == (
             "Lead. A later patch added a tutorial. Closing."
         )
+
+    @staticmethod
+    def test_long_structured_descriptions_ignore_styled_title_length() -> None:
+        """Use long cells and preserve inline sentences."""
+        long = "發行之後新增多人模式以及一段不依賴主線任務的獨立故事和追加關卡"
+        text = (
+            "{| class=wikitable\n|-\n"
+            "| ''The lengthy game title with many words and "
+            "its original subtitle''\n"
+            "|-\n"
+            f"| {long} || 2026年12月18日。\n|}}\n"
+            "* This {{任意樣式|phrase=bridge}} had to be rebuilt."
+        )
+        estimates = []
+        assert extract_prose(text, profile=PROFILE, estimates=estimates) == (
+            f"{long} This bridge had to be rebuilt."
+        )
+        assert not estimates
 
     @staticmethod
     def test_visible_prose_keeps_literal_source_offsets() -> None:

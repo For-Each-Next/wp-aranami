@@ -33,10 +33,9 @@ if TYPE_CHECKING:
 
 type Mode = Literal["paragraph", "entry", "note", "release", "label"]
 type EstimateRange = tuple[int, int]
+type _Argument = tuple[Wikicode, int]
 
 _PARAMETER_SEPARATORS = re.compile(r"[_ -]+")
-_TEMPLATE_SPACES = re.compile(r"[_\s]+")
-_TEMPLATE_NAMESPACES = {"template", "模板", "模版", "樣板", "样板"}
 _NON_PROSE_LINKS = {
     "category",
     "分类",
@@ -80,19 +79,21 @@ _TAG_MODES: dict[str, Mode] = {
     **dict.fromkeys(("dd", "li", "td"), "entry"),
     **dict.fromkeys(("blockquote", "p"), "paragraph"),
 }
-_FIELD_MODES: dict[str, Mode] = {"notes": "note", "release": "release"}
 _SENTENCE_END = re.compile(
     r"[。\uff01\uff1f]|[.!?](?=$|[\s\"'”\u2019\uff09)」』】])"
 )
-_MIN_ENTRY_UNITS = 8
+_MIN_SENTENCE_UNITS = 6
+_MIN_LONG_UNITS = 24
 _MIN_ESTIMATE_UNITS = 4
 _ESTIMATE_DIVISOR = 2
 _MAX_ESTIMATE_UNITS = 12
+_MAX_INLINE_UNITS = 12
 _ABBREVIATION = re.compile(
     r"\b(?:inc|ltd|corp|co|jr|sr|mr|mrs|ms|dr|vs|no)\.(?=\W|$)",
     re.IGNORECASE,
 )
 _EMPHASIS = re.compile(r"'{2,}")
+_EMPHASIS_SPAN = re.compile(r"'{2,}[^\n]*?'{2,}")
 _FIELD_LABEL = re.compile(
     r"^\s*(?:(?:[開开][發发]商|[發发]行商|[發发]行日期|[發发]售日期|"
     r"[遊游][戲戏]平台|平台|[類类]型|[別别]名|配音|[聲声]優|"
@@ -107,6 +108,10 @@ _NOTE_LABELS = (
     r"[評评][價价]|notes?|remarks?|description|summary|plot|reception"
 )
 _NOTE_HEADING = re.compile(rf"(?:{_NOTE_LABELS})", re.IGNORECASE)
+_NOTE_PARAMETER = re.compile(
+    rf"(?:{_NOTE_LABELS}|shortsummary|episodesummary|梗概)[0-9]*",
+    re.IGNORECASE,
+)
 _NOTE_PREFIX = re.compile(
     rf"^\s*(?:{_NOTE_LABELS})\s*[:\uff1a]", re.IGNORECASE
 )
@@ -124,23 +129,46 @@ _RELEASE_EVENT = re.compile(
 _CATALOG_ONLY = re.compile(
     r"\s*(?:n/?a\.?|tba|tbd|unknown|none|未[知定]|待定|[無无]|"
     r"(?:isbn(?:-1[03])?|issn|doi|upc|ean|asin)\s*[-:\s]*[0-9].*|"
-    r"(?:[\d\s./,\u2013\u2014:\uff0d!?年月日-]|jan(?:uary)?|feb(?:ruary)?|"
+    r"(?:[\d\s./,\u2013\u2014:\uff0d!?。\uff01\uff1f年月日-]|jan(?:uary)?|feb(?:ruary)?|"
     r"mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|"
     r"sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)+)\s*",
     re.IGNORECASE,
 )
-_INLINE_FIELDS = {
-    "abbr": "1",
-    "ill": "1",
-    "ja": "1",
-    "lang": "2",
-    "langx": "2",
-    "lang-ja": "1",
-    "lang-en": "1",
-    "nihongo": "1",
-    "nowrap": "1",
-    "transl": "2",
-}
+_CONVERSION_RULE = re.compile(
+    r"^\s*(?:-\{\s*(?:[A-Z][;|]\s*)?)?zh(?:-[a-z]+)+\s*[:\uff1a]",
+    re.IGNORECASE,
+)
+_METADATA_PARAMETER = re.compile(
+    r"(?:title|name|label|authors?|chapter|journal|work|source|"
+    r"alt(?:text)?|caption|image(?:class|size)?|"
+    r"cover|logo|developer|publisher|producer|director|designer|artist|"
+    r"composer|writer|platforms?|genre|modes?|(?:first|latest)?release(?:d|date|version)|"
+    r"(?:original|publication|access|archive)?date|year|time|country|region|"
+    r"class|style|width|height|align|id|url|website|link|ref|refs|"
+    r"(?:archive|access|chapter|title|source)url|doi|isbn|issn|pmid|pmc|"
+    r"[標标][題题]|名稱|名称|作者|日期|時間|时间|平台|[標标]籤|标签|"
+    r"[發发][行售](?:日期|時間|时间|商)|[開开][發发]商|[類类]型|"
+    r"[圖图](?:片|像|[說说])|圖片說明|图片说明)[0-9]*"
+)
+_CITATION_MARKERS = frozenset({
+    "accessdate",
+    "archiveurl",
+    "archivedate",
+    "doi",
+    "isbn",
+    "issn",
+    "pmid",
+    "pmc",
+})
+_BIBLIOGRAPHIC_FIELDS = frozenset({
+    "title",
+    "url",
+    "author",
+    "journal",
+    "work",
+})
+_LANGUAGE_CODE = re.compile(r"[a-z]{2,3}(?:-[a-z0-9]{2,8})*")
+_INLINE_OPTIONS = {"1", "2", "link", "links", "italic"}
 _CLEANUP = (
     (COMMENT_RE, " "),
     (REF_RE, " "),
@@ -155,46 +183,38 @@ _CLEANUP = (
 
 @dataclass(frozen=True, slots=True)
 class ProseProfile:
-    """Configure the source fields that can supply prose.
+    """Configure the trailing sections that end prose extraction.
 
     Attributes:
         non_prose_headings: Headings that begin the excluded tail.
-        prose_templates: Templates with identified prose fields.
-        prose_parameters: Full pattern for normalized prose field names.
-        structured_templates: Template names and the exact fields shown
-            as structured text. An asterisk covers positional fields.
-            Selected notes and release fields allow scoped estimates.
     """
 
     non_prose_headings: frozenset[str] = frozenset()
-    prose_templates: frozenset[str] = frozenset()
-    prose_parameters: re.Pattern[str] | None = None
-    structured_templates: tuple[tuple[str, tuple[str, ...]], ...] = ()
 
 
-def _template_name(value: object) -> str:
-    """Normalize a local template key without expanding its content.
+def _catalog_value(text: str) -> bool:
+    """Check for catalogue data and conversion markup.
 
     Returns:
-        Case-folded local name, with common namespace aliases removed.
+        Whether ordinary prose scoring should skip the fragment.
     """
-    name = _TEMPLATE_SPACES.sub(" ", str(value)).strip().casefold()
-    prefix, _, title = name.partition(":")
-    return title.strip() if prefix in _TEMPLATE_NAMESPACES else name
+    return bool(_CATALOG_ONLY.fullmatch(text) or _CONVERSION_RULE.match(text))
 
 
 def _entry_prose(text: str) -> bool:
-    """Recognize sentence-bearing text inside a structured entry.
+    """Recognize a sentence or a long structured description.
 
     Returns:
         Whether visible text can contribute prose rather than a label.
     """
-    if "''" in text:
-        text = _EMPHASIS.sub("", text)
+    plain = _EMPHASIS.sub("", text).strip()
+    if _FIELD_LABEL.match(plain) or _catalog_value(plain):
+        return False
     return (
-        _SENTENCE_END.search(_ABBREVIATION.sub("", text.rstrip())) is not None
-        and not _FIELD_LABEL.match(text)
-        and count_chinese_units(text) >= _MIN_ENTRY_UNITS
+        _SENTENCE_END.search(_ABBREVIATION.sub("", plain)) is not None
+        and count_chinese_units(plain) >= _MIN_SENTENCE_UNITS
+    ) or (
+        count_chinese_units(_EMPHASIS_SPAN.sub(" ", text)) >= _MIN_LONG_UNITS
     )
 
 
@@ -233,7 +253,7 @@ def _estimate_start(text: str, mode: Mode, *, entry_words: bool) -> int | None:
             return None
         start = label.end() if label else 0
     value = _EMPHASIS.sub("", text[start:]).strip()
-    if _CATALOG_ONLY.fullmatch(value) or (
+    if _catalog_value(value) or (
         count_chinese_units(value) < _MIN_ESTIMATE_UNITS
     ):
         return None
@@ -266,6 +286,75 @@ def prose_unit_positions(
             )
         if size:
             yield position, size
+
+
+def _template_arguments(node: Template, start: int) -> dict[str, _Argument]:
+    """Locate each last effective argument in its original spelling.
+
+    Returns:
+        Argument values and their exact source positions.
+    """
+    fields = {}
+    cursor = start + 2 + len(str(node.name))
+    for parameter in node.params:
+        cursor += 1
+        label = str(parameter.name)
+        shift = len(label) + 1 if parameter.showkey else 0
+        fields[label.strip()] = (parameter.value, cursor + shift)
+        cursor += shift + len(str(parameter.value))
+    return fields
+
+
+def _inline_argument(fields: dict[str, _Argument]) -> _Argument | None:
+    """Recognize a short label or a language-tagged inline argument.
+
+    Returns:
+        A simple argument that can continue the surrounding sentence.
+    """
+    first = fields.get("1")
+    language = (
+        first is not None
+        and "2" in fields
+        and fields.keys() <= _INLINE_OPTIONS
+        and _LANGUAGE_CODE.fullmatch(str(first[0]).strip()) is not None
+    )
+    if language:
+        argument = fields["2"]
+    elif len(fields) == 1:
+        key, argument = next(iter(fields.items()))
+        if _METADATA_PARAMETER.fullmatch(
+            _PARAMETER_SEPARATORS.sub("", key).casefold()
+        ):
+            return None
+    else:
+        return None
+    code, _ = argument
+    text = str(code)
+    if "\n" in text or not all(
+        isinstance(node, (Text, Wikilink, HTMLEntity)) for node in code.nodes
+    ):
+        return None
+    if not language and (
+        count_chinese_units(text) > _MAX_INLINE_UNITS
+        or _SENTENCE_END.search(text) is not None
+        or _catalog_value(text)
+    ):
+        return None
+    return argument
+
+
+def _line_has_text(parts: list[str]) -> bool:
+    """Test whether a candidate can continue the active source line.
+
+    Returns:
+        Whether the preceding line fragment contains words.
+    """
+    for part in reversed(parts):
+        if any(character.isalpha() for character in part.rsplit("\n", 1)[-1]):
+            return True
+        if "\n" in part:
+            break
+    return False
 
 
 def _tag_start(tag: Tag) -> int:
@@ -438,13 +527,6 @@ class _Projection:
         self.estimates = estimates
         self.parts: list[str] = []
         self.length = 0
-        self.prose_templates = {
-            _template_name(name) for name in profile.prose_templates
-        }
-        self.structured = {
-            _template_name(name): keys
-            for name, keys in profile.structured_templates
-        }
 
     def finish(self, block: _Block) -> None:
         """Keep buffered text if its source structure admits it."""
@@ -517,39 +599,44 @@ class _Projection:
     def template(
         self, node: Template, start: int, block: _Block, *, linked: bool
     ) -> None:
-        """Read the displayed fields of supported local templates."""
-        name = _template_name(node.name)
-        inline = _INLINE_FIELDS.get(name)
-        structure = self.structured.get(name, ())
-        prose = (
-            self.profile.prose_parameters
-            if name in self.prose_templates
-            else None
-        )
-        if inline is None and not structure and prose is None:
+        """Read source arguments without using template identities."""
+        if not node.params or str(node.name).lstrip().startswith("#"):
             return
-        fields = {}
-        cursor = start + 2 + len(str(node.name))
-        for parameter in node.params:
-            cursor += 1
-            label = str(parameter.name)
-            shift = len(label) + 1 if parameter.showkey else 0
-            key = _PARAMETER_SEPARATORS.sub("", label.strip()).casefold()
-            fields[key] = (parameter.value, cursor + shift)
-            cursor += shift + len(str(parameter.value))
-        if inline is not None:
-            if inline in fields:
-                self.walk(*fields[inline], block, linked=linked)
+        fields = _template_arguments(node, start)
+        if (
+            linked or (block.mode != "label" and _line_has_text(block.parts))
+        ) and (argument := _inline_argument(fields)) is not None:
+            self.walk(*argument, block, linked=linked)
             return
         if linked:
             return
-        self.finish(block)
-        for key, (value, offset) in fields.items():
-            if prose is not None and prose.fullmatch(key):
-                self.section(value, offset, "paragraph")
-            elif key in structure or ("*" in structure and key.isdecimal()):
-                mode = _FIELD_MODES.get(key, _entry_mode(block.base))
-                self.section(value, offset, mode)
+        self._template_sections(fields, block)
+
+    def _template_sections(
+        self, fields: dict[str, _Argument], block: _Block
+    ) -> None:
+        """Apply ordinary structured rules to candidate arguments."""
+        arguments = [
+            (_PARAMETER_SEPARATORS.sub("", key).casefold(), value, offset)
+            for key, (value, offset) in fields.items()
+        ]
+        keys = {key for key, _, _ in arguments}
+        if keys & _CITATION_MARKERS and keys & _BIBLIOGRAPHIC_FIELDS:
+            return
+        candidates = [
+            (key, value, offset)
+            for key, value, offset in arguments
+            if not _METADATA_PARAMETER.fullmatch(key)
+        ]
+        if candidates:
+            self.finish(block)
+        for key, value, offset in candidates:
+            mode = _entry_mode(block.base)
+            if key == "release":
+                mode = "release"
+            elif _NOTE_PARAMETER.fullmatch(key):
+                mode = "note"
+            self.section(value, offset, mode, root=True)
 
     def tag(
         self,
@@ -680,7 +767,7 @@ def extract_prose(
 
     Args:
         text: Complete source wikitext.
-        profile: Trailing section and visible template field rules.
+        profile: Trailing section rules.
         source_offsets: Output positions, with -1 for inserted spaces.
         estimates: Ranges in the visible text for discounted facts.
 

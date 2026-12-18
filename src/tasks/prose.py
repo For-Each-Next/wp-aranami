@@ -6,7 +6,6 @@ import datetime as dt
 import hashlib
 import json
 import logging
-import re
 from typing import TYPE_CHECKING
 
 import polars as pl
@@ -81,36 +80,6 @@ PROFILE = ProseProfile(
         "来源",
         "來源",
     }),
-    prose_templates=frozenset({
-        "episode list",
-        "episode list/sublist",
-        "episode table/part",
-        "剧集列表",
-        "劇集列表",
-        "分集列表",
-    }),
-    prose_parameters=re.compile(
-        r"^(?:shortsummary|summary|episodesummary|description|plot|"
-        r"简介|簡介|剧情|劇情|梗概|摘要)\d*$",
-        flags=re.IGNORECASE,
-    ),
-    structured_templates=(
-        ("vg titles", ("1",)),
-        ("vg titles/item", ("notes", "release")),
-        ("video game titles", ("1",)),
-        ("video game titles/item", ("notes", "release")),
-        ("video game table", ("1", "body")),
-        ("video game table item", ("notes",)),
-        ("episode table", ("episodes",)),
-        ("episode table/part", ("1", "episodes")),
-        ("plainlist", ("1",)),
-        ("flatlist", ("1",)),
-        ("hlist", ("*",)),
-        ("ubl", ("*",)),
-        ("bulleted list", ("*",)),
-        ("unbulleted list", ("*",)),
-        ("columns-list", ("1", "2")),
-    ),
 )
 
 
@@ -120,17 +89,12 @@ def contract(wiki: str) -> str:
     Returns:
         Stable digest of the algorithm, parser and extraction inputs.
     """
-    parameters = PROFILE.prose_parameters
     return hashlib.sha256(
         json.dumps(
             {
                 "wiki": wiki,
                 "version": store.VERSION,
                 "headings": sorted(PROFILE.non_prose_headings),
-                "templates": sorted(PROFILE.prose_templates),
-                "parameters": parameters.pattern if parameters else None,
-                "flags": parameters.flags if parameters else None,
-                "structured_templates": PROFILE.structured_templates,
             },
             sort_keys=True,
         ).encode(),

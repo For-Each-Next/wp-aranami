@@ -459,7 +459,7 @@ def refresh_quality_analysis(  # ruff: ignore[too-many-arguments] - Source, runt
     membership: pl.DataFrame,
     *,
     runtime: Path = Path(),
-    max_pages: int = 50,
+    max_pages: int | None = None,
     time_budget: float = 60,
     should_yield: Callable[[], bool] | None = None,
     observed_at: dt.datetime,
@@ -472,7 +472,8 @@ def refresh_quality_analysis(  # ruff: ignore[too-many-arguments] - Source, runt
         membership: Complete shared current project observation.
         runtime: Owner of saved Parquet; the worker runs there so the
             tokenizer's disposable cache remains outside source files.
-        max_pages: Maximum current article measurements attempted.
+        max_pages: Explicit cap for a targeted pass. Automatic first
+            attempts use the available time.
         time_budget: Seconds admitting additional preloaded batches.
         should_yield: Foreground priority or cancellation callback.
         observed_at: Actual UTC observation of the supplied membership.
@@ -502,8 +503,11 @@ def refresh_quality_analysis(  # ruff: ignore[too-many-arguments] - Source, runt
             Returns:
                 Whether the deadline or caller requests a pause.
             """
-            return monotonic() >= deadline or (
-                should_yield is not None and should_yield()
+            return (
+                monotonic() >= deadline
+                or (should_yield is not None and should_yield())
+                or epoch
+                != revision_invalidations.restriction_identity(runtime)
             )
 
         unavailable_revisions = visibility.unavailable
@@ -533,7 +537,12 @@ def refresh_quality_analysis(  # ruff: ignore[too-many-arguments] - Source, runt
             "attempted_at",
             "page_id",
             nulls_last=False,
-        ).head(max(0, max_pages))
+        )
+        if max_pages is None:
+            initial = pending.filter(pl.col("attempted_at").is_null())
+            pending = initial if initial.height else pending.head(_BATCH_SIZE)
+        else:
+            pending = pending.head(max(0, max_pages))
         for updates in _measure_pending(
             runtime,
             site,
@@ -546,10 +555,7 @@ def refresh_quality_analysis(  # ruff: ignore[too-many-arguments] - Source, runt
                 epoch=epoch,
                 observed_at=observed,
             )
-        if (
-            should_pause()
-            or epoch != revision_invalidations.restriction_identity(runtime)
-        ):
+        if should_pause():
             return
         resolved = _resolve_listing_versions(site, current, runtime)
         if resolved is not current:

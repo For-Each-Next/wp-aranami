@@ -96,6 +96,161 @@ def _replay_history() -> tuple[
 class EnglishDirectoryCollectionTests(TestCase):
     """Verify the path from saved English members to published facts."""
 
+    def test_first_prose_attempts_checkpoint_multiple_batches(self) -> None:
+        """Resume from the rows measured before the prose deadline."""
+        runtime = Path(self.enterContext(TemporaryDirectory()))
+        batch_size = directory._PROSE_BATCH  # ruff: ignore[private-member-access] - Bound source batches.
+        first_pass = batch_size + 1
+        total = batch_size + 4
+        scope = pl.DataFrame({"page_id": range(1, total + 1)}).with_columns(
+            rev_id=pl.col("page_id") + 100,
+            page_rev_timestamp=pl.lit(_STAMP),
+            priority=pl.lit(0),
+        )
+        fetch = self.enterContext(
+            patch.object(
+                directory.prose,
+                "_public_bodies",
+                side_effect=lambda _site, _root, rows: dict.fromkeys(
+                    rows["article_revision_id"], "A short game description."
+                ),
+            )
+        )
+        measure = self.enterContext(
+            patch.object(
+                directory.prose, "measure", wraps=directory.prose.measure
+            )
+        )
+        clock = self.enterContext(
+            patch.object(
+                directory,
+                "monotonic",
+                side_effect=lambda: float(
+                    directory._PROSE_SECONDS  # ruff: ignore[private-member-access] - Expire the selected time window.
+                    if measure.call_count >= first_pass
+                    else 0
+                ),
+            )
+        )
+        for expected in (first_pass, total):
+            directory._measure_checkpoint(  # ruff: ignore[private-member-access] - Exercise the exact collector.
+                OfflineSite("en", "wikipedia"),
+                scope,
+                _STAMP,
+                runtime,
+                "prose",
+                should_yield=lambda: False,
+            )
+            assert (
+                store.read(runtime, "prose")["prose_words"].count() == expected
+            )
+            clock.side_effect = None
+            clock.return_value = 0
+        assert [
+            entry.args[2]["article_revision_id"].to_list()
+            for entry in fetch.call_args_list
+        ] == [
+            list(range(101, 101 + batch_size)),
+            list(range(101 + batch_size, 101 + total)),
+            list(range(101 + first_pass, 101 + total)),
+        ]
+
+    def test_spare_prose_pass_after_rotation(self) -> None:
+        """Keep measuring public revisions within the outer deadline."""
+        runtime = Path(self.enterContext(TemporaryDirectory()))
+        hidden_page = 5
+        stop_after = 2
+        members = pl.DataFrame({
+            "page_id": range(1, hidden_page + 1)
+        }).with_columns(
+            rev_id=pl.col("page_id") + 100,
+            page_rev_timestamp=pl.lit(_STAMP),
+            page_title=pl.col("page_id").cast(pl.String),
+            page_namespace=pl.lit(0),
+            page_is_redirect=pl.lit(0),
+            pa_class=pl.lit("GA"),
+            page_deleted=(pl.col("page_id") == hidden_page).cast(pl.Int64),
+        )
+        store.checkpoint(
+            runtime,
+            "prose",
+            pl.DataFrame(
+                {
+                    "page_id": [1],
+                    "rev_id": [101],
+                    "list_prose": [False],
+                    "prose_words": [None],
+                    "scope_at": [_STAMP],
+                    "checked_at": [
+                        dt.datetime.now(dt.UTC) - dt.timedelta(days=1)
+                    ],
+                },
+                schema=store.empty("prose").schema,
+            ),
+        )
+        ordinary = Mock(return_value=[])
+        stages = (
+            (directory, "_details_checkpoint"),
+            (directory, "_comparison_checkpoint"),
+            (directory, "refresh_quality_annotations"),
+            (directory, "_participation_checkpoint"),
+            (directory, "_measure_attribution"),
+            (directory.revision_timeline, "refresh"),
+            (directory.assessment_dates, "refresh"),
+            (directory.quality_history, "refresh"),
+        )
+        for owner, name in stages:
+            self.enterContext(patch.object(owner, name, ordinary))
+        measure = self.enterContext(
+            patch.object(
+                directory.prose, "measure", wraps=directory.prose.measure
+            )
+        )
+
+        def bodies(
+            _site: OfflineSite, _runtime: Path, rows: pl.DataFrame
+        ) -> dict[int, str]:
+            """Check collector order and return public article text.
+
+            Returns:
+                Text keyed by the requested revision IDs.
+            """
+            if measure.call_count:
+                assert ordinary.call_count == len(stages) + 1
+            return dict.fromkeys(
+                rows["article_revision_id"], "A short game description."
+            )
+
+        fetch = self.enterContext(
+            patch.object(directory.prose, "_public_bodies", side_effect=bodies)
+        )
+        self.enterContext(
+            patch.object(
+                directory,
+                "monotonic",
+                side_effect=lambda: float(
+                    directory._PROSE_SECONDS  # ruff: ignore[private-member-access] - Expire the regular prose window.
+                    if measure.call_count
+                    else 0
+                ),
+            )
+        )
+        directory.refresh(
+            OfflineSite("en", "wikipedia"),
+            members,
+            _STAMP,
+            runtime,
+            should_yield=lambda: measure.call_count >= stop_after,
+            categories=pl.DataFrame(),
+        )
+        assert [
+            entry.args[2]["article_revision_id"].to_list()
+            for entry in fetch.call_args_list
+        ] == [[102, 103, 104], [103, 104]]
+        assert store.read(runtime, "prose").filter(
+            pl.col("prose_words").is_not_null()
+        )["page_id"].to_list() == [2, 3]
+
     def test_hidden_editor_bytes_keep_complete_proof(self) -> None:
         """Count measured work apart from known editors."""
         runtime = Path(self.enterContext(TemporaryDirectory()))

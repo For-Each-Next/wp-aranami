@@ -68,12 +68,13 @@ prose-form articles. Hover or focus the help icon next to either length
 heading for that scope. The assessment grid can still filter any grade
 separately.
 
-**Prose length** uses the same source rules for articles and lists. It
-counts paragraphs and narrative descriptions at their ordinary length.
-Short notes, alternate names in notes and dated platform information in
-supported release fields add a capped estimate. A standalone title, date,
-table heading or citation adds no prose. **Size** measures the original
-wikitext bytes, including markup and references.
+**Prose length** uses the same source rules for articles and lists. Text in
+paragraphs, list items, table cells and template arguments can contribute
+its full length. Structured text qualifies by carrying a sentence or a
+long enough description. Template names do not determine eligibility.
+Short notes and dated release information can contribute a capped estimate.
+Standalone titles, dates, table headings and citations add no prose.
+**Size** measures the original wikitext bytes, including markup and references.
 
 In both directories the article table starts with the largest page ID.
 The **#** column numbers rows in the current results. Choose a heading

@@ -60,7 +60,7 @@ class AuthorshipTextTests(unittest.TestCase):
             "alpha",
             "bet",
             "<ref>{{cite web|title=顯示}}</ref>",
-            "{{Episode list|ShortSummary=劇情|Title=名稱}}",
+            "{{任意模板|內容=<p>劇情</p>|Title=名稱}}",
             "\n== 參考資料 ==\n末尾",
         )
         result, _ = score_tokens(

@@ -139,6 +139,38 @@ class TestProseHistory(TestCase):
         ).rows() == [(11, 11, 2)]
         assert prose_history.start(self.runtime) == report
 
+    def test_scan_advances_beyond_body_and_catalogue_batches(self) -> None:
+        """Finish successive read batches within one eligible window."""
+        for revision in range(1, 56):
+            self._write("zhwiki", revision, "測試")
+        prose_history.start(self.runtime)
+        original = ProjectRevisionArchive.read_many
+        read_sizes = []
+
+        def observe(archive: ProjectRevisionArchive, ids: list[int]) -> dict:
+            """Record the mirror reads before decoding them.
+
+            Returns:
+                The requested archived revisions.
+            """
+            read_sizes.append(len(ids))
+            return original(archive, ids)
+
+        with (
+            mock.patch.object(prose_history, "_CATALOG_ROWS", 51),
+            mock.patch.object(ProjectRevisionArchive, "read_many", observe),
+        ):
+            prose_history.advance(self.runtime, should_yield=lambda: False)
+        assert read_sizes == [50, 1, 4]
+        assert not prose_history.pending(self.runtime)
+        finished = prose_history.status(self.runtime)["wikis"]["zhwiki"]
+        assert (
+            finished["after"]
+            == finished["through"]
+            == finished["measured"]
+            == 55
+        )
+
     def test_resume_and_parser_restart(self) -> None:
         """Resume a saved cursor and require a new start after edits."""
         self._write("zhwiki", 2, "前")

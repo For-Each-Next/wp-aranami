@@ -108,7 +108,6 @@ _ARTICLE_CHECKPOINT = dt.timedelta(seconds=5)
 _LIVE_METADATA_WINDOW = dt.timedelta(seconds=100)
 _PROJECT_REVISION_DEFAULT_SECONDS = 40
 _PROJECT_REVISION_CHECKPOINT_SECONDS = 10
-_PROSE_HISTORY_SHARED_SECONDS = 15
 _LOGGER = logging.getLogger(__name__)
 _WORKLOADS = {
     "fetch": {
@@ -397,58 +396,43 @@ def _refresh_article_data(runtime: Path, cycle: dt.datetime) -> None:
         raise ExceptionGroup(message, failures)
 
 
-def _refresh_project_revisions(runtime: Path, cycle: dt.datetime) -> None:
-    """Advance both project archives through consecutive saved batches.
+def _revision_should_yield(
+    runtime: Path, epoch: tuple[int, ...], deadline: float
+) -> bool:
+    """Check the shared guards before admitting another batch.
+
+    Returns:
+        Whether the worker must pause.
+    """
+    return (
+        monotonic() >= deadline
+        or not lifecycle.enabled(runtime)
+        or restriction_identity(runtime) != epoch
+    )
+
+
+def _sweep_revision_wikis(
+    runtime: Path,
+    cycle: dt.datetime,
+    scopes: list[tuple[str, str]],
+    stop_at: float,
+    epoch: tuple[int, ...],
+) -> bool:
+    """Advance the ordinary archive sweeps in their shared window.
+
+    Returns:
+        Whether every requested wiki sweep completed.
 
     Raises:
         ExceptionGroup: One or more project scans failed and will retry.
     """
-    deadline = lifecycle.worker_deadline()
-    stop_at = (
-        deadline - _PROJECT_REVISION_CHECKPOINT_SECONDS
-        if deadline is not None
-        else monotonic() + _PROJECT_REVISION_DEFAULT_SECONDS
-    )
-    boundary = article_history_cycle(cycle)
-    scopes = [
-        (language, project)
-        for language, project in PROJECT_DATA_SCOPES
-        if not completed(
-            runtime, f"{PROJECT_REVISIONS}-sweep-{language}wiki", boundary
-        )
-    ]
-    if (_utc_now().minute // ARTICLE_REFRESH_MINUTES) % 2:
-        scopes.reverse()
     failures = []
-
-    def should_yield(deadline: float) -> bool:
-        """Return whether the collector should pause before a batch."""
-        return monotonic() >= deadline or not lifecycle.enabled(runtime)
-
-    epoch = restriction_identity(runtime)
-    revision_migration.advance(
-        runtime,
-        should_yield=lambda: (
-            should_yield(stop_at) or restriction_identity(runtime) != epoch
-        ),
-    )
-    history_stop = (
-        min(stop_at, monotonic() + _PROSE_HISTORY_SHARED_SECONDS)
-        if scopes
-        else stop_at
-    )
-    prose_history.advance(
-        runtime,
-        should_yield=lambda: (
-            should_yield(history_stop)
-            or restriction_identity(runtime) != epoch
-        ),
-    )
-    if not scopes:
-        return
+    boundary = article_history_cycle(cycle)
+    should_yield = partial(_revision_should_yield, runtime, epoch)
+    unfinished = len(scopes)
     configure_pywikibot()
     for index, (language, project) in enumerate(scopes):
-        if should_yield(stop_at) or restriction_identity(runtime) != epoch:
+        if should_yield(stop_at):
             break
         started = monotonic()
         wiki_deadline = started + (stop_at - started) / (len(scopes) - index)
@@ -456,7 +440,7 @@ def _refresh_project_revisions(runtime: Path, cycle: dt.datetime) -> None:
         sweep = f"{PROJECT_REVISIONS}-sweep-{wiki}"
         archive = project_archive(runtime, wiki)
         if archive is None:
-            return
+            return False
         try:
             members = project_base.members(
                 wiki, project, cycle=cycle, runtime=runtime
@@ -476,9 +460,47 @@ def _refresh_project_revisions(runtime: Path, cycle: dt.datetime) -> None:
             )
         except Exception as error:  # ruff: ignore[blind-except] - Finish the other wiki before reporting errors.
             failures.append(error)
+            continue
+        unfinished -= bool(complete)
     if failures:
         message = "Some project revision batches will retry."
         raise ExceptionGroup(message, failures)
+    return not unfinished
+
+
+def _refresh_project_revisions(runtime: Path, cycle: dt.datetime) -> None:
+    """Share idle time between migration, prose and wiki sweeps."""
+    deadline = lifecycle.worker_deadline()
+    stop_at = (
+        deadline - _PROJECT_REVISION_CHECKPOINT_SECONDS
+        if deadline is not None
+        else monotonic() + _PROJECT_REVISION_DEFAULT_SECONDS
+    )
+    boundary = article_history_cycle(cycle)
+    scopes = [
+        (language, project)
+        for language, project in PROJECT_DATA_SCOPES
+        if not completed(
+            runtime, f"{PROJECT_REVISIONS}-sweep-{language}wiki", boundary
+        )
+    ]
+    if (_utc_now().minute // ARTICLE_REFRESH_MINUTES) % 2:
+        scopes.reverse()
+    epoch = restriction_identity(runtime)
+    should_yield = partial(_revision_should_yield, runtime, epoch)
+    revision_migration.advance(
+        runtime, should_yield=partial(should_yield, stop_at)
+    )
+    history_stop = (monotonic() + stop_at) / 2 if scopes else stop_at
+    prose_history.advance(
+        runtime, should_yield=partial(should_yield, history_stop)
+    )
+    if scopes and _sweep_revision_wikis(
+        runtime, cycle, scopes, stop_at, epoch
+    ):
+        prose_history.advance(
+            runtime, should_yield=partial(should_yield, stop_at)
+        )
 
 
 def _fetch_website(name: str, cycle: dt.datetime) -> None:

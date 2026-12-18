@@ -67,6 +67,7 @@ from shared.toolforge.state import (
     REFRESH_ACTIVE,
     STATE_DIRECTORY,
     article_data_cycle,
+    article_history_cycle,
     article_source_deadline,
     completed,
     fetch_outcome,
@@ -1905,6 +1906,115 @@ class TestVisibilityRecovery(_ServiceRuntime):
                 workloads.run_workload("analyze", PAGE_CACHE, self.cycle)
         self.project.assert_not_called()
         self.prepare.assert_not_called()
+
+
+class TestProseHistoryScheduling(_ServiceRuntime):
+    """Share the idle revision window with history remeasurement."""
+
+    minute = 12
+
+    def test_prose_history_uses_its_idle_share(self) -> None:
+        """Allocate idle time while preserving statistics work."""
+        self.enable()
+        stop = Event()
+        self.confirm_project(self.cycle)
+        record_fetch(self.runtime, self.cycle, "succeeded")
+        for wiki in ("enwiki", "zhwiki"):
+            record_completion(
+                self.runtime,
+                f"{PROJECT_REVISIONS}-sweep-{wiki}",
+                article_history_cycle(self.cycle),
+            )
+
+        def spend_window(
+            _phase: str,
+            _name: str,
+            _cycle: dt.datetime,
+            seconds: float,
+            **_options: object,
+        ) -> None:
+            """Consume the full budget before returning."""
+            self.clock.datetime.now.return_value += dt.timedelta(
+                seconds=seconds
+            )
+
+        with (
+            mock.patch.object(
+                maintenance, "run_worker", side_effect=spend_window
+            ) as worker,
+            mock.patch.object(maintenance, "database_name", return_value="db"),
+            mock.patch.object(maintenance, "backfill_complete") as complete,
+            mock.patch.object(
+                maintenance.prose_history, "pending", return_value=True
+            ),
+        ):
+            for spent, done, budgets in (
+                (
+                    0,
+                    False,
+                    [(PROJECT_REVISIONS, 87.5), (ARTICLE_STATISTICS, 87.5)],
+                ),
+                (
+                    59,
+                    False,
+                    [(PROJECT_REVISIONS, 56), (ARTICLE_STATISTICS, 60)],
+                ),
+                (0, True, [(PROJECT_REVISIONS, 175)]),
+            ):
+                with self.subTest(spent=spent, statistics_done=done):
+                    self.clock.datetime.now.return_value = (
+                        self.now + dt.timedelta(seconds=spent)
+                    )
+                    complete.return_value = done
+                    worker.reset_mock()
+                    _run_backfill(stop)
+                    assert worker.call_args_list == [
+                        mock.call(
+                            "fetch", name, self.cycle, seconds, stopped=stop
+                        )
+                        for name, seconds in budgets
+                    ]
+
+    def test_prose_history_reclaims_the_unused_sweep_window(self) -> None:
+        """Reserve and later reclaim the ordinary sweep's share."""
+        self.enable()
+        with (
+            mock.patch.object(workloads, "dt", self.clock),
+            mock.patch.object(workloads, "configure_pywikibot"),
+            mock.patch.object(workloads.pywikibot, "Site"),
+            mock.patch.object(workloads, "project_archive"),
+            mock.patch.object(workloads.project_base, "members"),
+            mock.patch.object(workloads, "monotonic", return_value=100) as now,
+            mock.patch.object(lifecycle, "worker_deadline", return_value=310),
+            mock.patch.object(workloads.prose_history, "advance") as history,
+            mock.patch.object(
+                workloads.project_revisions, "refresh", return_value=True
+            ) as sweep,
+        ):
+            workloads.run_workload("fetch", PROJECT_REVISIONS, self.cycle)
+            sweeps = 2
+            assert sweep.call_count == sweeps
+            deadlines = [200, 300]
+            for call, deadline in zip(
+                history.call_args_list, deadlines, strict=True
+            ):
+                should_yield = call.kwargs["should_yield"]
+                now.return_value = deadline - 1
+                assert not should_yield()
+                now.return_value = deadline
+                assert should_yield()
+
+            now.return_value = 100
+            history.reset_mock()
+            sweep.reset_mock()
+            workloads.run_workload("fetch", PROJECT_REVISIONS, self.cycle)
+            history.assert_called_once()
+            sweep.assert_not_called()
+            should_yield = history.call_args.kwargs["should_yield"]
+            now.return_value = deadlines[-1] - 1
+            assert not should_yield()
+            now.return_value = deadlines[-1]
+            assert should_yield()
 
 
 class TestMaintenance(_ServiceRuntime):

@@ -240,8 +240,9 @@ foreground fetch outcome, either success or failure. The maintenance
 service disables backfill probes when the detected memory limit is below
 1,280 MiB. A configured [revision archive](data/project-revision-mirror.md)
 can receive a 55-second slice when at least 60 seconds remain for
-statistics, or the available window once statistics are checked. Workers
-yield before the next quarter, audit or minute 58.
+statistics, or the available window once statistics are checked. A saved
+prose remeasurement can use more of that idle window. Workers yield
+before the next quarter, audit or minute 58.
 
 After an operator [starts the revision migration](administration.md#migrate-the-revision-archive),
 the same idle revision worker spends up to four seconds admitting
@@ -265,10 +266,13 @@ altering the history sweep receipts or service definitions.
 
 An operator can [remeasure archived prose](administration.md#remeasure-archived-prose)
 with the deployed parser. The existing idle revision worker runs this
-pass after frame migration. It leaves the ordinary sweep, article
-statistics and visibility recovery reservations in place. While an
-ordinary sweep is due, admit prose work for up to 15 seconds per slice.
-When no sweep is due, use the rest of the existing revision window.
+pass after frame migration and admits successive batches up to the real
+idle deadline. When ordinary article statistics are due, reserve half
+the remaining window or at least 60 seconds for them. When an ordinary
+revision sweep is due, share the revision window remaining after frame
+migration equally between prose remeasurement and the sweep. Once the
+sweeps have finished, prose can use the rest of the revision window.
+Keep the visibility recovery reservation and the ten-second checkpoint margin.
 Suspend this work from 23:52 through 00:01:59 UTC. Alternate the first
 wiki across slices, using the shared article writer lease and the
 per-wiki revision lease. Stop before another read when the source
@@ -280,8 +284,11 @@ owner and currently available main-slot wikitext. Edits of articles
 that have left the project can still qualify. New source bodies are
 acquired by the ordinary sweep. Each committed count is usable by
 article statistics and historical charts under the same parser
-contract. A failed batch leaves its unfinished records due while the
-other wiki and scheduled work can proceed.
+contract. Reads are bounded to batches of up to 50 bodies or 8 MiB, with
+a separate batch for an oversized body. The batch size controls memory
+and I/O. The scan advances through each wiki's full pinned range. A
+failed batch leaves its unfinished records due while the other wiki
+and scheduled work can proceed.
 
 [Article statistics](../src/runtime/backfills/article_statistics.py)
 rotate among prose, assessment history and contributor evidence. Compare
@@ -290,6 +297,17 @@ measured, attributed, dated, charted, unavailable and unchecked counts.
 A checked target can still lack a measurement. The completion flag
 requires a nonempty current cohort and zero pending counts across
 groups. Maintenance results become visible through later projections.
+
+The Chinese and English directory prose passes continue through new
+measurements for the current parser until their allotted time expires,
+the visible cohort changes, or higher-priority work requests a pause.
+They fetch and commit bounded batches and can begin another batch in
+the same pass. A committed prefix survives a pause. Once first attempts
+are complete, due retries retain their existing request bounds. Date
+and contributor stages retain their own allocations. The English
+directory keeps its regular prose slot in the rotation. After the
+ordinary stages have run, it uses the remaining pass time for revisions
+awaiting their first attempt.
 
 The assessment-history group revisits every current article and list
 when the banner parser contract changes. It restarts from the selected
