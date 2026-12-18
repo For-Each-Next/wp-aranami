@@ -116,7 +116,7 @@ class EnglishDirectoryCollectionTests(TestCase):
             history[-1],
         )
         proof = directory._authorship(  # ruff: ignore[private-member-access]
-            OfflineSite("en", "wikipedia"), {"list_prose": False}, local
+            OfflineSite("en", "wikipedia"), local
         )
         row = {
             **proof,
@@ -374,7 +374,6 @@ class EnglishDirectoryCollectionTests(TestCase):
         assert before["contribution_days"].to_list() == [None, None]
         scope = pl.DataFrame({"page_id": range(1, 13)}).with_columns(
             rev_id=pl.col("page_id") + 100,
-            list_prose=pl.lit(value=False),
             priority=pl.lit(0),
         )
         day = {
@@ -451,16 +450,15 @@ class EnglishDirectoryCollectionTests(TestCase):
                 "attribution",
                 should_yield=lambda: False,
             )
-        assert replay.call_count == len(scope)
+        replay.assert_called_once()
         after = store.read(runtime, "attribution")
-        assert after["checked_at"].to_list() == [_STAMP, _STAMP]
+        assert after["checked_at"].to_list() == [
+            _STAMP,
+            legacy["checked_at"][1],
+        ]
         assert after["contribution_days"].null_count() == len(scope)
-        assert (
-            after
-            .head(1)
-            .drop("checked_at", "contribution_days")
-            .equals(legacy.head(1).drop("checked_at"))
+        assert after.drop("checked_at", "contribution_days").equals(
+            legacy.drop("checked_at")
         )
-        assert after["contributors"][1] is None
         store.invalidate_history(runtime, {11})
         assert store.read(runtime, "attribution")["page_id"].to_list() == [12]

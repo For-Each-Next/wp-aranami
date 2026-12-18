@@ -209,6 +209,36 @@ Keep the catalog, source frames and checkpoint together across restarts.
 On interruption, keep the checkpoint for the next compatible worker.
 Do not roll back to a build that cannot read the selected frame format.
 
+## Remeasure archived prose
+
+After deploying a prose rule change, start a historical pass from the
+tool home with the validated generation. This is an explicitly
+authorized collection and must start between 00:02 inclusive and
+23:52 exclusive UTC.
+
+```sh
+sh app/scripts/toolforge/run-job.sh --remeasure-prose-history
+sh app/scripts/toolforge/run-job.sh --prose-history-status
+```
+
+On a host without the generation's Python runtime, run the same
+arguments in the selected maintenance pod. The start command pins each
+wiki's current maximum revision ID and returns the checkpoint.
+Repeating it with the same parser and archive resumes the pinned range.
+If a new parser is selected, another explicit start pins new ranges.
+The status command reports per-wiki progress without opening source
+bodies. A cursor at its ceiling means the scan has finished for that
+wiki. Counts distinguish measured revisions, withheld or missing
+bodies, inputs the parser could not measure and edits outside the
+article wikitext scope. Review these gaps separately from scan progress.
+
+Let the [idle revision worker](refresh.md#idle-collection) run the pass.
+There is no need to restart services or clear old measurements. Verify
+the next checkpoint and the following article statistics projections.
+The pass covers the retained mirror through its pinned bounds. Edits
+still missing from the mirror or added behind the cursor during the
+pass need normal collection before they can be measured.
+
 ## Data recovery
 
 The command `sh app/scripts/toolforge/run-job.sh data-maintenance`

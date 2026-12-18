@@ -27,7 +27,7 @@ type Kind = Literal[
     "details", "prose", "credits", "attribution", "creators", "editors"
 ]
 STAMP = pl.Datetime("us", "UTC")
-KEY = ["page_id", "rev_id", "list_prose"]
+KEY = ["page_id", "rev_id"]
 MAIN_MIN_PROSE_WORDS = MAIN_MIN_PROSE_CHARACTERS // 2
 _AUTHOR = {"editor": pl.String, "name": pl.String, "words": pl.UInt32}
 AUTHORS = pl.List(pl.Struct(_AUTHOR))
@@ -362,15 +362,6 @@ def checkpoint_author_activity(runtime: Path, rows: pl.DataFrame) -> None:
     quality_authors.save_activity(
         author_activity_path(runtime), rows, max_rows=_ACTIVITY_MAX_ACCOUNTS
     )
-
-
-def list_prose() -> pl.Expr:
-    """Select the template policy for English prose measurements.
-
-    Returns:
-        True for list grades with readable template values.
-    """
-    return pl.col("pa_class").is_in(["FL", "List"]).fill_null(value=False)
 
 
 def invalidate_history(runtime: Path, page_ids: set[int]) -> None:

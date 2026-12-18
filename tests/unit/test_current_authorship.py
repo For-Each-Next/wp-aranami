@@ -319,8 +319,8 @@ class CurrentAuthorshipStoreTests(TestCase):
             assert current["members"].equals(tables["members"])
 
     @staticmethod
-    def test_same_revision_changes_template_policy() -> None:
-        """An article reclassified as a list must remeasure prose."""
+    def test_same_revision_reuses_credit_after_reclassification() -> None:
+        """An article reclassified as a list keeps its exact scores."""
         with TemporaryDirectory() as temporary:
             runtime = Path(temporary)
             targets = pl.DataFrame(
@@ -335,12 +335,7 @@ class CurrentAuthorshipStoreTests(TestCase):
                 runtime,
                 targets=targets.with_columns(pl.lit("BL").alias("grade")),
             )
-            assert updated["evidence"].is_empty()
-            revised = _evidence(1, 31).with_columns(
-                pl.lit(store.LIST_CONTRACT).alias("contract")
-            )
-            store.checkpoint(runtime, evidence=revised)
-            assert store.load(runtime)["evidence"].equals(revised)
+            assert updated["evidence"].equals(_evidence(1, 31))
 
     @staticmethod
     def test_history_change_purges_dependent_facts_and_allows_repair() -> None:

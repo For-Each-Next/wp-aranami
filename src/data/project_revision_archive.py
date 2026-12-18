@@ -1260,6 +1260,52 @@ class ProjectRevisionArchive:
                 or 0
             )
 
+    def revision_high_watermark(self) -> int:
+        """Find the last saved revision ID, including unavailable rows.
+
+        Returns:
+            The inclusive upper bound or zero for an empty archive.
+        """
+        with self.engine.connect() as connection:
+            result = connection.scalar(
+                select(func.max(_REVISIONS.c.revision_id)).where(
+                    _REVISIONS.c.wiki == self.wiki
+                )
+            )
+        return _positive(result) if result is not None else 0
+
+    def revision_metadata_window(
+        self, *, after: int, through: int, limit: int
+    ) -> list[dict]:
+        """Seek within a fixed revision range without reading bodies.
+
+        Returns:
+            Validated records in increasing ID order.
+
+        Raises:
+            ValueError: A query bound or stored revision is invalid.
+        """
+        if _integer(through) < _integer(after) or not (
+            1 <= _positive(limit) <= _METADATA_BATCH_SIZE
+        ):
+            message = "The archived revision metadata range is invalid."
+            raise ValueError(message)
+        statement = (
+            select(_REVISIONS)
+            .where(
+                _REVISIONS.c.wiki == self.wiki,
+                _REVISIONS.c.revision_id > after,
+                _REVISIONS.c.revision_id <= through,
+            )
+            .order_by(_REVISIONS.c.revision_id)
+            .limit(limit)
+        )
+        with self.engine.connect() as connection:
+            return [
+                _public(row)
+                for row in connection.execute(statement).mappings()
+            ]
+
     def compact_frames(
         self, *, after: int, through: int, limit: int = _COMPACT_FRAMES
     ) -> tuple[int, int, int]:

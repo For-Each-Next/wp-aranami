@@ -23,7 +23,6 @@ from data.articles.authorship_store import (
     contribution_days_dtype,
     validate_contribution_days,
 )
-from data.articles.prose_measurements import ZH_LIST_GRADES
 from data.articles.quality_authors import valid_account_name
 from data.articles.storage import DEFAULT_ROOT
 from data.reports import ReportResult, ReportStore
@@ -40,8 +39,6 @@ if TYPE_CHECKING:
 
 KEY = ["page_id", "revision_id"]
 GRADES = ("B", "BL", "C", "CL", "Start", "List", "Stub", "SL", "Unassessed")
-LIST_CONTRACT = f"{CONTRACT}-list"
-_CONTRACTS = (CONTRACT, LIST_CONTRACT)
 LISTING_KEY = [
     "page_id",
     "talk_page_id",
@@ -355,7 +352,7 @@ def _validate(tables: dict[str, pl.DataFrame]) -> None:
                 pl.col("creation_revision").is_null()
                 != pl.col("creation_timestamp").is_null()
             )
-            | ~pl.col("contract").is_in(_CONTRACTS)
+            | pl.col("contract").ne(CONTRACT)
             | (pl.col("eligible_bytes") <= 0)
             | (pl.col("revision_timestamp") > pl.col("fetched_at"))
             | (pl.col("contributors").list.len() == 0),
@@ -487,10 +484,8 @@ def _read(
     if evidence.schema != pl.Schema(EVIDENCE_SCHEMA):
         message = "Invalid attribution evidence schema."
         raise ValueError(message)
-    if evidence.filter(~pl.col("contract").is_in(_CONTRACTS)).height:
-        tables["evidence"] = evidence.filter(
-            pl.col("contract").is_in(_CONTRACTS)
-        )
+    if evidence.filter(pl.col("contract").ne(CONTRACT)).height:
+        tables["evidence"] = evidence.filter(pl.col("contract").eq(CONTRACT))
         tables["attempts"] = tables["attempts"].filter(
             pl.col("revision_id").is_null()
         )
@@ -821,42 +816,6 @@ def _retain_editors(
     )
 
 
-def policy_contract() -> pl.Expr:
-    """Return the score version for each article's template policy."""
-    return (
-        pl
-        .when(pl.col("grade").is_in(ZH_LIST_GRADES))
-        .then(pl.lit(LIST_CONTRACT))
-        .otherwise(pl.lit(CONTRACT))
-        .alias("contract")
-    )
-
-
-def _matching_policy(
-    evidence: pl.DataFrame, targets: pl.DataFrame
-) -> pl.DataFrame:
-    """Retire scores when an assessment changes list-template policy.
-
-    Returns:
-        Current matches and independent historical revision evidence.
-    """
-    policy = targets.select(
-        *KEY,
-        policy_contract().alias("_policy"),
-    )
-    return (
-        evidence
-        .join(
-            policy, on=KEY, how="left", validate="1:1", maintain_order="left"
-        )
-        .filter(
-            pl.col("_policy").is_null()
-            | (pl.col("contract") == pl.col("_policy"))
-        )
-        .drop("_policy")
-    )
-
-
 def _accept_observation(
     current: pl.DataFrame, candidate: pl.DataFrame
 ) -> bool:
@@ -1015,10 +974,6 @@ def checkpoint(  # ruff: ignore[too-many-arguments] - Single atomic checkpoint f
                 .concat([tables["evidence"], evidence])
                 .sort("fetched_at", maintain_order=True)
                 .unique(subset=KEY, keep="last", maintain_order=True)
-            )
-        if targets is not None or evidence is not None:
-            tables["evidence"] = _matching_policy(
-                tables["evidence"], tables["targets"]
             )
         tables["editors"] = _retain_editors(
             tables["editors"],

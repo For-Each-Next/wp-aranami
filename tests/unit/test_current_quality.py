@@ -118,11 +118,7 @@ def _evidence() -> pl.DataFrame:
             {
                 "page_id": page_id,
                 "revision_id": revision,
-                "contract": (
-                    current_authorship.LIST_CONTRACT
-                    if page_id == 4
-                    else current_authorship.CONTRACT
-                ),
+                "contract": current_authorship.CONTRACT,
                 "eligible_bytes": 10_000,
                 "creation_revision": page_id + 10,
                 "revision_timestamp": _CUTOFF,
@@ -355,11 +351,11 @@ class CreatorProjectionTests(TestCase):
     """Read contributor metadata at the verified article head."""
 
     @staticmethod
-    def test_daily_breakdown_matches_visible_head_and_score_policy() -> None:
+    def test_daily_breakdown_matches_visible_head() -> None:
         """Distinguish measured, empty, stale and pending origins."""
-        current, older, wrong_policy, pending = _evidence().to_dicts()
-        wrong_policy["contract"] = current_authorship.LIST_CONTRACT
-        for row in (current, older, wrong_policy):
+        current, older, stale, pending = _evidence().to_dicts()
+        stale["revision_id"] -= 1
+        for row in (current, older, stale):
             row["contribution_days"] = [
                 {
                     "editor": item["editor"],
@@ -395,7 +391,7 @@ class CreatorProjectionTests(TestCase):
             current_authorship.checkpoint(
                 runtime,
                 evidence=pl.DataFrame(
-                    [current, older, wrong_policy, anonymous, pending],
+                    [current, older, stale, anonymous, pending],
                     schema=current_authorship.EVIDENCE_SCHEMA,
                 ),
             )
@@ -1040,18 +1036,9 @@ class CurrentQualityTests(TestCase):
             .filter(pl.col("page_id") == 1)
             .with_columns(pl.lit("AL").alias("grade"))
         )
-        incompatible = store.prepare_current_quality(
-            articles,
-            _evidence(),
-            _activity(),
-            observed_at=_NOW,
-        )
-        assert not incompatible["articles"][0]["authorship_available"]
         tables = store.prepare_current_quality(
             articles,
-            _evidence().with_columns(
-                pl.lit(current_authorship.LIST_CONTRACT).alias("contract")
-            ),
+            _evidence(),
             _activity(),
             observed_at=_NOW,
         )

@@ -23,7 +23,6 @@ from data.articles import (
     quality_analysis,
     rating_history as assessment_inference,
 )
-from data.articles.prose_measurements import ZH_LIST_GRADES
 from data.revision_invalidations import restriction_identity
 from data.revision_queue import settled_epoch
 from data.revisions import RevisionStore
@@ -90,21 +89,13 @@ def collect_revision(
         OSError: A source or the revision archive is unavailable.
     """  # ruff: ignore[docstring-extraneous-exception] - Replay and scoring errors propagate.
     local = replay(site, archive, member, budget or HistoryBudget())
-    include_templates = member.get("grade") in ZH_LIST_GRADES
-    scored, total = score_tokens(
-        local.tokens,
-        local.text,
-        site=site,
-        include_template_values=include_templates,
-    )
+    scored, total = score_tokens(local.tokens, local.text, site=site)
     contributors = revision_contributors(scored, total, names=local.editors)
     return pl.DataFrame(
         [
             {
                 **{key: member[key] for key in store.KEY},
-                "contract": store.LIST_CONTRACT
-                if include_templates
-                else store.CONTRACT,
+                "contract": store.CONTRACT,
                 "eligible_bytes": total,
                 "revision_timestamp": local.target.timestamp,
                 "creation_revision": local.creation.revision_id,

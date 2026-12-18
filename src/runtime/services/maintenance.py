@@ -56,7 +56,7 @@ lazy from data.project_data import (
 )
 lazy from data.revision_invalidations import restriction_identity
 lazy from data.website import read_dashboard, read_timestamp
-lazy from runtime.backfills import revision_migration
+lazy from runtime.backfills import prose_history, revision_migration
 lazy from runtime.backfills.article_statistics import (
     authorship_coverage,
     backfill_complete,
@@ -266,12 +266,17 @@ def _revision_slice(
 ) -> None:
     """Resume unfinished wiki sweeps within the shared writer lease."""
     history = article_history_cycle(cycle)
-    if all(
+    sweep_complete = all(
         completed(
             runtime, f"{PROJECT_REVISIONS}-sweep-{language}wiki", history
         )
         for language, _project in PROJECT_DATA_SCOPES
-    ) and not revision_migration.pending(runtime):
+    )
+    if (
+        sweep_complete
+        and not revision_migration.pending(runtime)
+        and not prose_history.pending(runtime)
+    ):
         return
     if (
         database_name(runtime) is None

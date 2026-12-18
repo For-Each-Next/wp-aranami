@@ -23,6 +23,7 @@ from runtime.backfills import article_statistics as statistics
 from shared.support.files import atomic_json, read_json_object
 from shared.toolforge.jobs import ARTICLE_ASSESSMENT_HISTORY, PROJECT_REFRESH
 from shared.toolforge.state import article_data_cycle
+from tasks.prose import contract as prose_contract
 
 _NOW = dt.datetime(2026, 11, 25, 12, 20, tzinfo=dt.UTC)
 _CYCLE = article_data_cycle(_NOW)
@@ -62,7 +63,7 @@ def _save_prose(runtime: Path) -> pl.DataFrame:
                 "talk_page_id": 200 + page_id if has_talk else None,
                 "talk_revision_id": 300 + page_id if has_talk else None,
                 "observed_at": _NOW,
-                "measurement_contract": "fixture",
+                "measurement_contract": prose_contract("zhwiki"),
             }
             for page_id, grade, has_talk in (
                 (1, "B", True),
@@ -277,8 +278,14 @@ class ArticleStatisticsCoverageTests(TestCase):
                 coverage, observed = statistics._backfill_coverage(runtime)
                 parser.return_value = "b" * 64
                 changed, _ = statistics._backfill_coverage(runtime)
+                with patch.object(
+                    statistics, "prose_contract", return_value="c" * 64
+                ):
+                    obsolete, _ = statistics._backfill_coverage(runtime)
         assert changed["strip_unchecked"] == 4
         assert changed["strip_charted"] == 0
+        assert obsolete["prose_measured"] == 0
+        assert obsolete["prose_unchecked"] == 5
         assert observed == _NOW
         assert coverage == {
             "targets": 5,
@@ -299,8 +306,8 @@ class ArticleStatisticsCoverageTests(TestCase):
         }
 
     @staticmethod
-    def test_changed_list_policy_reopens_current_attribution() -> None:
-        """Changing the list policy invalidates the saved score."""
+    def test_regrading_keeps_current_attribution() -> None:
+        """Keep the exact score after a change of grade."""
         with TemporaryDirectory() as directory:
             runtime = Path(directory)
             articles = _save_prose(runtime)
@@ -313,8 +320,8 @@ class ArticleStatisticsCoverageTests(TestCase):
             )
             coverage = statistics._contributor_coverage(tables, changed)
         assert coverage["targets"] == 1
-        assert coverage["attributed"] == 0
-        assert coverage["unchecked"] == 1
+        assert coverage["attributed"] == 1
+        assert coverage["unchecked"] == 0
         assert coverage["editors_covered"] == 1
 
 
@@ -402,6 +409,7 @@ class ArticleStatisticsSliceTests(TestCase):
             assert saved["done"] is done
             assert saved["cohort_observed_at"] == _NOW.isoformat()
             assert saved["cycle"] == _CYCLE.isoformat()
+            assert saved["measurement_contract"] == prose_contract("zhwiki")
         assert statistics.backfill_complete(self.runtime, _CYCLE)
         statistics.advance(self.runtime, _CYCLE)
         assert self.workers.mock_calls == [
@@ -575,6 +583,7 @@ class ArticleStatisticsSliceTests(TestCase):
             "cycle": _CYCLE.isoformat(),
             "observed_at": _NOW.isoformat(),
             "cohort_observed_at": _NOW.isoformat(),
+            "measurement_contract": prose_contract("zhwiki"),
         }
         self._save(complete)
         assert statistics.backfill_complete(self.runtime, _CYCLE)
@@ -588,6 +597,7 @@ class ArticleStatisticsSliceTests(TestCase):
             {"history_unchecked": None},
             {"editors_unchecked": 1},
             {"observed_at": "invalid"},
+            {"measurement_contract": "earlier-parser"},
             {"cycle": _PREVIOUS.isoformat()},
             {
                 "cohort_observed_at": (

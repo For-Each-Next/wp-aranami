@@ -385,6 +385,25 @@ older report can still see its saved measurements and annual counts.
 Opening a dialog does not need a second history request. The standalone
 assessment-history JSON endpoint remains available to existing callers.
 
+The [archive prose pass](../administration.md#remeasure-archived-prose)
+reuses successful measurements with the active parser's exact keys.
+Changing the parser makes older measurements ineligible for this
+pass. It leaves raw source sizes and the revision archive intact.
+Resume from the [historical checkpoint](storage.md#historical-prose-checkpoints)
+after committing each bounded prefix of the catalogue.
+
+Prose measurements use one parsing contract per wiki for article and
+list forms. An assessment change leaves the exact revision's measure
+eligible for reuse. An extraction change makes old counts ineligible
+for current collection. The next complete cohort checkpoint applies
+the new contract. Sampled timeline and English directory results use
+versioned paths. Their legacy list flag remains in the row format and
+new rows use a constant value. Attribution scores follow the same prose
+version. Existing revision bodies, byte sizes, edit counts and dates
+remain reusable independently of the parser.
+Article Statistics coverage receipts pin the same measurement contract
+before accepting a completed cohort.
+
 Chinese contributor edit counts reuse the saved article metadata under
 the same directory digest and visibility epoch. Sum recorded counts
 across the selected heads. Read earlier metadata without a count map

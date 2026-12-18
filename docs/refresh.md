@@ -255,6 +255,26 @@ collection eligible. A completed history sweep can still admit an
 unfinished migration. Finishing both ceilings ends this work without
 altering the history sweep receipts or service definitions.
 
+An operator can [remeasure archived prose](administration.md#remeasure-archived-prose)
+with the deployed parser. The existing idle revision worker runs this
+pass after frame migration. It leaves the ordinary sweep, article
+statistics and visibility recovery reservations in place. While an
+ordinary sweep is due, admit prose work for up to 15 seconds per slice.
+When no sweep is due, use the rest of the existing revision window.
+Suspend this work from 23:52 through 00:01:59 UTC. Alternate the first
+wiki across slices, using the shared article writer lease and the
+per-wiki revision lease. Stop before another read when the source
+selection, restriction identity or worker deadline changes.
+
+The pass scans the two mirror catalogues in revision-ID order through
+fixed high-water marks. It uses the archived namespace, exact revision
+owner and currently available main-slot wikitext. Edits of articles
+that have left the project can still qualify. New source bodies are
+acquired by the ordinary sweep. Each committed count is usable by
+article statistics and historical charts under the same parser
+contract. A failed batch leaves its unfinished records due while the
+other wiki and scheduled work can proceed.
+
 [Article statistics](../src/runtime/backfills/article_statistics.py)
 rotate among prose, assessment history and contributor evidence. Compare
 the cohort observation with the current Chinese source, then check

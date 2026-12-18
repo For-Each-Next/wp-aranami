@@ -22,7 +22,7 @@ from shared.toolforge.jobs import (
 )
 from shared.toolforge.state import article_data_cycle
 lazy from data.project_revision_database import activate
-lazy from runtime.backfills import revision_migration
+lazy from runtime.backfills import prose_history, revision_migration
 lazy from runtime.services import (
     hub,
     maintenance,
@@ -59,6 +59,16 @@ def _launcher_args(
         "--migrate-project-revisions",
         action="store_true",
         help="index the selected archive and start idle frame compaction",
+    )
+    mode.add_argument(
+        "--remeasure-prose-history",
+        action="store_true",
+        help="start or resume an idle pass over archived article revisions",
+    )
+    mode.add_argument(
+        "--prose-history-status",
+        action="store_true",
+        help="report the historical prose measurement checkpoint",
     )
     mode.add_argument(
         "--worker",
@@ -128,6 +138,13 @@ def main(argv: Sequence[str] | None = None) -> None:
     elif args.migrate_project_revisions:
         result = revision_migration.start(Path.cwd())
         print(json.dumps(result, indent=2))  # ruff: ignore[print]
+    elif args.remeasure_prose_history or args.prose_history_status:
+        action = (
+            prose_history.start
+            if args.remeasure_prose_history
+            else prose_history.status
+        )
+        print(json.dumps(action(Path.cwd()), indent=2))  # ruff: ignore[print]
     elif args.worker:
         workloads.run_workload(*args.worker)
     elif args.name == MAINTENANCE:

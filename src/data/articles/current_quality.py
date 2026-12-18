@@ -203,7 +203,7 @@ def _head_evidence(
     return articles.select(
         "page_id",
         pl.col("article_revision_id").alias("revision_id"),
-        current_authorship.policy_contract(),
+        pl.lit(current_authorship.CONTRACT).alias("contract"),
     ).join(
         evidence,
         on=[*current_authorship.KEY, "contract"],

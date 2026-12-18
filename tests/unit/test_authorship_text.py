@@ -11,6 +11,7 @@ import polars as pl
 from polars.testing import assert_frame_equal
 from wiki_fixtures import OfflineSite
 
+from tasks import prose
 from tasks.articles.authorship_text import score_tokens
 
 
@@ -68,6 +69,30 @@ class AuthorshipTextTests(unittest.TestCase):
             site=site,
         )
         assert result["prose_characters"].to_list() == [2, 2, 2, 0, 0, 2, 0]
+
+    def test_attributed_prose_matches_the_revision_measurement(self) -> None:
+        """Use the directory's units for structured text."""
+        parts = (
+            "正文 alpha\n",
+            "* [[Title]]\n",
+            "* This entry describes what happened after launch.\n",
+            "{|\n! Metadata\n|}\n",
+            "{{Episode table|episodes={{Episode list|Title=名稱|",
+            "ShortSummary=發行以後新增了遊戲劇情。}}}}\n",
+            "<ref>Reference</ref>\n== References ==\nSources.",
+        )
+        source = "".join(parts)
+        for language, count in (
+            ("zh", "prose_characters"),
+            ("en", "prose_words"),
+        ):
+            with self.subTest(language=language):
+                site = OfflineSite(language, "wikipedia")
+                scored, _ = score_tokens(_tokens(*parts), source, site=site)
+                assert scored[count].null_count() == 0
+                assert (
+                    scored[count].sum() == prose.measure(site, source)[count]
+                )
 
     @staticmethod
     def test_contextual_unicode_preserves_exact_source_ownership() -> None:

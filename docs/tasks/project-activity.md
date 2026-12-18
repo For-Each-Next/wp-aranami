@@ -257,6 +257,9 @@ The hub checks unfinished daily work again at the top of each hour.
   `新进条目/关键词筛选`. It fills missing dates through yesterday and
   prunes expired records in `new-pages`. The default window begins one
   calendar month before the UTC run date. The `days` option overrides it.
+  Keyword evidence includes readable headings, entries and link labels
+  before the references and related-links sections. Article-length
+  thresholds do not apply to keyword evidence.
 - `pageviews` maintains project and task-force rankings in
   `热门条目`. Yesterday becomes eligible at 19:00 UTC. The
   [readiness checks](../../src/tasks/zhwiki/pageviews.py) cover the site

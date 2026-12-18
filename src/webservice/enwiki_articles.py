@@ -257,7 +257,6 @@ def _members(members: pl.DataFrame) -> pl.DataFrame:
             "pa_importance",
             pl.col("page_title").alias("title"),
             pl.col("page_length").alias("source_bytes"),
-            enwiki_directory.list_prose().alias("list_prose"),
             pl
             .col("pa_class")
             .cast(pl.String)
@@ -315,7 +314,13 @@ def _enriched(
         columns = [
             name
             for name in facts.columns
-            if name not in {*enwiki_directory.KEY, "scope_at", "checked_at"}
+            if name
+            not in {
+                *enwiki_directory.KEY,
+                "list_prose",
+                "scope_at",
+                "checked_at",
+            }
         ]
         permitted = visible if kind == "prose" else attributed
         rows = rows.join(

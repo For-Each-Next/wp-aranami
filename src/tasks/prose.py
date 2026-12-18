@@ -1,9 +1,4 @@
-"""Share the matching English and Chinese prose extraction rules.
-
-Both quality-analysis profiles accept translated headings and imported
-episode templates. Site identity still controls template normalization;
-assessment selection and milestone interpretation remain per-wiki.
-"""
+"""Project source prose and count it in the selected wiki's units."""
 
 from __future__ import annotations
 
@@ -25,8 +20,7 @@ from shared.sources.revisions import (
     revision_text_cache,
 )
 from shared.support.prose import ProseProfile, extract_prose
-from shared.support.words import count_chinese_units
-lazy from tasks.articles.authorship_text import english_prose_words
+from shared.support.words import chinese_unit_positions, count_chinese_units
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -40,7 +34,6 @@ _MAX_BATCH = 50
 _SAMPLE_SCHEMA = {
     "page_id": pl.Int64,
     "revision_id": pl.Int64,
-    "list_prose": pl.Boolean,
     "count": pl.Int64,
     "checked_at": pl.Datetime("us", "UTC"),
 }
@@ -51,19 +44,27 @@ PROFILE = ProseProfile(
         "bibliography",
         "citations",
         "external links",
+        "footnotes",
         "further reading",
         "notes",
         "references",
         "see also",
         "sources",
+        "works cited",
+        "参考",
+        "參考",
         "参考资料",
         "參考資料",
+        "参考来源",
+        "參考來源",
         "参考文献",
         "參考文獻",
         "注释",
         "註釋",
         "注解",
         "註解",
+        "脚注",
+        "腳註",
         "外部链接",
         "外部連結",
         "外部連接",
@@ -89,10 +90,27 @@ PROFILE = ProseProfile(
         r"简介|簡介|剧情|劇情|梗概|摘要)\d*$",
         flags=re.IGNORECASE,
     ),
+    structured_templates=(
+        ("vg titles", ("1",)),
+        ("vg titles/item", ("notes",)),
+        ("video game titles", ("1",)),
+        ("video game titles/item", ("notes",)),
+        ("video game table", ("1", "body")),
+        ("video game table item", ("notes",)),
+        ("episode table", ("episodes",)),
+        ("episode table/part", ("1", "episodes")),
+        ("plainlist", ("1",)),
+        ("flatlist", ("1",)),
+        ("hlist", ("*",)),
+        ("ubl", ("*",)),
+        ("bulleted list", ("*",)),
+        ("unbulleted list", ("*",)),
+        ("columns-list", ("1", "2")),
+    ),
 )
 
 
-def contract(wiki: str, *, include_template_values: bool) -> str:
+def contract(wiki: str) -> str:
     """Bind a revision count to its language and exact parsing policy.
 
     Returns:
@@ -108,16 +126,14 @@ def contract(wiki: str, *, include_template_values: bool) -> str:
                 "templates": sorted(PROFILE.prose_templates),
                 "parameters": parameters.pattern if parameters else None,
                 "flags": parameters.flags if parameters else None,
-                "include_template_values": include_template_values,
+                "structured_templates": PROFILE.structured_templates,
             },
             sort_keys=True,
         ).encode(),
     ).hexdigest()
 
 
-def measure(
-    site: BaseSite, text: str, *, include_template_values: bool
-) -> dict:
+def measure(site: BaseSite, text: str) -> dict:
     """Measure one verified source with its project's units.
 
     Returns:
@@ -131,22 +147,15 @@ def measure(
         message = "Prose input exceeds the bounded source size."
         raise ValueError(message)
     wiki = site.dbName()
+    if wiki not in {"zhwiki", "enwiki"}:
+        message = "Prose measurements require a supported project."
+        raise ValueError(message)
+    prose = extract_prose(text, profile=PROFILE)
     if wiki == "enwiki":
         return {
             "source_bytes": size,
-            "prose_words": english_prose_words(
-                text, site, include_template_values=include_template_values
-            ),
+            "prose_words": sum(1 for _ in chinese_unit_positions(prose)),
         }
-    if wiki != "zhwiki":
-        message = "Prose measurements require a supported project."
-        raise ValueError(message)
-    prose = extract_prose(
-        text,
-        site=site,
-        profile=PROFILE,
-        include_template_values=include_template_values,
-    )
     return {
         "source_bytes": size,
         "prose_characters": count_chinese_units(prose),
@@ -212,8 +221,8 @@ def collect(
 ) -> tuple[pl.DataFrame, pl.DataFrame]:
     """Reuse retained prose for previously verified public samples.
 
-    Caller supplies a bounded batch of verified page, revision and list
-    policy identities. Each consumer checkpoints its new observations
+    Caller supplies a bounded batch of verified page and revision IDs.
+    Each consumer checkpoints its new observations
     before publishing a directory or timeline.
 
     Returns:
@@ -230,9 +239,7 @@ def collect(
         or samples.n_unique(["page_id", "revision_id"])
         != samples["revision_id"].n_unique()
         or samples.filter(
-            pl.any_horizontal(
-                pl.col("page_id", "revision_id", "list_prose").is_null()
-            )
+            pl.any_horizontal(pl.col("page_id", "revision_id").is_null())
             | pl.any_horizontal(pl.col("page_id", "revision_id") <= 0)
         ).height
     ):
@@ -242,12 +249,7 @@ def collect(
     selected = samples.select(
         "page_id",
         pl.col("revision_id").alias("article_revision_id"),
-        "list_prose",
-        pl
-        .when(pl.col("list_prose"))
-        .then(pl.lit(contract(wiki, include_template_values=True)))
-        .otherwise(pl.lit(contract(wiki, include_template_values=False)))
-        .alias("measurement_contract"),
+        pl.lit(contract(wiki)).alias("measurement_contract"),
         *(["at"] if "at" in samples.columns else []),
     ).unique(store.MEASURE_KEY, maintain_order=True)
     saved = store.matching(runtime, selected, wiki=wiki)
@@ -263,9 +265,7 @@ def collect(
             value = {}
             if (text := texts.get(row["article_revision_id"])) is not None:
                 try:
-                    value = measure(
-                        site, text, include_template_values=row["list_prose"]
-                    )
+                    value = measure(site, text)
                 except (Error, OSError, RecursionError, ValueError) as error:
                     _LOG.info(
                         "Prose unavailable for %s: %s",
@@ -318,7 +318,6 @@ def measure_batch(
     return measured.select(
         "page_id",
         pl.col("article_revision_id").alias("revision_id"),
-        "list_prose",
         pl.col(field).alias("count"),
         pl.lit(dt.datetime.now(dt.UTC)).alias("checked_at"),
     ).cast(pl.Schema(_SAMPLE_SCHEMA))

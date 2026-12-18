@@ -69,6 +69,7 @@ lazy from data.revision_queue import drain_pending
 lazy from data.runtime.report_inputs import load_inputs, save_inputs
 lazy from runtime.backfills import (
     article_statistics,
+    prose_history,
     quality_analysis,
     revision_migration,
 )
@@ -107,6 +108,7 @@ _ARTICLE_CHECKPOINT = dt.timedelta(seconds=5)
 _LIVE_METADATA_WINDOW = dt.timedelta(seconds=100)
 _PROJECT_REVISION_DEFAULT_SECONDS = 40
 _PROJECT_REVISION_CHECKPOINT_SECONDS = 10
+_PROSE_HISTORY_SHARED_SECONDS = 15
 _LOGGER = logging.getLogger(__name__)
 _WORKLOADS = {
     "fetch": {
@@ -407,7 +409,6 @@ def _refresh_project_revisions(runtime: Path, cycle: dt.datetime) -> None:
         if deadline is not None
         else monotonic() + _PROJECT_REVISION_DEFAULT_SECONDS
     )
-    slot = _utc_now().minute // ARTICLE_REFRESH_MINUTES
     boundary = article_history_cycle(cycle)
     scopes = [
         (language, project)
@@ -416,7 +417,7 @@ def _refresh_project_revisions(runtime: Path, cycle: dt.datetime) -> None:
             runtime, f"{PROJECT_REVISIONS}-sweep-{language}wiki", boundary
         )
     ]
-    if slot % 2:
+    if (_utc_now().minute // ARTICLE_REFRESH_MINUTES) % 2:
         scopes.reverse()
     failures = []
 
@@ -429,6 +430,18 @@ def _refresh_project_revisions(runtime: Path, cycle: dt.datetime) -> None:
         runtime,
         should_yield=lambda: (
             should_yield(stop_at) or restriction_identity(runtime) != epoch
+        ),
+    )
+    history_stop = (
+        min(stop_at, monotonic() + _PROSE_HISTORY_SHARED_SECONDS)
+        if scopes
+        else stop_at
+    )
+    prose_history.advance(
+        runtime,
+        should_yield=lambda: (
+            should_yield(history_stop)
+            or restriction_identity(runtime) != epoch
         ),
     )
     if not scopes:

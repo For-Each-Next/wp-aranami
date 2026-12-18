@@ -171,10 +171,22 @@ from editor counts, named contributions and account activity.
 [English attribution](../../src/tasks/enwiki/directory.py) requires aligned
 prose and an owner for every eligible nonspace byte.
 
-[Prose extraction](../../src/tasks/prose.py) strips markup, trims configured
-trailing sections, includes selected episode summaries and deduplicates
-extracted fragments. It includes all template values for Chinese `FL`, `AL`,
-`BL` and English `FL`, `List`. Chinese
+[Prose extraction](../../src/tasks/prose.py) applies the same rules to
+article and list wikitext. Paragraphs contribute visible text regardless
+of grade. Headings, table headers and captions, definition terms, image
+captions, references, navigation and trailing source sections contribute
+no prose. A list item, definition description or table cell can contribute
+sentences. Require sentence punctuation, words outside link labels and at
+least eight weighted units in a structured fragment. Ignore common names'
+abbreviation periods and omit labeled game facts such as titles,
+release dates, platforms and publishers. Explicit paragraph markup and
+recognized summary fields can provide short prose. Recognized list
+templates supply their displayed entries or notes through specific
+parameters. Inline language and link templates supply their displayed
+text. Arbitrary transclusions and metadata parameters stay out of the
+measurement. Ignore wiki emphasis when parsing structural boundaries so
+unpaired apostrophes cannot merge cells. Keep source offsets for
+contribution scoring and count each visible occurrence once. Chinese
 [counting](../../src/shared/support/words.py) gives one unit per supported CJK
 letter and two per other letter run or decimal block. English counts each once
 after masking references. Thus `游戏 Game 42` contributes six Chinese units or
@@ -243,7 +255,7 @@ The
 [current Chinese evidence store](../../src/data/articles/current_authorship.py)
 keeps targets, membership, contributor evidence, attempts and public
 editors as separate tables. Look up credit by page, revision and scoring
-contract. The contract distinguishes list extraction. A retry timestamp
+contract. The contract identifies the shared prose extraction. A retry timestamp
 records an attempt, even when no valid attribution could be stored.
 Creator records and editor attempt status have separate selections.
 
@@ -269,7 +281,7 @@ without a listing date stays undated.
 by wiki and page. Reuse requires matching revision IDs, timestamps, parents and
 visibility. Changed inputs truncate the affected suffix.
 [Prose measurements](../../src/data/articles/prose_measurements.py) also
-require the same parsing and list policy.
+require the same parsing policy.
 
 [Invalidation](../../src/data/revision_invalidations.py) withdraws affected
 evidence after verified restrictions, transfers or history changes. A

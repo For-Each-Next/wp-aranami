@@ -277,15 +277,7 @@ def prepare_membership(
                 for name in ("listed_date", "listed_oldid")
             ),
             pl.lit(observed_at).alias("observed_at"),
-            pl
-            .when(pl.col("grade").is_in(prose_measurements.ZH_LIST_GRADES))
-            .then(
-                pl.lit(prose.contract("zhwiki", include_template_values=True))
-            )
-            .otherwise(
-                pl.lit(prose.contract("zhwiki", include_template_values=False))
-            )
-            .alias("measurement_contract"),
+            pl.lit(prose.contract("zhwiki")).alias("measurement_contract"),
             *(
                 pl.lit(None, dtype=store.ARTICLE_SCHEMA[name]).alias(name)
                 for name in (
@@ -434,10 +426,6 @@ def _measure_pending(
         samples = batch.select(
             "page_id",
             pl.col("article_revision_id").alias("revision_id"),
-            pl
-            .col("grade")
-            .is_in(prose_measurements.ZH_LIST_GRADES)
-            .alias("list_prose"),
         )
         try:
             measured, _ = prose.collect(

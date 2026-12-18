@@ -1,7 +1,7 @@
 """Verify revision-scoped prose reuse, withdrawal and repair."""
 
-# Test cases need precise counts and targeted algorithm changes.
-# ruff: file-ignore[magic-value-comparison,private-member-access,pytest-unittest-raises-assertion]
+# Test cases need targeted algorithm changes and unittest assertions.
+# ruff: file-ignore[private-member-access,pytest-unittest-raises-assertion]
 
 import datetime as dt
 import hashlib
@@ -23,7 +23,6 @@ _STAMP = dt.datetime(2026, 12, 12, tzinfo=dt.UTC)
 _SAMPLES = pl.DataFrame({
     "page_id": [1, 2],
     "revision_id": [101, 200002],
-    "list_prose": [False, False],
     "at": [_STAMP, _STAMP],
 })
 
@@ -99,8 +98,8 @@ class ProseMeasurementTests(TestCase):
             assert _collect(self.zh, self.runtime, _SAMPLES) == [4, 0]
         self.source.assert_not_called()
 
-    def test_projects_policies_and_algorithm_are_independent(self) -> None:
-        """Scope IDs to wikis and reparse only the affected policy."""
+    def test_wikis_and_parser_versions_control_reuse(self) -> None:
+        """Reuse exact counts regardless of the former list flag."""
         samples = _SAMPLES.head(1)
         self.source.return_value = (
             {101: _revision(1, 101, "正文文字")},
@@ -118,11 +117,11 @@ class ProseMeasurementTests(TestCase):
             assert _collect(self.zh, self.runtime, changed) == [4]
             assert _collect(self.zh, self.runtime, samples) == [4]
             assert _collect(self.en, self.runtime, samples) == [2]
+            measure.assert_not_called()
+            with patch.object(store, "VERSION", "successor"):
+                assert _collect(self.zh, self.runtime, samples) == [4]
+                assert _collect(self.zh, self.runtime, samples) == [4]
             measure.assert_called_once()
-            with patch.object(store, "VERSION", "v5"):
-                assert _collect(self.zh, self.runtime, samples) == [4]
-                assert _collect(self.zh, self.runtime, samples) == [4]
-            assert measure.call_count == 2
         self.source.assert_not_called()
 
     def test_withdrawal_and_corruption_are_selective(self) -> None:
@@ -132,17 +131,13 @@ class ProseMeasurementTests(TestCase):
         store.invalidate(self.runtime, "zhwiki", _SAMPLES.head(1))
         with patch.object(prose, "measure", wraps=prose.measure) as measure:
             assert _collect(self.zh, self.runtime, _SAMPLES) == [4, 0]
-            measure.assert_called_once_with(
-                self.zh, "正文文字", include_template_values=False
-            )
+            measure.assert_called_once_with(self.zh, "正文文字")
             measure.reset_mock()
             path = store._path(self.runtime, "zhwiki", 2)
             path.write_bytes(b"broken parquet")
             with self.assertLogs(store.__name__, level="WARNING"):
                 assert _collect(self.zh, self.runtime, _SAMPLES) == [4, 0]
-            measure.assert_called_once_with(
-                self.zh, "", include_template_values=False
-            )
+            measure.assert_called_once_with(self.zh, "")
             assert _collect(self.zh, self.runtime, _SAMPLES) == [4, 0]
             measure.assert_called_once()
         self.source.assert_not_called()

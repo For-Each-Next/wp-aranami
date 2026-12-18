@@ -68,6 +68,13 @@ prose-form articles. Hover or focus the help icon next to either length
 heading for that scope. The assessment grid can still filter any grade
 separately.
 
+**Prose length** uses the same source rules for articles and lists. It
+includes ordinary paragraphs and narrative descriptions in lists, table
+cells and supported template fields. Titles, dates, release platforms,
+table headings and citations do not add prose. **Size** measures the
+original wikitext bytes, including markup and references. A long table of
+catalogue data can have a large source size and a small prose length.
+
 In both directories the article table starts with the largest page ID.
 The **#** column numbers rows in the current results. Choose a heading
 to order the full selection before paging. Article and contributor names

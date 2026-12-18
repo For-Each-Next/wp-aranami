@@ -676,8 +676,8 @@ class ArticleRevisionTimelineTests(_TimelineFixture):
             {"at": "2009-02-03T00:00:00+00:00", "count": 6},
         ]
 
-    def test_english_list_policy_changes_at_the_same_head(self) -> None:
-        """Recalculate words under the new template policy."""
+    def test_english_grade_change_reuses_words_at_the_same_head(self) -> None:
+        """Use one prose count for the same article or list revision."""
         self._append([(15, 7, b"20110102000000", 0, 100)])
         self.available = {
             15: self._body(
@@ -697,7 +697,7 @@ class ArticleRevisionTimelineTests(_TimelineFixture):
         measure = self.enterContext(
             patch.object(prose, "measure", wraps=prose.measure)
         )
-        for grade, count in [("GA", 2), ("List", 4), ("GA", 2)]:
+        for grade in ("GA", "List", "GA"):
             collector.refresh(
                 site,
                 membership.with_columns(pl.lit(grade).alias("pa_class")),
@@ -707,10 +707,10 @@ class ArticleRevisionTimelineTests(_TimelineFixture):
             assert store.load(self.runtime, 7, wiki="enwiki", head=15)[
                 "prose"
             ] == [
-                {"at": "2011-01-02T00:00:00+00:00", "count": count},
+                {"at": "2011-01-02T00:00:00+00:00", "count": 2},
             ]
         self.bodies.assert_called_once()
-        assert measure.call_count == 2
+        measure.assert_called_once()
 
     def test_rechecks_visibility_without_clearing_counts_on_read_failure(
         self,

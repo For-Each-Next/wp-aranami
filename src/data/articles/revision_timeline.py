@@ -79,7 +79,7 @@ _PROSE_KIND = f"prose-{PROSE_VERSION}"
 _KEYS = ["page_id", "year"]
 _SAMPLE = {"page_id": pl.Int64, "revision_id": pl.Int64, "at": _STAMP}
 _PROSE_POINT = {"page_id": pl.Int64, "at": _STAMP, "count": pl.Int64}
-_PROSE_KEYS = [*_SAMPLE, "list_prose"]
+_PROSE_KEYS = list(_SAMPLE)
 PROSE_SCHEMA = {
     **_SAMPLE,
     "list_prose": pl.Boolean,
@@ -455,7 +455,6 @@ def _validate_prose(rows: pl.DataFrame, shard: int) -> None:
             | pl.any_horizontal(pl.col("page_id", "revision_id") <= 0)
             | ((pl.col("page_id") % _SHARDS) != shard)
             | (pl.col("count") < 0)
-            | (pl.col("list_prose").n_unique().over("page_id") != 1),
         ).height
     ):
         message = "Invalid saved article revision prose."
@@ -521,8 +520,7 @@ def pending_prose(
     """Select samples to measure and samples due for visibility review.
 
     Returns:
-        Independently bounded batches from exact saved heads. The prose
-        policy follows the requested article cohort in both batches.
+        Independently bounded batches from exact saved heads.
     """
     candidates = []
     for (shard,), cohort in (
@@ -553,6 +551,7 @@ def pending_prose(
                 how="left",
                 validate="1:1",
             )
+            .with_columns(pl.lit(value=False).alias("list_prose"))
             .filter(
                 pl.col("restricted")
                 | pl.col("checked_at").is_null()
@@ -579,7 +578,7 @@ def pending_prose(
 def commit_prose(runtime: Path, updates: pl.DataFrame, *, wiki: str) -> None:
     """Checkpoint sampled counts under the timeline collector's lease.
 
-    Retain only current sample identities and one policy per page.
+    Retain only current sample identities.
     A failed or hidden sample records an attempt without a count.
     """
     for (shard,), observed in (
@@ -590,26 +589,10 @@ def commit_prose(runtime: Path, updates: pl.DataFrame, *, wiki: str) -> None:
     ):
         _validate_prose(observed, shard)
         previous = _read_prose(runtime, shard, wiki)
-        policies = observed.select("page_id", "list_prose").unique()
-        retained = (
-            previous
-            .join(
-                policies,
-                on="page_id",
-                how="left",
-                suffix="_new",
-                validate="m:1",
-            )
-            .filter(
-                pl.col("list_prose_new").is_null()
-                | (pl.col("list_prose") == pl.col("list_prose_new")),
-            )
-            .drop("list_prose_new")
-        )
         samples = _samples(_read(runtime, shard, wiki=wiki, annual_only=True))
         merged = (
             pl
-            .concat([observed, retained])
+            .concat([observed, previous])
             .unique(_PROSE_KEYS, keep="first")
             .join(samples, on=list(_SAMPLE), how="semi")
             .sort(_PROSE_KEYS)

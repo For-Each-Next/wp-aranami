@@ -520,6 +520,21 @@ apply to both. Schema 3 checksums the annual columns separately so chart
 and prose scans skip the daily lists. Validate the day index in blocks
 of 2,048 annual rows, hashing page ID, year and days together.
 
+### Historical prose checkpoints
+
+`state/toolforge-jobs/prose-history.json` binds a pass to the selected
+archive and both current prose contracts. Each wiki records its
+inclusive revision ID ceiling, exclusive resume cursor and counts of
+measured, unavailable, unmeasurable and out-of-scope catalog rows.
+Revision IDs are sparse. Compare the cursor to the ceiling for scan
+completion and use the counts to assess coverage. Store the counts in
+the existing [revision measurement shards](assessments.md#retain-and-withdraw-evidence)
+before advancing the cursor. Writer serialization and the restriction
+epoch prevent another pass or withdrawn evidence from being published
+through the checkpoint. Restarting a committed batch can reuse the
+same measured keys. The record contains neither source text nor
+individual editor information.
+
 ## Revision invalidation
 
 The [invalidation queue](../../src/data/revision_queue.py) journals affected

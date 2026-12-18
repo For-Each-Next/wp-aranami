@@ -16,7 +16,6 @@ from data.articles import (
     quality_analysis as store,
     revision_timeline,
 )
-from data.articles.prose_measurements import ZH_LIST_GRADES
 from shared.assessment_profiles import assessment_profile
 
 
@@ -307,11 +306,7 @@ def _authorship_rows(
         evidence.append({
             **common,
             "revision_id": row["article_revision_id"],
-            "contract": (
-                current_authorship.LIST_CONTRACT
-                if row["grade"] in ZH_LIST_GRADES
-                else current_authorship.CONTRACT
-            ),
+            "contract": current_authorship.CONTRACT,
             "revision_timestamp": cutoff,
             "creation_timestamp": creation,
         })

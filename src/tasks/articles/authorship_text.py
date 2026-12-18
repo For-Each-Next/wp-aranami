@@ -151,28 +151,9 @@ def _reference_mask(text: str) -> str:
     return masked
 
 
-def english_prose_words(
-    text: str, site: BaseSite, *, include_template_values: bool
-) -> int:
-    """Count visible English words outside references and citations.
-
-    Returns:
-        A word count for this exact source and list-template policy.
-    """
-    prose = extract_prose(
-        _reference_mask(text).replace("\0", " "),
-        site=site,
-        profile=PROFILE,
-        include_template_values=include_template_values,
-    )
-    return sum(1 for _ in chinese_unit_positions(prose))
-
-
 def _prose_scores(
     wikitext: str,
-    site: BaseSite,
     *,
-    include_template_values: bool,
     count_words: bool,
 ) -> dict[int, int] | None:
     """Index the article list's prose units by their source positions.
@@ -186,9 +167,7 @@ def _prose_scores(
     try:
         text = extract_prose(
             wikitext,
-            site=site,
             profile=PROFILE,
-            include_template_values=include_template_values,
             source_offsets=offsets,
         )
     except ValueError:
@@ -248,8 +227,6 @@ def score_tokens(
     wikitext: str,
     *,
     site: BaseSite | None = None,
-    include_template_values: bool = False,
-    count_words: bool = False,
 ) -> tuple[pl.DataFrame, int]:
     """Count source bytes and characters for surviving tokens.
 
@@ -257,18 +234,13 @@ def score_tokens(
         tokens: Ordered final-revision tokens with text strings.
             Editor, origin and other supplied columns remain unchanged.
         wikitext: Exact original source of that same final revision.
-        site: Supplies template normalization for optional prose counts.
-        include_template_values: Match the article list's expanded
-            extraction for list grades.
-        count_words: Return unweighted words in ``prose_words`` for
-            the English article directory.
+        site: Requests prose scoring in the wiki's counting units.
 
     Returns:
         Original rows with UInt32 counts and the full eligible byte
         denominator including unowned whitespace. Raw bytes
-        include references. For the other counts, references,
-        reference-list/citation templates and audited reference sections
-        score zero. Comments and other markup remain attributable.
+        include references. Eligible bytes and characters exclude
+        references, citation templates and audited reference sections.
         Whitespace lacks token ownership and scores zero here while
         remaining in the separate eligible-byte denominator. Prose units
         count against the token owning a CJK letter or the start of a
@@ -287,13 +259,9 @@ def score_tokens(
         message = "Byte scoring requires original source and token strings."
         raise ValueError(message)
     masked = _reference_mask(wikitext)
+    count_words = site is not None and site.dbName() == "enwiki"
     prose = (
-        _prose_scores(
-            masked.replace("\0", " ") if count_words else wikitext,
-            site,
-            include_template_values=include_template_values,
-            count_words=count_words,
-        )
+        _prose_scores(wikitext, count_words=count_words)
         if site is not None
         else None
     )

@@ -107,6 +107,7 @@
     "src/runtime/__init__.py",
     "src/runtime/backfills/__init__.py",
     "src/runtime/backfills/article_statistics.py",
+    "src/runtime/backfills/prose_history.py",
     "src/runtime/backfills/quality_analysis.py",
     "src/runtime/backfills/revision_migration.py",
     "src/runtime/fetch/__init__.py",

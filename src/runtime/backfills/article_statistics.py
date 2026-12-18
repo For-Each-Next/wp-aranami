@@ -37,6 +37,7 @@ lazy from runtime.backfills.quality_analysis import (
 lazy from runtime.services.lifecycle import enabled
 lazy from runtime.services.workloads import collect_article_inputs
 lazy from tasks.articles.assessment_history import saved_parser_contract
+lazy from tasks.prose import contract as prose_contract
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -68,12 +69,12 @@ def _contributor_coverage(
         articles.select(
             "page_id",
             pl.col("article_revision_id").alias("revision_id"),
-            current_authorship.policy_contract(),
+            pl.lit(current_authorship.CONTRACT).alias("contract"),
         )
         if articles is not None
         else tables["targets"].select(
             *current_authorship.KEY,
-            current_authorship.policy_contract(),
+            pl.lit(current_authorship.CONTRACT).alias("contract"),
         )
     )
     identity = [*current_authorship.KEY, "contract"]
@@ -195,13 +196,19 @@ def _backfill_coverage(
         pl.col("grade").is_in(quality_analysis.QUALITY_GRADES),
     ).join(checked.select("page_id"), on="page_id", how="semi")
     reviewed_ids = {str(page_id) for page_id in reviewed["page_id"]}
+    active_prose = pl.col("measurement_contract").eq(prose_contract("zhwiki"))
     return {
         **_contributor_coverage(tables, articles),
         "prose_targets": articles.height,
-        "prose_measured": articles["prose_characters"].count(),
+        "prose_measured": articles.filter(active_prose)[
+            "prose_characters"
+        ].count(),
         "prose_unchecked": articles.filter(
-            pl.col("prose_characters").is_null()
-            & pl.col("attempted_at").is_null(),
+            ~active_prose
+            | (
+                pl.col("prose_characters").is_null()
+                & pl.col("attempted_at").is_null()
+            ),
         ).height,
         "history_targets": articles.height,
         "history_dated": dated["listed_date"].count(),
@@ -306,6 +313,7 @@ def _current_receipt(
     observed = parse_utc_timestamp(receipt.get("cohort_observed_at"))
     return (
         receipt.get("cycle") == cycle.isoformat()
+        and receipt.get("measurement_contract") == prose_contract("zhwiki")
         and now is not None
         and _cohort_current(observed, cycle, now, source)
     )
@@ -431,6 +439,7 @@ def advance(runtime: Path, cycle: dt.datetime) -> None:
             "observed_at": now.isoformat(),
             "cohort_observed_at": observed.isoformat() if observed else None,
             "cycle": cycle.isoformat(),
+            "measurement_contract": prose_contract("zhwiki"),
             "group": group,
             "next_group": _next_group(
                 coverage if current else {},

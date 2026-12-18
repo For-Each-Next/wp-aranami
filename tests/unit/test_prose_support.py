@@ -4,11 +4,8 @@ from __future__ import annotations
 
 import re
 from unittest import TestCase
-from unittest.mock import patch
 
-from wiki_fixtures import OfflineSite
-
-from shared.support import prose, words
+from shared.support import words
 from shared.support.prose import ProseProfile, extract_prose
 from tasks.prose import PROFILE
 
@@ -20,13 +17,11 @@ class TestProseSupport(TestCase):
     def test_profile_defines_trailing_sections() -> None:
         """Truncate only sections identified by the caller."""
         text = "Opening prose.\n== Archive ==\nOther content."
-        site = OfflineSite("en", "wikipedia")
         customized = extract_prose(
             text,
-            site=site,
             profile=ProseProfile(non_prose_headings=frozenset({"archive"})),
         )
-        unrestricted = extract_prose(text, site=site, profile=ProseProfile())
+        unrestricted = extract_prose(text, profile=ProseProfile())
         assert customized == "Opening prose."
         assert "Other content." in unrestricted
 
@@ -44,58 +39,104 @@ class TestProseSupport(TestCase):
         assert (
             extract_prose(
                 text,
-                site=OfflineSite("zh", "wikipedia"),
                 profile=profile,
             )
             == "Introduction. More prose"
         )
 
     @staticmethod
-    def test_template_values_are_opt_in_and_fragments_not_duplicated() -> None:
-        """Include extra values without doubling summaries."""
+    def test_template_fields_retain_the_visible_value_once() -> None:
+        """Keep the last effective known prose value."""
         text = (
-            "Introduction. {{Episode list|ShortSummary=Shared prose}}"
+            "Introduction. {{Episode list|ShortSummary=Hidden value"
+            "|ShortSummary=Shared prose|title=Catalog title}}"
             "{{Custom|label=Additional value}}"
+            "<ref>{{Episode list|ShortSummary=Hidden citation}}</ref>"
         )
-        site = OfflineSite("en", "wikipedia")
-        standard = extract_prose(text, site=site, profile=PROFILE)
-        expanded = extract_prose(
-            text,
-            site=site,
-            profile=PROFILE,
-            include_template_values=True,
+        assert extract_prose(text, profile=PROFILE) == (
+            "Introduction. Shared prose"
         )
-        assert standard == "Introduction. Shared prose"
-        assert expanded == "Introduction. Shared prose Additional value"
 
     @staticmethod
-    def test_repeated_templates_share_title_normalization() -> None:
-        """Normalize each name once and retain selected summaries."""
-        profile = ProseProfile(
-            prose_templates=frozenset({"Episode list"}),
-            prose_parameters=re.compile(r"summary"),
-        )
+    def test_structured_descriptions_and_paragraphs_use_one_projection() -> (
+        None
+    ):
+        """Keep prose inside bullets, definitions and tables."""
         text = (
-            "Introduction. {{模板:episode_list|summary=First.}}"
-            "{{Cite web}}{{Cite web}}"
-            "{{模板:episode_list|summary=Second.}}"
+            "A short opening\n== Heading ==\n"
+            "* [[A very long linked title!]]\n"
+            "* 開發商\uff1aThe Game Software Company, Inc.\n"
+            "* An independent studio added several hidden rooms.\n"
+            "; Definition term: 這個角色在故事後半接替隊長。\n"
+            "{| class=wikitable\n|+ This caption should be excluded.\n"
+            "|-\n! This header should be excluded. !! Launch date\n"
+            "|-\n| The Game Software Company, Inc. || 2002-09-20\n"
+            "|-\n| 追加的章節描寫兩個家族如何和解。 || <p>Short note</p>\n"
+            "|}\n"
+            "<ul><li>Platform label</li>"
+            "<li>玩家可組成隊伍一同探索地下迷宮。</li></ul>\n"
+            "Final paragraph without punctuation"
         )
-        with patch.object(
-            prose,
-            "template_page",
-            wraps=prose.template_page,
-        ) as normalize:
-            result = extract_prose(
-                text,
-                site=OfflineSite("zh", "wikipedia"),
-                profile=profile,
-            )
-        assert result == "Introduction. First. Second."
-        assert [call.args[0] for call in normalize.call_args_list] == [
-            "Episode list",
-            "模板:episode_list",
-            "Cite web",
-        ]
+        assert extract_prose(text, profile=PROFILE) == (
+            "A short opening "
+            "An independent studio added several hidden rooms. "
+            "這個角色在故事後半接替隊長。 追加的章節描寫兩個家族如何和解。 "
+            "Short note 玩家可組成隊伍一同探索地下迷宮。 "
+            "Final paragraph without punctuation"
+        )
+
+    @staticmethod
+    def test_game_tables_keep_only_narrative_notes() -> None:
+        """Follow displayed notes in both game-table families."""
+        text = (
+            "導言\n{{VG titles|{{VG titles/item|title=Game title"
+            "|date=2005|release=Handheld console|notes=\n"
+            "* 日文標題為「遊戲作品正式名稱」。\n"
+            "* 續作建立在本作的戰鬥系統之上。}}}}\n"
+            "{{Video game table|body={{Video game table item"
+            "|title=A sequel|release1=2007|notes=\n"
+            "* A new illustrator designed the characters.}}}}"
+        )
+        assert extract_prose(text, profile=PROFILE) == (
+            "導言 續作建立在本作的戰鬥系統之上。 "
+            "A new illustrator designed the characters."
+        )
+
+    @staticmethod
+    def test_unbalanced_emphasis_cannot_join_separate_cells() -> None:
+        """Keep table rows independent of apostrophes inside a cell."""
+        text = (
+            "Lead.\n{| class=wikitable\n|-\n| ''First title'\n"
+            "|-\n| Another label || A later patch added a tutorial.\n"
+            "|-\n| ''Last title'' || 2010-09-01\n|}\nClosing."
+        )
+        assert extract_prose(text, profile=PROFILE) == (
+            "Lead. A later patch added a tutorial. Closing."
+        )
+
+    @staticmethod
+    def test_visible_prose_keeps_literal_source_offsets() -> None:
+        """Align nested links, styling and template fields."""
+        text = (
+            "[[File:game.jpg|thumb|A caption]] ''Opening'' {{lang|ja|説明}}.\n"
+            "{{VG titles|{{VG titles/item|notes=\n"
+            "* 本作在[[使用千色|新舊]]主機上增加了關卡。}}}}\n"
+            "{| class=wikitable\n|-\n| class=note | "
+            "This [https://example.test patch] added a level.\n|}\n"
+            '<div style="display:none">A hidden paragraph.</div>'
+        )
+        offsets = []
+        visible = extract_prose(text, profile=PROFILE, source_offsets=offsets)
+        assert visible == (
+            "Opening 説明. 本作在新舊主機上增加了關卡。 "
+            "This patch added a level."
+        )
+        assert len(offsets) == len(visible)
+        assert all(
+            text[offset] == char
+            for char, offset in zip(visible, offsets, strict=True)
+            if char.isalpha()
+        )
 
     @staticmethod
     def test_chinese_profile_preserves_summaries() -> None:
@@ -106,7 +147,6 @@ class TestProseSupport(TestCase):
         assert (
             extract_prose(
                 text,
-                site=OfflineSite("zh", "wikipedia"),
                 profile=PROFILE,
             )
             == "故事開始。 接著發生。"

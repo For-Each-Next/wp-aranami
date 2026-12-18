@@ -34,7 +34,6 @@ from shared.sources.quarry.projects import (
     query_pages_by_wikiproject,
 )
 from shared.sources.revisions import read_revision_contents
-from shared.support.prose import ProseProfile, extract_prose
 from shared.support.regions import (
     integer_option,
     region_content,
@@ -139,29 +138,28 @@ _IGNORED_TAGS = frozenset({
     "math",
     "timeline",
 })
-_PROSE_PROFILE = ProseProfile(
-    non_prose_headings=frozenset({
-        "参考资料",
-        "參考資料",
-        "参考文献",
-        "參考文獻",
-        "参考来源",
-        "參考來源",
-        "外部链接",
-        "外部連結",
-        "外部鏈接",
-        "延伸阅读",
-        "延伸閱讀",
-        "参见",
-        "參見",
-        "相关条目",
-        "相關條目",
-        "references",
-        "external links",
-        "further reading",
-        "see also",
-    }),
-)
+_KEYWORD_TAIL_HEADINGS = frozenset({
+    "参考资料",
+    "參考資料",
+    "参考文献",
+    "參考文獻",
+    "参考来源",
+    "參考來源",
+    "外部链接",
+    "外部連結",
+    "外部鏈接",
+    "延伸阅读",
+    "延伸閱讀",
+    "参见",
+    "參見",
+    "相关条目",
+    "相關條目",
+    "references",
+    "external links",
+    "further reading",
+    "see also",
+})
+_KEYWORD_MARKUP = re.compile(r"[|!*#;:]")
 
 
 @lru_cache(maxsize=1)
@@ -354,13 +352,21 @@ def matches_keywords(title: str, text: str, *, site: BaseSite) -> bool:
         }:
             code.remove(link)
     title = page.title()
-    body = extract_prose(str(code), site=site, profile=_PROSE_PROFILE)
-    lead = []
-    for node in code.nodes:
-        if isinstance(node, Heading):
+    sections = code.get_sections(flat=True, include_lead=True)
+    evidence = []
+    for section in sections:
+        if (
+            section.nodes
+            and isinstance(heading := section.nodes[0], Heading)
+            and heading.title.strip_code().strip().casefold()
+            in _KEYWORD_TAIL_HEADINGS
+        ):
             break
-        lead.append(str(node))
-    opening = extract_prose("".join(lead), site=site, profile=_PROSE_PROFILE)
+        evidence.append(
+            " ".join(_KEYWORD_MARKUP.sub(" ", section.strip_code()).split())
+        )
+    body = " ".join(evidence)
+    opening = evidence[0] if evidence else ""
     source = _normalized(f"{title}\n{body}\n{infobox}")
     if _DIGITAL.search(source) or _PLATFORMS.search(
         _normalized(f"{title}\n{opening}\n{infobox}"),

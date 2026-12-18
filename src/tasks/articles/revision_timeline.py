@@ -13,11 +13,9 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from data import revision_invalidations
 from data.articles import (
-    enwiki_directory,
     revision_history,
     revision_timeline as store,
 )
-from data.articles.prose_measurements import ZH_LIST_GRADES
 from data.collection_leases import collection_lease
 from data.revisions import RevisionStore
 from shared.assessment_profiles import ZHWIKI_VIDEO_GAMES, assessment_profile
@@ -50,7 +48,7 @@ _PROFILES = {
 
 
 def _scope(membership: pl.DataFrame, wiki: str) -> pl.DataFrame:
-    """Select article heads and their prose policies from membership.
+    """Select article heads and their prose priorities from membership.
 
     Returns:
         Current article identities and their measurement priorities.
@@ -61,11 +59,6 @@ def _scope(membership: pl.DataFrame, wiki: str) -> pl.DataFrame:
     )
     head = (
         "page_revision" if "page_revision" in membership.columns else "rev_id"
-    )
-    list_prose = (
-        enwiki_directory.list_prose()
-        if wiki == "enwiki"
-        else profile.expression("pa_class", "class").is_in(ZH_LIST_GRADES)
     )
     return membership.filter(
         (pl.col("page_namespace") == 0)
@@ -92,7 +85,6 @@ def _scope(membership: pl.DataFrame, wiki: str) -> pl.DataFrame:
             field="order",
             preserve_unknown=False,
         ).alias("grade_order"),
-        list_prose.fill_null(value=False).alias("list_prose"),
     )
 
 
@@ -279,7 +271,7 @@ def _collect_prose(
     if not missing.is_empty() and not stopped():
         counts = measure_batch(site, runtime, missing, stopped=stopped)
         measured = counts.join(
-            missing.select("page_id", "revision_id", "at"),
+            missing.select("page_id", "revision_id", "at", "list_prose"),
             on=["page_id", "revision_id"],
             validate="1:1",
         ).select(*store.PROSE_SCHEMA)

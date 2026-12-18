@@ -75,7 +75,7 @@ def _totals(counts: pl.DataFrame) -> dict:
 
 
 def _authorship(
-    site: BaseSite, row: dict, local: local_authorship.LocalAuthorship
+    site: BaseSite, local: local_authorship.LocalAuthorship
 ) -> dict:
     """Measure contributor proof for the exact English revision.
 
@@ -92,8 +92,6 @@ def _authorship(
         local.tokens,
         local.text,
         site=site,
-        include_template_values=row["list_prose"],
-        count_words=True,
     )
     if (
         scored["prose_words"].null_count()
@@ -162,7 +160,7 @@ def _measure_attribution(
         }
         try:
             local = local_authorship.replay(site, archive, member, budget)
-            observed = _authorship(site, row, local)
+            observed = _authorship(site, local)
         except local_authorship.ReplayDeferredError:
             continue
         except ValueError as error:
@@ -175,7 +173,11 @@ def _measure_attribution(
         except (OSError, SQLAlchemyError, Error) as error:
             _LOG.info("English attribution source unavailable: %s", error)
             break
-        rows.append({**{key: row[key] for key in store.KEY}, **observed})
+        rows.append({
+            **{key: row[key] for key in store.KEY},
+            "list_prose": False,
+            **observed,
+        })
     return rows
 
 
@@ -282,7 +284,7 @@ def _measure_checkpoint(  # ruff: ignore[too-many-arguments] - The source, cohor
     *,
     should_yield: Callable[[], bool],
 ) -> None:
-    """Measure counts for the exact public revision and prose policy."""
+    """Measure counts for the exact public revision."""
     saved = store.read(runtime, kind)
     field = "prose_words" if kind == "prose" else "contribution_days"
     public = scope.join(
@@ -313,7 +315,6 @@ def _measure_checkpoint(  # ruff: ignore[too-many-arguments] - The source, cohor
         samples = pending.select(
             "page_id",
             pl.col("rev_id").alias("revision_id"),
-            "list_prose",
             pl.col("page_rev_timestamp").alias("at"),
         )
         measured = prose.measure_batch(
@@ -325,7 +326,7 @@ def _measure_checkpoint(  # ruff: ignore[too-many-arguments] - The source, cohor
         observed = measured.select(
             "page_id",
             pl.col("revision_id").alias("rev_id"),
-            "list_prose",
+            pl.lit(value=False).alias("list_prose"),
             pl.col("count").cast(pl.UInt32).alias("prose_words"),
             pl.lit(scope_at).alias("scope_at"),
             "checked_at",
@@ -340,6 +341,7 @@ def _measure_checkpoint(  # ruff: ignore[too-many-arguments] - The source, cohor
         observed = _with_clock(pl.DataFrame(rows, schema=schema), scope_at)
         authors = observed.filter(pl.col("contributors").is_not_null()).select(
             *store.KEY,
+            "list_prose",
             store.main_authors().alias("authors"),
             "scope_at",
             "checked_at",
@@ -469,7 +471,6 @@ def refresh(  # ruff: ignore[too-many-arguments] - Keep source frames and deadli
         ])
         .fill_null(value=False),
     ).with_columns(
-        store.list_prose().alias("list_prose"),
         pl
         .when(
             pl
