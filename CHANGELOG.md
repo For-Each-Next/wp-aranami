@@ -1,5 +1,11 @@
 # Aranami changelog
 
+## 2026.1218.4 · 18 December 2026
+
+- Name the homepage column after the date in newsletter appearances
+  for featured and good content. Put the scheduled marker before the
+  date in those entries.
+
 ## 2026.1218.3 · 18 December 2026
 
 - Pass separate assessment grades to the Chinese newsletter charts.

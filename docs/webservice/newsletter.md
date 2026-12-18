@@ -46,8 +46,9 @@ featured articles, featured lists and good articles from the same
 28-day schedule as the dashboard's MP group. Use the two-day forecast
 for other sections and for older dashboards without that schedule.
 List future appearances in date order with observed ones, only within
-the issue's quarter. Add `預定` immediately after each future date,
-as in `12月20日預定典範條目`. Leave actual totals and links unchanged.
+the issue's quarter. In `典優內容`, put `预定` before a scheduled date,
+as in `预定12月20日，“典範條目”栏目`. The other sections put `預定`
+after the date. Use the saved display link for each actual appearance.
 The preview can also show today's confirmed
 **Recent deaths** from the same visible dashboard. The news badge
 separates these appearances from the last completed UTC day, for example

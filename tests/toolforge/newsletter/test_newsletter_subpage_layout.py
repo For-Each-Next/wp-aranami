@@ -597,7 +597,7 @@ class NewsletterSubpageLayoutTests(unittest.TestCase):
             "以下條目曾登上首頁的「典範條目（特色列表）」和「優良條目」區塊。\n"
             "{{div col|colwidth=27em}}\n"
             "* [[:優良遊戲]]<small>（[[:Wikipedia:优良条目/"
-            "2026年12月9日|12月9日優良條目]]）</small>\n"
+            "2026年12月9日|12月9日，“優良條目”栏目]]）</small>\n"
             "{{div col end}}"
         ) in text
         assert "<!-- 1105 -->" not in text

@@ -279,9 +279,12 @@ class TestNewsletterForecasts(TestCase):
         assert valid_newsletter({"issues": {"2027-01": result}})
         text = _render(result)[2]["text"]
         assert text.count("洞窟物語") == 1
-        assert "洞窟物語]]<small>\uff0812月20日預定典範條目\uff09" in text
+        assert (
+            "洞窟物語]]<small>\uff08预定12月20日\uff0c“典範條目”栏目\uff09"
+            in text
+        )
         assert text.index("Earlier") < text.index("洞窟物語")
-        assert "11月13日預定" not in text
+        assert "预定11月13日" not in text
         home["featured_schedule"] = []
         empty = with_homepage_forecasts(facts, {"homepage": home}, now=now)
         assert not empty["homepage_forecasts"]
@@ -292,8 +295,8 @@ class TestNewsletterForecasts(TestCase):
         facts = with_homepage_forecasts(_facts(), _dashboard(), now=_NOW)
         text = _render(facts)[2]["text"]
         for label in (
-            "11月15日預定典範條目",
-            "11月16日預定優良條目",
+            "预定11月15日\uff0c“典範條目”栏目",
+            "预定11月16日\uff0c“優良條目”栏目",
             "11月15日預定\uff09",
             "11月16日預定\uff09",
         ):

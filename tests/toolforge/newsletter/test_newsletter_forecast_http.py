@@ -156,7 +156,7 @@ class TestNewsletterForecastRequests(TestCase):
                 assert preview.status_code == 200
                 assert "FutureFA" in preview.text
                 assert "LaterFA" in preview.text
-                assert "11月20日預定典範條目" in preview.text
+                assert "预定11月20日，“典範條目”栏目" in preview.text
                 dashboard = client.get("/?lang=en")
                 assert dashboard.status_code == 200
                 assert ">FutureFA</a>" in dashboard.text
@@ -202,6 +202,7 @@ class TestNewsletterForecastRequests(TestCase):
                 text = unescape(response.text)
                 assert "FutureFA" in text
                 assert "FutureDYK" in text
+                assert "预定11月15日，“典範條目”栏目" in text
                 assert "11月15日預定" in text
                 assert "TooLate" not in text
                 assert saved.call_count == 1

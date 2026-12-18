@@ -565,11 +565,11 @@ class NewsletterObservedRenderingTests(unittest.TestCase):
             assert "{{div col end}}" in text
         assert (
             "* [[:展示遊戲]]<small>（[[:Wikipedia:优良条目/2026年12月31日|"
-            "12月31日優良條目]]）</small>" in sections["典優內容"]
+            "12月31日，“優良條目”栏目]]）</small>" in sections["典優內容"]
         )
         assert (
             "* [[:額外展示]]<small>（[[:Wikipedia:典范条目/2026年12月31日|"
-            "12月31日典範條目]]）</small>" in sections["典優內容"]
+            "12月31日，“典範條目”栏目]]）</small>" in sections["典優內容"]
         )
         assert "==== 典範內容 ====" not in announcements
         assert "==== 優良條目 ====" not in announcements
@@ -986,12 +986,12 @@ class NewsletterRecognizedHomepageTests(unittest.TestCase):
             "以下條目曾登上首頁的「典範條目（特色列表）」和「優良條目」區塊。\n"
             "{{div col|colwidth=27em}}\n"
             "* [[:任天堂DSi]]<small>（[[:Wikipedia:典范条目/2026年10月13日|"
-            "10月13日典範條目]]）</small>\n"
+            "10月13日，“典範條目”栏目]]）</small>\n"
             "* [[:任天堂DSi 22]]<small>（[[:Wikipedia:典范条目/2026年10月15日|"
-            "10月15日特色列表]]）</small>\n"
+            "10月15日，“特色列表”栏目]]）</small>\n"
             "* [[:任天堂DSi 333]]<small>（"
             "[[:Wikipedia:优良条目/2026年10月19日|"
-            "10月19日優良條目]]）</small>\n"
+            "10月19日，“優良條目”栏目]]）</small>\n"
             "{{div col end}}"
         ) in text
         assert "==== 典範內容 ====" not in text
@@ -1039,7 +1039,7 @@ class NewsletterRecognizedHomepageTests(unittest.TestCase):
         ):
             assert (
                 f"[[:A]]<small>（[[:Wikipedia:{root}/2026年10月{date}日|"
-                f"10月{date}日{label}]]）</small>"
+                f"10月{date}日，“{label}”栏目]]）</small>"
             ) in recognized
         assert recognized.index("10月10日") < recognized.index("10月15日")
         assert recognized.rindex("[[:A]]") < recognized.index("[[:B]]")

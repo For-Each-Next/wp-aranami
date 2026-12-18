@@ -120,6 +120,12 @@ backgrounds.
 
 ## Check the announcements
 
+For entries in `典優內容`, format the date and homepage column together,
+as in `10月13日，“典範條目”栏目`. Use one source link over the full
+label for a confirmed appearance. A scheduled entry uses plain text,
+as in `预定12月20日，“典範條目”栏目`. Accept the earlier date and label
+formats when reusing a source layout.
+
 For each dated news entry, match the title and UTC display date to
 the earliest saved display revision on that day. Use the **Recent
 deaths** label only when that revision's saved source is

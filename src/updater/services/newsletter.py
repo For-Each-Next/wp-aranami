@@ -580,9 +580,9 @@ def _source_homepage_rows(  # ruff: ignore[too-many-arguments]
             else _date_label(row["date"])
         )
         if row.get("_forecast"):
-            date += "預定"
-        if section == "recognized":
-            date += labels.get(row.get("kind"), "")
+            date = f"预定{date}" if section == "recognized" else f"{date}預定"
+        if section == "recognized" and (label := labels.get(row.get("kind"))):
+            date += f"，“{label}”栏目"
         target = (
             None
             if row.get("_forecast")
