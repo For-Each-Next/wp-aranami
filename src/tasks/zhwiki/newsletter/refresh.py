@@ -493,6 +493,7 @@ def collect_newsletter(  # ruff: ignore[too-many-arguments,too-many-locals]
             homepage_anniversaries=anniversaries,
             shared_homepage=shared_homepage,
             homepage_list_titles=list_titles,
+            homepage_trending=True,
             withheld_news=partial(withheld_bulletins, runtime)
             if epoch
             else None,

@@ -47,14 +47,16 @@ featured articles, featured lists and good articles from the same
 for other sections and for older dashboards without that schedule.
 List future appearances in date order with observed ones, only within
 the issue's quarter. In `典優內容`, put `预定` before a scheduled date,
-as in `预定12月20日，“典範條目”栏目`. The other sections put `預定`
-after the date. Use the saved display link for each actual appearance.
-The preview can also show today's confirmed
-**Recent deaths** from the same visible dashboard. The news badge
-separates these appearances from the last completed UTC day, for example
-`截至2026年12月15日，另含12月16日最近逝世`. A current entry needs a
-display date within the issue and a permanent revision link. The
-preview keeps the daily data date, statistics and archive unchanged.
+as in `预定12月20日，「典範條目」栏目`, and link that dated display
+page. The combined `古今风云` section sorts news, anniversaries and
+homepage popularity by display date and labels the source column inline.
+Use the dated anniversary page for scheduled anniversaries.
+The preview can show today's confirmed **Recent deaths** from the same
+dashboard. The cutoff badge for `古今风云` names the additional day,
+as in `截至2026年12月15日，另含12月16日最近逝世`. A current entry needs
+a display date within the issue and a permanent revision link. The
+stored daily cutoff, statistics and archive are independent of this
+preview.
 Dated, published, cancelled and completed drafts use only saved issue
 evidence.
 

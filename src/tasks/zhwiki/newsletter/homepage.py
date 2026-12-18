@@ -1,20 +1,24 @@
 """Prepare newsletter homepage lists from already retained observations.
 
 The newsletter consumes shared appearance evidence and saved dashboard
-facts. It never requests daily wiki pages or estimates another schedule.
+facts. Homepage popularity is read from exact template revisions.
 """
 
 from __future__ import annotations
 
 import datetime as dt
+import logging
 from operator import itemgetter
 from typing import TYPE_CHECKING
 from urllib.parse import quote
 
+import mwparserfromhell
 import polars as pl
+from pywikibot.exceptions import Error
 
 from data.articles import homepage_data
 from data.newsletter.schema import (
+    UPTRENDS_TEMPLATE,
     news_source,
     news_source_revision,
     recent_death_revisions,
@@ -24,6 +28,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
 
     from shared.newsletter import Issue
+    from shared.sources.wiki import WikiReader
 
 _SECTIONS = ("featured", "good", "news", "history")
 _FIELDS = {
@@ -33,6 +38,8 @@ _FIELDS = {
     "otddate": "history",
 }
 _MAX_ROWS = 5000
+_UPTRENDS_LIMIT = 10
+_LOGGER = logging.getLogger(__name__)
 
 
 def _article_url(title: str) -> str:
@@ -78,6 +85,139 @@ def _prior_section(
         [dict(row) for row in evidence.get("sources", [])],
         bool(complete),
     )
+
+
+def _uptrends_titles(text: str) -> list[str]:
+    """Read one mainspace link per displayed homepage bullet.
+
+    Returns:
+        The ten or fewer display targets in source order.
+
+    Raises:
+        ValueError: An edition differs from the homepage bullet format.
+    """
+    source = mwparserfromhell.parse(text)
+    for tag in source.filter_tags(recursive=False):
+        if tag.tag.matches("noinclude"):
+            source.remove(tag)
+    titles = []
+    for line in str(source).splitlines():
+        if not line.startswith("*"):
+            continue
+        links = mwparserfromhell.parse(line[1:]).filter_wikilinks(
+            recursive=False,
+        )
+        if len(links) != 1:
+            message = "Expected one article per homepage popularity row."
+            raise ValueError(message)
+        title = str(links[0].title).strip().lstrip(":").split("#", 1)[0]
+        if not title:
+            message = "A homepage popularity row has no article title."
+            raise ValueError(message)
+        titles.append(title)
+    if not 1 <= len(titles) <= _UPTRENDS_LIMIT:
+        message = "The homepage popularity list has an unsupported shape."
+        raise ValueError(message)
+    return titles
+
+
+def _uptrends_rows(
+    read: WikiReader,
+    start: dt.date,
+    through: dt.date,
+    members: set[str],
+) -> list[dict]:
+    """Select project appearances by template publication date.
+
+    Returns:
+        The earliest verified display of each subject per UTC day.
+
+    Raises:
+        ValueError: An edition or its revision identity is unavailable.
+    """
+    editions = []
+    for revision in read.history(UPTRENDS_TEMPLATE, start, through):
+        stamp = revision["timestamp"]
+        if not isinstance(stamp, dt.datetime) or stamp.utcoffset() is None:
+            message = "An edition has no aware UTC publication timestamp."
+            raise ValueError(message)
+        day = stamp.astimezone(dt.UTC).date()
+        if not start <= day < through:
+            continue
+        revision_id = revision["revision"]
+        if type(revision_id) is not int or not 0 < revision_id < 2**63:
+            message = "Expected an exact homepage popularity revision."
+            raise ValueError(message)
+        titles = _uptrends_titles(revision["text"])
+        editions.append((stamp, revision_id, titles))
+    if not editions:
+        message = "No dated homepage popularity editions were available."
+        raise ValueError(message)
+    read.resolve_many(title for _, _, titles in editions for title in titles)
+    rows = {}
+    for stamp, revision, titles in sorted(editions):
+        day = stamp.astimezone(dt.UTC).date().isoformat()
+        for subject in titles:
+            title = read.resolve(subject)
+            if title in members:
+                rows.setdefault(
+                    (title, day),
+                    {
+                        "title": title,
+                        "date": day,
+                        "url": _article_url(title),
+                        "source_revision": revision,
+                    },
+                )
+    return list(rows.values())
+
+
+def _collect_trending(  # ruff: ignore[too-many-arguments]
+    read: WikiReader,
+    issue: Issue,
+    through: dt.date,
+    members: set[str],
+    *,
+    now: dt.datetime,
+    prior: Mapping | None,
+    withheld: Callable[[set[int]], set[int]] | None,
+) -> tuple[list[dict] | None, dict]:
+    """Read the bounded quarter's homepage popularity display.
+
+    Returns:
+        Project rows, exact sources and source coverage. Fall back to
+        visible previous observations.
+    """
+    try:
+        rows = _uptrends_rows(read, issue.start, through, members)
+    except (Error, KeyError, OSError, TypeError, ValueError) as error:
+        _LOGGER.warning(
+            "Could not read homepage popularity for %s (%s).",
+            issue.value,
+            type(error).__name__,
+        )
+        rows, _, complete = _prior_section(prior, "trending", issue, through)
+        rows = [row for row in rows if row["title"] in members]
+    else:
+        complete = True
+    if withheld is not None:
+        revisions = {row["source_revision"] for row in rows}
+        blocked = withheld(revisions)
+        complete = complete and not blocked
+        rows = [row for row in rows if row["source_revision"] not in blocked]
+    sources = [
+        news_source({
+            "source_title": UPTRENDS_TEMPLATE,
+            "source_revision": revision,
+        })
+        for revision in sorted({row["source_revision"] for row in rows})
+    ]
+    return (rows if rows or complete else None), {
+        "period": {"start": str(issue.start), "end": str(through)},
+        "updated_at": now.astimezone(dt.UTC).isoformat(),
+        "sources": sources,
+        "complete": complete,
+    }
 
 
 def _visible_news(
@@ -178,6 +318,7 @@ def collect_newsletter_homepage(  # ruff: ignore[too-many-arguments,too-many-bra
     prior: Mapping | None = None,
     list_titles: set[str] | None = None,
     withheld_news: Callable[[set[int]], set[int]] | None = None,
+    trending_reader: WikiReader | None = None,
 ) -> dict:
     """Project the issue quarter from shared saved homepage evidence.
 
@@ -194,12 +335,12 @@ def collect_newsletter_homepage(  # ruff: ignore[too-many-arguments,too-many-bra
         prior: Previously prepared facts for the same quarter.
         list_titles: Known current article-list titles for FA/FL labels.
         withheld_news: Visibility check for retained bulletin revisions.
+        trending_reader: Read-only homepage popularity history provider.
 
     Returns:
         Actual quarterly lists and their retained evidence. Missing
-        coverage remains unavailable; no source request is attempted.
-        Future estimates are projected separately by the shared data
-        helper, never inserted into these historical facts.
+        coverage remains unavailable. Only the popularity reader needs
+        to fetch exact revisions. Forecasts are projected separately.
 
     Raises:
         ValueError: The supplied UTC bounds or row count is invalid.
@@ -359,4 +500,14 @@ def collect_newsletter_homepage(  # ruff: ignore[too-many-arguments,too-many-bra
             ),
             "complete": complete,
         }
+    if trending_reader is not None:
+        displays["trending"], observations["trending"] = _collect_trending(
+            trending_reader,
+            issue,
+            through,
+            members,
+            now=now,
+            prior=prior,
+            withheld=withheld_news,
+        )
     return {"homepage": displays, "homepage_sources": observations}

@@ -38,6 +38,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 STAT_KEYS = ("total", "fa", "fl", "ga", "dyk", "bplus", "topics")
+UPTRENDS_TEMPLATE = "Template:Uptrends"
 _HOMEPAGE_KEYS = {"featured", "good", "news", "history"}
 _FORECAST_KINDS = {
     "featured": {"fa", "fl"},
@@ -210,8 +211,16 @@ def _homepage_row(
         and row["date"] == day.isoformat()
         and _source({"label": row["title"], "url": row.get("url")})
         and (
-            revision is None
-            or (section == "news" and type(revision) is int and revision > 0)
+            type(revision) is int and revision > 0
+            if section == "trending"
+            else (
+                revision is None
+                or (
+                    section == "news"
+                    and type(revision) is int
+                    and revision > 0
+                )
+            )
         )
         and (
             isinstance(row.get("kind"), str) and row["kind"] in {"fa", "fl"}
@@ -230,10 +239,10 @@ def _homepage_row(
 
 
 def news_source(row: dict) -> dict[str, str]:
-    """Record the exact bulletin revision for a dashboard appearance.
+    """Record the exact source revision of a homepage appearance.
 
     Returns:
-        A newsletter source for a previously verified news row.
+        A source link for an appearance with verified revision evidence.
     """
     return {
         "label": row["source_title"],
@@ -334,13 +343,13 @@ def _homepage_facts(  # ruff: ignore[too-many-return-statements]
     sources = facts.get("homepage_sources")
     if (
         not isinstance(sections, dict)
-        or set(sections) != _HOMEPAGE_KEYS
+        or set(sections) - {"trending"} != _HOMEPAGE_KEYS
         or not isinstance(sources, dict)
     ):
         return False
     if through == issue.start:
         return all(rows is None for rows in sections.values()) and not sources
-    if set(sources) != _HOMEPAGE_KEYS:
+    if set(sources) != set(sections):
         return False
     for section, rows in sections.items():
         evidence = sources[section]
@@ -365,9 +374,27 @@ def _homepage_facts(  # ruff: ignore[too-many-return-statements]
             return False
         if rows is None and evidence["sources"]:
             return False
-        if "complete" in evidence and type(evidence["complete"]) is not bool:
+        if (
+            "complete" in evidence and type(evidence["complete"]) is not bool
+        ) or (
+            section == "trending"
+            and not _trending_sources(rows or [], evidence["sources"])
+        ):
             return False
     return True
+
+
+def _trending_sources(rows: list[dict], sources: list[dict]) -> bool:
+    """Match every dated row to its exact homepage template revision.
+
+    Returns:
+        Whether the source list matches the retained template revisions.
+    """
+    return all(
+        source["label"] == UPTRENDS_TEMPLATE for source in sources
+    ) and {news_source_revision(source) for source in sources} == {
+        row["source_revision"] for row in rows
+    }
 
 
 def _forecast_row(

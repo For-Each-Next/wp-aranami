@@ -18,6 +18,11 @@ _SLOT = re.compile(r"@@aranami:([a-z_:]+)@@")
 
 _CONTROLS = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 
+PANORAMA_SECTIONS = {
+    "news": "新聞動態",
+    "history": "歷史上的今天",
+    "trending": "動態熱門",
+}
 HOMEPAGE_KINDS = {
     "新條目推薦": "dyk",
     "優良條目": "good",
@@ -25,8 +30,9 @@ HOMEPAGE_KINDS = {
     "典範條目": "featured",
     "典範內容": "featured",
     "典優內容": "recognized",
-    "新聞動態": "news",
-    "歷史上的今天": "history",
+    "古今风云": "panorama",
+    "古今風雲": "panorama",
+    **{label: kind for kind, label in PANORAMA_SECTIONS.items()},
 }
 HOMEPAGE_UNAVAILABLE_BADGE = "{{Badge|來源資料暫未取得。}}"
 NEW_PAGES_CHART = graph_call(
@@ -36,9 +42,10 @@ NEW_PAGES_CHART = graph_call(
 _HOMEPAGE_SECTIONS = (
     ("recognized", "典優內容", "「典範條目（特色列表）」和「優良條目」"),
     ("dyk", "新條目推薦", "「新條目推薦」"),
-    ("news", "新聞動態", "「新聞動態」"),
-    ("history", "歷史上的今天", "「歷史上的今天」"),
+    ("panorama", "古今风云", "「新聞動態」、「歷史上的今天」或「動態熱門」"),
 )
+_COLUMNS_OPEN = "{{div col|colwidth=27em}}"
+_COLUMNS_CLOSE = "{{div col end}}"
 
 _COMMON_FIELDS = {"text", "source_issue", "kind"}
 
@@ -123,15 +130,32 @@ def heading_text(text: str, label: str, level: int) -> re.Match | None:
     return matches[0] if len(matches) == 1 else None
 
 
-def _complete_homepage_layout(text: str, rows: dict[str, str]) -> str:
-    """Combine quality appearances and complete other homepage sections.
-
-    Featured and good appearances share one heading and introduction.
-    Other existing sections retain their text; missing sections use
-    the verified newsletter columns and an existing bullet prototype.
+def _panorama_notes(blocks: dict[str, str]) -> tuple[str, str]:
+    """Keep editor text around the three former homepage lists.
 
     Returns:
-        The source with the four current homepage subsections.
+        Author notes before and after the combined list.
+    """
+    leading, trailing = [], []
+    for kind, label in PANORAMA_SECTIONS.items():
+        if block := blocks.get(kind):
+            body = block.partition("\n")[2]
+            intro, _, columns = body.partition(_COLUMNS_OPEN)
+            generated = f"以下條目曾登上首頁的「{label}」區塊。"
+            intro = intro.replace(generated, "", 1)
+            if intro.strip():
+                leading.append(intro.strip())
+            tail = columns.partition(_COLUMNS_CLOSE)[2].strip()
+            if tail:
+                trailing.append(tail)
+    return "\n\n".join(leading), "\n\n".join(trailing)
+
+
+def _complete_homepage_layout(text: str, rows: dict[str, str]) -> str:
+    """Combine related homepage lists under their current headings.
+
+    Returns:
+        The source with the three current homepage subsections.
     """
     start = heading_text(text, "在首頁上", 3).end()
     end = award_heading(text).start()
@@ -159,16 +183,41 @@ def _complete_homepage_layout(text: str, rows: dict[str, str]) -> str:
     )
     rows.pop("featured", None)
     rows.pop("good", None)
+    for section in PANORAMA_SECTIONS:
+        if section in rows:
+            rows.setdefault("panorama", rows.pop(section))
+    leading, trailing = _panorama_notes(blocks)
     for kind, label, introduction in _HOMEPAGE_SECTIONS:
-        if kind in blocks and kind != "recognized":
+        if kind in blocks and kind == "dyk":
             parts.append(blocks[kind])
+            continue
+        if kind == "panorama" and kind in blocks:
+            block = blocks[kind]
+            body = block.partition("\n")[2]
+            if leading:
+                body = body.replace(
+                    _COLUMNS_OPEN,
+                    leading + "\n\n" + _COLUMNS_OPEN,
+                    1,
+                )
+            if trailing:
+                body = body.replace(
+                    _COLUMNS_CLOSE,
+                    _COLUMNS_CLOSE + "\n\n" + trailing,
+                    1,
+                )
+            parts.append(f"==== {label} ====\n" + body)
         else:
+            before = f"{leading}\n\n" if kind == "panorama" and leading else ""
+            after = (
+                f"{trailing}\n\n" if kind == "panorama" and trailing else ""
+            )
             parts.append(
                 f"==== {label} ====\n\n"
                 f"以下條目曾登上首頁的{introduction}區塊。\n"
-                "{{div col|colwidth=27em}}\n"
-                + layout_slot("homepage:" + kind)
-                + "\n{{div col end}}\n\n",
+                f"{before}{_COLUMNS_OPEN}\n"
+                f"{layout_slot('homepage:' + kind)}\n"
+                f"{_COLUMNS_CLOSE}\n\n{after}",
             )
             rows.setdefault(kind, prototype)
     return text[:start] + "".join(parts) + text[end:]

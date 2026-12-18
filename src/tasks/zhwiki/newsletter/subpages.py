@@ -16,6 +16,7 @@ import re
 from typing import TYPE_CHECKING
 
 import mwparserfromhell
+from mwparserfromhell.nodes import Template
 
 from data.newsletter.subpages import (
     HOMEPAGE_KINDS,
@@ -344,9 +345,11 @@ def _homepage_slots(
         bullet = re.search(
             r"^(\*\s*)(\[\[[^\r\n]+?\]\])(<small[^>]*>（)"
             r"(?:(?:預計|[預预]定)?\d{1,2}月\d{1,2}日(?:預定)?"
-            r"(?:典範條目|特色列表|優良條目|最近逝世|，「最近逝世」欄目"
-            r"|，“(?:典[範范][條条]目|特色列表|[優优]良[條条]目)”[欄栏]目)?"
-            r"|期初已在首頁，首次日期不詳)(）</small>)$",
+            r"|期初已在首頁，首次日期不詳)"
+            r"(?:典範條目|特色列表|優良條目|最近逝世|，[「“](?:"
+            r"典[範范][條条]目|特色列表|[優优]良[條条]目|最近逝世|"
+            r"新[聞闻][動动][態态]|[歷历]史上的今天|[動动][態态][熱热][門门]"
+            r")[」”][欄栏]目)?(）</small>)$",
             old_body,
             re.MULTILINE,
         )
@@ -425,23 +428,25 @@ def _without_intro_cutoffs(text: str) -> str:
     replacements = []
     for start, end, name in introduction_ranges(text):
         prefix_end = start + introduction_start(text[start:end])
-        prefix = text[start:prefix_end]
-        trimmed = prefix.rstrip(" \t")
-        if trimmed == prefix:
-            continue
-        nodes = mwparserfromhell.parse(trimmed).nodes
-        if nodes and (
-            not _without_cutoffs(str(nodes[-1])).strip()
-            or (
-                name == "asof:homepage:history"
-                and str(nodes[-1]) == HOMEPAGE_UNAVAILABLE_BADGE
+        position = prefix_end
+        while position > start:
+            prefix = text[start:position]
+            trimmed = prefix.rstrip(" \t")
+            if trimmed == prefix:
+                break
+            nodes = mwparserfromhell.parse(trimmed).nodes
+            if not nodes or not isinstance(nodes[-1], Template):
+                break
+            note = str(nodes[-1])
+            coverage = (
+                name in {"asof:homepage:history", "asof:homepage:panorama"}
+                and note == HOMEPAGE_UNAVAILABLE_BADGE
             )
-        ):
-            replacements.append((
-                start + len(trimmed) - len(str(nodes[-1])),
-                prefix_end,
-                "",
-            ))
+            if not coverage and _without_cutoffs(note).strip():
+                break
+            position = start + len(trimmed) - len(note)
+        if position < prefix_end:
+            replacements.append((position, prefix_end, ""))
     return replace_layout_regions(text, replacements)
 
 

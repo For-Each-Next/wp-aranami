@@ -661,6 +661,7 @@ def _issue_facts(  # ruff: ignore[complex-structure, too-many-arguments, too-man
     shared_homepage: Mapping | None,
     homepage_list_titles: set[str] | None,
     withheld_news: Callable[[set[int]], set[int]] | None,
+    homepage_trending: bool,
     overview_at: (
         Callable[[dt.date], tuple[Mapping[str, int | None], str] | None] | None
     ),
@@ -861,6 +862,7 @@ def _issue_facts(  # ruff: ignore[complex-structure, too-many-arguments, too-man
                 prior=prior,
                 list_titles=homepage_list_titles,
                 withheld_news=withheld_news,
+                trending_reader=read if homepage_trending else None,
             ),
         )
         facts["available"] |= any(
@@ -957,6 +959,7 @@ def collect_source_facts(  # ruff: ignore[too-many-arguments]
     shared_homepage: Mapping | None = None,
     homepage_list_titles: set[str] | None = None,
     withheld_news: Callable[[set[int]], set[int]] | None = None,
+    homepage_trending: bool = False,
     overview_at: (
         Callable[[dt.date], tuple[Mapping[str, int | None], str] | None] | None
     ) = None,
@@ -992,6 +995,7 @@ def collect_source_facts(  # ruff: ignore[too-many-arguments]
         shared_homepage: Current saved homepage snapshot, without reads.
         homepage_list_titles: Known current list identities.
         withheld_news: Check visibility of saved news revisions.
+        homepage_trending: Read exact homepage popularity revisions.
         overview_at: Read retained database counts for an exclusive UTC
             date boundary with their actual observation timestamp.
             Missing snapshots leave their counts unknown.
@@ -1077,6 +1081,7 @@ def collect_source_facts(  # ruff: ignore[too-many-arguments]
             shared_homepage=shared_homepage,
             homepage_list_titles=homepage_list_titles,
             withheld_news=withheld_news,
+            homepage_trending=homepage_trending,
             overview_at=overview_at,
             current_assessments=current_assessments,
             creations=creations,

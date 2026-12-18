@@ -32,6 +32,7 @@ from data.newsletter.schema import (
 )
 from data.newsletter.subpages import (
     HOMEPAGE_UNAVAILABLE_BADGE,
+    PANORAMA_SECTIONS,
     announcement_intro_slots,
     complete_announcement_layout,
 )
@@ -202,33 +203,6 @@ def _quarter_as_of(
         return ""
     day = end - dt.timedelta(days=1)
     return cutoff_badge(day, supplement=supplement)
-
-
-def _homepage_history_as_of(issue: Issue, facts: Mapping) -> str:
-    """Prefix the anniversary introduction with its cutoff or notice.
-
-    Returns:
-        The covered period, the draft cutoff for a pending list, or a
-        notice when only part of the history was available.
-    """
-    rows = (facts.get("homepage") or {}).get("history")
-    source = (facts.get("homepage_sources") or {}).get("history") or {}
-    if rows is None or not source.get("complete", True):
-        if not rows:
-            return _quarter_as_of(issue, facts)
-        return HOMEPAGE_UNAVAILABLE_BADGE + "  "
-    period = source.get("period")
-    if period is None:
-        return _quarter_as_of(issue, facts)
-    if period.get("start") != issue.start.isoformat():
-        return ""
-    return _quarter_as_of(
-        issue,
-        {
-            "observation_end": period.get("end"),
-            "complete": facts.get("complete"),
-        },
-    )
 
 
 def _main(issue: Issue, facts: Mapping[str, object]) -> str:
@@ -507,7 +481,7 @@ def _homepage_date_target(
         return (
             f"Wikipedia:新条目推荐/供稿/{day.year}年{day.month}月{day.day}日"
         )
-    if section == "news":
+    if section in {"news", "trending"}:
         revision = row.get("source_revision")
         return (
             f"Special:PermanentLink/{revision}"
@@ -515,6 +489,8 @@ def _homepage_date_target(
             else None
         )
     label = f"{day.month}月{day.day}日"
+    if row.get("_forecast"):
+        return "Wikipedia:历史上的今天/" + label
     titles = {
         "Wikipedia:历史上的今天/" + label,
         "Wikipedia:歷史上的今天/" + label,
@@ -565,15 +541,12 @@ def _source_homepage_rows(  # ruff: ignore[too-many-arguments]
         *({**row, "_forecast": True} for row in forecasts or []),
     ]
     if not records:
-        return (
-            "* （暫無）" if observed or section == "history" else _UNAVAILABLE
-        )
-    deaths = (
-        recent_death_revisions(sources or []) if section == "news" else set()
-    )
+        return "* （暫無）" if observed else _UNAVAILABLE
+    deaths = recent_death_revisions(sources or [])
     labels = {"fa": "典範條目", "fl": "特色列表", "ga": "優良條目"}
     lines, linked = [], set()
     for row in sorted(records, key=itemgetter("date")):
+        row_section = row.get("_section", section)
         date = (
             "期初已在首頁，首次日期不詳"
             if row.get("date_kind") == "window_start"
@@ -582,15 +555,18 @@ def _source_homepage_rows(  # ruff: ignore[too-many-arguments]
         if row.get("_forecast"):
             date = f"预定{date}" if section == "recognized" else f"{date}預定"
         if section == "recognized" and (label := labels.get(row.get("kind"))):
-            date += f"，“{label}”栏目"
+            date += f"，「{label}」栏目"
+        elif section == "panorama":
+            column = PANORAMA_SECTIONS[row_section]
+            if row_section == "news" and row.get("source_revision") in deaths:
+                column = "最近逝世"
+            date += f"，「{column}」欄目"
         target = (
             None
-            if row.get("_forecast")
-            else _homepage_date_target(row, section, sources or [])
+            if row.get("_forecast") and row.get("status") != "scheduled"
+            else _homepage_date_target(row, row_section, sources or [])
         )
         if target and (section != "dyk" or target not in linked):
-            if row.get("source_revision") in deaths:
-                date += "，「最近逝世」欄目"
             date = _link(target, date)
             linked.add(target)
         lines.append(
@@ -600,11 +576,7 @@ def _source_homepage_rows(  # ruff: ignore[too-many-arguments]
             ),
         )
     body = "\n".join(lines)
-    return (
-        body
-        if observed or section == "history"
-        else body + "\n" + _UNAVAILABLE
-    )
+    return body if observed else body + "\n" + _UNAVAILABLE
 
 
 def _recognized_homepage_rows(
@@ -667,6 +639,51 @@ def _homepage_forecast_rows(facts: Mapping, sections: set[str]) -> list[dict]:
             if row["section"] in sections
         ),
         key=itemgetter("date", "title", "kind"),
+    )
+
+
+def _panorama_homepage_rows(
+    facts: Mapping,
+    prototype: str,
+    recent_deaths: list[dict],
+) -> tuple[str, bool]:
+    """Combine the three homepage feeds with their own source evidence.
+
+    Returns:
+        Chronological bullets and whether all source windows were read.
+    """
+    homepage = facts.get("homepage") or {}
+    observations = facts.get("homepage_sources") or {}
+    records = [
+        {**row, "_section": section}
+        for section in PANORAMA_SECTIONS
+        for row in homepage.get(section) or []
+    ]
+    records.extend({**row, "_section": "news"} for row in recent_deaths)
+    sources = [
+        source
+        for section in PANORAMA_SECTIONS
+        for source in (observations.get(section) or {}).get("sources", [])
+    ]
+    sources.extend(news_source(row) for row in recent_deaths)
+    forecasts = [
+        {**row, "_section": row["section"]}
+        for row in _homepage_forecast_rows(facts, set(PANORAMA_SECTIONS))
+    ]
+    complete = all(
+        homepage.get(section) is not None
+        and (observations.get(section) or {}).get("complete", True)
+        for section in PANORAMA_SECTIONS
+    )
+    return (
+        _source_homepage_rows(
+            records,
+            prototype,
+            section="panorama",
+            sources=sources,
+            forecasts=forecasts,
+        ),
+        complete,
     )
 
 
@@ -803,35 +820,24 @@ def _announcements(
         "awards": _source_awards(facts, layout),
         "newcomers": "",
     }
-    for kind, prototype in layout["homepage_rows"].items():
-        if kind == "recognized":
-            values["homepage:" + kind] = _recognized_homepage_rows(
-                facts.get("homepage") or {},
-                prototype,
-                forecasts=_homepage_forecast_rows(facts, {"featured", "good"}),
-                sources=facts.get("homepage_sources"),
-            )
-            continue
-        rows = (
-            facts.get("dyk")
-            if kind == "dyk"
-            else (facts.get("homepage") or {}).get(kind)
-        )
-        history = (facts.get("homepage_sources") or {}).get(kind) or {}
-        sources = history.get("sources") or []
-        complete = history.get("complete", True)
-        if kind == "news" and recent_deaths:
-            complete = complete and rows is not None
-            rows = [*(rows or []), *recent_deaths]
-            sources = [*sources, *(news_source(row) for row in recent_deaths)]
-        values["homepage:" + kind] = _source_homepage_rows(
-            rows,
-            prototype,
-            section=kind,
-            sources=sources,
-            forecasts=_homepage_forecast_rows(facts, {kind}),
-            complete=complete,
-        )
+    prototypes = layout["homepage_rows"]
+    values["homepage:recognized"] = _recognized_homepage_rows(
+        facts.get("homepage") or {},
+        prototypes["recognized"],
+        forecasts=_homepage_forecast_rows(facts, {"featured", "good"}),
+        sources=facts.get("homepage_sources"),
+    )
+    values["homepage:dyk"] = _source_homepage_rows(
+        facts.get("dyk"),
+        prototypes["dyk"],
+        section="dyk",
+        forecasts=_homepage_forecast_rows(facts, {"dyk"}),
+    )
+    values["homepage:panorama"], panorama_complete = _panorama_homepage_rows(
+        facts,
+        prototypes["panorama"],
+        recent_deaths,
+    )
     newcomers = facts.get("newcomers")
     if newcomers:
         size = len(newcomers)
@@ -847,21 +853,14 @@ def _announcements(
             },
         )
     hint = _quarter_as_of(issue, facts)
-    for name in (
-        "awards",
-        *("homepage:" + kind for kind in layout["homepage_rows"]),
-    ):
-        cutoff = (
-            _homepage_history_as_of(issue, facts)
-            if name == "homepage:history"
-            else hint
-        )
-        if name == "homepage:news" and recent_deaths:
-            day = _date_label(recent_deaths[0]["date"])
-            cutoff = _quarter_as_of(
-                issue, facts, supplement=f"，另含{day}最近逝世"
-            )
-        values["asof:" + name] = cutoff if values[name] != _UNAVAILABLE else ""
+    for name in ("awards", "homepage:recognized", "homepage:dyk"):
+        values["asof:" + name] = hint if values[name] != _UNAVAILABLE else ""
+    if recent_deaths:
+        day = _date_label(recent_deaths[0]["date"])
+        hint = _quarter_as_of(issue, facts, supplement=f"，另含{day}最近逝世")
+    values["asof:homepage:panorama"] = hint + (
+        "" if panorama_complete else HOMEPAGE_UNAVAILABLE_BADGE + "  "
+    )
     text = _fill(
         newsletter_source_banner(announcement_intro_slots(layout), "宣告"),
         values,

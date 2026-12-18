@@ -109,6 +109,14 @@ subsection from that revision's unique label. Missing or conflicting
 labels leave a plain news date. Existing captures use the same format.
 Today's supplemental preview rows are never written to the archive.
 
+Newsletter homepage facts may also have a `trending` list. Each row
+keeps the current project title, article URL, UTC homepage date and
+positive `source_revision`. Its source list contains the exact public
+`Template:Uptrends` revisions for the retained rows. `complete` records
+whether the entire elapsed quarter was readable. Older observations
+can omit this section. They can still render the combined homepage list
+with an incomplete-coverage notice.
+
 The announcement layout keeps a single `chart_values` slot in
 `chart_template`. [Layout completion](../../src/data/newsletter/subpages.py)
 adapts the legacy `Pie chart new` template to the newsletter module on

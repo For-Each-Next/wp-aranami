@@ -10,16 +10,17 @@ from functools import partial
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import polars as pl
 
 from data.articles import homepage_data
 from data.caching.dashboard_visibility import withheld_bulletins
-from data.newsletter.schema import valid_newsletter
+from data.newsletter.schema import UPTRENDS_TEMPLATE, valid_newsletter
 from data.revisions import RevisionStore
 from newsletter.test_newsletter_data import Reader
 from shared.newsletter import Issue
+from shared.sources.wiki import WikiReader
 from tasks.articles.history_archive import SCHEMA as ANNIVERSARY_SCHEMA
 from tasks.zhwiki.newsletter.collection import collect_source_facts
 from tasks.zhwiki.newsletter.homepage import (
@@ -425,6 +426,74 @@ class NewsletterHomepageCollectionTests(TestCase):
         result = self.collect(anniversary_sources=_anniversaries(gap=True))
         assert len(result["homepage"]["history"]) == 2
         assert not result["homepage_sources"]["history"]["complete"]
+
+    def test_popularity_uses_display_dates_and_exact_revisions(self) -> None:
+        """Check UTC display dates and canonical project membership."""
+        text = (
+            "* [[Alias|-{Game}-]]\n"
+            "* [[Outside]]\n"
+            "<!-- 2026/09/30 -->\n"
+            "<noinclude>\n* [[Good]]\n</noinclude>"
+        )
+        reader = Mock(spec=WikiReader)
+        reader.history.return_value = [
+            {
+                "timestamp": dt.datetime.fromisoformat(stamp),
+                "revision": revision,
+                "text": text,
+            }
+            for stamp, revision in (
+                ("2026-10-01T07:45:00+08:00", 100),
+                ("2026-10-01T12:00:00+08:00", 101),
+                ("2026-10-01T13:00:00+08:00", 102),
+                ("2026-10-03T11:00:00+08:00", 103),
+                ("2026-10-04T11:00:00+08:00", 104),
+            )
+        ]
+        reader.resolve.side_effect = lambda title: (
+            "Game" if title == "Alias" else title
+        )
+        result = self.collect(trending_reader=reader)
+        reader.history.assert_called_once_with(
+            UPTRENDS_TEMPLATE,
+            _ISSUE.start,
+            _NOW.date(),
+        )
+        trending = result["homepage"]["trending"]
+        assert [
+            (row["title"], row["date"], row["source_revision"])
+            for row in trending
+        ] == [("Game", "2026-10-01", 101), ("Game", "2026-10-03", 103)]
+        evidence = result["homepage_sources"]["trending"]
+        assert evidence["complete"]
+        assert evidence["sources"] == [
+            {
+                "label": UPTRENDS_TEMPLATE,
+                "url": f"https://zh.wikipedia.org/w/index.php?oldid={revision}",
+            }
+            for revision in (101, 103)
+        ]
+        data = collect_source_facts(Reader(), now=_NOW)
+        data["issues"][_ISSUE.value].update(result)
+        assert valid_newsletter(data)
+        evidence["sources"][0]["label"] = "Template:Itn"
+        assert not valid_newsletter(data)
+        evidence["sources"][0]["label"] = UPTRENDS_TEMPLATE
+        reader.history.side_effect = OSError
+        with self.assertLogs(
+            "tasks.zhwiki.newsletter.homepage", level="WARNING"
+        ):
+            partial = self.collect(
+                prior=data["issues"][_ISSUE.value],
+                trending_reader=reader,
+                withheld_news=lambda revisions: revisions & {101},
+            )
+        assert partial["homepage"]["trending"] == trending[1:]
+        assert not partial["homepage_sources"]["trending"]["complete"]
+        assert (
+            partial["homepage_sources"]["trending"]["sources"]
+            == (evidence["sources"][1:])
+        )
 
     @staticmethod
     def test_no_elapsed_days_remains_unavailable() -> None:

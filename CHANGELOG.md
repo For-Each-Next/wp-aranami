@@ -1,5 +1,11 @@
 # Aranami changelog
 
+## 2026.1218.5 · 18 December 2026
+
+- Combine newsletter homepage news, anniversaries and popular entries
+  in 古今风云, ordered by display date and linked to their sources.
+- Link scheduled homepage dates and use 「」 for column labels.
+
 ## 2026.1218.4 · 18 December 2026
 
 - Name the homepage column after the date in newsletter appearances

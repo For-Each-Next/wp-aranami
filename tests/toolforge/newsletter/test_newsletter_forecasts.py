@@ -280,8 +280,8 @@ class TestNewsletterForecasts(TestCase):
         text = _render(result)[2]["text"]
         assert text.count("洞窟物語") == 1
         assert (
-            "洞窟物語]]<small>\uff08预定12月20日\uff0c“典範條目”栏目\uff09"
-            in text
+            "洞窟物語]]<small>\uff08[[:Wikipedia:典范条目/2026年12月20日|"
+            "预定12月20日\uff0c「典範條目」栏目]]\uff09" in text
         )
         assert text.index("Earlier") < text.index("洞窟物語")
         assert "预定11月13日" not in text
@@ -295,13 +295,15 @@ class TestNewsletterForecasts(TestCase):
         facts = with_homepage_forecasts(_facts(), _dashboard(), now=_NOW)
         text = _render(facts)[2]["text"]
         for label in (
-            "预定11月15日\uff0c“典範條目”栏目",
-            "预定11月16日\uff0c“優良條目”栏目",
+            "Wikipedia:典范条目/2026年11月15日|预定11月15日\uff0c「典範條目」栏目",
+            "Wikipedia:优良条目/2026年11月16日|预定11月16日\uff0c「優良條目」栏目",
             "11月15日預定\uff09",
-            "11月16日預定\uff09",
+            (
+                "Wikipedia:历史上的今天/11月16日|11月16日預定"
+                "\uff0c「歷史上的今天」欄目"
+            ),
         ):
             assert label in text
-        assert "Wikipedia:典范条目/2026年11月15日" not in text
         assert "Wikipedia:新条目推荐/供稿/2026年11月15日" not in text
         reusable = _render({
             key: facts[key]

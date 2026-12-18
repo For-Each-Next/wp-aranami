@@ -270,7 +270,7 @@ class NewsletterSubpageLayoutTests(unittest.TestCase):
             + "\n@@aranami:asof:homepage:dyk@@"
             + "以下條目曾登上首頁的「新條目推薦」區塊。"
         ) in text
-        for kind in ("recognized", "dyk", "news", "history"):
+        for kind in ("recognized", "dyk", "panorama"):
             marker = f"@@aranami:asof:homepage:{kind}@@"
             assert text.count(marker) == 1
             assert marker + "以下條目曾登上首頁的" in text
@@ -358,8 +358,7 @@ class NewsletterSubpageLayoutTests(unittest.TestCase):
         assert set(layout["homepage_rows"]) == {
             "recognized",
             "dyk",
-            "news",
-            "history",
+            "panorama",
         }
         assert "==== 典優內容 ====" in layout["text"]
         assert "==== 典範內容 ====" not in layout["text"]
@@ -373,8 +372,7 @@ class NewsletterSubpageLayoutTests(unittest.TestCase):
         headings = (
             "典優內容",
             "新條目推薦",
-            "新聞動態",
-            "歷史上的今天",
+            "古今风云",
         )
         offsets = [
             layout["text"].index(f"==== {label} ====") for label in headings
@@ -382,9 +380,9 @@ class NewsletterSubpageLayoutTests(unittest.TestCase):
         assert offsets == sorted(offsets)
         assert all(
             f"@@aranami:homepage:{kind}@@" in layout["text"]
-            for kind in ("recognized", "dyk", "news", "history")
+            for kind in ("recognized", "dyk", "panorama")
         )
-        assert layout["text"].count("{{div col|colwidth=27em}}") == 4
+        assert layout["text"].count("{{div col|colwidth=27em}}") == 3
         assert valid_subpage_layout(layout)
 
     @staticmethod
@@ -410,7 +408,7 @@ class NewsletterSubpageLayoutTests(unittest.TestCase):
                 "announcements",
             )
             assert layout is not None
-            assert len(layout["homepage_rows"]) == 4
+            assert len(layout["homepage_rows"]) == 3
             assert valid_subpage_layout(layout)
 
     @staticmethod
@@ -442,7 +440,7 @@ class NewsletterSubpageLayoutTests(unittest.TestCase):
                         "{{div col|colwidth=27em}}\n"
                         "* （暫無）\n{{div col end}}",
                     )
-                    == 4
+                    == 3
                 )
             for page, kind in zip(
                 pages[1:3],
@@ -488,17 +486,13 @@ class NewsletterSubpageLayoutTests(unittest.TestCase):
             "{{div col end}}\n\n"
             "==== 優良條目 ====",
         )
-        for label, kind in (
-            ("新聞動態", "news"),
-            ("歷史上的今天", "history"),
-        ):
-            layout["text"] = re.sub(
-                r"^==== " + label + r" ====\n.*?(?=^===)",
-                "",
-                layout["text"],
-                flags=re.MULTILINE | re.DOTALL,
-            )
-            del layout["homepage_rows"][kind]
+        layout["text"] = re.sub(
+            r"^==== 古今风云 ====\n.*?(?=^===)",
+            "",
+            layout["text"],
+            flags=re.MULTILINE | re.DOTALL,
+        )
+        del layout["homepage_rows"]["panorama"]
         layout["text"] = layout["text"].replace(
             "以下條目曾登上首頁的「新條目推薦」區塊。",
             "保留原本說明。",
@@ -506,7 +500,7 @@ class NewsletterSubpageLayoutTests(unittest.TestCase):
         original = deepcopy(layout)
         result = complete_announcement_layout(layout)
         assert layout == original
-        assert len(result["homepage_rows"]) == 4
+        assert len(result["homepage_rows"]) == 3
         assert "==== 典優內容 ====" in result["text"]
         assert "==== 典範內容 ====" not in result["text"]
         assert "==== 優良條目 ====" not in result["text"]
@@ -523,7 +517,7 @@ class NewsletterSubpageLayoutTests(unittest.TestCase):
             ("=== 在首頁上 ===", "=== Missing ==="),
             ("=== ACG專題獎 ===", "=== Missing ==="),
             ("=== 在首頁上 ===", "=== 在首頁上 ===\n=== 在首頁上 ==="),
-            ("==== 新聞動態 ====", "==== 典優內容 ===="),
+            ("==== 古今风云 ====", "==== 典優內容 ===="),
         ):
             layout = {
                 **original,
@@ -597,7 +591,7 @@ class NewsletterSubpageLayoutTests(unittest.TestCase):
             "以下條目曾登上首頁的「典範條目（特色列表）」和「優良條目」區塊。\n"
             "{{div col|colwidth=27em}}\n"
             "* [[:優良遊戲]]<small>（[[:Wikipedia:优良条目/"
-            "2026年12月9日|12月9日，“優良條目”栏目]]）</small>\n"
+            "2026年12月9日|12月9日，「優良條目」栏目]]）</small>\n"
             "{{div col end}}"
         ) in text
         assert "<!-- 1105 -->" not in text
@@ -613,7 +607,7 @@ class NewsletterSubpageLayoutTests(unittest.TestCase):
             for template in templates
             if template.name.matches("div col end")
         ]
-        assert len(starts) == len(ends) == 4
+        assert len(starts) == len(ends) == 3
         assert all(
             str(template.get("colwidth").value) == "27em"
             for template in starts
@@ -630,9 +624,14 @@ class NewsletterSubpageLayoutTests(unittest.TestCase):
             strict=True,
         ):
             layout = layouts[suffix]
+            source = (
+                announcement_intro_slots(layout)
+                if suffix == "宣告"
+                else layout["text"]
+            )
             chunks = re.split(
                 r"@@aranami:[a-z_:]+@@",
-                newsletter_source_banner(layout["text"], suffix),
+                newsletter_source_banner(source, suffix),
             )
             if suffix == "宣告":
                 chunks[-1] = chunks[-1].lstrip()
@@ -840,7 +839,7 @@ class NewsletterSubpageLayoutTests(unittest.TestCase):
         assert following.count(authored) == source.count(authored)
         assert custom in following
         assert "截至2026年10月31日" not in following
-        assert following.count("{{Badge|截至2027年1月31日}}  ") == 6
+        assert following.count("{{Badge|截至2027年1月31日}}  ") == 5
         assert "{{Memo|編寫中，截至" not in following
 
     def test_linked_homepage_dates_remain_reusable(self) -> None:

@@ -121,10 +121,26 @@ backgrounds.
 ## Check the announcements
 
 For entries in `典優內容`, format the date and homepage column together,
-as in `10月13日，“典範條目”栏目`. Use one source link over the full
-label for a confirmed appearance. A scheduled entry uses plain text,
-as in `预定12月20日，“典範條目”栏目`. Accept the earlier date and label
-formats when reusing a source layout.
+as in `10月13日，「典範條目」栏目`. For an observed or explicitly
+scheduled appearance, link the full label to its dated display page,
+as in `预定12月20日，「典範條目」栏目`. Use source links for definite
+anniversary assignments and leave estimates as text. Accept the earlier
+date and quotation formats when reusing a source layout.
+
+In `古今风云`, mix news, anniversaries and daily popular entries in one
+list by UTC homepage date, earliest first. Show the original section
+next to each date, including `最近逝世` where verified. Use a shared
+cutoff and flag incomplete source coverage before the introduction.
+Fold older separate sections into the combined list when reusing a
+layout. Keep their editorial notes and accept the Traditional heading.
+
+Collect `動態熱門` from the exact public revisions of `Template:Uptrends`
+for the elapsed quarter. Match the displayed links to the daily project
+membership and keep the first verified template revision for each title
+and UTC display day. Use the revision's publication date on the homepage.
+The comment inside the template dates the underlying traffic report.
+Link to the display revision. Keep the latest usable facts when a source
+read fails, and leave earlier draft captures readable with coverage notices.
 
 For each dated news entry, match the title and UTC display date to
 the earliest saved display revision on that day. Use the **Recent
@@ -133,7 +149,7 @@ deaths** label only when that revision's saved source is
 without a separate talk-page notice. List the article once per day.
 The date and label share one link, for example
 `* [[:麻枝准]]<small>（[[:Special:PermanentLink/12345|12月16日，「最近逝世」欄目]]）</small>`.
-Keep ordinary news dates unchanged. When snapshots overlap, prefer a
+Label ordinary appearances `新聞動態`. When snapshots overlap, prefer a
 confirmed appearance over a display already in progress at the start
 of a window. Keep the date type, article link and revision together
 from the same record. A carry-in alone cannot establish a first date
@@ -147,15 +163,14 @@ Keep the original dated captures unchanged.
 
 The [open preview](../webservice/newsletter.md) may supplement the
 daily draft with today's confirmed recent deaths. Its supplemental
-date belongs only to the news introduction. During the next daily
+date belongs to the combined introduction. During the next daily
 collection the completed UTC day becomes eligible for retained news.
 
 Quarterly and annual introductions use the same cutoff badge followed
 by two spaces. A quarterly cutoff requires a known, incomplete period.
 For an empty homepage list, put only `* （暫無）` inside the columns.
-For an anniversary list with no entries yet, use the draft cutoff when
-the source has no covered period. If only some anniversary entries are
-available, put `{{Badge|來源資料暫未取得。}}` before the introduction.
+If a source in the combined list has incomplete coverage, put
+`{{Badge|來源資料暫未取得。}}` before the introduction.
 When reusing an announcement layout, recognize generated
 `{{Badge}}` and legacy `{{Memo|…|inline:info}}` notices in their
 managed positions. Keep editors' notices and comments intact.
