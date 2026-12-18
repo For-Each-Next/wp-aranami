@@ -91,7 +91,7 @@ class TestNewsletterForecastRequests(TestCase):
                 text = unescape(preview.text)
                 assert (
                     "* [[:Person]]<small>（[[:Special:PermanentLink/12345|"
-                    "11月14日，「最近逝世」欄目]]）</small>" in text
+                    "11月14日]] 新闻动态之最近逝世）</small>" in text
                 )
                 assert (
                     "{{Badge|截至2026年11月13日，另含11月14日最近逝世}}"
@@ -157,8 +157,8 @@ class TestNewsletterForecastRequests(TestCase):
                 assert "FutureFA" in preview.text
                 assert "LaterFA" in preview.text
                 assert (
-                    "Wikipedia:典范条目/2026年11月20日|预定11月20日"
-                    "\uff0c「典範條目」栏目" in preview.text
+                    "预定[[:Wikipedia:典范条目/2026年11月20日|"
+                    "11月20日]]典範條目" in preview.text
                 )
                 dashboard = client.get("/?lang=en")
                 assert dashboard.status_code == 200
@@ -206,8 +206,8 @@ class TestNewsletterForecastRequests(TestCase):
                 assert "FutureFA" in text
                 assert "FutureDYK" in text
                 assert (
-                    "Wikipedia:典范条目/2026年11月15日|预定11月15日"
-                    "\uff0c「典範條目」栏目" in text
+                    "预定[[:Wikipedia:典范条目/2026年11月15日|"
+                    "11月15日]]典範條目" in text
                 )
                 assert "11月15日預定" in text
                 assert "TooLate" not in text

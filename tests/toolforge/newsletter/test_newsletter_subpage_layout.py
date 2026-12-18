@@ -251,11 +251,11 @@ class NewsletterSubpageLayoutTests(unittest.TestCase):
         authored = "{{Memo|保留作者的說明。|inline:info}}"
         toolbox = '<div class="floatright toccolours">[[Help:编辑|工具]]</div>'
         layout["text"] = layout["text"].replace(
-            "以下條目曾登上首頁的「新條目推薦」區塊。",
+            "以下條目曾登上首頁的「你知道吗？」栏目。",
             authored
             + "\n"
             + toolbox
-            + "\n以下條目曾登上首頁的「新條目推薦」區塊。",
+            + "\n以下條目曾登上首頁的「你知道吗？」栏目。",
             1,
         )
         original = deepcopy(layout)
@@ -268,7 +268,7 @@ class NewsletterSubpageLayoutTests(unittest.TestCase):
             + "\n"
             + toolbox
             + "\n@@aranami:asof:homepage:dyk@@"
-            + "以下條目曾登上首頁的「新條目推薦」區塊。"
+            + "以下條目曾登上首頁的「你知道吗？」栏目。"
         ) in text
         for kind in ("recognized", "dyk", "panorama"):
             marker = f"@@aranami:asof:homepage:{kind}@@"
@@ -276,8 +276,8 @@ class NewsletterSubpageLayoutTests(unittest.TestCase):
             assert marker + "以下條目曾登上首頁的" in text
         assert "@@aranami:asof:awards@@@@aranami:quarter@@間" in text
         layout["text"] = layout["text"].replace(
-            "以下條目曾登上首頁的「新條目推薦」區塊。",
-            "{{nowrap|以下條目}}曾登上首頁的「新條目推薦」區塊。",
+            "以下條目曾登上首頁的「你知道吗？」栏目。",
+            "{{nowrap|以下條目}}曾登上首頁的「你知道吗？」栏目。",
             1,
         )
         assert (
@@ -467,7 +467,7 @@ class NewsletterSubpageLayoutTests(unittest.TestCase):
                 "==== 優良條目 ====",
             )
             .replace(
-                "以下條目曾登上首頁的「典範條目（特色列表）」和「優良條目」區塊。",
+                "以下條目曾登上首頁的「典範條目（特色列表）」、「優良條目」栏目。",
                 "以下條目曾登上首頁的「優良條目」區塊。",
             )
             .replace(
@@ -494,7 +494,7 @@ class NewsletterSubpageLayoutTests(unittest.TestCase):
         )
         del layout["homepage_rows"]["panorama"]
         layout["text"] = layout["text"].replace(
-            "以下條目曾登上首頁的「新條目推薦」區塊。",
+            "以下條目曾登上首頁的「你知道吗？」栏目。",
             "保留原本說明。",
         )
         original = deepcopy(layout)
@@ -581,17 +581,17 @@ class NewsletterSubpageLayoutTests(unittest.TestCase):
         """Keep source columns around the new observed lists."""
         text = _pages()[2]["text"]
         assert (
-            "以下條目曾登上首頁的「新條目推薦」區塊。\n"
+            "以下條目曾登上首頁的「你知道吗？」栏目。\n"
             "{{div col|colwidth=27em}}\n"
             "* [[:推薦遊戲]]<small>（[[:Wikipedia:新条目推荐/供稿/"
             "2026年11月5日|11月5日]]）</small>\n"
             "{{div col end}}"
         ) in text
         assert (
-            "以下條目曾登上首頁的「典範條目（特色列表）」和「優良條目」區塊。\n"
+            "以下條目曾登上首頁的「典範條目（特色列表）」、「優良條目」栏目。\n"
             "{{div col|colwidth=27em}}\n"
             "* [[:優良遊戲]]<small>（[[:Wikipedia:优良条目/"
-            "2026年12月9日|12月9日，「優良條目」栏目]]）</small>\n"
+            "2026年12月9日|12月9日]]優良條目）</small>\n"
             "{{div col end}}"
         ) in text
         assert "<!-- 1105 -->" not in text
@@ -811,10 +811,10 @@ class NewsletterSubpageLayoutTests(unittest.TestCase):
             source = source.replace(heading, heading + "\n" + authored, 1)
         source = source.replace(
             "{{Memo|截至2026年10月31日|inline:info}} "
-            "以下條目曾登上首頁的「新條目推薦」區塊。",
+            "以下條目曾登上首頁的「你知道吗？」栏目。",
             custom
             + "\n{{Memo|截至2026年10月31日|inline:info}} "
-            + "以下條目曾登上首頁的「新條目推薦」區塊。",
+            + "以下條目曾登上首頁的「你知道吗？」栏目。",
             1,
         )
         layout = prepare_subpage_layout(
@@ -850,6 +850,17 @@ class NewsletterSubpageLayoutTests(unittest.TestCase):
             / "newsletter-announcements-2026-10.wikitext"
         ).read_text(encoding="utf-8")
         for annotation, stale in (
+            (
+                (
+                    "[[Special:PermanentLink/123456789|7月19日]]、"
+                    "[[7月20日]] 動態熱門，[[7月22日]] 新闻动态之最近逝世"
+                ),
+                "Special:PermanentLink/123456789",
+            ),
+            (
+                "[[Special:PermanentLink/123456789|7月19日，「動態熱門」欄目]]",
+                "Special:PermanentLink/123456789",
+            ),
             (
                 "[[Wikipedia:新条目推荐/候选/舊推薦|7月19日]]",
                 "Wikipedia:新条目推荐/候选/舊推薦",

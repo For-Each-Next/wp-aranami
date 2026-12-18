@@ -1,5 +1,12 @@
 # Aranami changelog
 
+## 2026.1218.6 · 18 December 2026
+
+- Show each article once within its newsletter homepage section.
+  Group repeat appearances by column and link each date to its source.
+- List homepage column names with enumeration commas and use 「你知道吗？」
+  in the new article recommendation introduction.
+
 ## 2026.1218.5 · 18 December 2026
 
 - Combine newsletter homepage news, anniversaries and popular entries

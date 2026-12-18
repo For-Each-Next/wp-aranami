@@ -40,10 +40,16 @@ NEW_PAGES_CHART = graph_call(
 )
 
 _HOMEPAGE_SECTIONS = (
-    ("recognized", "典優內容", "「典範條目（特色列表）」和「優良條目」"),
-    ("dyk", "新條目推薦", "「新條目推薦」"),
-    ("panorama", "古今风云", "「新聞動態」、「歷史上的今天」或「動態熱門」"),
+    ("recognized", "典優內容", ("典範條目（特色列表）", "優良條目")),
+    ("dyk", "新條目推薦", ("你知道吗？",)),
+    ("panorama", "古今风云", tuple(PANORAMA_SECTIONS.values())),
 )
+_LEGACY_HOMEPAGE_INTROS = {
+    "dyk": "以下條目曾登上首頁的「新條目推薦」區塊。",
+    "panorama": (
+        "以下條目曾登上首頁的「新聞動態」、「歷史上的今天」或「動態熱門」區塊。"
+    ),
+}
 _COLUMNS_OPEN = "{{div col|colwidth=27em}}"
 _COLUMNS_CLOSE = "{{div col end}}"
 
@@ -187,13 +193,26 @@ def _complete_homepage_layout(text: str, rows: dict[str, str]) -> str:
         if section in rows:
             rows.setdefault("panorama", rows.pop(section))
     leading, trailing = _panorama_notes(blocks)
-    for kind, label, introduction in _HOMEPAGE_SECTIONS:
+    for kind, label, columns in _HOMEPAGE_SECTIONS:
+        names = "、".join(f"「{column}」" for column in columns)
+        introduction = f"以下條目曾登上首頁的{names}栏目。"
         if kind in blocks and kind == "dyk":
-            parts.append(blocks[kind])
+            parts.append(
+                blocks[kind].replace(
+                    _LEGACY_HOMEPAGE_INTROS[kind],
+                    introduction,
+                    1,
+                ),
+            )
             continue
         if kind == "panorama" and kind in blocks:
             block = blocks[kind]
             body = block.partition("\n")[2]
+            body = body.replace(
+                _LEGACY_HOMEPAGE_INTROS[kind],
+                introduction,
+                1,
+            )
             if leading:
                 body = body.replace(
                     _COLUMNS_OPEN,
@@ -214,7 +233,7 @@ def _complete_homepage_layout(text: str, rows: dict[str, str]) -> str:
             )
             parts.append(
                 f"==== {label} ====\n\n"
-                f"以下條目曾登上首頁的{introduction}區塊。\n"
+                f"{introduction}\n"
                 f"{before}{_COLUMNS_OPEN}\n"
                 f"{layout_slot('homepage:' + kind)}\n"
                 f"{_COLUMNS_CLOSE}\n\n{after}",

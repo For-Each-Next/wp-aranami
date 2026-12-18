@@ -513,6 +513,66 @@ def _homepage_date_target(
     )
 
 
+def _group_homepage_dates(
+    records: list[dict],
+    section: str,
+    sources: list[dict],
+) -> dict[str, dict[str, dict[str, dict]]]:
+    """Group dated homepage records by article and column.
+
+    Returns:
+        The earliest appearance per date in each ordered column group.
+    """
+    grades = {"fa": "典範條目", "fl": "特色列表", "ga": "優良條目"}
+    deaths = recent_death_revisions(sources)
+    articles: dict[str, dict[str, dict[str, dict]]] = {}
+    for row in sorted(records, key=itemgetter("date")):
+        if section == "dyk":
+            column = ""
+        elif section == "recognized":
+            column = grades.get(row.get("kind"), "")
+        elif row["_section"] == "news":
+            column = (
+                "新闻动态之最近逝世"
+                if row.get("source_revision") in deaths
+                else "新闻动态"
+            )
+        else:
+            column = PANORAMA_SECTIONS[row["_section"]]
+        columns = articles.setdefault(row["title"], {})
+        columns.setdefault(column, {}).setdefault(row["date"], row)
+    return articles
+
+
+def _homepage_date_markup(
+    row: Mapping,
+    section: str,
+    sources: list[dict],
+    linked: set[str],
+) -> str:
+    """Format one date and remember any daily archive link it uses.
+
+    Returns:
+        The date with its source link and any schedule marker.
+    """
+    date = (
+        "期初已在首頁，首次日期不詳"
+        if row.get("date_kind") == "window_start"
+        else _date_label(row["date"])
+    )
+    target = (
+        None
+        if row.get("_forecast") and row.get("status") != "scheduled"
+        else _homepage_date_target(row, row.get("_section", section), sources)
+    )
+    if target and (section != "dyk" or target not in linked):
+        date = _link(target, date)
+        linked.add(target)
+    if row.get("_forecast"):
+        return f"预定{date}" if section == "recognized" else f"{date}預定"
+    return date
+
+
 def _source_homepage_rows(  # ruff: ignore[too-many-arguments]
     rows: object,
     prototype: str,
@@ -542,37 +602,21 @@ def _source_homepage_rows(  # ruff: ignore[too-many-arguments]
     ]
     if not records:
         return "* （暫無）" if observed else _UNAVAILABLE
-    deaths = recent_death_revisions(sources or [])
-    labels = {"fa": "典範條目", "fl": "特色列表", "ga": "優良條目"}
     lines, linked = [], set()
-    for row in sorted(records, key=itemgetter("date")):
-        row_section = row.get("_section", section)
-        date = (
-            "期初已在首頁，首次日期不詳"
-            if row.get("date_kind") == "window_start"
-            else _date_label(row["date"])
-        )
-        if row.get("_forecast"):
-            date = f"预定{date}" if section == "recognized" else f"{date}預定"
-        if section == "recognized" and (label := labels.get(row.get("kind"))):
-            date += f"，「{label}」栏目"
-        elif section == "panorama":
-            column = PANORAMA_SECTIONS[row_section]
-            if row_section == "news" and row.get("source_revision") in deaths:
-                column = "最近逝世"
-            date += f"，「{column}」欄目"
-        target = (
-            None
-            if row.get("_forecast") and row.get("status") != "scheduled"
-            else _homepage_date_target(row, row_section, sources or [])
-        )
-        if target and (section != "dyk" or target not in linked):
-            date = _link(target, date)
-            linked.add(target)
+    evidence = sources or []
+    space = " " if section == "panorama" else ""
+    articles = _group_homepage_dates(records, section, evidence)
+    for title, columns in articles.items():
+        groups = []
+        for column, days in columns.items():
+            dates = "、".join(
+                _homepage_date_markup(row, section, evidence, linked)
+                for row in days.values()
+            )
+            groups.append(dates + (space + column if column else ""))
         lines.append(
             _fill(
-                prototype,
-                {"title": _link(row["title"]), "date": date},
+                prototype, {"title": _link(title), "date": "，".join(groups)}
             ),
         )
     body = "\n".join(lines)

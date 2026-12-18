@@ -140,7 +140,7 @@ class NewsletterAnnouncementHintTests(unittest.TestCase):
         assert (hint + "2026年第四季間，") in text
         assert "編寫中，截至" not in text
         assert (
-            hint + "以下條目曾登上首頁的「新條目推薦」區塊。\n"
+            hint + "以下條目曾登上首頁的「你知道吗？」栏目。\n"
             "{{div col|colwidth=27em}}\n* （暫無）\n{{div col end}}"
         ) in text
         unavailable = text.partition("==== 古今风云 ====")[2].partition(
@@ -184,7 +184,7 @@ class NewsletterAnnouncementHintTests(unittest.TestCase):
                 "{{Badge|截至2026年12月15日}}  "
                 + HOMEPAGE_UNAVAILABLE_BADGE
                 + "  以下條目曾登上首頁的"
-                "「新聞動態」、「歷史上的今天」或「動態熱門」區塊。\n"
+                "「新聞動態」、「歷史上的今天」、「動態熱門」栏目。\n"
                 "{{div col|colwidth=27em}}\n* （暫無）\n{{div col end}}"
             ) in text
 
@@ -203,6 +203,13 @@ class NewsletterAnnouncementHintTests(unittest.TestCase):
             **observations,
             "observation_end": "2026-11-01",
         })[2]["text"]
+        source = source.replace(
+            "「你知道吗？」栏目。",
+            "「新條目推薦」區塊。",
+        ).replace(
+            "「新聞動態」、「歷史上的今天」、「動態熱門」栏目。",
+            "「新聞動態」、「歷史上的今天」或「動態熱門」區塊。",
+        )
         layout = prepare_subpage_layout(
             source,
             Issue.parse("2027-01"),
@@ -222,6 +229,10 @@ class NewsletterAnnouncementHintTests(unittest.TestCase):
         assert "截至2026年10月31日" not in following
         expected_hints = 5
         assert following.count("{{Badge|截至2027年1月31日}}") == expected_hints
+        assert "「你知道吗？」栏目。" in following
+        assert (
+            "「新聞動態」、「歷史上的今天」、「動態熱門」栏目。" in following
+        )
         assert "2027年第一季度，專題共新進條目0篇" in following
         assert "#invoke:PJ:VG/NL/graph" not in source + following
         assert (
@@ -568,11 +579,11 @@ class NewsletterObservedRenderingTests(unittest.TestCase):
             assert "{{div col end}}" in text
         assert (
             "* [[:展示遊戲]]<small>（[[:Wikipedia:优良条目/2026年12月31日|"
-            "12月31日，「優良條目」栏目]]）</small>" in sections["典優內容"]
+            "12月31日]]優良條目）</small>" in sections["典優內容"]
         )
         assert (
             "* [[:額外展示]]<small>（[[:Wikipedia:典范条目/2026年12月31日|"
-            "12月31日，「典範條目」栏目]]）</small>" in sections["典優內容"]
+            "12月31日]]典範條目）</small>" in sections["典優內容"]
         )
         assert "==== 典範內容 ====" not in announcements
         assert "==== 優良條目 ====" not in announcements
@@ -633,9 +644,20 @@ class NewsletterObservedRenderingTests(unittest.TestCase):
                         "date": "2026-10-09",
                         "date_kind": "appearance",
                     },
+                    {
+                        "title": "熱門遊戲",
+                        "date": "2026-10-13",
+                        "date_kind": "appearance",
+                        "source_revision": 12346,
+                    },
                 ],
                 "history": [{"title": "歷史遊戲", "date": "2026-10-15"}],
                 "trending": [
+                    {
+                        "title": "熱門遊戲",
+                        "date": "2026-10-11",
+                        "source_revision": 14322,
+                    },
                     {
                         "title": "熱門遊戲",
                         "date": "2026-10-05",
@@ -644,6 +666,14 @@ class NewsletterObservedRenderingTests(unittest.TestCase):
                 ],
             },
             "homepage_sources": {
+                "news": {
+                    "sources": [
+                        {
+                            "label": "Template:Itn/Recentdeaths",
+                            "url": "https://zh.wikipedia.org/w/index.php?oldid=12346",
+                        },
+                    ],
+                },
                 "history": {
                     "sources": [
                         {
@@ -663,17 +693,19 @@ class NewsletterObservedRenderingTests(unittest.TestCase):
         )[0]
         assert (
             "以下條目曾登上首頁的"
-            "「新聞動態」、「歷史上的今天」或「動態熱門」區塊。\n"
+            "「新聞動態」、「歷史上的今天」、「動態熱門」栏目。\n"
             "{{div col|colwidth=27em}}\n"
             "* [[:延續新聞]]<small>（期初已在首頁，首次日期不詳"
-            "，「新聞動態」欄目）</small>\n"
+            " 新闻动态）</small>\n"
             "* [[:熱門遊戲]]<small>（[[:Special:PermanentLink/14321|"
-            "10月5日，「動態熱門」欄目]]）</small>\n"
+            "10月5日]]、[[:Special:PermanentLink/14322|10月11日]] 動態熱門，"
+            "[[:Special:PermanentLink/12346|10月13日]]"
+            " 新闻动态之最近逝世）</small>\n"
             "* [[:新新聞]]<small>（[[:Special:PermanentLink/12345|"
-            "10月8日，「新聞動態」欄目]]）</small>\n"
-            "* [[:舊資料]]<small>（10月9日，「新聞動態」欄目）</small>\n"
+            "10月8日]] 新闻动态）</small>\n"
+            "* [[:舊資料]]<small>（10月9日 新闻动态）</small>\n"
             "* [[:歷史遊戲]]<small>（[[:Special:PermanentLink/43210|"
-            "10月15日，「歷史上的今天」欄目]]）</small>\n"
+            "10月15日]] 歷史上的今天）</small>\n"
             "{{div col end}}" in panorama
         )
         assert "[[:延續新聞]]<!--" not in announcements
@@ -700,7 +732,7 @@ class NewsletterObservedRenderingTests(unittest.TestCase):
             announcement["text"]
             .replace("==== 古今风云 ====", "==== 新聞動態 ====")
             .replace(
-                "「新聞動態」、「歷史上的今天」或「動態熱門」區塊。\n"
+                "「新聞動態」、「歷史上的今天」、「動態熱門」栏目。\n"
                 "{{div col|colwidth=27em}}\n@@aranami:homepage:panorama@@\n"
                 "{{div col end}}",
                 "「新聞動態」區塊。\n保留的說明。\n"
@@ -1021,15 +1053,15 @@ class NewsletterRecognizedHomepageTests(unittest.TestCase):
         text = _render(facts)[2]["text"]
         assert text.count("==== 典優內容 ====") == 1
         assert (
-            "以下條目曾登上首頁的「典範條目（特色列表）」和「優良條目」區塊。\n"
+            "以下條目曾登上首頁的「典範條目（特色列表）」、「優良條目」栏目。\n"
             "{{div col|colwidth=27em}}\n"
             "* [[:任天堂DSi]]<small>（[[:Wikipedia:典范条目/2026年10月13日|"
-            "10月13日，「典範條目」栏目]]）</small>\n"
+            "10月13日]]典範條目）</small>\n"
             "* [[:任天堂DSi 22]]<small>（[[:Wikipedia:典范条目/2026年10月15日|"
-            "10月15日，「特色列表」栏目]]）</small>\n"
+            "10月15日]]特色列表）</small>\n"
             "* [[:任天堂DSi 333]]<small>（"
             "[[:Wikipedia:优良条目/2026年10月19日|"
-            "10月19日，「優良條目」栏目]]）</small>\n"
+            "10月19日]]優良條目）</small>\n"
             "{{div col end}}"
         ) in text
         assert "==== 典範內容 ====" not in text
@@ -1049,7 +1081,7 @@ class NewsletterRecognizedHomepageTests(unittest.TestCase):
     def test_recognized_homepage_content_retains_multiple_appearances() -> (
         None
     ):
-        """Keep different appearances of one subject and title ties."""
+        """Group appearances by article and grade with dated links."""
         text = _render({
             "homepage": {
                 "featured": [
@@ -1069,41 +1101,60 @@ class NewsletterRecognizedHomepageTests(unittest.TestCase):
             str(link.title)
             for link in mwparserfromhell.parse(recognized).filter_wikilinks()
             if not str(link.title).startswith(":Wikipedia:")
-        ] == [":A", ":A", ":A", ":B"]
-        for root, date, label in (
-            ("优良条目", "10", "優良條目"),
-            ("典范条目", "15", "典範條目"),
-            ("优良条目", "15", "優良條目"),
-        ):
-            assert (
-                f"[[:A]]<small>（[[:Wikipedia:{root}/2026年10月{date}日|"
-                f"10月{date}日，「{label}」栏目]]）</small>"
-            ) in recognized
-        assert recognized.index("10月10日") < recognized.index("10月15日")
-        assert recognized.rindex("[[:A]]") < recognized.index("[[:B]]")
+        ] == [":A", ":B"]
+        assert (
+            "* [[:A]]<small>（"
+            "[[:Wikipedia:优良条目/2026年10月10日|10月10日]]、"
+            "[[:Wikipedia:优良条目/2026年10月15日|10月15日]]優良條目，"
+            "[[:Wikipedia:典范条目/2026年10月15日|10月15日]]典範條目）</small>"
+            in recognized
+        )
+        assert (
+            "* [[:B]]<small>（[[:Wikipedia:典范条目/2026年10月15日|"
+            "10月15日]]特色列表）</small>" in recognized
+        )
+        layout = prepare_subpage_layout(text, Issue(2027, 1), "announcements")
+        assert layout is not None
+        assert "10月10日" not in layout["text"]
 
 
 class NewsletterHomepageDateLinkTests(unittest.TestCase):
     """Link visible dates to audited homepage display sources."""
 
     @staticmethod
-    def test_dyk_daily_archive_is_linked_once_per_date() -> None:
-        """Link each daily contribution page once per list."""
+    def test_dyk_groups_earliest_appearance_and_links_each_archive_once() -> (
+        None
+    ):
+        """Sort by first display and link each day on first use."""
         text = _render({
             "dyk": [
-                {"title": "首篇遊戲", "date": "2026-10-02"},
-                {"title": "同日遊戲", "date": "2026-10-02"},
                 {"title": "後來遊戲", "date": "2026-10-03"},
+                {"title": "同日遊戲", "date": "2026-10-02"},
+                {"title": "首篇遊戲", "date": "2026-10-03"},
+                {"title": "首篇遊戲", "date": "2026-10-01"},
+                {"title": "首篇遊戲", "date": "2026-10-02"},
+                {"title": "首篇遊戲", "date": "2026-10-03"},
             ],
         })[2]["text"]
-        first = "[[:Wikipedia:新条目推荐/供稿/2026年10月2日|10月2日]]"
-        following = "[[:Wikipedia:新条目推荐/供稿/2026年10月3日|10月3日]]"
-        assert text.count(first) == 1
-        assert text.count(following) == 1
+        links = [
+            f"[[:Wikipedia:新条目推荐/供稿/2026年10月{day}日|10月{day}日]]"
+            for day in (1, 2, 3)
+        ]
+        assert all(text.count(link) == 1 for link in links)
         assert "Template:Dyk" not in text
-        assert (f"* [[:首篇遊戲]]<small>（{first}）</small>") in text
-        assert "* [[:同日遊戲]]<small>（10月2日）</small>" in text
-        assert (f"* [[:後來遊戲]]<small>（{following}）</small>") in text
+        assert text.count("[[:首篇遊戲]]") == 1
+        assert (
+            f"* [[:首篇遊戲]]<small>（{'、'.join(links)}）</small>\n"
+            "* [[:同日遊戲]]<small>（10月2日）</small>\n"
+            "* [[:後來遊戲]]<small>（10月3日）</small>"
+        ) in text
+        layout = prepare_subpage_layout(
+            text,
+            Issue.parse("2027-01"),
+            "announcements",
+        )
+        assert layout is not None
+        assert "首篇遊戲" not in layout["text"]
 
     @staticmethod
     def test_news_appears_oldest_first_with_its_permalinks() -> None:
@@ -1129,11 +1180,11 @@ class NewsletterHomepageDateLinkTests(unittest.TestCase):
         text = _render(facts)[2]["text"]
         older = (
             "[[:較早遊戲]]<small>（[[:Special:PermanentLink/12234|"
-            "11月16日，「新聞動態」欄目]]"
+            "11月16日]] 新闻动态"
         )
         newer = (
             "[[:較新遊戲]]<small>（[[:Special:PermanentLink/12345|"
-            "11月24日，「新聞動態」欄目]]"
+            "11月24日]] 新闻动态"
         )
         assert text.index(older) < text.index(newer)
         assert facts["homepage"]["news"][0]["date"] == "2026-11-24"
@@ -1165,7 +1216,7 @@ class NewsletterHomepageDateLinkTests(unittest.TestCase):
         text = _render(facts)[2]["text"]
         assert (
             "* [[:麻枝准]]<small>（[[:Special:PermanentLink/12345|"
-            "12月16日，「最近逝世」欄目]]）</small>" in text
+            "12月16日]] 新闻动态之最近逝世）</small>" in text
         )
         layout = prepare_subpage_layout(
             text, Issue.parse("2027-01"), "announcements"
@@ -1241,11 +1292,10 @@ class NewsletterHomepageDateLinkTests(unittest.TestCase):
         text = _render(facts)[2]["text"]
         assert (
             "* [[:歷史遊戲]]<small>（[[:Special:PermanentLink/95123456|"
-            "10月15日，「歷史上的今天」欄目]]）</small>"
+            "10月15日]] 歷史上的今天）</small>"
         ) in text
         assert (
-            "* [[:另一遊戲]]<small>（10月16日，「歷史上的今天」欄目）</small>"
-            in text
+            "* [[:另一遊戲]]<small>（10月16日 歷史上的今天）</small>" in text
         )
         facts["homepage_sources"]["history"]["sources"].append({
             "label": "Wikipedia:歷史上的今天/10月15日",
@@ -1253,7 +1303,7 @@ class NewsletterHomepageDateLinkTests(unittest.TestCase):
         })
         conflicting = _render(facts)[2]["text"]
         assert (
-            "* [[:歷史遊戲]]<small>（10月15日，「歷史上的今天」欄目）</small>"
+            "* [[:歷史遊戲]]<small>（10月15日 歷史上的今天）</small>"
             in conflicting
         )
         assert "Special:PermanentLink/" not in conflicting

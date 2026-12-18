@@ -41,6 +41,25 @@ _QUARTER_MONTHS = 3
 _QUALITY_HEADING = "== 特色內容及優良條目狀態變動 =="
 _THANKS = "感謝所有為電子遊戲專題條目做出貢獻的維基人！"
 _MONTH = re.compile(r"^=== (\d{4})年(\d{1,2})月 ===$", re.MULTILINE)
+_HOMEPAGE_DATE = (
+    r"(?:(?:預計|[預预]定)?\d{1,2}月\d{1,2}日(?:[預预]定)?"
+    r"|期初已在首頁，首次日期不詳)"
+)
+_HOMEPAGE_COLUMN = (
+    r"(?:典[範范][條条]目(?:/特色列表)?|特色列表|[優优]良[條条]目|"
+    r"新[聞闻][動动][態态](?:之最近逝世)?|最近逝世|"
+    r"[歷历]史上的今天|[動动][態态][熱热][門门])"
+)
+_HOMEPAGE_DATE_GROUP = (
+    rf"{_HOMEPAGE_DATE}(?:、{_HOMEPAGE_DATE})*"
+    rf"(?:[ \t]*{_HOMEPAGE_COLUMN}|，[「“]{_HOMEPAGE_COLUMN}[」”][欄栏]目)?"
+)
+_HOMEPAGE_BULLET = re.compile(
+    r"^(\*\s*)(\[\[[^\r\n]+?\]\])(<small[^>]*>（)"
+    rf"{_HOMEPAGE_DATE_GROUP}(?:，{_HOMEPAGE_DATE_GROUP})*"
+    r"(）</small>)$",
+    re.MULTILINE,
+)
 _AWARD_PROTOTYPE = (
     "* @@aranami:user_link@@：共得@@aranami:gained@@分"
     "<small>（累計@@aranami:total@@分）</small>"
@@ -342,17 +361,7 @@ def _homepage_slots(
         if columns is None:
             return None
         old_body = _homepage_date_text(_without_cutoffs(columns[2]))
-        bullet = re.search(
-            r"^(\*\s*)(\[\[[^\r\n]+?\]\])(<small[^>]*>（)"
-            r"(?:(?:預計|[預预]定)?\d{1,2}月\d{1,2}日(?:預定)?"
-            r"|期初已在首頁，首次日期不詳)"
-            r"(?:典範條目|特色列表|優良條目|最近逝世|，[「“](?:"
-            r"典[範范][條条]目|特色列表|[優优]良[條条]目|最近逝世|"
-            r"新[聞闻][動动][態态]|[歷历]史上的今天|[動动][態态][熱热][門门]"
-            r")[」”][欄栏]目)?(）</small>)$",
-            old_body,
-            re.MULTILINE,
-        )
+        bullet = _HOMEPAGE_BULLET.search(old_body)
         if bullet is None and old_body.strip() not in {
             "",
             "（無）",

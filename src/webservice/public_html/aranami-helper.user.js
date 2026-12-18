@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name              aranami-helper
 // @namespace         https://aranami.toolforge.org/
-// @version           2026.1218.5
+// @version           2026.1218.6
 // @description       Open the native wiki diff for a repair or newsletter draft prepared on Aranami.
 // @match             https://aranami.toolforge.org/checks/*
 // @match             https://aranami.toolforge.org/newsletter/*

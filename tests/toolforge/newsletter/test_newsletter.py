@@ -170,7 +170,7 @@ class NewsletterWikitextTests(unittest.TestCase):
             )[2]
             .partition("==== 古今风云 ====")[0]
         )
-        assert "以下條目曾登上首頁的「新條目推薦」區塊。" in dyk
+        assert "以下條目曾登上首頁的「你知道吗？」栏目。" in dyk
         assert "{{div col|colwidth=27em}}\n* （暫無）\n{{div col end}}" in dyk
 
     @staticmethod

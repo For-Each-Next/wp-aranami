@@ -45,12 +45,13 @@ For an open, incomplete issue, the undated preview includes future
 featured articles, featured lists and good articles from the same
 28-day schedule as the dashboard's MP group. Use the two-day forecast
 for other sections and for older dashboards without that schedule.
-List future appearances in date order with observed ones, only within
-the issue's quarter. In `典優內容`, put `预定` before a scheduled date,
-as in `预定12月20日，「典範條目」栏目`, and link that dated display
-page. The combined `古今风云` section sorts news, anniversaries and
-homepage popularity by display date and labels the source column inline.
-Use the dated anniversary page for scheduled anniversaries.
+List future appearances with observed ones within the issue's quarter.
+In `典優內容`, put `预定` before a scheduled date link and the grade
+after it. In `古今风云`, place news, anniversaries and homepage
+popularity in one list. All three homepage sections put an article on
+one line, ordered by its earliest appearance. Group its dates by column
+and put each link on the date text. Use the dated anniversary page for
+scheduled anniversaries.
 The preview can show today's confirmed **Recent deaths** from the same
 dashboard. The cutoff badge for `古今风云` names the additional day,
 as in `截至2026年12月15日，另含12月16日最近逝世`. A current entry needs
